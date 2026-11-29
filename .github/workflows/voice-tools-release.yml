@@ -45,6 +45,9 @@ jobs:
             platform: windows
     runs-on: ${{ matrix.os }}
     steps:
+      # First: checking this repo out cleans the workspace, so it must come before whisper.cpp's.
+      - uses: actions/checkout@v4
+
       - name: Checkout whisper.cpp
         if: matrix.platform != 'windows'
         uses: actions/checkout@v4
@@ -52,6 +55,13 @@ jobs:
           repository: ggml-org/whisper.cpp
           ref: ${{ env.WHISPER_CPP_REF }}
           path: whisper.cpp
+
+      - name: Apply the --lang-candidates patch
+        if: matrix.platform != 'windows'
+        working-directory: whisper.cpp
+        run: |
+          git apply --check "$GITHUB_WORKSPACE/scripts/whisper-lang-candidates.patch"
+          git apply "$GITHUB_WORKSPACE/scripts/whisper-lang-candidates.patch"
 
       - name: Configure (static link, no dylib relocation problem)
         if: matrix.platform != 'windows'
@@ -82,9 +92,6 @@ jobs:
       - name: Package
         if: matrix.platform != 'windows'
         run: tar czf whisper-cli-${{ matrix.platform }}-${{ matrix.arch }}.tar.gz -C dist whisper-cli
-
-      - uses: actions/checkout@v4
-        if: matrix.platform == 'windows'
 
       - name: Build and package whisper-cli (Windows)
         if: matrix.platform == 'windows'
@@ -301,6 +308,10 @@ jobs:
       run:
         shell: bash
     steps:
+      - uses: actions/checkout@v4
+        with:
+          path: repo
+          sparse-checkout: scripts/fixtures
       - uses: actions/download-artifact@v4
         with:
           name: whisper-cli-${{ matrix.platform }}-${{ matrix.arch }}
@@ -331,6 +342,30 @@ jobs:
               exit 1
             fi
           done
+
+      # tr-short.wav: `say -v Yelda -o x.aiff "Postamı aç." && afconvert -f WAVE -d LEI16@16000 -c 1 x.aiff tr-short.wav`.
+      # Plain -l auto calls this clip English; with English excluded the patch must pick tr. Only the
+      # language is asserted: the models mishear this 0.9 s clip even with -l tr.
+      - name: Language candidates (patched whisper-cli)
+        run: |
+          fixture=repo/scripts/fixtures/tr-short.wav
+          ${{ matrix.py }} -I -c "import hashlib,sys; h=hashlib.sha256(open(sys.argv[1],'rb').read()).hexdigest(); sys.exit(h!='249265c5fd7d45f752ddbcf61c75c8be41bb35ec4fba64c266bb0e045b0cb2fe' and f'tr-short.wav SHA-256 mismatch: {h}')" "$fixture"
+          for m in small large-v3-turbo-q5_0; do
+            ./${{ matrix.exe }} -ng -m "ggml-$m.bin" -f jfk.wav -nt -l auto --lang-candidates en,de > "cand-$m.txt" 2>&1 || { cat "cand-$m.txt"; exit 1; }
+            if ! grep -q "auto-detected language: en" "cand-$m.txt" || ! grep -qi "ask not what your country can do" "cand-$m.txt"; then
+              echo "::error::$m: jfk.wav with --lang-candidates en,de did not give English"
+              cat "cand-$m.txt"; exit 1
+            fi
+            ./${{ matrix.exe }} -ng -m "ggml-$m.bin" -f "$fixture" -nt -l auto --lang-candidates tr,bg > "cand-tr-$m.txt" 2>&1 || { cat "cand-tr-$m.txt"; exit 1; }
+            if ! grep -q "auto-detected language: tr" "cand-tr-$m.txt"; then
+              echo "::error::$m: tr-short.wav with --lang-candidates tr,bg did not give tr"
+              cat "cand-tr-$m.txt"; exit 1
+            fi
+          done
+          if ./${{ matrix.exe }} -ng -m ggml-small.bin -f jfk.wav -l auto --lang-candidates xx > cand-bad.txt 2>&1; then
+            echo "::error::--lang-candidates xx should exit non-zero"; cat cand-bad.txt; exit 1
+          fi
+          grep -q "unknown language 'xx' in --lang-candidates" cand-bad.txt || { cat cand-bad.txt; exit 1; }
 
       - name: Piper runtime starts
         run: ${{ matrix.py }} -s -m piper --help

@@ -55,6 +55,15 @@ while [ $# -gt 0 ]; do
     esac
 done
 
+# Adds --lang-candidates to whisper-stream (and whisper-cli). The clone is reused between runs, so
+# callers check out with --force first: that drops the previous run's patch before this re-applies it.
+apply_patch() {
+    local patch
+    patch="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/whisper-lang-candidates.patch"
+    git -C "$1" apply --check "$patch"
+    git -C "$1" apply "$patch"
+}
+
 # Linux: one architecture per native runner, no manifest (the CI publish job writes it). SDL2 is
 # built from source and bundled as libSDL2-2.0.so.0 beside the binary with RPATH $ORIGIN. Audio
 # backends (PulseAudio, PipeWire, ALSA) are dlopen'd at runtime, so the binary does not need them
@@ -94,7 +103,8 @@ build_linux() {
     local src="$work_dir/whisper.cpp"
     [ -d "$src" ] || git clone --quiet https://github.com/ggerganov/whisper.cpp "$src"
     git -C "$src" fetch --quiet --tags origin
-    git -C "$src" checkout --quiet "$WHISPER_REF"
+    git -C "$src" checkout --quiet --force "$WHISPER_REF"
+    apply_patch "$src"
     # GGML_NATIVE=OFF: don't tune for the runner's CPU, or the binary crashes on older CPUs.
     # GGML_OPENMP=OFF: no dynamic libgomp.so.1 dependency on the user's machine.
     cmake -S "$src" -B "$src/build-linux" -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
@@ -210,7 +220,8 @@ if [ ! -d "$src_dir" ]; then
 fi
 echo "Checking out whisper.cpp @ $WHISPER_REF..."
 git -C "$src_dir" fetch --quiet --tags origin
-git -C "$src_dir" checkout --quiet "$WHISPER_REF"
+git -C "$src_dir" checkout --quiet --force "$WHISPER_REF"
+apply_patch "$src_dir"
 
 for target in "${targets[@]}"; do
     cmake_arch="$(cmake_arch_for "$target")"

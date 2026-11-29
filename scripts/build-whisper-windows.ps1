@@ -56,6 +56,10 @@ Remove-Item -Recurse -Force $Root -ErrorAction SilentlyContinue
 New-Item -ItemType Directory $Root, $Dist | Out-Null
 $src = Join-Path $Root 'whisper.cpp'
 git clone --depth 1 --branch $WhisperRef https://github.com/ggml-org/whisper.cpp $src
+# Adds --lang-candidates to whisper-cli and whisper-stream.
+$patch = Join-Path $PSScriptRoot 'whisper-lang-candidates.patch'
+git -C $src apply --check $patch
+git -C $src apply $patch
 
 $cmakeArgs = @('-B', 'build', '-A', $Arch, '-DBUILD_SHARED_LIBS=OFF', '-DGGML_NATIVE=OFF', '-DGGML_OPENMP=OFF',
     # whisper.cpp's cmake_minimum_required is old, so without CMP0091 the runtime variable is ignored.
