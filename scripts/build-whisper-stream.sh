@@ -3,9 +3,9 @@
 # resident instead of reloading ~148 MB per clip (ADR-039's blocked half), packages it the way
 # VoiceInstaller expects, and prints the manifest entries to publish.
 #
-# Why this is not just "cmake --build": whisper-stream links SDL2, which Homebrew installs as a
-# dylib under /opt/homebrew or /usr/local. A binary left pointing at those paths runs on the
-# machine that built it and nowhere else. This script bundles SDL2 beside the binary, rewrites the
+# Why this is not just "cmake --build": whisper-stream links SDL2 as a dylib. A binary left pointing
+# at a build-host path runs on the machine that built it and nowhere else. This script builds SDL2
+# from source, bundles it beside the binary, rewrites the
 # load path to @loader_path, re-signs (mandatory on Apple Silicon -- install_name_tool invalidates
 # the signature and the binary then refuses to launch), and *verifies* that no absolute build-host
 # path survived before packaging.
@@ -27,10 +27,11 @@ set -euo pipefail
 # Must match the manifest's whisperCppRef, or whisper-stream and the shipped whisper-cli come from
 # different sources -- different segmentation behaviour, silently.
 WHISPER_REF="b4938"
-# Homebrew no longer publishes an x86_64 SDL2 bottle for current macOS (and its `sdl2` is now an
-# alias for sdl2-compat, an SDL3 shim), so the x64 artifact has to build SDL2 itself. Pinned rather
-# than tracking the SDL2 branch, so two runs produce the same binary.
-SDL2_REF="release-2.32.10"
+# SDL2 is always built from source at this tag, on macOS and Linux. Homebrew's `sdl2` is now
+# sdl2-compat, a shim that needs SDL3 at runtime: bundled alone it hangs at launch on a modal
+# "can't find SDL3" alert. It also has no x86_64 bottle on current macOS. Pinned so two runs
+# produce the same binary.
+SDL2_REF="release-2.30.9"
 RELEASE_TAG="voice-tools-v1"
 RELEASE_REPO="shukriev/SoPhi"
 MANIFEST_URL="https://github.com/$RELEASE_REPO/releases/download/$RELEASE_TAG/voice-tools-manifest.json"
@@ -92,13 +93,14 @@ build_linux() {
     sdl_prefix="$work_dir/sdl2-linux-$host_arch"; jobs="$(nproc)"
     rm -rf "$stage_dir"; mkdir -p "$out_dir" "$stage_dir"
 
-    [ -d "$work_dir/SDL" ] || git clone --quiet --branch release-2.30.9 --depth 1 \
-        https://github.com/libsdl-org/SDL "$work_dir/SDL"
-    cmake -S "$work_dir/SDL" -B "$work_dir/SDL/build" -DCMAKE_BUILD_TYPE=Release \
+    local sdl_src="$work_dir/SDL-$SDL2_REF"
+    [ -d "$sdl_src" ] || git clone --quiet --branch "$SDL2_REF" --depth 1 \
+        https://github.com/libsdl-org/SDL "$sdl_src"
+    cmake -S "$sdl_src" -B "$sdl_src/build" -DCMAKE_BUILD_TYPE=Release \
         -DCMAKE_INSTALL_PREFIX="$sdl_prefix" -DSDL_SHARED=ON -DSDL_STATIC=OFF -DSDL_TEST=OFF \
         -DSDL_PULSEAUDIO_SHARED=ON -DSDL_PIPEWIRE_SHARED=ON -DSDL_ALSA_SHARED=ON >/dev/null
-    cmake --build "$work_dir/SDL/build" -j"$jobs" >/dev/null
-    cmake --install "$work_dir/SDL/build" >/dev/null
+    cmake --build "$sdl_src/build" -j"$jobs" >/dev/null
+    cmake --install "$sdl_src/build" >/dev/null
 
     local src="$work_dir/whisper.cpp"
     [ -d "$src" ] || git clone --quiet https://github.com/ggerganov/whisper.cpp "$src"
@@ -159,28 +161,25 @@ mkdir -p "$out_dir"
 # CMake's own arch names differ from the manifest's; keep the mapping in one place.
 cmake_arch_for() { [ "$1" = "arm64" ] && echo "arm64" || echo "x86_64"; }
 
-# Homebrew installs per-prefix: Apple Silicon under /opt/homebrew, Intel under /usr/local.
-brew_sdl2_prefix_for() { [ "$1" = "arm64" ] && echo "/opt/homebrew/opt/sdl2" || echo "/usr/local/opt/sdl2"; }
-
 # Builds SDL2 for [$1] into the work dir and echoes the install prefix. Progress goes to stderr so
 # the prefix is the only thing on stdout.
 build_sdl2_from_source() {
     local target="$1" cmake_arch prefix src build
     cmake_arch="$(cmake_arch_for "$target")"
-    prefix="$work_dir/sdl2-$target"
+    prefix="$work_dir/sdl2-$SDL2_REF-$target"
 
     if [ -f "$prefix/lib/libSDL2-2.0.0.dylib" ]; then
         echo "SDL2 for $target already built at $prefix" >&2
         echo "$prefix"; return 0
     fi
 
-    src="$work_dir/SDL"
+    src="$work_dir/SDL-$SDL2_REF"
     if [ ! -d "$src" ]; then
         echo "Cloning SDL2 $SDL2_REF..." >&2
         git clone --quiet --branch "$SDL2_REF" --depth 1 https://github.com/libsdl-org/SDL "$src"
     fi
 
-    echo "Building SDL2 $SDL2_REF for $target (no Homebrew bottle available)..." >&2
+    echo "Building SDL2 $SDL2_REF for $target..." >&2
     build="$src/build-$target"
     rm -rf "$build"
     cmake -S "$src" -B "$build" \
@@ -199,21 +198,6 @@ build_sdl2_from_source() {
     echo "$prefix"
 }
 
-# Returns a prefix whose SDL2 actually has the target's slice, preferring Homebrew's and falling
-# back to a source build. A dylib present at the right prefix can still be the wrong slice, so
-# check rather than discover it at link time — or worse, on a user's machine.
-ensure_sdl2() {
-    local target="$1" brew_prefix dylib
-    brew_prefix="$(brew_sdl2_prefix_for "$target")"
-    dylib="$brew_prefix/lib/libSDL2-2.0.0.dylib"
-
-    if [ -f "$dylib" ] && lipo -archs "$dylib" | tr ' ' '\n' | grep -qx "$(cmake_arch_for "$target")"; then
-        echo "Using Homebrew SDL2 for $target: $brew_prefix" >&2
-        echo "$brew_prefix"; return 0
-    fi
-    build_sdl2_from_source "$target"
-}
-
 if [ ! -d "$src_dir" ]; then
     echo "Cloning whisper.cpp..."
     git clone --quiet https://github.com/ggerganov/whisper.cpp "$src_dir"
@@ -225,7 +209,7 @@ apply_patch "$src_dir"
 
 for target in "${targets[@]}"; do
     cmake_arch="$(cmake_arch_for "$target")"
-    sdl2_prefix="$(ensure_sdl2 "$target")"
+    sdl2_prefix="$(build_sdl2_from_source "$target")"
     build_dir="$src_dir/build-$target"
     stage_dir="$work_dir/stage-$target"
 
