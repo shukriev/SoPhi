@@ -1,0 +1,2 @@
+scripts/*.patch -text
+scripts/fixtures/*.wav binary

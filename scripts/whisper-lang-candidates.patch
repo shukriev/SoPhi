@@ -1,0 +1,174 @@
+diff --git a/examples/cli/cli.cpp b/examples/cli/cli.cpp
+index c64976a..9ad5028 100644
+--- a/examples/cli/cli.cpp
++++ b/examples/cli/cli.cpp
+@@ -82,6 +82,7 @@ struct whisper_params {
+     bool carry_initial_prompt = false;
+ 
+     std::string language  = "en";
++    std::vector<int> lang_candidates;
+     std::string prompt;
+     std::string font_path = "/System/Library/Fonts/Supplemental/Courier New Bold.ttf";
+     std::string model     = "models/ggml-base.en.bin";
+@@ -195,6 +196,7 @@ static bool whisper_params_parse(int argc, char ** argv, whisper_params & params
+         else if (arg == "-pp"   || arg == "--print-progress")       { params.print_progress  = true; }
+         else if (arg == "-nt"   || arg == "--no-timestamps")        { params.no_timestamps   = true; }
+         else if (arg == "-l"    || arg == "--language")             { params.language        = whisper_param_turn_lowercase(ARGV_NEXT); }
++        else if (                  arg == "--lang-candidates")      { params.lang_candidates = parse_lang_candidates(ARGV_NEXT); }
+         else if (arg == "-dl"   || arg == "--detect-language")      { params.detect_language = true; }
+         else if (                  arg == "--prompt")               { params.prompt          = ARGV_NEXT; }
+         else if (                  arg == "--carry-initial-prompt") { params.carry_initial_prompt = true; }
+@@ -278,6 +280,7 @@ static void whisper_print_usage(int /*argc*/, char ** argv, const whisper_params
+     fprintf(stderr, "  -pp,       --print-progress       [%-7s] print progress\n",                                 params.print_progress ? "true" : "false");
+     fprintf(stderr, "  -nt,       --no-timestamps        [%-7s] do not print timestamps\n",                        params.no_timestamps ? "true" : "false");
+     fprintf(stderr, "  -l LANG,   --language LANG        [%-7s] spoken language ('auto' for auto-detect)\n",       params.language.c_str());
++    fprintf(stderr, "             --lang-candidates CSV  [%-7s] with -l auto, detect only among these languages (e.g. en,de)\n", "");
+     fprintf(stderr, "  -dl,       --detect-language      [%-7s] exit after automatically detecting language\n",    params.detect_language ? "true" : "false");
+     fprintf(stderr, "             --prompt PROMPT        [%-7s] initial prompt (max n_text_ctx/2 tokens)\n",       params.prompt.c_str());
+     fprintf(stderr, "             --carry-initial-prompt [%-7s] always prepend initial prompt\n",                  params.carry_initial_prompt ? "true" : "false");
+@@ -1315,6 +1318,20 @@ int main(int argc, char ** argv) {
+                 wparams.abort_callback_user_data = &is_aborted;
+             }
+ 
++            // Detect once on the whole input (first 30 s): whisper_full_parallel would split the audio.
++            if (params.language == "auto" && !params.lang_candidates.empty() && !params.detect_language) {
++                const int n_detect = std::min<int>(pcmf32.size(), 30*WHISPER_SAMPLE_RATE);
++                std::vector<float> probs(whisper_lang_max_id() + 1, 0.0f);
++                if (whisper_pcm_to_mel(ctx, pcmf32.data(), n_detect, params.n_threads) == 0 &&
++                    whisper_lang_auto_detect(ctx, 0, params.n_threads, probs.data()) >= 0) {
++                    const int id = pick_candidate(probs.data(), params.lang_candidates);
++                    wparams.language = whisper_lang_str(id);
++                    fprintf(stderr, "%s: auto-detected language: %s (p = %f) among candidates\n", __func__, wparams.language, probs[id]);
++                } else {
++                    fprintf(stderr, "%s: WARNING: candidate language detection failed, using plain auto-detect\n", __func__);
++                }
++            }
++
+             if (whisper_full_parallel(ctx, wparams, pcmf32.data(), pcmf32.size(), params.n_processors) != 0) {
+                 fprintf(stderr, "%s: failed to process audio\n", argv[0]);
+                 return 10;
+diff --git a/examples/common-whisper.cpp b/examples/common-whisper.cpp
+index b12481c..c58a58f 100644
+--- a/examples/common-whisper.cpp
++++ b/examples/common-whisper.cpp
+@@ -33,6 +33,10 @@
+ 
+ #include <cstring>
+ #include <fstream>
++#include <sstream>
++#include <algorithm>
++#include <cctype>
++#include <cstdlib>
+ 
+ #ifdef WHISPER_COMMON_FFMPEG
+ // as implemented in ffmpeg-trancode.cpp only embedded in common lib if whisper built with ffmpeg support
+@@ -243,5 +247,31 @@ bool speak_with_file(const std::string & command, const std::string & text, cons
+     return true;
+ }
+ 
++// SoPhi patch: --lang-candidates (see common-whisper.h).
++std::vector<int> parse_lang_candidates(std::string csv) {
++    std::transform(csv.begin(), csv.end(), csv.begin(), ::tolower);
++    std::vector<int> ids;
++    std::stringstream ss(csv);
++    std::string code;
++    while (std::getline(ss, code, ',')) {
++        if (code.empty()) continue;
++        const int id = whisper_lang_id(code.c_str());
++        if (id < 0) {
++            fprintf(stderr, "error: unknown language '%s' in --lang-candidates\n", code.c_str());
++            exit(2);
++        }
++        ids.push_back(id);
++    }
++    return ids;
++}
++
++int pick_candidate(const float * probs, const std::vector<int> & ids) {
++    int best = ids[0];
++    for (const int id : ids) {
++        if (probs[id] > probs[best]) best = id;
++    }
++    return best;
++}
++
+ #undef STB_VORBIS_HEADER_ONLY
+ #include "stb_vorbis.c"
+diff --git a/examples/common-whisper.h b/examples/common-whisper.h
+index aec430d..f2f1607 100644
+--- a/examples/common-whisper.h
++++ b/examples/common-whisper.h
+@@ -33,3 +33,11 @@ int utf8_trailing_bytes_needed(const std::string & s);
+ 
+ // write text to file, and call system("command voice_id file")
+ bool speak_with_file(const std::string & command, const std::string & text, const std::string & path, int voice_id);
++
++// SoPhi patch: --lang-candidates restricts automatic language detection to these languages.
++// Maps a comma-separated list of codes to whisper language ids; prints an error and exits 2 on an
++// unknown code.
++std::vector<int> parse_lang_candidates(std::string csv);
++
++// Returns the candidate id with the highest probability. ids must not be empty.
++int pick_candidate(const float * probs, const std::vector<int> & ids);
+diff --git a/examples/stream/stream.cpp b/examples/stream/stream.cpp
+index 94f9016..6363956 100644
+--- a/examples/stream/stream.cpp
++++ b/examples/stream/stream.cpp
+@@ -39,6 +39,7 @@ struct whisper_params {
+     bool flash_attn    = true;
+ 
+     std::string language  = "en";
++    std::vector<int> lang_candidates;
+     std::string model     = "models/ggml-base.en.bin";
+     std::string fname_out;
+ };
+@@ -68,6 +69,7 @@ static bool whisper_params_parse(int argc, char ** argv, whisper_params & params
+         else if (arg == "-ps"   || arg == "--print-special") { params.print_special = true; }
+         else if (arg == "-kc"   || arg == "--keep-context")  { params.no_context    = false; }
+         else if (arg == "-l"    || arg == "--language")      { params.language      = argv[++i]; }
++        else if (                  arg == "--lang-candidates") { params.lang_candidates = parse_lang_candidates(argv[++i]); }
+         else if (arg == "-m"    || arg == "--model")         { params.model         = argv[++i]; }
+         else if (arg == "-f"    || arg == "--file")          { params.fname_out     = argv[++i]; }
+         else if (arg == "-tdrz" || arg == "--tinydiarize")   { params.tinydiarize   = true; }
+@@ -107,6 +109,7 @@ void whisper_print_usage(int /*argc*/, char ** argv, const whisper_params & para
+     fprintf(stderr, "  -ps,      --print-special [%-7s] print special tokens\n",                           params.print_special ? "true" : "false");
+     fprintf(stderr, "  -kc,      --keep-context  [%-7s] keep context between audio chunks\n",              params.no_context ? "false" : "true");
+     fprintf(stderr, "  -l LANG,  --language LANG [%-7s] spoken language\n",                                params.language.c_str());
++    fprintf(stderr, "            --lang-candidates CSV  with -l auto, detect only among these languages (e.g. en,de)\n");
+     fprintf(stderr, "  -m FNAME, --model FNAME   [%-7s] model path\n",                                     params.model.c_str());
+     fprintf(stderr, "  -f FNAME, --file FNAME    [%-7s] text output file name\n",                          params.fname_out.c_str());
+     fprintf(stderr, "  -tdrz,    --tinydiarize   [%-7s] enable tinydiarize (requires a tdrz model)\n",     params.tinydiarize ? "true" : "false");
+@@ -207,6 +210,7 @@ int main(int argc, char ** argv) {
+     }
+ 
+     int n_iter = 0;
++    int lang_prev = -1; // --lang-candidates: language of the previous step
+ 
+     bool is_running = true;
+ 
+@@ -338,6 +342,25 @@ int main(int argc, char ** argv) {
+             wparams.prompt_tokens    = params.no_context ? nullptr : prompt_tokens.data();
+             wparams.prompt_n_tokens  = params.no_context ? 0       : prompt_tokens.size();
+ 
++            if (params.language == "auto" && !params.lang_candidates.empty()) {
++                std::vector<float> probs(whisper_lang_max_id() + 1, 0.0f);
++                if (whisper_pcm_to_mel(ctx, pcmf32.data(), pcmf32.size(), params.n_threads) == 0 &&
++                    whisper_lang_auto_detect(ctx, 0, params.n_threads, probs.data()) >= 0) {
++                    int id = pick_candidate(probs.data(), params.lang_candidates);
++                    // Stickiness: keep the previous language unless the new winner beats it by 0.2.
++                    if (lang_prev >= 0 && id != lang_prev && probs[id] - probs[lang_prev] < 0.2f) {
++                        id = lang_prev;
++                    }
++                    if (id != lang_prev) {
++                        fprintf(stderr, "%s: auto-detected language: %s (p = %f) among candidates\n", __func__, whisper_lang_str(id), probs[id]);
++                    }
++                    lang_prev = id;
++                }
++                if (lang_prev >= 0) {
++                    wparams.language = whisper_lang_str(lang_prev);
++                }
++            }
++
+             if (whisper_full(ctx, wparams, pcmf32.data(), pcmf32.size()) != 0) {
+                 fprintf(stderr, "%s: failed to process audio\n", argv[0]);
+                 return 6;
