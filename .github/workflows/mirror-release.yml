@@ -1,0 +1,60 @@
+name: Mirror Release
+
+# Copies the exact files the companion app pins (models, llama.cpp, Deno, Python, uv, Piper voice) into
+# mirrors we control: models -> our Hugging Face org, programs and voice -> a GitHub release here.
+# Every file is checked against the app's pin, the upstream's own hash and the downloaded bytes; a mismatch
+# stops the run, and nothing already on a mirror is ever overwritten. Safe to rerun.
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'GitHub release for the programs and voice (e.g. mirror-v1)'
+        required: true
+        type: string
+      hf_org:
+        description: 'Hugging Face organisation that receives the model repos'
+        required: true
+        type: string
+      dry_run:
+        description: 'Download and check everything but upload nothing (default). Untick to publish.'
+        required: true
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - run: pip install huggingface_hub
+
+      - name: Unit tests
+        run: python -m unittest scripts/test_mirror.py
+
+      # The root disk can't hold the 20 GB model; /mnt has far more room.
+      - name: Work directory
+        run: |
+          sudo mkdir -p /mnt/mirror-work
+          sudo chown "$USER" /mnt/mirror-work
+
+      - name: Mirror
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          HF_ORG: ${{ inputs.hf_org }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          args=(--hf-org "$HF_ORG" --release-tag "$RELEASE_TAG" --work /mnt/mirror-work)
+          if [ "$DRY_RUN" = "true" ]; then args+=(--dry-run); fi
+          python scripts/mirror.py "${args[@]}"
