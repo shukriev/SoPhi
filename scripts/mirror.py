@@ -63,16 +63,17 @@ def gh_parts(url):
 
 
 def upstream_sha(row, tree):
-    """The hash the upstream itself reports, or None when it reports none.
+    """The hash the upstream itself reports: sha256 (64 hex), or a git blob sha1 (40 hex) for a non-LFS HF file.
 
-    tree: HF tree listing (dicts with path and lfs.oid) for huggingface.co urls, or a GitHub
-    release's assets list (dicts with name and digest "sha256:<hex>") for github.com urls."""
+    HF (tree listing of dicts with path, lfs.oid, oid): a path missing from the tree is an error.
+    GitHub (release assets list with name and digest "sha256:<hex>"): None when no digest is
+    published, so the app pin alone is checked (Ruling A)."""
     if "huggingface.co" in row.url:
         path = hf_parts(row.url)[2]
         for e in tree:
             if e.get("path") == path:
-                return (e.get("lfs") or {}).get("oid")  # non-LFS files only carry a git sha1
-        return None
+                return (e.get("lfs") or {}).get("oid") or e["oid"]
+        raise MirrorError(f"{row.file}: not in the upstream tree at the pinned revision")
     name = gh_parts(row.url)[2]
     for a in tree:
         if a.get("name") == name:
@@ -86,10 +87,22 @@ def _guard_size(row):
         raise MirrorError(f"{row.file}: {row.size} bytes is over GitHub's 2 GiB release asset limit")
 
 
-def check(row, downloaded_sha, upstream):
-    """upstream None = the upstream reports no hash (the app pin and the download still must agree)."""
+def git_blob_sha1(path):
+    h = hashlib.sha1(b"blob %d\0" % os.path.getsize(path))
+    with open(path, "rb") as f:
+        while chunk := f.read(1 << 20):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def check(row, downloaded_sha, upstream, blob_sha1=None):
+    """upstream None = a GitHub asset with no digest (the app pin and the download still must agree).
+    A 40-hex upstream is a git blob sha1 (non-LFS HF file): it must equal blob_sha1 of the download."""
     _guard_size(row)
-    if upstream is not None and upstream != row.sha256:
+    if upstream is not None and len(upstream) == 40:
+        if blob_sha1 != upstream:
+            raise MirrorError(f"{row.file}: downloaded git blob {blob_sha1}, upstream reports {upstream}")
+    elif upstream is not None and upstream != row.sha256:
         raise MirrorError(f"{row.file}: upstream reports {upstream}, the app pins {row.sha256}")
     if downloaded_sha != row.sha256:
         raise MirrorError(f"{row.file}: downloaded {downloaded_sha}, expected {row.sha256}")
@@ -121,14 +134,16 @@ def repo_card(row, licence):
 
 # ---- network and publishing (not unit tested) ----
 
-@functools.lru_cache(maxsize=None)
-def _get_json(url):
+def _get_json_uncached(url):
     headers = {"User-Agent": "sophi-mirror"}
     if url.startswith("https://api.github.com/") and os.environ.get("GH_TOKEN"):
         headers["Authorization"] = "Bearer " + os.environ["GH_TOKEN"]
     req = urllib.request.Request(url, headers=headers)
     with urllib.request.urlopen(req, timeout=60) as r:
         return json.load(r)
+
+
+_get_json = functools.lru_cache(maxsize=None)(_get_json_uncached)
 
 
 def upstream_listing(row):
@@ -171,12 +186,24 @@ def _gh(*args):
     return subprocess.run(["gh", *args], check=True, capture_output=True, text=True).stdout
 
 
+def assets_existing(assets):
+    """file -> sha256 of what a release already holds (None = no digest published)."""
+    return {a["name"]: (a.get("digest") or "")[len("sha256:"):] or None for a in assets}
+
+
 def release_existing(repo, tag):
+    """The release's assets from the REST API (which carries digests), or None when there is no release yet."""
     try:
-        out = _gh("release", "view", tag, "--repo", repo, "--json", "assets")
-    except subprocess.CalledProcessError:
-        return None  # no such release yet
-    return {a["name"]: (a.get("digest") or "")[len("sha256:"):] or None for a in json.loads(out)["assets"]}
+        return assets_existing(_get_json_uncached(f"https://api.github.com/repos/{repo}/releases/tags/{urllib.parse.quote(tag)}")["assets"])
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            return None
+        raise
+
+
+def summary_line(rid, commit, file):
+    """What Task 2 pins: <org>/<repo>@<commit> <file>."""
+    return f"{rid}@{commit} {file}"
 
 
 def main():
@@ -198,7 +225,7 @@ def main():
     # Phase 1: no uploads and no big downloads. Pins vs what each upstream reports, then what the mirror already holds.
     for r in rows:
         check_pin = upstream_sha(r, upstream_listing(r))
-        if check_pin is not None and check_pin != r.sha256:
+        if check_pin is not None and len(check_pin) == 64 and check_pin != r.sha256:
             raise MirrorError(f"{r.file}: upstream reports {check_pin}, the app pins {r.sha256}")
     api = HfApi()
     hf_todo, hf_existing = {}, {}
@@ -226,7 +253,7 @@ def main():
                 continue
             path = os.path.join(a.work, r.file)
             sha = download(r.url, path)
-            check(r, sha, upstream_sha(r, upstream_listing(r)))
+            check(r, sha, upstream_sha(r, upstream_listing(r)), git_blob_sha1(path))
             if not a.dry_run:
                 api.create_repo(rid, repo_type="model", exist_ok=True)
                 if "README.md" not in hf_existing[rid]:
@@ -238,16 +265,16 @@ def main():
                         api.upload_file(path_or_fileobj=lic, path_in_repo="LICENSE", repo_id=rid)
                     hf_existing[rid]["LICENSE"] = None
                 info = api.upload_file(path_or_fileobj=path, path_in_repo=r.file, repo_id=rid)
-                summary.append(f"{rid}@{info.oid} {r.file}")
+                summary.append(summary_line(rid, info.oid, r.file))
                 hf_existing[rid][r.file] = r.sha256
             os.remove(path)
         for r in group:
             if r not in todo:
-                summary.append(f"{rid} {r.file} (already mirrored)")
+                summary.append(summary_line(rid, api.repo_info(rid).sha, r.file))  # already mirrored: current head
     staged = []
     for r in rel_todo:
         path = os.path.join(a.work, r.file)
-        check(r, download(r.url, path), upstream_sha(r, upstream_listing(r)))
+        check(r, download(r.url, path), upstream_sha(r, upstream_listing(r)), git_blob_sha1(path))
         staged.append(path)
     if staged and not a.dry_run:
         if rel_ex is None:

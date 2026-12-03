@@ -31,9 +31,35 @@ class MirrorTest(unittest.TestCase):
     def test_all_agree_passes(self):
         mirror.check(hf_row(B), B, B)
 
-    def test_hf_file_without_lfs_has_no_upstream_sha(self):
-        self.assertIsNone(mirror.upstream_sha(hf_row(), [{"path": "dir/f.gguf", "oid": "1" * 40}]))
-        self.assertIsNone(mirror.upstream_sha(hf_row(), []))
+    def test_hf_file_missing_from_tree_stops(self):
+        with self.assertRaisesRegex(MirrorError, "f.gguf"):
+            mirror.upstream_sha(hf_row(), [])
+
+    def test_hf_non_lfs_file_checked_by_git_blob_sha1(self):
+        import hashlib
+        data = b"hello"
+        blob = hashlib.sha1(b"blob 5\0hello").hexdigest()
+        row = Row("release", HF, "f.json", hashlib.sha256(data).hexdigest(), 5)
+        up = mirror.upstream_sha(row, [{"path": "dir/f.gguf", "oid": blob}])
+        self.assertEqual(up, blob)
+        import tempfile
+        with tempfile.NamedTemporaryFile() as f:
+            f.write(data)
+            f.flush()
+            self.assertEqual(mirror.git_blob_sha1(f.name), blob)
+            mirror.check(row, row.sha256, up, blob)
+        with self.assertRaisesRegex(MirrorError, "f.json"):
+            mirror.check(row, row.sha256, up, "0" * 40)
+
+    def test_release_rerun_skips_asset_with_same_digest(self):
+        r1 = Row("release", GH, "tool.zip", A, 10)
+        existing = mirror.assets_existing([{"name": "tool.zip", "digest": "sha256:" + A}])
+        self.assertEqual(mirror.plan_uploads([r1], existing), [])
+        with self.assertRaisesRegex(MirrorError, "tool.zip"):
+            mirror.plan_uploads([r1], mirror.assets_existing([{"name": "tool.zip"}]))
+
+    def test_summary_line_same_format_for_uploaded_and_skipped(self):
+        self.assertEqual(mirror.summary_line("org/r", "c0ffee", "f.gguf"), "org/r@c0ffee f.gguf")
 
     def test_github_digest_used_when_present(self):
         row = Row("release", GH, "tool.zip", A, 10)
