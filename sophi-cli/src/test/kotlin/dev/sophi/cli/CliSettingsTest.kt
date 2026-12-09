@@ -85,7 +85,7 @@ class CliSettingsTest : FunSpec({
     test("every start flag is a setting or explicitly excluded") {
         val names = SophiCli(Path.of("/nonexistent/settings.json")).registeredOptions()
             .flatMap { it.names }.filter { it.startsWith("--") }.map { it.removePrefix("--") }
-            .filter { it != "help" }
+            .filter { it != "help" && it != "version" } // actions, not settings
         val known = CLI_SETTINGS.map { it.key }.toSet() + EXCLUDED_FROM_SETTINGS
         names.filter { it !in known && it.removePrefix("no-") !in known }.shouldBeEmpty()
         CLI_SETTINGS.map { it.key }.filter { it !in names }.shouldBeEmpty()
