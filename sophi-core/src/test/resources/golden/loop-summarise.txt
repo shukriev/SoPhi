@@ -1,0 +1,11 @@
+CompletionRequest(messages=[Message(role=SYSTEM, content=You are compacting an agent's working session so it can continue without the full history.
+Write exactly these four sections, with these headings, using only facts in the transcript:
+## Goal
+## Decisions & findings
+## Errors & attempts
+## Open items
+Be specific (names, paths, values). Do not list files or commands; they are added separately., toolCallId=null, toolName=null, toolCalls=null, images=[]), Message(role=USER, content=PREVIOUS SUMMARY:
+## Goal
+Fix the build
+ASSISTANT:  [tool calls: edit_file({"path":"B.kt"})]
+TOOL: edit ok, toolCallId=null, toolName=null, toolCalls=null, images=[])], model=m, maxTokens=983, temperature=0.3, systemPrompt=null, tools=[], reasoningEffort=none, judgment=loop-summarise)

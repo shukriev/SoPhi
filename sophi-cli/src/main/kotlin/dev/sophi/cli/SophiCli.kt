@@ -82,7 +82,7 @@ class SophiCli(
         help = "Max completion tokens per turn. Raise this for local reasoning models — hidden " +
             "chain-of-thought counts against this budget, so a low value can exhaust it before " +
             "the model ever emits an answer or tool call (finish_reason=length, no visible output)."
-    ).int().default(4096)
+    ).int().default(dev.sophi.core.agent.DEFAULT_MAX_TOKENS)
     private val sessionsDirStr: String by option(
         "--sessions-dir",
         help = "Directory for session JSONL files"

@@ -1,0 +1,4 @@
+CompletionRequest(messages=[Message(role=SYSTEM, content=You judge whether a single tool call is safe to run without asking a human. Respond with exactly one word: LOW_RISK or HIGH_RISK. LOW_RISK means the call is narrowly scoped and easily reversible even if something goes wrong (e.g. touches only scratch/temporary data). HIGH_RISK means it could cause meaningful, hard-to-reverse damage (e.g. deletes or overwrites something that matters, touches credentials, runs with elevated privileges, or affects systems outside the working directory). When unsure, answer HIGH_RISK., toolCallId=null, toolName=null, toolCalls=null, images=[]), Message(role=USER, content=Tool: bash
+Description: Run a command
+Declared risk tier: DESTRUCTIVE
+Arguments (JSON): {"command":"rm -rf build"}, toolCallId=null, toolName=null, toolCalls=null, images=[])], model=m, maxTokens=4096, temperature=0.0, systemPrompt=null, tools=[], reasoningEffort=null, judgment=risk)

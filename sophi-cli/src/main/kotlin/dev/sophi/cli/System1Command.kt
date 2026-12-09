@@ -7,7 +7,13 @@ import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.options.required
 import dev.sophi.ai.api.CompletionRequest
 import dev.sophi.ai.system1.JudgmentSpec
+import dev.sophi.context.ContextSummaryJudgment
+import dev.sophi.core.context.CompactorJudgment
+import dev.sophi.core.context.LoopSummariseJudgment
+import dev.sophi.core.tools.OutsideReadJudgment
+import dev.sophi.core.tools.RiskJudgment
 import dev.sophi.memory.jane.EncoderJudgment
+import dev.sophi.sdk.SkillSecurityJudgment
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -20,7 +26,10 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 
 /** Every judgment that has a spec; add one here as its seeds land (ADR-042 addendum). */
-internal val judgmentSpecs: List<JudgmentSpec> = listOf(EncoderJudgment)
+internal val judgmentSpecs: List<JudgmentSpec> = listOf(
+    EncoderJudgment, CompactorJudgment, LoopSummariseJudgment, ContextSummaryJudgment,
+    RiskJudgment, OutsideReadJudgment, SkillSecurityJudgment,
+)
 
 private val lineJson = Json { ignoreUnknownKeys = true }
 
