@@ -52,4 +52,15 @@ class ScheduleWiringTest : FunSpec({
         ).runtime
         (runtime.checkpointStore != null) shouldBe true
     }
+
+    test("a scheduler started in the home folder says its runs can't be undone") {
+        val warnings = mutableListOf<String>()
+        buildScheduleEngine(
+            resolved = ResolvedProvider("claude", null, "m", 100_000, null, emptyList()), apiKeyOption = "test-key",
+            scheduleDir = createTempDirectory("schedule-test"), sessionsDir = createTempDirectory("sessions-test"),
+            agentsDir = createTempDirectory("agents-test"), braveApiKeyOption = null,
+            onWarning = { warnings += it }, workspaceRoot = java.nio.file.Path.of(System.getProperty("user.home"))
+        )
+        warnings.single() shouldContain "too broad"
+    }
 })

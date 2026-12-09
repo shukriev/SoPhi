@@ -22,7 +22,7 @@ internal fun buildScheduleEngine(
     embeddingBaseUrl: String? = null,
     embeddingApiKey: String? = null,
     embeddingDimensions: Int = 1536,
-    onWarning: (String) -> Unit = {},
+    onWarning: (String) -> Unit = { System.err.println(it) },
     versioningHome: Path = defaultVersioningHome,
     evalsDir: Path = Path.of("evals"),
     llmTimeoutSeconds: Long = 60,
@@ -31,6 +31,8 @@ internal fun buildScheduleEngine(
     mcpConfigPath: Path? = null,
     planFirst: dev.sophi.core.dryrun.PlanFirst = dev.sophi.core.dryrun.PlanFirst.OUTSIDE,
     trustReadOnlyHints: Boolean = true,
+    /** Where scheduled runs' file tools act and what their checkpoints cover: the process's working directory. */
+    workspaceRoot: Path = Path.of("").toAbsolutePath(),
 ): ScheduleRuntime {
     val provider = buildProvider(resolved, apiKeyOption, llmTimeoutSeconds, llmMaxRetries)
     val model = resolved.model
@@ -50,7 +52,7 @@ internal fun buildScheduleEngine(
         contextWindowTokens(contextWindowTokens)
         toolRegistry(registry)
         // Same as an interactive session (CliRuntime): scheduled file changes are undoable.
-        builtinTools(root = Path.of("").toAbsolutePath(), braveApiKey = braveApiKeyOption)
+        builtinTools(root = workspaceRoot, braveApiKey = braveApiKeyOption)
         checkpoints(onWarning = onWarning)
         agentsDir(agentsDir)
         auditLog()
@@ -72,6 +74,8 @@ internal fun buildScheduleEngine(
             }
         }
     }
+    // launchd starts in /, cron in the home folder: both too broad to snapshot, so say so now, not silently per run.
+    runtime.checkpointStore?.refusal?.let(onWarning)
     val engine = runtime.scheduleEngine(
         taskStore = dev.sophi.schedule.store.TaskStore(scheduleDir.resolve("tasks.json")),
         runLog = dev.sophi.schedule.store.RunLog(scheduleDir.resolve("runs.jsonl")),

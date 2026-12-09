@@ -48,7 +48,8 @@ class CheckpointStore(
     /** The ignored files of a git repo enclosing [root], which the shadow repo can't see itself. */
     private val repoIgnores: Path = shadow.resolve("sophi-repo-ignores")
     // A shadow repo inside its own work tree would snapshot itself, and a restore would delete whatever it never saw.
-    private val refusal: String? = when {
+    /** Why this store takes no snapshots (a root too broad, or one holding SoPhi's own data); null = it does. */
+    val refusal: String? = when {
         this.root.parent == null || this.root == home.toAbsolutePath().normalize() ->
             "checkpoint: off for ${this.root}, too broad to snapshot; start SoPhi in a project folder"
         shadow.startsWith(this.root) || sophiHome.toAbsolutePath().normalize().startsWith(this.root) ->

@@ -54,11 +54,11 @@ class ScheduleEngineCheckpointTest : FunSpec({
 
     class Setup(val engine: ScheduleEngine, val tasks: TaskStore, val sessions: FileSessionManager, val workspace: Path, val store: CheckpointStore)
 
-    fun setup(provider: LLMProvider, checkpointsHome: Path = tempdir().toPath().resolve("checkpoints")): Setup {
+    fun setup(provider: LLMProvider, checkpointsHome: Path = tempdir().toPath().resolve("checkpoints"), warnings: MutableList<String> = mutableListOf()): Setup {
         val home = tempdir().toPath()
         val workspace = Files.createDirectories(tempdir().toPath().resolve("project"))
         workspace.resolve("a.txt").writeText("before")
-        val store = CheckpointStore(workspace, checkpointsHome = checkpointsHome, home = home, onWarning = {})
+        val store = CheckpointStore(workspace, checkpointsHome = checkpointsHome, home = home, onWarning = { warnings += it })
         val tasks = TaskStore(home.resolve("tasks.json"))
         val sessions = FileSessionManager(home.resolve("sessions"))
         val engine = ScheduleEngine(
@@ -112,7 +112,8 @@ class ScheduleEngineCheckpointTest : FunSpec({
         writesThenAnswers(provider)
         // A file where the checkpoints folder should be: the shadow repo can't be created.
         val blocked = tempdir().toPath().resolve("not-a-dir").also { it.writeText("x") }
-        val s = setup(provider, checkpointsHome = blocked)
+        val warnings = mutableListOf<String>()
+        val s = setup(provider, checkpointsHome = blocked, warnings = warnings)
         val task = s.tasks.add(ScheduledTask(name = "t", trigger = Trigger.Manual, mode = TaskMode.Recurring,
             prompt = "write it", toolGrants = setOf("write_a")))
 
@@ -120,6 +121,7 @@ class ScheduleEngineCheckpointTest : FunSpec({
 
         record shouldNotBe null
         record!!.outcome.shouldNotBeInstanceOf<RunOutcome.Failed>()
+        warnings.isEmpty() shouldBe false
         s.workspace.resolve("a.txt").readText() shouldBe "after"
     }
 })

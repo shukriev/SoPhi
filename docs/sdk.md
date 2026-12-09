@@ -31,8 +31,9 @@ For Claude, use `dev.sophi.ai.providers.buildClaudeProvider` (from `sophi-ai`) w
 import dev.sophi.ai.providers.buildClaudeProvider
 
 val runtime = Sophi.runtime {
-    provider = buildClaudeProvider(apiKey = System.getenv("ANTHROPIC_API_KEY"), model = claudeModel)
-    model = claudeModel   // required: SoPhi has no default model
+    val claudeModel = "<the Claude model id you chose>"   // required: SoPhi has no default model
+    provider = buildClaudeProvider(apiKey = checkNotNull(System.getenv("ANTHROPIC_API_KEY")), model = claudeModel)
+    model = claudeModel
     systemPrompt = "You are a build assistant."
 }
 ```
