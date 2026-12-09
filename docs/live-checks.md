@@ -14,7 +14,7 @@ Fill in the last column when a check passes: date and `sophi --version`.
 | 3 | Cost (#145) | `sophi --provider claude --model <id> --max-cost-usd 0.01`, ask for a long answer | A per-turn usage line with a cost; the session stops with a budget message | |
 | 4 | Model switch (#145) | In a session: `/model <other id>`, then ask something; then `/goal <small goal>` | The reply and the goal both use the new model | |
 | 5 | Undo (#130) | Ask Sophi to edit a file, then `/undo` | The file is back as it was | |
-| 6 | Scheduled undo (this release) | `sophi schedule` a one-off task that edits a file, `sophi schedule run-due`, then open the run's session and `/undo` | The file is back as it was | |
+| 6 | Scheduled undo (this release) | In a project folder: `sophi schedule` a one-off task that edits a file, `sophi schedule run-due`, open the run's session and `/undo`. Then run `sophi schedule run-due` from your home folder | The file is back as it was. From the home folder, the scheduler prints that checkpoints are off (too broad) | |
 | 7 | ask_user (#147) | Ask something ambiguous ("rename the config file") in a folder with two config files | Sophi stops and asks with numbered options; Esc skips | |
 | 8 | Desktop tools (#147) | Ask: "notify me when done", "copy 'hello' to the clipboard", "open https://example.com" | A notification; `hello` on the clipboard; the page opens. A script path given to `open` is refused | |
 | 9 | Stored secret (#149) | `sophi secret set demo`, use `${secret:demo}` in a stdio server's `env` in `.sophi/mcp.json`, call one of its tools | The server gets the value; it is masked in the result and in `~/.sophi/audit.jsonl` | |
@@ -24,6 +24,7 @@ Fill in the last column when a check passes: date and `sophi --version`.
 | 13 | Session search (#155) | `/search <word from an earlier session>` | That session is listed | |
 | 14 | Setup local (#156) | `sophi setup local` on a machine without a model server | Lists the download and asks first; checksums verified; prints the `llama-server` command | |
 | 15 | Skills lock (#158) | `sophi install` a skill, edit its file, start `sophi` | The edited skill is left out with a warning | |
+| 15b | Other agents' skills (#159) | Put a `SKILL.md` skill in `~/.claude/skills/<name>/`, turn on the `other-agent-skills` setting, start `sophi` and ask for that skill's task | The skill is listed and used | |
 | 16 | Hooks (#157) | A plugin jar (`sophi install`, see extending.md) whose `BEFORE_TOOL` hook vetoes `bash`; ask Sophi to run `ls` | The call is refused with the hook's reason | |
 | 17 | Fallback (#160) | `--fallback-models <a>,<b>` with model `<a>` unloaded | The turn runs on `<b>` and says so | |
 | 18 | RPC (#162) | `evals/playbook/run.sh <case-id>` | The case finishes with a `stopReason`; no stray confirmations | |
