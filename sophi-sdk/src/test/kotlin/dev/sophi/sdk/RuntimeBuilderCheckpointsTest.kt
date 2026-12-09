@@ -14,6 +14,12 @@ import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
 import kotlin.io.path.exists
+import dev.sophi.schedule.model.ScheduledTask
+import dev.sophi.schedule.model.TaskMode
+import dev.sophi.schedule.model.Trigger
+import dev.sophi.schedule.notify.NoopNotifier
+import dev.sophi.schedule.store.RunLog
+import dev.sophi.schedule.store.TaskStore
 
 class RuntimeBuilderCheckpointsTest : FunSpec({
     fun builder(llm: LLMProvider = mockk()) = RuntimeBuilder().apply {
@@ -53,6 +59,31 @@ class RuntimeBuilderCheckpointsTest : FunSpec({
             val session = runtime.sessionManager.load(id)
             val plan = runtime.fileRestorer.plan(session)!!
             runtime.fileRestorer.apply(session, plan)
+        }
+        root.resolve("x.txt").exists() shouldBe false
+    }
+
+    test("a scheduled run through runtime.scheduleEngine gets a checkpoint and fileRestorer undoes it") {
+        val root = tempdir().toPath()
+        val rounds = listOf<LLMResponse>(
+            LLMResponse.ToolUse(listOf(ToolCall("c1", "write_file", """{"path":"x.txt","content":"hi"}""")), TokenUsage(1, 0)),
+            LLMResponse.Text("done", TokenUsage(1, 1)),
+        )
+        var n = 0
+        val llm = mockk<LLMProvider>()
+        every { llm.stream(any()) } answers { rounds[n++].toStreamFlow() }
+        val runtime = builder(llm).builtinTools(root).checkpoints(home = tempdir().toPath()).build()
+        val home = tempdir().toPath()
+        val tasks = TaskStore(home.resolve("tasks.json"))
+        val task = tasks.add(ScheduledTask(
+            name = "t", trigger = Trigger.Manual, mode = TaskMode.Recurring, prompt = "write it", toolGrants = setOf("write_file")
+        ))
+
+        runBlocking {
+            runtime.scheduleEngine(tasks, RunLog(home.resolve("runs.jsonl")), NoopNotifier).runNow(task.id)
+            root.resolve("x.txt").exists() shouldBe true
+            val session = runtime.sessionManager.load(runtime.sessionManager.list().single().id)
+            runtime.fileRestorer.apply(session, runtime.fileRestorer.plan(session)!!)
         }
         root.resolve("x.txt").exists() shouldBe false
     }

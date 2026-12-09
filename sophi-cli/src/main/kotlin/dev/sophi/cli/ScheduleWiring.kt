@@ -4,10 +4,9 @@ import dev.sophi.memory.MemoryPlugin
 import dev.sophi.schedule.engine.ScheduleEngine
 import dev.sophi.sdk.Sophi
 import dev.sophi.sdk.TournamentTool
-import dev.sophi.sdk.buildBuiltinTools
 import java.nio.file.Path
 
-internal data class ScheduleRuntime(val engine: ScheduleEngine, val memoryPlugin: MemoryPlugin?)
+internal data class ScheduleRuntime(val engine: ScheduleEngine, val memoryPlugin: MemoryPlugin?, val runtime: dev.sophi.sdk.SophiRuntime)
 
 internal fun buildScheduleEngine(
     resolved: ResolvedProvider,
@@ -37,7 +36,6 @@ internal fun buildScheduleEngine(
     val model = resolved.model
     val contextWindowTokens = resolved.contextWindowTokens
     val registry = dev.sophi.core.tools.ToolRegistry()
-    buildBuiltinTools(braveApiKey = braveApiKeyOption).forEach { registry.register(it) }
     registry.register(
         TournamentTool(
             provider = provider, model = model, contextWindowTokens = contextWindowTokens,
@@ -51,6 +49,9 @@ internal fun buildScheduleEngine(
         this.sessionsDir = sessionsDir
         contextWindowTokens(contextWindowTokens)
         toolRegistry(registry)
+        // Same as an interactive session (CliRuntime): scheduled file changes are undoable.
+        builtinTools(root = Path.of("").toAbsolutePath(), braveApiKey = braveApiKeyOption)
+        checkpoints(onWarning = onWarning)
         agentsDir(agentsDir)
         auditLog()
         permissionRules(Path.of("").toAbsolutePath())
@@ -78,7 +79,7 @@ internal fun buildScheduleEngine(
         taskTimeoutMs = taskTimeoutSeconds * 1000,
         maxTokens = maxTokens
     )
-    return ScheduleRuntime(engine, runtime.memoryPlugin)
+    return ScheduleRuntime(engine, runtime.memoryPlugin, runtime)
 }
 
 /** Scheduled runs start from launchd, not a project directory: their MCP servers are the user-wide ones. */

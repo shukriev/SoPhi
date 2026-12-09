@@ -43,4 +43,13 @@ class ScheduleWiringTest : FunSpec({
         java.nio.file.Files.writeString(file, """{"plan-first":"off","trust-read-only-hints":"false"}""")
         savedPlanFirst(CliSettingsStore(file) {}) shouldBe (dev.sophi.core.dryrun.PlanFirst.OFF to false)
     }
+
+    test("the scheduler's runtime takes undo checkpoints") {
+        val runtime = buildScheduleEngine(
+            resolved = ResolvedProvider("claude", null, "m", 100_000, null, emptyList()), apiKeyOption = "test-key",
+            scheduleDir = createTempDirectory("schedule-test"), sessionsDir = createTempDirectory("sessions-test"),
+            agentsDir = createTempDirectory("agents-test"), braveApiKeyOption = null
+        ).runtime
+        (runtime.checkpointStore != null) shouldBe true
+    }
 })
