@@ -1,0 +1,40 @@
+name: Bug report
+description: Something in SoPhi doesn't work as it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: "Security problem? Please don't file it here: see SECURITY.md."
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Output of `sophi --version` (or the SDK version you depend on)
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+      placeholder: macOS 15.2 arm64 / Ubuntu 24.04 / Windows 11
+    validations:
+      required: true
+  - type: dropdown
+    id: provider
+    attributes:
+      label: Model provider
+      options: [local (llama.cpp, LM Studio, Ollama), claude, openai-compat, other]
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+      description: Steps to reproduce if you have them. Never paste API keys or tokens.
+    validations:
+      required: true
+  - type: textarea
+    id: session
+    attributes:
+      label: Session (optional)
+      description: "`sophi export --html` writes the session as one page with secrets redacted. Check it before attaching."
