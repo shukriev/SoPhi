@@ -14,7 +14,8 @@ private val lenientJson = Json { ignoreUnknownKeys = true }
 
 class ContextCompactor(
     private val provider: LLMProvider,
-    private val summariser: Summariser = Summariser(provider, DEFAULT_COMPACTION_MODE, COMPACTOR_WINDOW_TOKENS, dev.sophi.ai.system1.Judgments.COMPACTOR)
+    // Runtimes pass their own window; this standalone default is unchanged.
+    private val summariser: Summariser = Summariser(provider, DEFAULT_COMPACTION_MODE, 32_000, dev.sophi.ai.system1.Judgments.COMPACTOR)
 ) {
 
     /**
@@ -55,7 +56,7 @@ class ContextCompactor(
         val toKeep = replayable.subList(cut, replayable.size)
         val firstKeptId = toKeep.first().id
 
-        val transcript = toCompact.joinToString("\n") { entry -> "${entry.role.name}: ${entry.content}" + " [image]".repeat(entry.images().size) }
+        val transcript = toCompact.joinToString("\n") { compactorLine(it.role.name, it.content, it.images().size) }
         // The WorkingSet reads the persisted tool rounds too, so exact files/commands survive the cut.
         // A previous cross-turn summary carries its own WorkingSet (the rounds it covered are gone from the branch).
         val previous = entries.firstOrNull()?.takeIf { it.metadata["_compacted"] == "true" }

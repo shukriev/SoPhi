@@ -5,6 +5,7 @@ import dev.sophi.ai.api.Message
 import dev.sophi.ai.api.MessageRole
 import dev.sophi.ai.system1.JudgmentSpec
 import dev.sophi.ai.system1.Judgments
+import dev.sophi.core.agent.DEFAULT_MAX_TOKENS
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -14,8 +15,6 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
-
-internal const val DEFAULT_REVIEW_MAX_TOKENS = 4096
 
 /** The request SkillSecurityReview sends, fenced by [nonce]; the SKILL_SECURITY spec renders through it too. */
 internal fun skillSecurityRequest(skillContent: String, userRequest: String, nonce: String, model: String, maxTokens: Int): CompletionRequest {
@@ -68,13 +67,13 @@ private data class SkillInput(val skillContent: String, val userRequest: String)
 /** The fence nonce production draws at random per call; the spec renders with this one so output is stable. */
 private const val SPEC_NONCE = "00000000"
 
-/** The learned-skill security review. */
+/** The learned-skill security review, rendered with the CLI's `--max-tokens` default ([DEFAULT_MAX_TOKENS]), the budget the runtime passes it. */
 object SkillSecurityJudgment : JudgmentSpec {
     override val name = Judgments.SKILL_SECURITY
 
     override fun render(inputJson: String, model: String): CompletionRequest {
         val i = Json { ignoreUnknownKeys = true }.decodeFromString(SkillInput.serializer(), inputJson)
-        return skillSecurityRequest(i.skillContent, i.userRequest, SPEC_NONCE, model, DEFAULT_REVIEW_MAX_TOKENS)
+        return skillSecurityRequest(i.skillContent, i.userRequest, SPEC_NONCE, model, DEFAULT_MAX_TOKENS)
     }
 
     override fun parse(reply: String): String {

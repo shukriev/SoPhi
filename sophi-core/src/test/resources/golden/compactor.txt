@@ -6,4 +6,4 @@ Write exactly these four sections, with these headings, using only facts in the 
 ## Open items
 Be specific (names, paths, values). Do not list files or commands; they are added separately., toolCallId=null, toolName=null, toolCalls=null, images=[]), Message(role=USER, content=USER: Fix the build
 ASSISTANT: B.kt had a typo
-TOOL: edit ok, toolCallId=null, toolName=null, toolCalls=null, images=[])], model=m, maxTokens=960, temperature=0.3, systemPrompt=null, tools=[], reasoningEffort=none, judgment=compactor)
+TOOL: edit ok, toolCallId=null, toolName=null, toolCalls=null, images=[])], model=m, maxTokens=983, temperature=0.3, systemPrompt=null, tools=[], reasoningEffort=none, judgment=compactor)

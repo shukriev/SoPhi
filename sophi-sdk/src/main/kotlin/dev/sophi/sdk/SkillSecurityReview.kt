@@ -29,7 +29,7 @@ class SkillSecurityReview(
     private val model: String,
     private val timeoutMs: Long = 600_000,
     /** Reasoning models spend this on thinking before the verdict — pass the profile's budget. */
-    private val maxTokens: Int = DEFAULT_REVIEW_MAX_TOKENS,
+    private val maxTokens: Int = dev.sophi.core.agent.DEFAULT_MAX_TOKENS,
 ) {
     suspend fun review(skillContent: String, userRequest: String): ReviewVerdict {
         val nonce = UUID.randomUUID().toString().replace("-", "").take(8)

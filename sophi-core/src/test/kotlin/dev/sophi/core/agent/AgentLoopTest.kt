@@ -1125,7 +1125,7 @@ class AgentLoopTest : FunSpec({
         coEvery { provider.complete(capture(summaries)) } answers { LLMResponse.Text("## Goal\nsummary ${summaries.size}", TokenUsage(1, 1)) }
         newLoop(
             ToolRegistry().register(loopingTool()), loopGuard = LoopGuardPolicy.ALWAYS_CONTINUE,
-            contextWindowTokens = 8192, compaction = CompactionMode.STRUCTURED
+            contextWindowTokens = dev.sophi.core.context.SPEC_WINDOW_TOKENS, compaction = CompactionMode.STRUCTURED
         ).turn(AgentSession(id = "s1"), "go", config.copy(maxToolRounds = 20))
         summaries shouldHaveSize 2
         val sent = summaries[1]

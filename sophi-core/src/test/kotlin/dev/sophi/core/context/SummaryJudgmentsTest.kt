@@ -5,6 +5,9 @@ import dev.sophi.ai.api.LLMProvider
 import dev.sophi.ai.api.LLMResponse
 import dev.sophi.ai.api.TokenUsage
 import dev.sophi.ai.system1.Judgments
+import dev.sophi.core.agent.AgentConfig
+import dev.sophi.core.session.AgentSession
+import dev.sophi.core.session.EntryRole
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
 import io.mockk.coEvery
@@ -44,14 +47,25 @@ class SummaryJudgmentsTest : FunSpec({
         LoopSummariseJudgment.render(loopFixture, "m").judgment shouldBe Judgments.LOOP_SUMMARISE
     }
 
-    test("render is what production sends") {
+    test("render is what a runtime's ContextCompactor sends at the spec window") {
         val sent = slot<CompletionRequest>()
         val provider = mockk<LLMProvider>()
         coEvery { provider.complete(capture(sent)) } returns LLMResponse.Text("## Goal\nx", TokenUsage(1, 1))
-        val transcript = "USER: Fix the build\nASSISTANT: B.kt had a typo\nTOOL: edit ok"
-        Summariser(provider, CompactionMode.STRUCTURED, 32_000, Judgments.COMPACTOR)
-            .summarise(transcript, WorkingSet(emptyList(), emptyList(), emptyList(), emptyList()), "m")
-        sent.captured shouldBe CompactorJudgment.render(fixture, "m")
+        // As RuntimeBuilder wires it, with the bench runtime's window.
+        val compactor = ContextCompactor(provider, Summariser(provider, DEFAULT_COMPACTION_MODE, SPEC_WINDOW_TOKENS, Judgments.COMPACTOR))
+        val session = AgentSession(id = "s").apply {
+            append(EntryRole.USER, "Fix the build"); append(EntryRole.ASSISTANT, "B.kt had a typo")
+            repeat(2) { append(EntryRole.USER, "more"); append(EntryRole.ASSISTANT, "ok") }
+        }
+        compactor.compact(session, AgentConfig(model = "m"))
+        val input = """{"messages":[{"role":"user","content":"Fix the build"},{"role":"assistant","content":"B.kt had a typo"}]}"""
+        sent.captured shouldBe CompactorJudgment.render(input, "m")
+    }
+
+    test("the specs render at the bench window") {
+        SPEC_WINDOW_TOKENS shouldBe 32_768
+        CompactorJudgment.render(fixture, "m").maxTokens shouldBe summaryBudget(DEFAULT_COMPACTION_MODE, 32_768)
+        LoopSummariseJudgment.render(fixture, "m").maxTokens shouldBe summaryBudget(DEFAULT_COMPACTION_MODE, 32_768)
     }
 
     test("parse rejects what production rejects") {

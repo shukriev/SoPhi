@@ -50,7 +50,8 @@ class SafetyJudgmentsTest : FunSpec({
 
     test("risk render is what production sends") {
         val (provider, sent) = capturing("LOW_RISK")
-        runBlocking { LlmRiskClassifier(provider, "m").classify("bash", "Run a command", RiskLevel.DESTRUCTIVE, """{"command":"rm -rf build"}""") }
+        // CliRuntime gives the classifier opts.maxTokens, whose default is DEFAULT_MAX_TOKENS.
+        runBlocking { LlmRiskClassifier(provider, "m", maxTokens = dev.sophi.core.agent.DEFAULT_MAX_TOKENS).classify("bash", "Run a command", RiskLevel.DESTRUCTIVE, """{"command":"rm -rf build"}""") }
         sent.captured shouldBe RiskJudgment.render(riskInput, "m")
     }
 

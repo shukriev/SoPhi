@@ -30,15 +30,17 @@ private const val NOT_STATED = "(not stated)"
 /** SOPHI_COMPACTION unset: RuntimeBuilder's default, and ContextCompactor's. */
 internal val DEFAULT_COMPACTION_MODE = CompactionMode.STRUCTURED
 
-/** ContextCompactor's default window; with [DEFAULT_COMPACTION_MODE] it sets the compactor's output budget. */
-internal const val COMPACTOR_WINDOW_TOKENS = 32_000
-
 /**
- * The window of a default CLI runtime: ProviderOptions.kt (`--context-window-tokens`, "else 8192" for openai-compat,
- * the local-model case). The mid-turn summariser's budget follows the runtime's window, so this pins it. It lives
- * in sophi-cli, which sophi-core cannot reference, so the value is repeated here.
+ * The one window the compactor and loop-summarise System-1 specs render with. Production takes the runtime's window
+ * (RuntimeBuilder hands it to ContextCompactor's Summariser and to AgentLoop), so a spec can only pin one runtime:
+ * the bench's. Its agent runs pass `--context-window-tokens 32768` (sophi-model profiles.py) and its llama-server
+ * serves 32768, so judgments are scored at the budget those runs actually send.
  */
-internal const val LOOP_WINDOW_TOKENS = 8192
+internal const val SPEC_WINDOW_TOKENS = 32_768
+
+/** One line of the cross-turn compactor's transcript; ContextCompactor and CompactorJudgment both build it here. */
+internal fun compactorLine(role: String, content: String, images: Int = 0): String =
+    "${role.uppercase()}: $content" + " [image]".repeat(images)
 
 /** The one LLM call of a compaction. STRUCTURED text is assembled by code: LLM prose plus exact WorkingSet sections. */
 class Summariser(

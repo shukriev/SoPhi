@@ -8,4 +8,4 @@ Be specific (names, paths, values). Do not list files or commands; they are adde
 ## Goal
 Fix the build
 ASSISTANT:  [tool calls: edit_file({"path":"B.kt"})]
-TOOL: edit ok, toolCallId=null, toolName=null, toolCalls=null, images=[])], model=m, maxTokens=400, temperature=0.3, systemPrompt=null, tools=[], reasoningEffort=none, judgment=loop-summarise)
+TOOL: edit ok, toolCallId=null, toolName=null, toolCalls=null, images=[])], model=m, maxTokens=983, temperature=0.3, systemPrompt=null, tools=[], reasoningEffort=none, judgment=loop-summarise)

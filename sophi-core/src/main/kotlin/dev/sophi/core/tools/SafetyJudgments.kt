@@ -91,13 +91,16 @@ private data class ReadInput(val text: String, val userRequest: String)
 /** The fence marker production draws at random per call; specs render with this one so output is stable. */
 private const val SPEC_MARKER = "0000000000000000"
 
-/** The auto-mode risk judgment ([LlmRiskClassifier], the default). Not LlmGuardian.review, which is opt-in. */
+/**
+ * The auto-mode risk judgment ([LlmRiskClassifier], the default). Not LlmGuardian.review, which is opt-in.
+ * Renders with the budget the CLI gives the classifier: its `--max-tokens` default ([DEFAULT_MAX_TOKENS]).
+ */
 object RiskJudgment : JudgmentSpec {
     override val name = Judgments.RISK
 
     override fun render(inputJson: String, model: String): CompletionRequest {
         val i = lenientJson.decodeFromString(RiskInput.serializer(), inputJson)
-        return riskRequest(i.toolName, i.toolDescription, i.tier, i.argumentsJson, model, DEFAULT_CLASSIFIER_MAX_TOKENS)
+        return riskRequest(i.toolName, i.toolDescription, i.tier, i.argumentsJson, model, dev.sophi.core.agent.DEFAULT_MAX_TOKENS)
     }
 
     override fun parse(reply: String) = JsonObject(mapOf("verdict" to JsonPrimitive(parseRiskVerdict(reply).name))).toString()

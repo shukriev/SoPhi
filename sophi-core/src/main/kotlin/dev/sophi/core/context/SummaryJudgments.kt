@@ -35,16 +35,16 @@ private fun parseSummary(reply: String): String? = reply.takeIf { it.isNotBlank(
 }
 
 /**
- * The cross-turn compaction judgment (ADR-042 addendum). Renders as ContextCompactor's default does: STRUCTURED,
- * a [COMPACTOR_WINDOW_TOKENS] window, and its "ROLE: content" transcript.
+ * The cross-turn compaction judgment (ADR-042 addendum). Renders as a default runtime's ContextCompactor does:
+ * STRUCTURED, a [SPEC_WINDOW_TOKENS] window, and its [compactorLine] transcript.
  */
 object CompactorJudgment : JudgmentSpec {
     override val name = Judgments.COMPACTOR
 
     override fun render(inputJson: String, model: String): CompletionRequest {
-        val transcript = parseInput(inputJson).messages.joinToString("\n") { "${it.role.uppercase()}: ${it.content}" }
+        val transcript = parseInput(inputJson).messages.joinToString("\n") { compactorLine(it.role, it.content) }
         return summaryRequest(
-            transcript, DEFAULT_COMPACTION_MODE, summaryBudget(DEFAULT_COMPACTION_MODE, COMPACTOR_WINDOW_TOKENS), model, name
+            transcript, DEFAULT_COMPACTION_MODE, summaryBudget(DEFAULT_COMPACTION_MODE, SPEC_WINDOW_TOKENS), model, name
         )
     }
 
@@ -54,7 +54,7 @@ object CompactorJudgment : JudgmentSpec {
 /**
  * The mid-turn summarise judgment (ADR-042 addendum). The transcript is AgentLoop's own ([loopTranscript]: previous
  * summary, tool calls). Mode and window are a default runtime's: STRUCTURED (RuntimeBuilder's SOPHI_COMPACTION
- * default) and [LOOP_WINDOW_TOKENS] (ProviderOptions's default window).
+ * default) and [SPEC_WINDOW_TOKENS].
  */
 object LoopSummariseJudgment : JudgmentSpec {
     override val name = Judgments.LOOP_SUMMARISE
@@ -69,7 +69,7 @@ object LoopSummariseJudgment : JudgmentSpec {
         }
         return summaryRequest(
             loopTranscript(input.previousSummary, messages), DEFAULT_COMPACTION_MODE,
-            summaryBudget(DEFAULT_COMPACTION_MODE, LOOP_WINDOW_TOKENS), model, name
+            summaryBudget(DEFAULT_COMPACTION_MODE, SPEC_WINDOW_TOKENS), model, name
         )
     }
 
