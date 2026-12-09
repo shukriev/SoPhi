@@ -1,0 +1,3 @@
+CompletionRequest(messages=[Message(role=SYSTEM, content=Summarise what this file is for in one or two sentences, in the words a person would use when asking about it: its purpose, behaviour and key concepts. No code, no file name, no preamble., toolCallId=null, toolName=null, toolCalls=null, images=[]), Message(role=USER, content=Path: src/Hello.kt
+
+fun hello() = println("hi"), toolCallId=null, toolName=null, toolCalls=null, images=[])], model=m, maxTokens=160, temperature=0.2, systemPrompt=null, tools=[], reasoningEffort=none, judgment=context-summary)
