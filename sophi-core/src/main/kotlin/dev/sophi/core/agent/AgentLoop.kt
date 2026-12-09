@@ -22,7 +22,6 @@ import dev.sophi.core.audit.recordQuietly
 import dev.sophi.core.context.CompactionMode
 import dev.sophi.core.context.ContextCompactor
 import dev.sophi.core.context.Elider
-import dev.sophi.core.context.loopTranscript
 import dev.sophi.core.context.Summariser
 import dev.sophi.core.context.WorkingSet
 import dev.sophi.core.permissions.Effect
@@ -31,7 +30,6 @@ import dev.sophi.core.permissions.PermissionScope
 import dev.sophi.core.prompt.PromptBuilder
 import dev.sophi.core.session.AgentSession
 import dev.sophi.core.session.EntryRole
-import dev.sophi.core.session.SessionEntry
 import dev.sophi.core.session.SessionIdContext
 import dev.sophi.core.session.SessionManager
 import dev.sophi.core.tools.BashTool
@@ -80,7 +78,7 @@ import kotlin.coroutines.CoroutineContext
 @kotlinx.serialization.Serializable
 private data class ToolCallRecord(val id: String, val name: String, val argumentsJson: String)
 
-private data class PendingEntry(
+internal data class PendingEntry(
     val role: EntryRole, val content: String, val metadata: Map<String, String>
 )
 
@@ -106,9 +104,6 @@ internal fun invalidArgumentsError(toolName: String, argumentsJson: String): Str
     return "Error: invalid arguments: $reason. Call $toolName again with a single valid JSON object as its arguments."
 }
 
-/** Enough recent rounds for the model to stay coherent about what it was just doing. */
-private const val COMPACTION_KEEP_RECENT_ROUNDS = 2
-private const val SUMMARY_MARKER = "\n\n[Earlier steps this turn, summarised]\n"
 /**
  * Compacting twice in a row without dropping back under the threshold means summarisation itself
  * is no longer buying room — stop cleanly rather than loop on it. Mirrors Claude Code's own
@@ -117,7 +112,7 @@ private const val SUMMARY_MARKER = "\n\n[Earlier steps this turn, summarised]\n"
 private const val MAX_COMPACTIONS_WITHOUT_RELIEF = 2
 /** No tokenizer is available here, so this is a rough, provider-agnostic stand-in — good enough
  *  to keep a request roughly under budget without needing a real tokenizer per model. */
-private const val CHARS_PER_TOKEN_ESTIMATE = 4
+internal const val CHARS_PER_TOKEN_ESTIMATE = 4
 /**
  * The most of the window one result's page may take. The page is the configured one (8,000 chars by default) unless
  * this is smaller: on a small local window 8,000 chars could still be most of it.
@@ -174,7 +169,9 @@ class AgentLoop(
     /** Reviews DESTRUCTIVE calls about to run that no person approved. Null = the enclosing loop's (GuardianScope), if any. */
     private val guardian: LlmGuardian? = null,
 ) {
-    private val summariser = Summariser(provider, compaction, contextWindowTokens, dev.sophi.ai.system1.Judgments.LOOP_SUMMARISE)
+    private val turnCompaction = TurnCompaction(
+        compaction, Summariser(provider, compaction, contextWindowTokens, dev.sophi.ai.system1.Judgments.LOOP_SUMMARISE), onUsage
+    )
 
     /**
      * Writes [req]'s audit entry. Never fails the call (see [recordQuietly]). Not suspending,
@@ -272,95 +269,6 @@ class AgentLoop(
     private fun stubbedToolCallIds(messages: List<Message>): Set<String> =
         messages.filter { it.role == MessageRole.TOOL && it.content.startsWith(Elider.PREFIX) }
             .mapNotNull { it.toolCallId }.toSet()
-
-    /**
-     * Relieves context pressure from this turn's own rounds, leaving the prior-session prefix and the
-     * most recent [keepRecentRounds] rounds untouched. First elides old tool results (no LLM call,
-     * when the mode allows); only if nothing was left to elide does it summarise, folding the older
-     * rounds into the turn's user message (never a mid-list SYSTEM message, which strict chat
-     * templates reject). Returns false when there is nothing left to compact (already at the floor) —
-     * the caller treats that as context exhaustion.
-     *
-     * Only ever called between rounds, never mid-round, and rounds are only ever appended whole
-     * (ASSISTANT+toolCalls, then its TOOL results), so a cut can never split a tool call from its
-     * results.
-     */
-    private suspend fun compactInPlace(
-        messages: MutableList<Message>,
-        turnStartIndex: Int,
-        config: AgentConfig,
-        /** This turn's user message as sent before any summary was folded in. */
-        turnUserContent: String,
-        /** Raw, unelided rounds of the whole turn: the source of the summary's exact facts. */
-        rounds: List<PendingEntry>,
-        projectedInputTokens: Int,
-        triggerTokens: Int,
-        keepRecentRounds: Int = COMPACTION_KEEP_RECENT_ROUNDS
-    ): Boolean {
-        val roundBoundaries = messages.indices
-            .filter { i ->
-                i >= turnStartIndex &&
-                    messages[i].role == MessageRole.ASSISTANT &&
-                    messages[i].toolCalls != null
-            }
-        if (roundBoundaries.size <= keepRecentRounds) return elideLargestRelief(messages, turnStartIndex, projectedInputTokens, triggerTokens)
-
-        var projected = projectedInputTokens
-        if (compaction.elides) {
-            val before = toolChars(messages, turnStartIndex)
-            if (Elider.elide(messages, turnStartIndex, keepRecentRounds) > 0) {
-                runCatching { onUsage(TokenUsage(0, 0), "elide") }
-                // Summarise only if still over: a stub can free little, and elision alone must not thrash.
-                val saved = before - toolChars(messages, turnStartIndex)
-                projected -= saved / CHARS_PER_TOKEN_ESTIMATE
-                if (projected < triggerTokens) {
-                    // Landing just under the trigger means the next round trips it again: top up toward 3/4.
-                    Elider.elideLargest(messages, turnStartIndex, (projected - triggerTokens * 3 / 4) * CHARS_PER_TOKEN_ESTIMATE)
-                    return true
-                }
-            }
-        }
-
-        val cutIndex = roundBoundaries[roundBoundaries.size - keepRecentRounds]
-        val toCompact = messages.subList(turnStartIndex, cutIndex).toList()
-
-        // The user message may already carry an earlier summary after the turn's own text: feed it
-        // back in and replace it, so repeated compactions merge instead of stacking.
-        val userMessage = messages[turnStartIndex - 1]
-        val previous = userMessage.content.removePrefix(turnUserContent + SUMMARY_MARKER)
-            .takeIf { userMessage.content.startsWith(turnUserContent + SUMMARY_MARKER) }
-
-        val transcript = loopTranscript(previous, toCompact)
-        val workingSet = WorkingSet.fromEntries(rounds.mapIndexed { i, r ->
-            SessionEntry("r$i", null, r.role, r.content, 0L, r.metadata)
-        })
-        val summary = summariser.summarise(transcript, workingSet, config.model) {
-            runCatching { onUsage(it, "summarise") }
-        }
-        messages.subList(turnStartIndex, cutIndex).clear()
-        // The todo results just cut away carried the model's checklist: keep its latest state in the summary.
-        val todos = currentTodos(rounds.mapIndexed { i, r -> SessionEntry("r$i", null, r.role, r.content, 0L, r.metadata) })
-            ?.takeIf { it.isNotEmpty() }?.let { "\n\nCurrent todo list:\n" + renderTodos(it) }.orEmpty()
-        messages[turnStartIndex - 1] = userMessage.copy(content = turnUserContent + SUMMARY_MARKER + summary + todos)
-        // Still over after the summary: stub the largest remaining results too (the summarise already counts).
-        val afterSummary = projected - (toCompact.sumOf { it.content.length } - summary.length) / CHARS_PER_TOKEN_ESTIMATE
-        if (afterSummary >= triggerTokens) elideLargestRelief(messages, turnStartIndex, afterSummary, triggerTokens)
-        return true
-    }
-
-    /** Elide modes: when whole rounds can't be cut, stub the largest results (newest round too) instead of giving up. */
-    private fun elideLargestRelief(messages: MutableList<Message>, from: Int, projected: Int, triggerTokens: Int): Boolean {
-        if (!compaction.elides) return false
-        // Aim well under the trigger, or the next round pushes it over again and the turn thrashes.
-        val needed = (projected - triggerTokens * 3 / 4) * CHARS_PER_TOKEN_ESTIMATE
-        val saved = Elider.elideLargest(messages, from, needed)
-        if (projected - saved / CHARS_PER_TOKEN_ESTIMATE >= triggerTokens) return false
-        runCatching { onUsage(TokenUsage(0, 0), "elide") }
-        return true
-    }
-
-    private fun toolChars(messages: List<Message>, from: Int): Int =
-        (from until messages.size).sumOf { if (messages[it].role == MessageRole.TOOL) messages[it].content.length else 0 }
 
     /** Moves the user's queued mid-turn messages into this turn, so the next request carries them. */
     private suspend fun applySteers(
@@ -955,7 +863,7 @@ class AgentLoop(
             } else {
                 val stubbedBefore = stubbedToolCallIds(messages)
                 hooks?.compaction(session.id, after = false)
-                val compacted = compactInPlace(messages, turnStartIndex, config, turnUserContent, pendingRounds, projectedInputTokens, compactionTriggerTokens)
+                val compacted = turnCompaction.compactInPlace(messages, turnStartIndex, config, turnUserContent, pendingRounds, projectedInputTokens, compactionTriggerTokens)
                 hooks?.compaction(session.id, after = true)
                 (stubbedToolCallIds(messages) - stubbedBefore).forEach { id ->
                     messages.firstNotNullOfOrNull { m -> m.toolCalls?.firstOrNull { it.id == id } }
