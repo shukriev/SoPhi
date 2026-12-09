@@ -36,13 +36,17 @@ jobs:
           cache: maven
 
       - name: Build the shaded CLI jar
-        run: mvn -B -pl sophi-cli -am package -DskipTests
+        # The version goes into the jar manifest, which `sophi --version` reads.
+        run: |
+          mvn -B -q versions:set -DnewVersion=${{ steps.version.outputs.version }} -DgenerateBackupPoms=false
+          mvn -B -pl sophi-cli -am package -DskipTests
 
       - name: Smoke test
         run: |
           mkdir dist
           cp sophi-cli/target/sophi-cli-*.jar dist/sophi.jar
           java -jar dist/sophi.jar --help
+          java -jar dist/sophi.jar --version | grep -Fx "sophi version ${{ steps.version.outputs.version }}"
 
       - uses: actions/upload-artifact@v4
         with:
