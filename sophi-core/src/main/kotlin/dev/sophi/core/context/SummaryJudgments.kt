@@ -1,6 +1,9 @@
 package dev.sophi.core.context
 
 import dev.sophi.ai.api.CompletionRequest
+import dev.sophi.ai.api.Message
+import dev.sophi.ai.api.MessageRole
+import dev.sophi.ai.api.ToolCall
 import dev.sophi.ai.system1.JudgmentSpec
 import dev.sophi.ai.system1.Judgments
 import kotlinx.serialization.Serializable
@@ -9,36 +12,66 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
 @Serializable
-internal data class SummaryMessage(val role: String, val content: String)
+internal data class SummaryToolCall(val name: String, val arguments: String = "{}")
 
 @Serializable
-internal data class SummaryInput(val messages: List<SummaryMessage>)
+internal data class SummaryMessage(val role: String, val content: String, val toolCalls: List<SummaryToolCall>? = null)
+
+/** [previousSummary] and message [SummaryMessage.toolCalls] only matter to the mid-turn summariser. */
+@Serializable
+internal data class SummaryInput(val messages: List<SummaryMessage>, val previousSummary: String? = null)
 
 private val lenientJson = Json { ignoreUnknownKeys = true }
 
-// Production defaults as RuntimeBuilder wires them: SOPHI_COMPACTION unset = STRUCTURED, and ContextCompactor's
-// 32k window. The window only sets the output budget (3% of it, clamped), so evaluation pins one value.
-private val specMode = CompactionMode.STRUCTURED
-private const val SPEC_WINDOW_TOKENS = 32_000
+private fun parseInput(inputJson: String) = lenientJson.decodeFromString(SummaryInput.serializer(), inputJson)
 
-private class SummaryJudgment(override val name: String) : JudgmentSpec {
-    // The transcript is "ROLE: content" lines, as ContextCompactor and AgentLoop both build it.
-    override fun render(inputJson: String, model: String): CompletionRequest {
-        val transcript = lenientJson.decodeFromString(SummaryInput.serializer(), inputJson).messages
-            .joinToString("\n") { "${it.role.uppercase()}: ${it.content}" }
-        return summaryRequest(transcript, specMode, summaryBudget(specMode, SPEC_WINDOW_TOKENS), model, name)
-    }
-
-    // A blank reply makes Summariser fall back to the truncated transcript: no LLM summary. Otherwise the kept text
-    // is the STRUCTURED assembly; the WorkingSet sections come from code, not the model, so they are empty here.
-    override fun parse(reply: String): String? = reply.takeIf { it.isNotBlank() }?.let {
-        val summary = assembleSummary(it, WorkingSet(emptyList(), emptyList(), emptyList(), emptyList()), fromLlm = true)
-        JsonObject(mapOf("summary" to JsonPrimitive(summary))).toString()
-    }
+/**
+ * A blank reply makes Summariser fall back to the truncated transcript: no LLM summary, so null. Otherwise the
+ * canonical output is the model's sections placed as production places them (STRUCTURED), without the sections
+ * code adds from the WorkingSet; those are not the model's to get right.
+ */
+private fun parseSummary(reply: String): String? = reply.takeIf { it.isNotBlank() }?.let {
+    JsonObject(mapOf("summary" to JsonPrimitive(assembleSummary(it, ws = null, fromLlm = true)))).toString()
 }
 
-/** The cross-turn compaction judgment (ADR-042 addendum). */
-object CompactorJudgment : JudgmentSpec by SummaryJudgment(Judgments.COMPACTOR)
+/**
+ * The cross-turn compaction judgment (ADR-042 addendum). Renders as ContextCompactor's default does: STRUCTURED,
+ * a [COMPACTOR_WINDOW_TOKENS] window, and its "ROLE: content" transcript.
+ */
+object CompactorJudgment : JudgmentSpec {
+    override val name = Judgments.COMPACTOR
 
-/** The mid-turn summarise judgment (ADR-042 addendum). */
-object LoopSummariseJudgment : JudgmentSpec by SummaryJudgment(Judgments.LOOP_SUMMARISE)
+    override fun render(inputJson: String, model: String): CompletionRequest {
+        val transcript = parseInput(inputJson).messages.joinToString("\n") { "${it.role.uppercase()}: ${it.content}" }
+        return summaryRequest(
+            transcript, DEFAULT_COMPACTION_MODE, summaryBudget(DEFAULT_COMPACTION_MODE, COMPACTOR_WINDOW_TOKENS), model, name
+        )
+    }
+
+    override fun parse(reply: String) = parseSummary(reply)
+}
+
+/**
+ * The mid-turn summarise judgment (ADR-042 addendum). The transcript is AgentLoop's own ([loopTranscript]: previous
+ * summary, tool calls). Mode and window are a default runtime's: STRUCTURED (RuntimeBuilder's SOPHI_COMPACTION
+ * default) and [LOOP_WINDOW_TOKENS] (ProviderOptions's default window).
+ */
+object LoopSummariseJudgment : JudgmentSpec {
+    override val name = Judgments.LOOP_SUMMARISE
+
+    override fun render(inputJson: String, model: String): CompletionRequest {
+        val input = parseInput(inputJson)
+        val messages = input.messages.map { m ->
+            Message(
+                MessageRole.valueOf(m.role.uppercase()), m.content,
+                toolCalls = m.toolCalls?.map { ToolCall("", it.name, it.arguments) }
+            )
+        }
+        return summaryRequest(
+            loopTranscript(input.previousSummary, messages), DEFAULT_COMPACTION_MODE,
+            summaryBudget(DEFAULT_COMPACTION_MODE, LOOP_WINDOW_TOKENS), model, name
+        )
+    }
+
+    override fun parse(reply: String) = parseSummary(reply)
+}

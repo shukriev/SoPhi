@@ -1,5 +1,9 @@
 package dev.sophi.context
 
+import dev.sophi.ai.api.CompletionRequest
+import dev.sophi.ai.api.LLMProvider
+import dev.sophi.ai.api.LLMResponse
+import dev.sophi.ai.api.TokenUsage
 import dev.sophi.ai.system1.Judgments
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
@@ -26,6 +30,20 @@ class ContextSummaryJudgmentTest : FunSpec({
         req.temperature shouldBe 0.2
         req.reasoningEffort shouldBe "none"
         req.judgment shouldBe Judgments.CONTEXT_SUMMARY
+    }
+
+    test("contextSummaryRenderIsWhatProductionSends") {
+        var sent: CompletionRequest? = null
+        val provider = object : LLMProvider {
+            override val name = "recording"
+            override suspend fun complete(request: CompletionRequest): LLMResponse {
+                sent = request
+                return LLMResponse.Text("Prints a greeting.", TokenUsage(1, 1))
+            }
+            override fun stream(request: CompletionRequest) = error("not used")
+        }
+        FileSummariser(provider, "m").summarise("src/Hello.kt", "fun hello() = println(\"hi\")")
+        sent shouldBe ContextSummaryJudgment.render(input, "m")
     }
 
     test("parse rejects what production rejects") {

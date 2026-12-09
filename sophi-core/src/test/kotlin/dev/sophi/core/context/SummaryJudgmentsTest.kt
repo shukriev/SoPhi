@@ -7,7 +7,6 @@ import dev.sophi.ai.api.TokenUsage
 import dev.sophi.ai.system1.Judgments
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
-import io.kotest.matchers.string.shouldContain
 import io.mockk.coEvery
 import io.mockk.mockk
 import io.mockk.slot
@@ -32,13 +31,17 @@ class SummaryJudgmentsTest : FunSpec({
         golden("compactor.txt", CompactorJudgment.render(fixture, "m").toString())
     }
 
+    val loopFixture = """{"previousSummary":"## Goal\nFix the build",
+        "messages":[{"role":"assistant","content":"","toolCalls":[{"name":"edit_file","arguments":"{\"path\":\"B.kt\"}"}]},
+        {"role":"tool","content":"edit ok"}]}"""
+
     test("loop-summarise render matches golden") {
-        golden("loop-summarise.txt", LoopSummariseJudgment.render(fixture, "m").toString())
+        golden("loop-summarise.txt", LoopSummariseJudgment.render(loopFixture, "m").toString())
     }
 
     test("the specs carry their own judgment tags") {
         CompactorJudgment.name shouldBe Judgments.COMPACTOR
-        LoopSummariseJudgment.render(fixture, "m").judgment shouldBe Judgments.LOOP_SUMMARISE
+        LoopSummariseJudgment.render(loopFixture, "m").judgment shouldBe Judgments.LOOP_SUMMARISE
     }
 
     test("render is what production sends") {
@@ -56,8 +59,8 @@ class SummaryJudgmentsTest : FunSpec({
         LoopSummariseJudgment.parse("  \n") shouldBe null
     }
 
-    test("parse gives the assembled summary production keeps") {
-        val out = CompactorJudgment.parse("## Goal\nFix the build")!!
-        out shouldContain "\"summary\":\"## Goal\\nFix the build\\n\\n## Decisions & findings\\n(not stated)"
+    test("parse gives the model's sections as production places them, without the code-derived ones") {
+        CompactorJudgment.parse("## Goal\nFix the build\n## Open items\nrerun") shouldBe
+            """{"summary":"## Goal\nFix the build\n\n## Decisions & findings\n(not stated)\n\n## Errors & attempts\n(not stated)\n\n## Open items\nrerun"}"""
     }
 })

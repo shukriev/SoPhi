@@ -27,6 +27,19 @@ Be specific (names, paths, values). Do not list files or commands; they are adde
 
 private const val NOT_STATED = "(not stated)"
 
+/** SOPHI_COMPACTION unset: RuntimeBuilder's default, and ContextCompactor's. */
+internal val DEFAULT_COMPACTION_MODE = CompactionMode.STRUCTURED
+
+/** ContextCompactor's default window; with [DEFAULT_COMPACTION_MODE] it sets the compactor's output budget. */
+internal const val COMPACTOR_WINDOW_TOKENS = 32_000
+
+/**
+ * The window of a default CLI runtime: ProviderOptions.kt (`--context-window-tokens`, "else 8192" for openai-compat,
+ * the local-model case). The mid-turn summariser's budget follows the runtime's window, so this pins it. It lives
+ * in sophi-cli, which sophi-core cannot reference, so the value is repeated here.
+ */
+internal const val LOOP_WINDOW_TOKENS = 8192
+
 /** The one LLM call of a compaction. STRUCTURED text is assembled by code: LLM prose plus exact WorkingSet sections. */
 class Summariser(
     private val provider: LLMProvider,
@@ -74,16 +87,24 @@ internal fun summaryRequest(transcript: String, mode: CompactionMode, budgetToke
     judgment = judgment
 )
 
-internal fun assembleSummary(body: String, ws: WorkingSet, fromLlm: Boolean): String {
+/** The transcript the mid-turn summariser is given: an earlier summary first, then one line per message with its tool calls. */
+internal fun loopTranscript(previousSummary: String?, messages: List<Message>): String =
+    (previousSummary?.let { "PREVIOUS SUMMARY:\n$it\n" } ?: "") + messages.joinToString("\n") { message ->
+        val calls = message.toolCalls?.joinToString(", ") { "${it.name}(${it.argumentsJson})" }
+        "${message.role.name}: ${message.content}" + (calls?.let { " [tool calls: $it]" } ?: "")
+    }
+
+/** A null [ws] leaves out the sections code adds (files, commands, the WorkingSet's errors): the model's own part. */
+internal fun assembleSummary(body: String, ws: WorkingSet?, fromLlm: Boolean): String {
     val sections = if (fromLlm) parseSections(body) else mapOf("Goal" to body)
     fun llm(name: String) = sections[name]?.takeIf { it.isNotBlank() } ?: NOT_STATED
-    val errors = listOfNotNull(sections["Errors & attempts"]?.takeIf { it.isNotBlank() }, ws.errorsSection().takeIf { it != "(none)" })
+    val errors = listOfNotNull(sections["Errors & attempts"]?.takeIf { it.isNotBlank() }, ws?.errorsSection()?.takeIf { it != "(none)" })
         .joinToString("\n").ifEmpty { NOT_STATED }
-    return listOf(
+    return listOfNotNull(
         "Goal" to llm("Goal"),
         "Decisions & findings" to llm("Decisions & findings"),
-        "Files touched" to ws.filesSection(),
-        "Commands & outcomes" to ws.commandsSection(),
+        ws?.let { "Files touched" to it.filesSection() },
+        ws?.let { "Commands & outcomes" to it.commandsSection() },
         "Errors & attempts" to errors,
         "Open items" to llm("Open items")
     ).joinToString("\n\n") { (h, t) -> "## $h\n$t" }

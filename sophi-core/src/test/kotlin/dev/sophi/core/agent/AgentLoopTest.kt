@@ -1118,6 +1118,29 @@ class AgentLoopTest : FunSpec({
         last shouldContain "summary 2"
     }
 
+    test("loopSummariseRenderIsWhatProductionSends") {
+        val captured = mutableListOf<dev.sophi.ai.api.CompletionRequest>()
+        scripted(captured, 1_000, 1_000, 90_000, 1_000, 1_000, 90_000)
+        val summaries = mutableListOf<dev.sophi.ai.api.CompletionRequest>()
+        coEvery { provider.complete(capture(summaries)) } answers { LLMResponse.Text("## Goal\nsummary ${summaries.size}", TokenUsage(1, 1)) }
+        newLoop(
+            ToolRegistry().register(loopingTool()), loopGuard = LoopGuardPolicy.ALWAYS_CONTINUE,
+            contextWindowTokens = 8192, compaction = CompactionMode.STRUCTURED
+        ).turn(AgentSession(id = "s1"), "go", config.copy(maxToolRounds = 20))
+        summaries shouldHaveSize 2
+        val sent = summaries[1]
+        // The second compaction carries the first summary and tool-call rounds: render the same input, get the same request.
+        sent.messages.last().content shouldStartWith "PREVIOUS SUMMARY:\n## Goal\nsummary 1"
+        val roundCall = """{"name":"ok","arguments":"{}"}"""
+        val input = """{"previousSummary":"## Goal\nsummary 1","messages":[
+            {"role":"assistant","content":"","toolCalls":[$roundCall]},{"role":"tool","content":"x"}]}"""
+        val rendered = dev.sophi.core.context.LoopSummariseJudgment.render(input, config.model)
+        rendered.messages.first() shouldBe sent.messages.first()
+        rendered.copy(messages = emptyList()) shouldBe sent.copy(messages = emptyList())
+        sent.messages.last().content shouldContain "ASSISTANT:  [tool calls: ok({})]"
+        rendered.messages.last().content shouldContain "ASSISTANT:  [tool calls: ok({})]"
+    }
+
     test("the mid-turn summariser asks for no reasoning") {
         val captured = mutableListOf<dev.sophi.ai.api.CompletionRequest>()
         scripted(captured, 1_000, 1_000, 90_000)

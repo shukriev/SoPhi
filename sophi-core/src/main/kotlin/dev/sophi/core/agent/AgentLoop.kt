@@ -22,6 +22,7 @@ import dev.sophi.core.audit.recordQuietly
 import dev.sophi.core.context.CompactionMode
 import dev.sophi.core.context.ContextCompactor
 import dev.sophi.core.context.Elider
+import dev.sophi.core.context.loopTranscript
 import dev.sophi.core.context.Summariser
 import dev.sophi.core.context.WorkingSet
 import dev.sophi.core.permissions.Effect
@@ -426,10 +427,7 @@ class AgentLoop(
         val previous = userMessage.content.removePrefix(turnUserContent + SUMMARY_MARKER)
             .takeIf { userMessage.content.startsWith(turnUserContent + SUMMARY_MARKER) }
 
-        val transcript = (previous?.let { "PREVIOUS SUMMARY:\n$it\n" } ?: "") + toCompact.joinToString("\n") { message ->
-            val calls = message.toolCalls?.joinToString(", ") { "${it.name}(${it.argumentsJson})" }
-            "${message.role.name}: ${message.content}" + (calls?.let { " [tool calls: $it]" } ?: "")
-        }
+        val transcript = loopTranscript(previous, toCompact)
         val workingSet = WorkingSet.fromEntries(rounds.mapIndexed { i, r ->
             SessionEntry("r$i", null, r.role, r.content, 0L, r.metadata)
         })
