@@ -8,13 +8,55 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Calendar events carry attendees (name and email) read from the macOS calendar; `get_calendar_event` shows them.
+- Memories record where they came from (`Origin`: chat, ambient, meeting, confirmed, shared) and the session they came from, without keeping a copy of the user's words.
+- Voice tools release builds `whisper-stream` for macOS, Linux and Windows, with a short list of candidate languages instead of one guess.
+
+### Fixed
+- Scheduled runs are undoable: `ScheduleEngine` takes the runtime's checkpoint store (`SophiRuntime.scheduleEngine` passes it), so a scheduled task's file changes can be restored like a chat turn's. The CLI scheduler now registers the builtin tools through `RuntimeBuilder.builtinTools` with `checkpoints()`, as an interactive session does; its runs also get background `bash` jobs and `session_search`.
+- Owner-only secret and host files work on Windows.
+
+## [cli-v1.1.1] - 2026-11-14
+
+### Added
 - One limit for every tool result: a result longer than a page (setting `result-page-chars` / `--result-page-chars`, 8,000 chars, at most 20% of the context window) shows its start and end with an id, and the model reads the rest with `result_read(id, page)`. The whole result, secrets redacted, is kept owner-only in `<sessions-dir>/<session>.results/` (2 MB per result, 50 MB per session, oldest dropped first) and deleted with the session. `glob` no longer silently drops files past 200, `grep` has no default cap, `clipboard_read` is no longer cut at 16,000 chars, and `bash` and `fetch_url` keep up to 2 MB. Audit entries are `v: 2` with a `resultId`. SDK: `RuntimeBuilder.resultPageChars`, `ResultStore`, `ResultReadTool`.
 - Guardian (opt-in, setting `guardian`, `--guardian`): before a destructive call runs without a person approving it, the session's model (or `guardian-model`) reviews it and may hand it to a person or refuse it; a failed review asks. Verdicts are in the audit entry's new `guardian` field. SDK: `RuntimeBuilder.guardian(model, timeout)`, `LlmGuardian`.
 - CodeMode (opt-in): the `code_mode` tool runs a short JavaScript program whose `tools.<name>(args)` calls chain several tool calls in one step. Every call a script makes goes through the same permission rules, confirmation, hooks, plan-first, audit log and undo checkpoint as a direct call; the script itself reaches no Java, files, network or processes, and gets 10 s of script time (tool calls excluded) and at most 100 tool calls. Engine: Rhino 1.9.2 (1.6 MB). Setting `code-mode` / `--code-mode` (off by default); SDK: `RuntimeBuilder.codeMode()`, and `ToolCallScope` for any tool that drives other tools.
+- `sophi --mode acp`: the Agent Client Protocol over the RPC server, so ACP editors can drive SoPhi; plans and stop reasons are reported to the editor.
+- RPC: `plans`, `approve_plan` and `cancel_plan`, so an RPC host approves plan-first changes in-band.
+- `sophi export --html` and `/export`: a session as one self-contained, redacted HTML page.
+- `sophi install git:<url>[#ref]` installs pinned prebuilt plugin jars.
+- `web_inspect`: a deferred, passive outline of a web page, with secret-shaped headers, meta and query values withheld.
+- Page-change watch: a scheduled task can watch a URL and report only when the page changes.
+- Morning briefing of what schedules and background runs did, with pending plans under "Needs you".
+- `sophi doctor` checks that SoPhi can start: model server, settings, MCP servers, skills.
+- `archive_list` and `archive_extract` tools.
+- `sqlite_show` looks at a SQLite file read-only; the model sends no SQL.
+- `sophi models inspect` reads a GGUF header without loading the model.
+- Effect kinds on every tool; text from outside is fenced as data. Permission rules can match an effect kind, and nested agents can only tighten rules.
+- A scheduled task remembers the MCP servers (accounts) chosen when it was made.
+- A turn that runs out of steps ends with a handoff note, and the next turn picks it up.
+
+### Changed
+- A scheduled task pauses after 3 runs fail the same way; a skipped run says why. A run with nothing to report stays quiet.
+- `install_skill` fetches and scans a skill before asking, and installs only what was shown. Learned skills get a code-checked Verify step, and removed skills are not relearned.
+- Memory consolidation caps demotions per pass, and recently recalled memories are protected from prune and compress.
+- The tool prefix a session sends is measured and repeated schema text trimmed.
+- A text tool call followed by more text gets one nudge instead of ending the turn.
+- One sign-in notice per MCP server that needs OAuth sign-in.
+
+### Fixed
+- Subagents stay inside a narrowed tool registry.
+- The goal judge sees every step's result, not only the last step's.
+- RPC/ACP: `approve_plan` replays as a turn, so abort stops it; no orphaned held plans in ACP; a new session's first turn waits for its start hook; session-end bookkeeping for new RPC sessions.
+- Goal schedules can stay quiet.
+
+## [cli-v1.0.1] - 2026-11-04
+
+### Added
 - `RuntimeBuilder.basePrompt`: a host can replace the default base prompt (`DefaultPrompt.BASE`) when its runtime has fewer tools.
 - People and sharing groundwork: People list with owner and members; each member pairs their own Discord with a code and gets their own replies; facts that look like household facts are reported to the host; a household memory recalled by every runtime and filled by `JanesPalace.share`.
 - `sophi setup local` (optional): for a machine with no model server, it lists what it will download (llama.cpp `b11717` for macOS arm64 or Linux x64/arm64, and the reference model Qwen3-8B Q4_K_M, about 4.7 GB), asks first, then downloads into `~/.sophi/local-model` with progress, resumes an interrupted download on the next run, and checks every file's SHA-256 (a mismatch deletes it). It prints the `llama-server` command to start; plain `sophi` then finds it on :8080. If Ollama, LM Studio or llama.cpp already runs, it says so and stops (`--force` to install anyway). Windows: not supported yet. SDK: `LocalModelInstaller`, `llamaCppEngineFor()`, `REFERENCE_MODEL` in `sophi-ai`.
-- Unattended runs stop at the 3rd blocked tool call: the scheduled run fails with "Stopped after 3 blocked actions: <tools>. Allow these tools on the goal to let it do them." and the host is notified as for any failed run (`DenialLimit`, set by `ScheduleEngine`).
 - Unattended runs stop at the 3rd blocked tool call: the scheduled run fails with "Stopped after 3 blocked actions: <tool and short arguments, secrets redacted>. Allow these tools on the goal to let it do them." and the host is notified as for any failed run (`DenialLimit`, set by `ScheduleEngine`). The model is told a denied call had nobody to approve it, each denial is audited, and the session ends with stop reason `TurnStopReason.DeniedUnattended`.
 - `RuntimeBuilder.memory(onHouseholdCandidate = …)` lets a host hear household-fact candidates.
 - Gateways: `sophi-gateway` is the versioned message contract between a chat service and a SoPhi host (`GatewayHost`, `GatewayIn`/`GatewayOut`/`GatewayResult`, `People`); a host implements `GatewayHost` over its own chats. `sophi-gateway-discord` is the first channel: a Discord bot that pairs with one user by a 6-digit code, takes text, voice messages (Ogg Opus, transcribed by a function the host passes) and photos (text read by a host function), and sends replies, questions, permission cards with buttons and notices. The bot token stays with the host (`TokenStore`).
@@ -28,29 +70,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `todo`: a checklist the model keeps for multi-step tasks. It lives in the session, so resume and `/checkout` bring it back, and compaction carries it into its summary; the system prompt never changes. The CLI prints the list under a turn that changed it.
 - Background `bash`: `bash(background = true)` returns a job id, `bash_output` reads what it printed since last time (waiting up to 120 s for more), `bash_kill` stops it, and `/jobs` lists and stops jobs in the CLI. At most 8 run at once, and every job dies with Sophi.
 - `apply_patch`: adds, updates, moves and deletes several files in one all-or-nothing call (the Codex/OpenCode patch format). Hunks match through whitespace slips and keep the file's indentation and line endings; deletes go to the SoPhi trash, and the call is one undo step.
-
-### Removed
-- `BudgetTracker` (sophi-infra), a token counter nothing used; `RuntimeBuilder.budget(maxUsd)` replaces it
-
-### Changed
-- Session files are append-only: a save appends only new or changed entries instead of rewriting the file, so its cost no longer grows with the session. A crash mid-write loses at most the last, partial line. The checked-out tip is saved in `.meta.json`, and `/checkout` saves it, so resuming returns to that entry. Two copies of one session saved in turn no longer drop each other's entries. Old session files load as before.
-- **Breaking:** local models are the default. `--provider` defaults to `local`, which finds llama.cpp (:8080), LM Studio (:1234) or Ollama (:11434), picks a model the server has loaded, and reads the context window it was loaded with. No surface defaults to a Claude model any more:
-  - `--model` is required with `--provider claude` and `--provider openai-compat`;
-  - a `--base-url` user now also passes `--model`, or switches to `--provider local`, which reads the model from the server;
-  - **SDK:** `RuntimeBuilder.model` must be set, or `build()` fails;
-  - **sophi-web:** `sophi.provider.model` is required, or startup fails;
-  - **launchd/cron:** `sophi schedule install-launchd` writes `sophi schedule run-due` with no provider flags, so an existing install that relied on the Claude default now looks for a local server. To keep Claude, add `--provider claude --model <name>` after `run-due` in `ProgramArguments` of `~/Library/LaunchAgents/dev.sophi.schedule.plist`, then `launchctl unload` and `launchctl load -w` it. `run-due` now only resolves a provider when a task is due;
-  - a self-mod gate run against a baseline jar from before this change fails once, because that jar's `evals run` doesn't know `--provider local`; rebuild the baseline.
-- With stock Ollama, start it with `OLLAMA_CONTEXT_LENGTH=16384 ollama serve`: its default 4096-token window is smaller than SoPhi's tool definitions alone, and SoPhi warns when it detects it
-- `evals run`, `tournament run` and `skill verify` cap their fixed 100000-token window at the provider's window (detected, or `--context-window-tokens`)
-- Memory and versioning live on the shared `~/.sophi/db` server: the CLI and the companion can both use memory at the same time — no more "memory: disabled … only one process" (ADR-041, M6). Run the same version of the CLI and the companion: a differing schema is refused
-- One-time, automatic move of `~/.sophi/memory`, `~/.sophi/memory/.versions` and `~/.sophi/versioning` onto the shared server; the old directories are kept as `arcadedb.migrated-<timestamp>`, and a plain file at `<home>/arcadedb` makes an older (pre-M6) build show memory and versioning as disabled instead of starting an empty palace. A directory an older build recreates anyway is kept as `arcadedb.stray-<timestamp>` and never merged into the shared store; a self-mod gate run against a pre-M6 baseline jar fails until the baseline is upgraded
-- Context index schema v2 (ADR-041, M5): the first start after upgrading re-indexes every project once, and a client refuses a host whose schema version differs (either direction), so run the same version of the CLI and the companion
-- Compaction summaries are no longer SYSTEM messages: mid-turn they are appended to the turn's user message, cross-turn they are a leading USER/ASSISTANT pair, so strict chat templates accept them (ADR-041, M4)
-- Compaction elides old tool output before summarising (no LLM call when that is enough), and an oversized parallel round of tool results is stubbed instead of ending the turn with `ContextExhausted` in the `elide` and `structured` modes; E4 on a small local model in `evals/context/RESULTS.md`
-- Context hint gate: the top-1/top-2 ratio threshold rises from 1.0 to 1.25 — live E1 negatives showed the old gate firing on 6 of 10 chit-chat messages against the SoPhi index, the new one on none; live E1/E5 results on a small local model recorded in `evals/context/RESULTS.md` (ADR-041)
-
-### Added
 - Model catalog, cost and budget. Each reply ends with its tokens and, on cloud providers, what the turn and the session cost; local models show tokens/second instead.
   - Prices, windows and capabilities come from a bundled [models.dev](https://models.dev) snapshot, refreshed in the background at most daily into `~/.sophi/models.json` (`--no-catalog-refresh` to stay offline), with `~/.sophi/models.local.json` overriding entries. `sophi models <query>` looks one up and `sophi models --refresh` refreshes now.
   - Cloud windows come from the catalog instead of a 200000/8192 guess. A local model's window still comes from its server, and the catalog warns when its base model can't call tools.
@@ -60,6 +79,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `bash` sandbox modes: `--sandbox seatbelt` (macOS) or `--sandbox docker` (one locked-down container per session sharing only the workspace; `--docker-image`), with `--no-network` to block the network and name lookups. Seatbelt also blocks Docker's socket. Path checks still apply. SDK: `SophiRuntime.bashSandbox`, `BashSandbox.set(mode, network, image)`
 - Type while a turn runs: Enter steers the running turn (read before its next step), Alt+Enter queues a follow-up turn, the queue shows under the spinner, ESC returns unsent text to the prompt (kept even if a companion message arrives first), and a multi-line paste stays one message. The token-view toggle moves to Ctrl+T. SDK: `SophiRuntime.streamTurn(…, inbox = TurnInbox())`, with `TurnEvent.SteerApplied` and `TurnEvent.FollowUpStarted`
 - `sophi lessons forget <id>` and `/lessons forget <id>`: retract a lesson for good. `LessonStore.forget` marks it `forgotten`; every look-back lists forgotten lessons (this scope and global) as never to re-emit, and a lesson with the same words is dropped. `archive` still only stops recall.
+
+### Changed
+- Session files are append-only: a save appends only new or changed entries instead of rewriting the file, so its cost no longer grows with the session. A crash mid-write loses at most the last, partial line. The checked-out tip is saved in `.meta.json`, and `/checkout` saves it, so resuming returns to that entry. Two copies of one session saved in turn no longer drop each other's entries. Old session files load as before.
+
+### Removed
+- `BudgetTracker` (sophi-infra), a token counter nothing used; `RuntimeBuilder.budget(maxUsd)` replaces it
+
+### Fixed
+- Steering: a confirmation now waits until you stop typing for half a second, not just half a second after it appeared, so a steer typed past that point can't answer it
+- Steering: several steers queued in one round go to the model as one user message; strict chat templates such as Gemma's rejected the request before
+- Learning: a look-back at the same session no longer re-records a correction it already recorded, so one correction can't corroborate a preference lesson on its own
+- Learning: ambient turns no longer write `session-outcomes.jsonl`/`tool-events.jsonl` lines or keep a per-session counter that never ended
+
+## [cli-v1.0.0] - 2026-10-26
+
+### Added
 - Permission rules: `~/.sophi/permissions.json` and `.sophi/permissions.json` hold `allow`/`ask`/`deny` rules per tool and pattern (deny beats ask beats allow, also under `--god-mode` and in `mcp-serve`; an ask rule always reaches a person, in auto and god mode too). Project `allow` rules need `/permissions trust`; answering `a` at a confirmation prompt writes one. `/permissions` lists them; a malformed file stops startup. SDK: `RuntimeBuilder.permissionRules()`. See the README for the known limits.
 - Audit log: every tool call, approved or denied, is appended to ~/.sophi/audit.jsonl with actor, rule and result; secrets are redacted.
 - Undo for file changes: workspace checkpoints, move_file/delete_file with a SoPhi trash, /undo, /revert, /checkout --files.
@@ -84,6 +119,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   can undo it within the grace period. The default stays permanent (ADR-036)
 
 ### Changed
+- **Breaking:** local models are the default. `--provider` defaults to `local`, which finds llama.cpp (:8080), LM Studio (:1234) or Ollama (:11434), picks a model the server has loaded, and reads the context window it was loaded with. No surface defaults to a Claude model any more:
+  - `--model` is required with `--provider claude` and `--provider openai-compat`;
+  - a `--base-url` user now also passes `--model`, or switches to `--provider local`, which reads the model from the server;
+  - **SDK:** `RuntimeBuilder.model` must be set, or `build()` fails;
+  - **sophi-web:** `sophi.provider.model` is required, or startup fails;
+  - **launchd/cron:** `sophi schedule install-launchd` writes `sophi schedule run-due` with no provider flags, so an existing install that relied on the Claude default now looks for a local server. To keep Claude, add `--provider claude --model <name>` after `run-due` in `ProgramArguments` of `~/Library/LaunchAgents/dev.sophi.schedule.plist`, then `launchctl unload` and `launchctl load -w` it. `run-due` now only resolves a provider when a task is due;
+  - a self-mod gate run against a baseline jar from before this change fails once, because that jar's `evals run` doesn't know `--provider local`; rebuild the baseline.
+- With stock Ollama, start it with `OLLAMA_CONTEXT_LENGTH=16384 ollama serve`: its default 4096-token window is smaller than SoPhi's tool definitions alone, and SoPhi warns when it detects it
+- `evals run`, `tournament run` and `skill verify` cap their fixed 100000-token window at the provider's window (detected, or `--context-window-tokens`)
+- Memory and versioning live on the shared `~/.sophi/db` server: the CLI and the companion can both use memory at the same time — no more "memory: disabled … only one process" (ADR-041, M6). Run the same version of the CLI and the companion: a differing schema is refused
+- One-time, automatic move of `~/.sophi/memory`, `~/.sophi/memory/.versions` and `~/.sophi/versioning` onto the shared server; the old directories are kept as `arcadedb.migrated-<timestamp>`, and a plain file at `<home>/arcadedb` makes an older (pre-M6) build show memory and versioning as disabled instead of starting an empty palace. A directory an older build recreates anyway is kept as `arcadedb.stray-<timestamp>` and never merged into the shared store; a self-mod gate run against a pre-M6 baseline jar fails until the baseline is upgraded
+- Context index schema v2 (ADR-041, M5): the first start after upgrading re-indexes every project once, and a client refuses a host whose schema version differs (either direction), so run the same version of the CLI and the companion
+- Compaction summaries are no longer SYSTEM messages: mid-turn they are appended to the turn's user message, cross-turn they are a leading USER/ASSISTANT pair, so strict chat templates accept them (ADR-041, M4)
+- Compaction elides old tool output before summarising (no LLM call when that is enough), and an oversized parallel round of tool results is stubbed instead of ending the turn with `ContextExhausted` in the `elide` and `structured` modes; E4 on a small local model in `evals/context/RESULTS.md`
+- Context hint gate: the top-1/top-2 ratio threshold rises from 1.0 to 1.25 — live E1 negatives showed the old gate firing on 6 of 10 chit-chat messages against the SoPhi index, the new one on none; live E1/E5 results on a small local model recorded in `evals/context/RESULTS.md` (ADR-041)
 - **Breaking (SDK):** `RuntimeBuilder.context(engine, owned, project)` now takes `project: ProjectOf` — a function from session id to project id (or null) — instead of `scope: () -> List<String>`; callers must pass a lambda (ADR-041, M3)
 - Memory, lesson and site-skill recall now ride on the current turn's user message (a `<context>` block in the request only, never persisted) instead of the system prompt, so the system prompt is stable across turns (ADR-041)
 - Anthropic prompt caching is enabled on every request (system prompt and tools); token usage counts all prompt tokens and reports cache reads; opt-in `SOPHI_USAGE_LOG` writes a numbers-only JSONL (ADR-041)
@@ -92,21 +142,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Replanned` carries the replacement `Plan` rather than only its id. The separate raw
   `onEvent: (TurnEvent)` seam is unchanged (ADR-025)
 
-### Fixed
-- Scheduled runs are undoable: `ScheduleEngine` takes the runtime's checkpoint store (`SophiRuntime.scheduleEngine` passes it), so a scheduled task's file changes can be restored like a chat turn's. The CLI scheduler now registers the builtin tools through `RuntimeBuilder.builtinTools` with `checkpoints()`, as an interactive session does; its runs also get background `bash` jobs and `session_search`.
-- Steering: a confirmation now waits until you stop typing for half a second, not just half a second after it appeared, so a steer typed past that point can't answer it
-- Steering: several steers queued in one round go to the model as one user message; strict chat templates such as Gemma's rejected the request before
-- Learning: a look-back at the same session no longer re-records a correction it already recorded, so one correction can't corroborate a preference lesson on its own
-- Learning: ambient turns no longer write `session-outcomes.jsonl`/`tool-events.jsonl` lines or keep a per-session counter that never ended
-- `sophi-cli`: a session started before `sophi-companion` never appeared in the companion's Sessions tab, even after the companion started — `HubClient.connect()` was only attempted once, at CLI startup. The CLI now retries the hub connection on a timer for the life of the session (ADR-023)
-- Ambient listening could write overheard speech down as facts about the user. Provenance left unstated by the encoder defaulted to `USER_DIRECT` — the one value that opens the ADR-035 commitment gate — so an omitted field became a user commitment; it now resolves to `THIRD_PARTY` on ambient turns. Profile evidence was written from ambient turns unconditionally, so a guest's remark could become one of the user's stable traits; ambient turns now write none. The ambient encoder prompt also rejects broadcast media (TV, podcasts, lyrics, ads), which a microphone cannot distinguish from people in the room (ADR-037)
-
-### Deprecated
-
 ### Removed
 - `sophi-companion` is no longer part of this repo — it's moved to a private repo as a commercial, direct-sale product. The engine it's built on (`sophi-sdk`, `sophi-hub`, `sophi-core`, etc.) is unaffected and stays open. Last open-source snapshot: tag `companion-last-oss`.
 
-### Security
+### Fixed
+- `sophi-cli`: a session started before `sophi-companion` never appeared in the companion's Sessions tab, even after the companion started — `HubClient.connect()` was only attempted once, at CLI startup. The CLI now retries the hub connection on a timer for the life of the session (ADR-023)
+- Ambient listening could write overheard speech down as facts about the user. Provenance left unstated by the encoder defaulted to `USER_DIRECT` — the one value that opens the ADR-035 commitment gate — so an omitted field became a user commitment; it now resolves to `THIRD_PARTY` on ambient turns. Profile evidence was written from ambient turns unconditionally, so a guest's remark could become one of the user's stable traits; ambient turns now write none. The ambient encoder prompt also rejects broadcast media (TV, podcasts, lyrics, ads), which a microphone cannot distinguish from people in the room (ADR-037)
+
+> The CLI releases above are tagged `cli-v<version>`; their installers are on the GitHub releases page.
 
 ## [1.0.0] - 2026-07-19
 
@@ -131,5 +174,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Contributing guidelines and governance documentation
 - Contributor Covenant Code of Conduct
 
-[Unreleased]: https://github.com/shukriev/SoPhi/compare/v1.0.0...HEAD
-[1.0.0]: https://github.com/shukriev/SoPhi/releases/tag/v1.0.0
+[Unreleased]: https://github.com/shukriev/SoPhi/compare/cli-v1.1.1...HEAD
+[cli-v1.1.1]: https://github.com/shukriev/SoPhi/compare/cli-v1.0.1...cli-v1.1.1
+[cli-v1.0.1]: https://github.com/shukriev/SoPhi/compare/cli-v1.0.0...cli-v1.0.1
+[cli-v1.0.0]: https://github.com/shukriev/SoPhi/releases/tag/cli-v1.0.0
+[1.0.0]: https://github.com/shukriev/SoPhi/tree/655d5cd4
