@@ -52,3 +52,32 @@ class MyCustomTool : dev.sophi.core.tools.Tool {
 **Good for:** bolting an agent onto an existing JVM app (CI tool, internal
 dashboard, batch job) without standing up a separate service.
 
+
+## From Java
+
+`dev.sophi.sdk.SophiJava` wraps the runtime in `CompletableFuture`s: `newSession`,
+`turn`, and `turn` with a `Consumer<TurnEvent>` for streaming. Cancelling a turn's
+future stops the turn; the session records it as stopped by the user.
+
+```java
+import dev.sophi.ai.providers.ProviderFactoryKt;
+import dev.sophi.sdk.SophiJava;
+import java.time.Duration;
+
+try (SophiJava sophi = SophiJava.build(b -> {
+    b.setProvider(ProviderFactoryKt.buildOpenAiCompatProvider(
+        "http://localhost:11434/v1",           // Ollama; vLLM is typically :8000/v1
+        null,                                  // no-auth mode for local servers
+        "qwen2.5:7b",
+        "openai-compat", Duration.ofSeconds(60), 2, null));
+    b.setModel("qwen2.5:7b");
+    b.contextWindowTokens(32_768);
+    b.setSystemPrompt("You are a build assistant.");
+})) {
+    String id = sophi.newSession("release-check").get();
+    String reply = sophi.turn(id, "What changed since the last tag?").get();
+}
+```
+
+Anything else on `SophiRuntime` is reachable through `sophi.getRuntime()`; its
+`suspend` functions are not callable from Java.
