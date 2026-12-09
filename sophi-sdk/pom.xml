@@ -81,6 +81,15 @@
                 <groupId>org.jetbrains.kotlin</groupId>
                 <artifactId>kotlin-maven-plugin</artifactId>
                 <executions>
+                    <!-- Main sources only: test code need not declare visibility. -->
+                    <execution>
+                        <id>compile</id>
+                        <configuration>
+                            <args combine.children="append">
+                                <arg>-Xexplicit-api=warning</arg>
+                            </args>
+                        </configuration>
+                    </execution>
                     <!-- Kotlin compiles first and sees the Java tests; javac then compiles them against Kotlin's classes -->
                     <execution>
                         <id>test-compile</id>
@@ -92,15 +101,11 @@
                         </configuration>
                     </execution>
                 </executions>
-                <configuration>
-                    <args combine.children="append">
-                        <arg>-Xexplicit-api=warning</arg>
-                    </args>
-                </configuration>
             </plugin>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-compiler-plugin</artifactId>
+                <version>3.15.0</version>
                 <executions>
                     <execution>
                         <id>default-testCompile</id>

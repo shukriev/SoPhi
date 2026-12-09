@@ -73,6 +73,7 @@ Rule: public if docs/sdk.md, docs/extending.md or sophi-companion (src/main) use
 | `runGoal` | suspend fun | yes |  |  | internal | CLI + RPC `/goal`; no docs/companion use; CLI uses it: move into SDK or keep public | GoalRun.kt:32 |
 | `runSuite` | suspend fun | yes |  |  | internal | CLI eval command; CLI uses it: move into SDK or keep public | EvalSuiteRunner.kt:40 |
 | `RuntimeBuilder` | class |  |  | yes | public | The `Sophi.runtime {}` DSL receiver; docs | RuntimeBuilder.kt:64 |
+| `SophiJava` | class |  |  | yes | public | Java callers' facade (Task 8, D2); docs "From Java" | SophiJava.kt:1 |
 | `runTournament` | suspend fun | yes |  |  | internal | CLI tournament; CLI uses it: move into SDK or keep public | Tournament.kt:113 |
 | `SiteSkillMode` | enum class |  |  |  | internal | Site-skill internals | SiteSkillStructure.kt:11 |
 | `siteSkillModeOf` | fun |  |  |  | internal | Site-skill internals | SiteSkillStructure.kt:30 |
