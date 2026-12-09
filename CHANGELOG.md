@@ -12,6 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Memories record where they came from (`Origin`: chat, ambient, meeting, confirmed, shared) and the session they came from, without keeping a copy of the user's words.
 - Voice tools release builds `whisper-stream` for macOS, Linux and Windows, with a short list of candidate languages instead of one guess.
 
+### Removed
+- `sophi-infra` (`MetricsPlugin`), which no module used and which counted turns per session id. OpenTelemetry export is on the roadmap instead.
+
 ### Fixed
 - Scheduled runs are undoable: `ScheduleEngine` takes the runtime's checkpoint store (`SophiRuntime.scheduleEngine` passes it), so a scheduled task's file changes can be restored like a chat turn's. The CLI scheduler now registers the builtin tools through `RuntimeBuilder.builtinTools` with `checkpoints()`, as an interactive session does; its runs also get background `bash` jobs and `session_search`.
 - Owner-only secret and host files work on Windows.

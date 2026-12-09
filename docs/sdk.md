@@ -8,35 +8,31 @@ plugins, no CLI or HTTP layer required.
 
 ```kotlin
 import dev.sophi.sdk.Sophi
-import dev.sophi.ai.providers.ClaudeProvider
-import dev.sophi.infra.MetricsPlugin
+import dev.sophi.ai.providers.buildOpenAiCompatProvider
 
 val runtime = Sophi.runtime {
-    provider = ClaudeProvider(chatModel)     // any LLMProvider
-    model = "claude-sonnet-4-5"
+    // any LLMProvider; here a local OpenAI-compatible server (LM Studio on :1234, llama.cpp on :8080)
+    provider = buildOpenAiCompatProvider(baseUrl = "http://localhost:1234/v1", apiKey = null, model = "qwen3-8b")
+    model = "qwen3-8b"
     systemPrompt = "You are a build assistant."
 
     tool(MyCustomTool())                     // implement dev.sophi.core.tools.Tool
     grants(setOf("read_file"))               // tool names this runtime may use without confirmation
-    plugin(MetricsPlugin(meterRegistry))
 }
 
 val sessionId = runtime.newSession(title = "release-check")
 val reply = runtime.turn(sessionId, "What changed since the last tag?")
 ```
 
-`provider` accepts any `LLMProvider` — for a local model instead of Claude, use
-`dev.sophi.ai.providers.buildOpenAiCompatProvider` (from `sophi-ai`):
+`provider` accepts any `LLMProvider`. Ollama is `http://localhost:11434/v1` and vLLM typically `:8000/v1`.
+For Claude, use `dev.sophi.ai.providers.buildClaudeProvider` (from `sophi-ai`) with the model you choose:
 
 ```kotlin
-import dev.sophi.ai.providers.buildOpenAiCompatProvider
+import dev.sophi.ai.providers.buildClaudeProvider
 
 val runtime = Sophi.runtime {
-    provider = buildOpenAiCompatProvider(
-        baseUrl = "http://localhost:11434/v1", // Ollama; vLLM is typically :8000/v1
-        apiKey = null,                          // no-auth mode for local servers
-        model = "qwen2.5:7b"
-    )
+    provider = buildClaudeProvider(apiKey = System.getenv("ANTHROPIC_API_KEY"), model = claudeModel)
+    model = claudeModel   // required: SoPhi has no default model
     systemPrompt = "You are a build assistant."
 }
 ```
