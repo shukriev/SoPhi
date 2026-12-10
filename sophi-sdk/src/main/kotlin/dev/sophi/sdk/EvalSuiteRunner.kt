@@ -37,7 +37,8 @@ private suspend fun runCase(
  * A case whose repeated runs disagree is quarantined: recorded, but excluded from
  * [Scorecard.headlineScore] and [Scorecard.perCategory] until it passes consistently again.
  */
-suspend fun runSuite(
+@InternalSophiApi
+public suspend fun runSuite(
     cases: List<EvalCase>,
     provider: LLMProvider,
     registry: ToolRegistry,

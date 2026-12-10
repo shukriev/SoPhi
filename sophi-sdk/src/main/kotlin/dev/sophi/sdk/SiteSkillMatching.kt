@@ -19,7 +19,7 @@ private const val MIN_TOKEN_LENGTH = 4
  * ids for one site, and knowledge accumulates in two files that never find each other. Other
  * subdomains are kept — `docs.example.com` and `app.example.com` are genuinely different surfaces.
  */
-fun deriveSiteId(host: String): String =
+internal fun deriveSiteId(host: String): String =
     "site-" + host.lowercase().removePrefix("www.").replace('.', '-')
 
 /**
@@ -29,7 +29,7 @@ fun deriveSiteId(host: String): String =
  * remembering to look. Its failure is silent: a model that skips it re-explores a site it already
  * documented, and nothing surfaces that.
  */
-fun matchSiteSkill(userInput: String, availableIds: List<String>): String? {
+internal fun matchSiteSkill(userInput: String, availableIds: List<String>): String? {
     // Only site skills: other ids (auto-learned ones) are everyday words and would steal or fake matches.
     val siteIds = availableIds.filter { it.startsWith("site-") }
     val ids = siteIds.toSet()
@@ -55,7 +55,7 @@ fun matchSiteSkill(userInput: String, availableIds: List<String>): String? {
  * The line injected into the turn. A pointer rather than the skill body: the `skill` tool exists
  * for on-demand loading, and site skills are meant to grow.
  */
-fun renderSitePointer(id: String, body: String): String = buildString {
+internal fun renderSitePointer(id: String, body: String): String = buildString {
     appendLine("You already have a skill for this site: $id")
     val procedures = procedureNames(body)
     if (procedures.isNotEmpty()) appendLine("Documented procedures: ${procedures.joinToString(", ")}")

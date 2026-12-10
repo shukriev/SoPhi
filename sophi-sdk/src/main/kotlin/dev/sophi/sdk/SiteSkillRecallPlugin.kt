@@ -15,7 +15,7 @@ import dev.sophi.skills.SkillRegistry
  * [registrySupplier] is called per turn rather than captured once, so a skill Sophi wrote minutes
  * ago is found without a restart.
  */
-class SiteSkillRecallPlugin(
+internal class SiteSkillRecallPlugin(
     private val registrySupplier: () -> SkillRegistry
 ) : SophiPlugin, ContextContributor {
     override val placement = Placement.VOLATILE

@@ -41,7 +41,8 @@ import java.nio.file.Path
  * [BashSandbox.set]); [sandboxed] starts it in seatbelt on a Mac that has it (writes outside the
  * workspace, temp and tool caches fail).
  */
-fun buildBuiltinTools(root: Path = Path.of("").toAbsolutePath(), braveApiKey: String? = null, sandboxed: Boolean = false,
+@InternalSophiApi
+public fun buildBuiltinTools(root: Path = Path.of("").toAbsolutePath(), braveApiKey: String? = null, sandboxed: Boolean = false,
     sandbox: BashSandbox = BashSandbox(root).apply { if (sandboxed) set(SandboxMode.SEATBELT) },
     /** Background bash jobs; null = `bash(background)` is refused and `bash_output`/`bash_kill` aren't registered. */
     jobs: BashJobs? = null): List<Tool> {
@@ -63,7 +64,8 @@ fun buildBuiltinTools(root: Path = Path.of("").toAbsolutePath(), braveApiKey: St
  * The `mcp-serve` server: [exposedNames] of the builtin tools over MCP, every call audited to [audit]
  * (by default the same ~/.sophi/audit.jsonl as the CLI, warnings on stderr since stdout carries the protocol).
  */
-fun builtinMcpServer(
+@InternalSophiApi
+public fun builtinMcpServer(
     exposedNames: Set<String>,
     root: Path = Path.of("").toAbsolutePath(),
     braveApiKey: String? = null,
@@ -73,7 +75,8 @@ fun builtinMcpServer(
 ): Server = buildMcpServer(buildBuiltinTools(root, braveApiKey), exposedNames, audit, permissions)
 
 /** The default-path rules: `home/permissions.json`, `projectRoot/.sophi/permissions.json`, trust in `home/permissions-trust.json`. */
-fun loadPermissionRules(
+@InternalSophiApi
+public fun loadPermissionRules(
     projectRoot: Path,
     home: Path = Path.of(System.getProperty("user.home"), ".sophi"),
 ): PermissionRules = PermissionRules.load(

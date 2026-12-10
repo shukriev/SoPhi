@@ -20,7 +20,7 @@ private data class InstallSkillArgs(
     val project: Boolean = false
 )
 
-class InstallSkillTool(
+internal class InstallSkillTool(
     private val installer: SkillInstaller = SkillInstaller(),
     private val resolveTargetDir: (project: Boolean) -> Path = { project ->
         if (project) Path.of(".sophi", "skills")

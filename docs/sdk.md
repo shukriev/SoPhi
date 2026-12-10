@@ -81,3 +81,15 @@ try (SophiJava sophi = SophiJava.build(b -> {
 
 Anything else on `SophiRuntime` is reachable through `sophi.getRuntime()`; its
 `suspend` functions are not callable from Java.
+
+
+## Stability
+
+The stable API (`Sophi`, `SophiRuntime`, `RuntimeBuilder`, `SophiJava` and the types they expose)
+follows semantic versioning from the first Maven Central release.
+
+APIs marked `@ExperimentalSophiApi` work, but may change in a minor release. Opt in with
+`@OptIn(ExperimentalSophiApi::class)` to use them.
+
+APIs marked `@InternalSophiApi` are SoPhi's own host glue (the CLI uses them). They carry no
+compatibility promise; don't build on them.

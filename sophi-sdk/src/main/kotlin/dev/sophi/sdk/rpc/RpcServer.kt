@@ -13,6 +13,7 @@ import dev.sophi.core.session.EntryRole
 import dev.sophi.core.tools.ConfirmationPolicy
 import dev.sophi.core.tools.ConfirmationRequest
 import dev.sophi.sdk.GoalStatus
+import dev.sophi.sdk.InternalSophiApi
 import dev.sophi.sdk.SophiRuntime
 import dev.sophi.sdk.runGoal
 import kotlinx.coroutines.CancellationException
@@ -35,7 +36,8 @@ import kotlinx.coroutines.withContext
  * The approver for an RPC client: emits `confirmation_requested` and waits for a `confirm` per call,
  * with no timeout. Once [closeInput] is called nobody can answer, so every pending and later call is denied.
  */
-class RpcConfirmations(private val emit: suspend (RpcEvent) -> Unit) : ConfirmationPolicy {
+@InternalSophiApi
+public class RpcConfirmations(private val emit: suspend (RpcEvent) -> Unit) : ConfirmationPolicy {
     private val lock = Any()
     private val pending = mutableMapOf<String, CompletableDeferred<Boolean>>()
     private var closed = false
@@ -58,9 +60,9 @@ class RpcConfirmations(private val emit: suspend (RpcEvent) -> Unit) : Confirmat
     }
 
     /** False when no call [callId] is waiting. */
-    fun answer(callId: String, approved: Boolean): Boolean = synchronized(lock) { pending.remove(callId) }?.complete(approved) == true
+    public fun answer(callId: String, approved: Boolean): Boolean = synchronized(lock) { pending.remove(callId) }?.complete(approved) == true
 
-    fun closeInput() = synchronized(lock) {
+    public fun closeInput(): Unit = synchronized(lock) {
         closed = true
         pending.values.forEach { it.complete(false) }
         pending.clear()
@@ -72,7 +74,8 @@ class RpcConfirmations(private val emit: suspend (RpcEvent) -> Unit) : Confirmat
  * while a turn runs, so `steer`, `abort` and `confirm` work mid-turn. [switchModel] returns an error
  * text, or null when it switched. The [confirmations] must be the runtime's confirmation policy.
  */
-class RpcServer(
+@InternalSophiApi
+public class RpcServer(
     private val runtime: SophiRuntime,
     @Volatile private var session: AgentSession,
     private val confirmations: RpcConfirmations,
@@ -88,14 +91,14 @@ class RpcServer(
     private var turn: Job? = null
 
     /** Writes [e] as one line. Confirmation requests carry tool arguments, so they are masked here. */
-    suspend fun emit(e: RpcEvent) {
+    public suspend fun emit(e: RpcEvent) {
         val masked = if (e !is RpcEvent.ConfirmationRequested) e else RpcEvent.ConfirmationRequested(e.requests.map {
             it.copy(argumentsJson = runtime.maskSecrets(it.argumentsJson), preview = it.preview?.let(runtime::maskSecrets))
         })
         writes.withLock { out(encodeRpcEvent(masked)) }
     }
 
-    val sessionId: String get() = session.id
+    public val sessionId: String get() = session.id
 
     /** Session end and start work [run] still owes, in order; it finishes all of it before `exited`. */
     private val lifecycle = Channel<suspend () -> Unit>(Channel.UNLIMITED)
@@ -110,7 +113,7 @@ class RpcServer(
      * [SophiRuntime.sessionStarted] for the new one, which the session's first turn waits for.
      * The session current at exit is the host's to end.
      */
-    fun newSession(): String? = synchronized(lock) {
+    public fun newSession(): String? = synchronized(lock) {
         if (turn != null) return null
         val old = session
         session = runtime.createSession()
@@ -124,7 +127,7 @@ class RpcServer(
     }
 
     /** Emits `ready`, serves [input] until it closes, lets the running turn and its follow-ups finish, emits `exited`. */
-    suspend fun run(input: ReceiveChannel<String>) = coroutineScope {
+    public suspend fun run(input: ReceiveChannel<String>): Unit = coroutineScope {
         emit(RpcEvent.Ready(session.id, runtime.config.model, runtime.provider?.name ?: "", memory))
         val hooks = launch { for (work in lifecycle) work() }
         for (line in input) {

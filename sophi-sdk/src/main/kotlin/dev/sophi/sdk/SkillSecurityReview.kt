@@ -5,7 +5,8 @@ import dev.sophi.ai.api.LLMResponse
 import kotlinx.coroutines.withTimeout
 import java.util.UUID
 
-data class ReviewVerdict(val safe: Boolean, val reasons: List<String>)
+@ExperimentalSophiApi
+public data class ReviewVerdict(val safe: Boolean, val reasons: List<String>)
 
 private const val CODE_FENCE = "```"
 
@@ -24,14 +25,15 @@ internal fun stripModelWrapping(text: String): String =
  * that talks to the reviewer counts against it. The user's own request for the turn comes along
  * in its own fence, as context only. Anything other than a clean `{"safe": true}` rejects.
  */
-class SkillSecurityReview(
+@ExperimentalSophiApi
+public class SkillSecurityReview(
     private val provider: LLMProvider,
     private val model: String,
     private val timeoutMs: Long = 600_000,
     /** Reasoning models spend this on thinking before the verdict — pass the profile's budget. */
     private val maxTokens: Int = dev.sophi.core.agent.DEFAULT_MAX_TOKENS,
 ) {
-    suspend fun review(skillContent: String, userRequest: String): ReviewVerdict {
+    public suspend fun review(skillContent: String, userRequest: String): ReviewVerdict {
         val nonce = UUID.randomUUID().toString().replace("-", "").take(8)
         val reply = try {
             withTimeout(timeoutMs) {

@@ -68,8 +68,9 @@ private data class SkillInput(val skillContent: String, val userRequest: String)
 private const val SPEC_NONCE = "00000000"
 
 /** The learned-skill security review, rendered with the CLI's `--max-tokens` default ([DEFAULT_MAX_TOKENS]), the budget the runtime passes it. */
-object SkillSecurityJudgment : JudgmentSpec {
-    override val name = Judgments.SKILL_SECURITY
+@InternalSophiApi
+public object SkillSecurityJudgment : JudgmentSpec {
+    override val name: String = Judgments.SKILL_SECURITY
 
     override fun render(inputJson: String, model: String): CompletionRequest {
         val i = Json { ignoreUnknownKeys = true }.decodeFromString(SkillInput.serializer(), inputJson)

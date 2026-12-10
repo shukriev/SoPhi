@@ -18,8 +18,10 @@ import kotlin.io.path.exists
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
-const val AUTO_LEARNED_TAG = "auto-learned"
-const val FROM_WEB_TAG = "from-web"
+@ExperimentalSophiApi
+public const val AUTO_LEARNED_TAG: String = "auto-learned"
+@ExperimentalSophiApi
+public const val FROM_WEB_TAG: String = "from-web"
 private const val AUTO_PREFIX = "auto-"
 private val AUTO_ID = Regex("^auto-[a-z0-9-]{1,60}$")
 private val PARAM_NAME = Regex("^[a-z0-9_]{1,40}$")
@@ -36,19 +38,22 @@ internal object SkillVersionsLock
 
 /** Auto-learned skills live only under `auto-*`, so they can never overwrite a `site-*` skill;
  *  [AutoSkillStore] also refuses `auto-*` files it didn't write. */
-fun isAutoSkillId(id: String): Boolean = AUTO_ID.matches(id)
+@ExperimentalSophiApi
+public fun isAutoSkillId(id: String): Boolean = AUTO_ID.matches(id)
 
 /** "Archive Trello emails!" → `auto-archive-trello-emails`; null when nothing usable is left. */
-fun autoSkillId(raw: String): String? {
+internal fun autoSkillId(raw: String): String? {
     val slug = raw.lowercase().removePrefix(AUTO_PREFIX)
         .replace(Regex("[^a-z0-9]+"), "-").trim('-').take(60).trim('-')
     return if (slug.isEmpty()) null else AUTO_PREFIX + slug
 }
 
 @Serializable
-data class SkillParam(val name: String, val description: String = "")
+@ExperimentalSophiApi
+public data class SkillParam(val name: String, val description: String = "")
 
-data class SkillDraft(
+@ExperimentalSophiApi
+public data class SkillDraft(
     val id: String,
     val title: String,
     val description: String,
@@ -59,23 +64,26 @@ data class SkillDraft(
 
 /** A learned skill the user removed: the learner never proposes it again. */
 @Serializable
-data class RemovedSkill(val id: String, val title: String, val ts: Long)
+@ExperimentalSophiApi
+public data class RemovedSkill(val id: String, val title: String, val ts: Long)
 
 /** "Archive E-mails!" → "archive e mails". */
 private fun normalizeTitle(title: String) = title.lowercase().replace(Regex("[^a-z0-9]+"), " ").trim()
 
-sealed class AutoSkillWrite {
-    data class Written(val id: String, val updated: Boolean) : AutoSkillWrite()
-    data class Rejected(val reasons: List<String>) : AutoSkillWrite()
+@ExperimentalSophiApi
+public sealed class AutoSkillWrite {
+    public data class Written(val id: String, val updated: Boolean) : AutoSkillWrite()
+    public data class Rejected(val reasons: List<String>) : AutoSkillWrite()
 }
 
 /** Writes, lists and rolls back auto-learned skills. [write] runs the code gate itself. */
-class AutoSkillStore(private val dir: Path = Path.of(System.getProperty("user.home"), ".sophi", "skills")) {
+@ExperimentalSophiApi
+public class AutoSkillStore(private val dir: Path = Path.of(System.getProperty("user.home"), ".sophi", "skills")) {
     private fun versions() = SkillVersionStore(
         VersionStore(dir.resolve(".versions")), project = false, legacyJsonlPath = dir.resolve(".versions.jsonl")
     )
 
-    fun render(draft: SkillDraft): String {
+    public fun render(draft: SkillDraft): String {
         val tags = listOf(AUTO_LEARNED_TAG) + if (draft.fromWeb) listOf(FROM_WEB_TAG) else emptyList()
         val frontmatter = Yaml.default.encodeToString(
             SkillMetadata.serializer(),
@@ -87,7 +95,7 @@ class AutoSkillStore(private val dir: Path = Path.of(System.getProperty("user.ho
     }
 
     /** The code gate (ADR-030): the stricter check meant for content that didn't come straight from the user. */
-    fun check(draft: SkillDraft): List<String> = buildList {
+    public fun check(draft: SkillDraft): List<String> = buildList {
         if (!isAutoSkillId(draft.id)) add("id must match ${AUTO_ID.pattern} (got: ${draft.id})")
         if (draft.title.isBlank() || draft.body.isBlank()) add("title and body are required")
         // The description goes into the skill tool's definition in every later chat — keep it short.
@@ -103,7 +111,7 @@ class AutoSkillStore(private val dir: Path = Path.of(System.getProperty("user.ho
         addAll(checkInstalledSkillContent(render(draft)))
     }
 
-    fun write(draft: SkillDraft): AutoSkillWrite = synchronized(SkillVersionsLock) { writeLocked(draft) }
+    public fun write(draft: SkillDraft): AutoSkillWrite = synchronized(SkillVersionsLock) { writeLocked(draft) }
 
     private fun writeLocked(draft: SkillDraft): AutoSkillWrite {
         val problems = check(draft)
@@ -127,7 +135,7 @@ class AutoSkillStore(private val dir: Path = Path.of(System.getProperty("user.ho
     }
 
     /** Only files this feature wrote: an `auto-*` name alone could be a hand-written or installed skill. */
-    fun list(): List<Pair<String, Skill>> = SkillRegistry.load(dir, dir).all()
+    public fun list(): List<Pair<String, Skill>> = SkillRegistry.load(dir, dir).all()
         .filter { (id, skill) -> isAutoSkillId(id) && AUTO_LEARNED_TAG in skill.metadata.tags }
 
     private fun isLearned(path: Path): Boolean =
@@ -135,13 +143,13 @@ class AutoSkillStore(private val dir: Path = Path.of(System.getProperty("user.ho
 
     private fun removedLog() = JsonlLog(dir.resolve(".auto-skills-removed.jsonl"))
 
-    fun removed(): List<RemovedSkill> = removedLog().readAll().mapNotNull {
+    public fun removed(): List<RemovedSkill> = removedLog().readAll().mapNotNull {
         runCatching { Json.decodeFromString(RemovedSkill.serializer(), it) }.getOrNull()
     }
 
     /** Deletes a learned skill and remembers it so it isn't learned again. Its versions are kept.
      *  False for anything this feature didn't write. */
-    fun remove(id: String): Boolean = synchronized(SkillVersionsLock) {
+    public fun remove(id: String): Boolean = synchronized(SkillVersionsLock) {
         if (!isAutoSkillId(id)) return false
         val path = dir.resolve("$id.md")
         if (!path.exists() || !isLearned(path)) return false
@@ -152,7 +160,7 @@ class AutoSkillStore(private val dir: Path = Path.of(System.getProperty("user.ho
 
     /** Restores the newest earlier version that differs from the file. Rolling back twice
      *  toggles between the last two versions. False when there's nothing to go back to. */
-    fun rollback(id: String): Boolean = synchronized(SkillVersionsLock) { rollbackLocked(id) }
+    public fun rollback(id: String): Boolean = synchronized(SkillVersionsLock) { rollbackLocked(id) }
 
     private fun rollbackLocked(id: String): Boolean {
         if (!isAutoSkillId(id)) return false

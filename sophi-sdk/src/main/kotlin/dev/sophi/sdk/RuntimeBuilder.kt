@@ -61,55 +61,57 @@ import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.Json
 import java.nio.file.Path
 
-class RuntimeBuilder {
-    var provider: LLMProvider? = null
+public class RuntimeBuilder {
+    public var provider: LLMProvider? = null
     /** Opt-in JSONL usage log (numbers only, never content): input = all prompt tokens, cacheRead = the part served from cache. Internal experiment knob. */
-    var usageLogPath: Path? = System.getenv("SOPHI_USAGE_LOG")?.let(Path::of)
+    public var usageLogPath: Path? = System.getenv("SOPHI_USAGE_LOG")?.let(Path::of)
     /** Internal experiment knobs (SOPHI_CONTEXT_HINT, SOPHI_CONTEXT_ORIENTATION, SOPHI_CONTEXT_TOOLS); tests override. */
-    var contextKnobs: Map<String, String> = System.getenv()
+    public var contextKnobs: Map<String, String> = System.getenv()
     /** Case-insensitive knob lookup; an unset or unknown value falls back to [default]. */
     private fun knob(name: String, default: String, vararg others: String): String =
         normalizeKnob(contextKnobs[name], default, *others)
     /** Global instructions file for the orientation section; null = none. */
-    var contextGlobalInstructions: Path? = Orientation.defaultGlobal()
+    public var contextGlobalInstructions: Path? = Orientation.defaultGlobal()
     /** Required before [build]: SoPhi never picks a model for you. */
-    var model: String? = null
+    public var model: String? = null
     /** Prices, windows and capabilities; with [priced] true, each request's cost is counted from it. */
-    var modelCatalog: ModelCatalog? = null
+    @ExperimentalSophiApi
+    public var modelCatalog: ModelCatalog? = null
     /** Whether this provider bills (a cloud API); false for a local server, whose requests cost nothing. */
-    var priced: Boolean = false
+    public var priced: Boolean = false
     /** The catalog provider to prefer when an id is listed by several (`anthropic`, `openrouter`, …). */
-    var catalogProvider: String? = null
+    public var catalogProvider: String? = null
     private var maxUsd: Double? = null
     /**
      * A meter the host already put under its own wrappers (e.g. System 1, so locally served judgments
      * aren't billed): [provider] is then used as is and this one counts. Null = the builder wraps [provider].
      */
-    var metered: MeteredProvider? = null
+    @ExperimentalSophiApi
+    public var metered: MeteredProvider? = null
     /** Stops the session's work once it has cost [maxUsd] dollars: the turn ends with TurnStopReason.BudgetExceeded. */
-    fun budget(maxUsd: Double): RuntimeBuilder = apply { this.maxUsd = maxUsd }
+    public fun budget(maxUsd: Double): RuntimeBuilder = apply { this.maxUsd = maxUsd }
     private var fallbacks: List<FallbackModel> = emptyList()
     /**
      * Models to try, in order, when the session's model is unavailable (server down, model not loaded, 5xx):
      * the rest of that turn runs on the next one, and the turn reports it (TurnEvent.ModelFallback).
      * None by default. Only what is listed here is ever tried, so a cloud model is used only if you list one.
      */
-    fun fallback(vararg models: FallbackModel): RuntimeBuilder = apply { fallbacks = models.toList() }
-    var maxTokens: Int = 4096
-    var temperature: Double = 0.7
-    var systemPrompt: String? = null
+    public fun fallback(vararg models: FallbackModel): RuntimeBuilder = apply { fallbacks = models.toList() }
+    public var maxTokens: Int = 4096
+    public var temperature: Double = 0.7
+    public var systemPrompt: String? = null
     /** The prompt that comes first, before [systemPrompt]. Defaults to [DefaultPrompt.BASE]; a host with fewer tools replaces it. */
-    var basePrompt: String = DefaultPrompt.BASE
-    var sessionsDir: Path = Path.of(System.getProperty("user.home"), ".sophi", "sessions")
+    public var basePrompt: String = DefaultPrompt.BASE
+    public var sessionsDir: Path = Path.of(System.getProperty("user.home"), ".sophi", "sessions")
     /** The most of one tool result the model sees at once; the rest is paged with `result_read`. A small window shrinks it to 20% of the window. */
-    var resultPageChars: Int = dev.sophi.core.tools.DEFAULT_RESULT_PAGE_CHARS
-    var skillsDir: Path = Path.of(System.getProperty("user.home"), ".sophi", "skills")
+    public var resultPageChars: Int = dev.sophi.core.tools.DEFAULT_RESULT_PAGE_CHARS
+    public var skillsDir: Path = Path.of(System.getProperty("user.home"), ".sophi", "skills")
     /** Plugins installed by `sophi install git:...`; each loads only while its jar matches its pin (see [InstalledPlugins]). */
-    var pluginsDir: Path = InstalledPlugins.DEFAULT_DIR
-    var memoryHome: Path = JanesPalaceConfig.DEFAULT_HOME
+    public var pluginsDir: Path = InstalledPlugins.DEFAULT_DIR
+    public var memoryHome: Path = JanesPalaceConfig.DEFAULT_HOME
     /** The shared server root memory lives on; null = shared only when [memoryHome] is the default (ADR-041 M6),
      *  embedded at any other home. Tests set both to temp directories. */
-    var memorySharedRoot: Path? = null
+    public var memorySharedRoot: Path? = null
 
     private val tools: MutableList<Tool> = mutableListOf()
     private val plugins: MutableList<SophiPlugin> = mutableListOf()
@@ -130,7 +132,7 @@ class RuntimeBuilder {
 
     /** Names untitled sessions after their first turn with one short model call (see SessionTitlePlugin).
      *  [onTitled] is told when a title is set, e.g. to refresh a session list. */
-    fun autoTitleSessions(onTitled: (sessionId: String, title: String) -> Unit = { _, _ -> }): RuntimeBuilder =
+    public fun autoTitleSessions(onTitled: (sessionId: String, title: String) -> Unit = { _, _ -> }): RuntimeBuilder =
         apply { autoTitles = onTitled }
     private var learningEmbeddingProvider: EmbeddingProvider? = null
     private var scheduleDir: Path? = null
@@ -142,7 +144,7 @@ class RuntimeBuilder {
      * [SophiRuntime.approvePlan] / [SophiRuntime.runPlan] replay exactly. [trustReadOnlyHints]: a tool its MCP server
      * calls read-only runs without asking in these turns.
      */
-    fun planFirst(
+    public fun planFirst(
         mode: dev.sophi.core.dryrun.PlanFirst = dev.sophi.core.dryrun.PlanFirst.OUTSIDE,
         trustReadOnlyHints: Boolean = true,
         dir: Path = Path.of(System.getProperty("user.home"), ".sophi", "plans"),
@@ -152,7 +154,7 @@ class RuntimeBuilder {
     private var agentsDirConfig: AgentsDirConfig? = null
     private var builtinToolsConfig: BuiltinToolsConfig? = null
     /** Where background `bash` jobs write their output (per process, under its pid). */
-    var jobsHome: Path = Path.of(System.getProperty("user.home"), ".sophi", "jobs")
+    public var jobsHome: Path = Path.of(System.getProperty("user.home"), ".sophi", "jobs")
     private var checkpointsConfig: Pair<Path, (String) -> Unit>? = null
     private var auditSink: AuditSink? = null
     private var permissionRules: dev.sophi.core.permissions.PermissionRules? = null
@@ -167,35 +169,35 @@ class RuntimeBuilder {
     private var foreignSkillDirs: List<Path> = emptyList()
     private var configVersionRef: Pair<String, VersionStore>? = null
 
-    fun tool(t: Tool): RuntimeBuilder = apply { tools.add(t) }
+    public fun tool(t: Tool): RuntimeBuilder = apply { tools.add(t) }
     /**
      * Gives the agent the context index (ADR-041): search_context, read_context, project_map, find_symbol, related (SOPHI_CONTEXT_TOOLS=all|core|none
      * picks all five, search + read only, or none), and
      * a rescan after it edits files. [project] returns the session's bound project id (null = unbound: only global projects are searched, no orientation).
      * With [owned] the runtime closes [engine] on [SophiRuntime.close].
      */
-    fun context(engine: ContextEngine, owned: Boolean = true, project: ProjectOf): RuntimeBuilder =
+    public fun context(engine: ContextEngine, owned: Boolean = true, project: ProjectOf): RuntimeBuilder =
         apply { contextConfig = Triple(engine, project, owned) }
 
-    fun plugin(p: SophiPlugin): RuntimeBuilder = apply { plugins.add(p) }
-    fun confirmationPolicy(policy: ConfirmationPolicy): RuntimeBuilder = apply { confirmationPolicy = policy }
-    fun grants(names: Set<String>): RuntimeBuilder = apply { grants = names }
-    fun mcpConfig(path: Path): RuntimeBuilder = apply { mcpConfigPath = path }
+    public fun plugin(p: SophiPlugin): RuntimeBuilder = apply { plugins.add(p) }
+    public fun confirmationPolicy(policy: ConfirmationPolicy): RuntimeBuilder = apply { confirmationPolicy = policy }
+    public fun grants(names: Set<String>): RuntimeBuilder = apply { grants = names }
+    public fun mcpConfig(path: Path): RuntimeBuilder = apply { mcpConfigPath = path }
     /** Deferral threshold for MCP servers when no mcp.json is given (a loaded mcp.json's own value wins). */
-    fun deferToolsOver(n: Int): RuntimeBuilder = apply { deferToolsOver = n }
-    fun mcpClientManager(manager: McpClientManager): RuntimeBuilder = apply { mcpClientManager = manager }
+    public fun deferToolsOver(n: Int): RuntimeBuilder = apply { deferToolsOver = n }
+    public fun mcpClientManager(manager: McpClientManager): RuntimeBuilder = apply { mcpClientManager = manager }
 
     /**
      * Secrets for MCP servers: `${secret:name}` in mcp.json resolves from [store] (the macOS Keychain by default), and
      * remote servers can sign in (see [SophiRuntime.mcpLogin]). Every value is masked out of tool results and errors.
      * Ignored when the host passes its own [mcpClientManager].
      */
-    fun credentials(store: dev.sophi.core.credentials.CredentialStore? = null): RuntimeBuilder = apply {
+    public fun credentials(store: dev.sophi.core.credentials.CredentialStore? = null): RuntimeBuilder = apply {
         credentialStore = store ?: dev.sophi.core.credentials.KeychainCredentialStore(mask = secretMask)
     }
 
     /** Told when an MCP server needs sign-in (none stored, or refresh refused), at connect or mid-session; once per failure streak. Default: stderr. */
-    fun onMcpSignInNeeded(callback: (server: String) -> Unit): RuntimeBuilder = apply { onMcpSignInNeeded = callback }
+    public fun onMcpSignInNeeded(callback: (server: String) -> Unit): RuntimeBuilder = apply { onMcpSignInNeeded = callback }
 
     /** Tests only: the connectors and sign-in the built manager uses. */
     internal fun mcpWiring(stdio: dev.sophi.mcp.McpConnector, http: dev.sophi.mcp.McpConnector, oauth: dev.sophi.mcp.auth.McpOAuth?) =
@@ -207,15 +209,15 @@ class RuntimeBuilder {
      * or a tool that dispatches to its siblings. Tools registered after [build] are picked up on
      * the next turn, the same way MCP tools connected at runtime are.
      */
-    fun toolRegistry(registry: ToolRegistry): RuntimeBuilder = apply { providedRegistry = registry }
+    public fun toolRegistry(registry: ToolRegistry): RuntimeBuilder = apply { providedRegistry = registry }
 
-    fun loopGuard(policy: LoopGuardPolicy): RuntimeBuilder = apply { loopGuardPolicy = policy }
-    fun learning(config: LearningConfig, embeddingProvider: EmbeddingProvider? = null): RuntimeBuilder =
+    public fun loopGuard(policy: LoopGuardPolicy): RuntimeBuilder = apply { loopGuardPolicy = policy }
+    public fun learning(config: LearningConfig, embeddingProvider: EmbeddingProvider? = null): RuntimeBuilder =
         apply { learningConfig = config; learningEmbeddingProvider = embeddingProvider }
-    fun schedule(dir: Path): RuntimeBuilder = apply { scheduleDir = dir }
+    public fun schedule(dir: Path): RuntimeBuilder = apply { scheduleDir = dir }
 
     /** Wraps the provider with the System-1 tier from `[home]/system1.json` (ADR-042); no file, no change. */
-    fun system1(
+    public fun system1(
         home: Path = Path.of(System.getProperty("user.home"), ".sophi"),
         onWarning: (String) -> Unit = { System.err.println(it) }
     ): RuntimeBuilder = apply { system1Config = home to onWarning }
@@ -225,11 +227,11 @@ class RuntimeBuilder {
      * calls to enforce as an allowlist. [onWarning] fires — and definitions stay empty — if any
      * file in [dir] fails to parse; never throws (see AgentDefinitionLoader.loadOrWarn).
      */
-    fun agentsDir(dir: Path, onWarning: (String) -> Unit = { System.err.println(it) }): RuntimeBuilder =
+    public fun agentsDir(dir: Path, onWarning: (String) -> Unit = { System.err.println(it) }): RuntimeBuilder =
         apply { agentsDirConfig = AgentsDirConfig(dir, onWarning) }
 
     /** Registers the standard file/shell/search/date tool set — see [buildBuiltinTools] — plus `session_search` over [sessionsDir]. */
-    fun builtinTools(root: Path, braveApiKey: String? = null, sandboxed: Boolean = false): RuntimeBuilder =
+    public fun builtinTools(root: Path, braveApiKey: String? = null, sandboxed: Boolean = false): RuntimeBuilder =
         apply { builtinToolsConfig = BuiltinToolsConfig(root, braveApiKey, sandboxed) }
 
     /**
@@ -237,7 +239,7 @@ class RuntimeBuilder {
      * [SophiRuntime.fileRestorer] can undo them. Needs [builtinTools]; [build] fails otherwise.
      * Snapshots live under [home], outside the workspace. [onWarning] fires when one can't be taken.
      */
-    fun checkpoints(
+    public fun checkpoints(
         enabled: Boolean = true,
         home: Path = Path.of(System.getProperty("user.home"), ".sophi", "checkpoints"),
         onWarning: (String) -> Unit = { System.err.println(it) }
@@ -247,26 +249,26 @@ class RuntimeBuilder {
      * Appends every tool call, approved or denied, to a JSONL file with actor, rule and result
      * (secrets redacted). Scheduled tasks audit to the same sink. [onWarning] fires when a write fails.
      */
-    fun auditLog(
+    public fun auditLog(
         path: Path = Path.of(System.getProperty("user.home"), ".sophi", "audit.jsonl"),
         onWarning: (String) -> Unit = { System.err.println(it) }
     ): RuntimeBuilder = audit(JsonlAuditSink(path, onWarning))
 
     /** Sends audit entries to a custom [sink] (retention, export). The last of [auditLog] and this wins. */
-    fun audit(sink: AuditSink): RuntimeBuilder = apply { auditSink = sink }
+    public fun audit(sink: AuditSink): RuntimeBuilder = apply { auditSink = sink }
 
     /**
      * Loads permission rules from [home] (global) and [projectRoot]/.sophi (project); every loop the runtime builds
      * enforces them. Loads now, so a malformed file throws PermissionRulesException before [build] is reached.
      * The last of this and [permissions] wins.
      */
-    fun permissionRules(
+    public fun permissionRules(
         projectRoot: Path,
         home: Path = Path.of(System.getProperty("user.home"), ".sophi")
     ): RuntimeBuilder = permissions(loadPermissionRules(projectRoot, home))
 
     /** Enforces already-loaded [rules]. The last of [permissionRules] and this wins. */
-    fun permissions(rules: dev.sophi.core.permissions.PermissionRules): RuntimeBuilder = apply { permissionRules = rules }
+    public fun permissions(rules: dev.sophi.core.permissions.PermissionRules): RuntimeBuilder = apply { permissionRules = rules }
 
     private var guardianConfig: Pair<String?, kotlin.time.Duration>? = null
 
@@ -275,7 +277,7 @@ class RuntimeBuilder {
      * reviews it and may hand it to a person or refuse it; a failed review hands it to a person. Verdicts go to
      * the audit log. Null [model] = the session's model (following a switchModel).
      */
-    fun guardian(model: String? = null, timeout: kotlin.time.Duration = 30.seconds): RuntimeBuilder =
+    public fun guardian(model: String? = null, timeout: kotlin.time.Duration = 30.seconds): RuntimeBuilder =
         apply { guardianConfig = model to timeout }
 
     private var readCheckConfig: Triple<dev.sophi.core.tools.GateMode, String?, kotlin.time.Duration>? = null
@@ -287,7 +289,7 @@ class RuntimeBuilder {
      * Without this call it is SHADOW when [guardian] is on, OFF otherwise. Null [model] = the guardian's, else the
      * session's; the guardian and the read check share one model.
      */
-    fun readCheck(mode: dev.sophi.core.tools.GateMode, model: String? = null, timeout: kotlin.time.Duration = 30.seconds): RuntimeBuilder =
+    public fun readCheck(mode: dev.sophi.core.tools.GateMode, model: String? = null, timeout: kotlin.time.Duration = 30.seconds): RuntimeBuilder =
         apply { readCheckConfig = Triple(mode, model, timeout) }
 
     private var userAsker: dev.sophi.core.tools.UserAsker? = null
@@ -296,7 +298,7 @@ class RuntimeBuilder {
      * Registers `ask_user`, answered through [asker] (the CLI's terminal, the companion's bubble). Without it the tool
      * isn't registered, so a host nobody can answer from (MCP serve, a non-interactive run) never offers it.
      */
-    fun askUser(asker: dev.sophi.core.tools.UserAsker): RuntimeBuilder = apply { userAsker = asker }
+    public fun askUser(asker: dev.sophi.core.tools.UserAsker): RuntimeBuilder = apply { userAsker = asker }
 
     private var desktop: dev.sophi.core.tools.Desktop? = null
 
@@ -304,7 +306,7 @@ class RuntimeBuilder {
      * Registers `notify`, `clipboard_read`, `clipboard_write` and `open` for whatever [desktop] can do (by default this
      * machine's own commands). A host nobody sits at (a server, a scheduled daemon) leaves it off.
      */
-    fun desktop(desktop: dev.sophi.core.tools.Desktop = dev.sophi.core.tools.SystemDesktop.detect()): RuntimeBuilder =
+    public fun desktop(desktop: dev.sophi.core.tools.Desktop = dev.sophi.core.tools.SystemDesktop.detect()): RuntimeBuilder =
         apply { this.desktop = desktop }
 
     /**
@@ -315,7 +317,7 @@ class RuntimeBuilder {
      * [builtinTools] rooted there (needs [builtinTools]; ignored without it).
      * [backgroundPolicy]: what a background subagent's calls that would ask get, since nobody can answer for it.
      */
-    fun subagentDelegation(worktrees: Boolean = false, backgroundPolicy: ConfirmationPolicy = ConfirmationPolicy.DENY_ALL): RuntimeBuilder =
+    public fun subagentDelegation(worktrees: Boolean = false, backgroundPolicy: ConfirmationPolicy = ConfirmationPolicy.DENY_ALL): RuntimeBuilder =
         apply { subagentDelegationEnabled = true; subagentWorktrees = worktrees; subagentBackgroundPolicy = backgroundPolicy }
 
     private var codeModeEnabled = false
@@ -324,10 +326,10 @@ class RuntimeBuilder {
      * Registers `code_mode`: the model runs a sandboxed JavaScript snippet whose `tools.<name>(args)` calls go through
      * the same rules, confirmation, hooks, audit and undo as its own calls. Off by default.
      */
-    fun codeMode(): RuntimeBuilder = apply { codeModeEnabled = true }
+    public fun codeMode(): RuntimeBuilder = apply { codeModeEnabled = true }
 
     /** Registers a `decompose_goal` tool; every plan version is logged under [plansDir] ([PlanLog] creates it if missing). */
-    fun goalDecomposition(
+    public fun goalDecomposition(
         plansDir: Path,
         onProgress: suspend (PlanProgressEvent) -> Unit = {}
     ): RuntimeBuilder = apply {
@@ -342,7 +344,7 @@ class RuntimeBuilder {
      * [foreignSkillDirs]: other agents' skill dirs to read too, e.g. `SkillRegistry.foreignDirs(home, cwd)`
      * for Claude Code's and `.agents` skills; read only, and SoPhi's own skill wins a name clash.
      */
-    fun skillTools(
+    public fun skillTools(
         includeAutoSkills: () -> Boolean = { true },
         foreignSkillDirs: List<Path> = emptyList()
     ): RuntimeBuilder = apply {
@@ -360,14 +362,14 @@ class RuntimeBuilder {
      * An unknown [id] is silently ignored, leaving this builder's own fields in effect; omitting
      * this call entirely preserves today's exact default behavior.
      */
-    fun configVersion(id: String, versionStore: VersionStore): RuntimeBuilder = apply { configVersionRef = id to versionStore }
+    public fun configVersion(id: String, versionStore: VersionStore): RuntimeBuilder = apply { configVersionRef = id to versionStore }
 
     /**
      * Total context window of [model], in tokens — required before [build]. Sophi compacts the
      * turn's earlier tool rounds once 80% of this is used. There is deliberately no per-model
      * lookup: you pick the model, so you state its window.
      */
-    fun contextWindowTokens(tokens: Int): RuntimeBuilder = apply { contextWindowTokens = tokens }
+    public fun contextWindowTokens(tokens: Int): RuntimeBuilder = apply { contextWindowTokens = tokens }
 
     private var supportsImagesFn: ((String) -> Boolean)? = null
 
@@ -376,7 +378,7 @@ class RuntimeBuilder {
      * applies at once). Default: the [modelCatalog]'s vision flag (by id, else a local build's base model); false without a catalog,
      * so a model nobody vouched for only ever gets the text.
      */
-    fun supportsImages(fn: (model: String) -> Boolean): RuntimeBuilder = apply { supportsImagesFn = fn }
+    public fun supportsImages(fn: (model: String) -> Boolean): RuntimeBuilder = apply { supportsImagesFn = fn }
 
     /**
      * Enables Jane's Theory long-term memory (experimental). [embeddingBaseUrl] is probed once at
@@ -387,7 +389,7 @@ class RuntimeBuilder {
      * OpenAI-compat embedding provider from [embeddingBaseUrl] — lets tests exercise the
      * probe-success and probe-failure paths without a real embeddings endpoint.
      */
-    fun memory(
+    public fun memory(
         embeddingModel: String,
         embeddingBaseUrl: String,
         embeddingApiKey: String? = null,
@@ -407,9 +409,9 @@ class RuntimeBuilder {
     private var householdMemory: JanesPalace? = null
 
     /** The household's shared memory, recalled next to this runtime's own. Ignored when [memory] is off; never closed here. */
-    fun householdMemory(palace: JanesPalace): RuntimeBuilder = apply { householdMemory = palace }
+    public fun householdMemory(palace: JanesPalace): RuntimeBuilder = apply { householdMemory = palace }
 
-    fun build(): SophiRuntime {
+    public fun build(): SophiRuntime {
         val model = requireNotNull(model) { "model must be set before calling build()" }
         // Innermost of the wrappers, so a judgment System 1 serves locally is never billed or refused.
         val given = requireNotNull(provider) { "provider must be set before calling build()" }

@@ -25,25 +25,26 @@ private fun estimateTokens(r: CompletionRequest): Int =
  * What this session's model requests cost, priced by [price] (null = not billed: local, or not in the
  * catalog). [maxUsd] is the session budget; a host may change it at any time.
  */
-class CostMeter(private val price: (model: String) -> ModelInfo?, @Volatile var maxUsd: Double? = null) {
+@ExperimentalSophiApi
+public class CostMeter(private val price: (model: String) -> ModelInfo?, @Volatile public var maxUsd: Double? = null) {
     private var total = 0.0
 
-    val totalUsd: Double @Synchronized get() = total
+    public val totalUsd: Double @Synchronized get() = total
 
     /** Whether [model] is billed at all, i.e. the catalog has its price. */
-    fun priced(model: String): Boolean = price(model)?.priced == true
+    public fun priced(model: String): Boolean = price(model)?.priced == true
 
-    fun record(model: String, usage: TokenUsage) = record(price(model), usage)
+    public fun record(model: String, usage: TokenUsage): Unit = record(price(model), usage)
 
     /** [usage] priced at [info]; nothing when it isn't priced. */
     @Synchronized
-    fun record(info: ModelInfo?, usage: TokenUsage) {
+    public fun record(info: ModelInfo?, usage: TokenUsage) {
         if (info?.priced != true) return
         total += cost(info, usage)
     }
 
     /** The stop message once the budget is spent, else null. A session that has cost nothing is never over, even with a $0 budget. */
-    fun overBudget(): String? {
+    public fun overBudget(): String? {
         val max = maxUsd ?: return null
         val spent = totalUsd
         return if (spent > 0 && spent >= max)
@@ -51,12 +52,12 @@ class CostMeter(private val price: (model: String) -> ModelInfo?, @Volatile var 
         else null
     }
 
-    companion object {
+    public companion object {
         /**
          * USD for one request: input includes cache reads, which are billed at the cache price when there is one.
          * ponytail: cache writes are billed as plain input (~25% under on Anthropic writes); add cache_write when exact bills matter.
          */
-        fun cost(info: ModelInfo, usage: TokenUsage): Double {
+        public fun cost(info: ModelInfo, usage: TokenUsage): Double {
             val input = info.inputUsdPerM ?: return 0.0
             val output = info.outputUsdPerM ?: return 0.0
             val cached = usage.cacheReadTokens.coerceIn(0, usage.inputTokens)
@@ -70,7 +71,7 @@ class CostMeter(private val price: (model: String) -> ModelInfo?, @Volatile var 
  * [provider] null = the session's own provider (another model on the same server); [price] is what a
  * model on its own provider costs, null when it is free (a local server).
  */
-data class FallbackModel(
+public data class FallbackModel(
     val model: String,
     val contextWindowTokens: Int,
     val provider: LLMProvider? = null,
@@ -89,11 +90,12 @@ internal class FallbackTurn(val onSwitch: suspend (TurnEvent.ModelFallback) -> U
  * another model (an escalation model, a System-1 student) keep theirs. When the active model is
  * unavailable before it answered, the request goes to the next of [fallbacks] for the rest of the turn.
  */
-class MeteredProvider(private val delegate: LLMProvider, val meter: CostMeter, private val startModel: String) : LLMProvider {
-    @Volatile var activeModel: String = startModel
+@ExperimentalSophiApi
+public class MeteredProvider(private val delegate: LLMProvider, public val meter: CostMeter, private val startModel: String) : LLMProvider {
+    @Volatile public var activeModel: String = startModel
 
     /** Tried in order when the active model is unavailable. Empty: no fallback, an error fails the request. */
-    @Volatile var fallbacks: List<FallbackModel> = emptyList()
+    @Volatile public var fallbacks: List<FallbackModel> = emptyList()
 
     override val name: String get() = delegate.name
 
@@ -175,9 +177,9 @@ class MeteredProvider(private val delegate: LLMProvider, val meter: CostMeter, p
         }
     }
 
-    companion object {
+    public companion object {
         /** [provider] metered against [catalog]; [priced] false (a local server) means nothing is ever billed. */
-        fun wrap(provider: LLMProvider, model: String, catalog: ModelCatalog?, priced: Boolean, catalogProvider: String?): MeteredProvider =
+        public fun wrap(provider: LLMProvider, model: String, catalog: ModelCatalog?, priced: Boolean, catalogProvider: String?): MeteredProvider =
             provider as? MeteredProvider ?: MeteredProvider(
                 provider,
                 CostMeter({ m -> if (priced) catalog?.find(m, catalogProvider) else null }),

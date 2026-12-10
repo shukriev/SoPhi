@@ -26,19 +26,20 @@ import kotlin.io.path.readBytes
  * `META-INF/services/dev.sophi.extensions.SophiPlugin`. Nothing from the repo is built or run during
  * install. At startup a jar loads only while it still matches its pin.
  */
-object InstalledPlugins {
-    const val LOCK = "plugins.lock.json"
-    const val JAR = "plugin.jar"
-    val DEFAULT_DIR: Path = Path.of(System.getProperty("user.home"), ".sophi", "plugins")
+@InternalSophiApi
+public object InstalledPlugins {
+    public const val LOCK: String = "plugins.lock.json"
+    public const val JAR: String = "plugin.jar"
+    public val DEFAULT_DIR: Path = Path.of(System.getProperty("user.home"), ".sophi", "plugins")
     private val SERVICES = "META-INF/services/" + SophiPlugin::class.java.name
     private val NAME = Regex("[A-Za-z0-9][A-Za-z0-9._-]*")
 
     /** What an install would bring in; [replaces] is the pin an `--update` moves. */
-    data class Preview(
+    public data class Preview(
         val name: String, val source: String, val commit: String, val sha256: String,
         val declares: List<String>, val replaces: SkillPin?
     ) {
-        fun describe(): String = buildString {
+        public fun describe(): String = buildString {
             appendLine("Plugin:   $name")
             appendLine("From:     $source")
             replaces?.let { appendLine("Replaces: commit ${it.commit}") }
@@ -54,7 +55,7 @@ object InstalledPlugins {
      * Fetches [source] (`git:<url>[#ref]`), hands [confirm] the [Preview], and installs only on yes.
      * Returns the new pin, or null when declined. An installed name is refused unless [update].
      */
-    fun install(source: String, dir: Path = DEFAULT_DIR, update: Boolean = false, confirm: (Preview) -> Boolean): SkillPin? {
+    public fun install(source: String, dir: Path = DEFAULT_DIR, update: Boolean = false, confirm: (Preview) -> Boolean): SkillPin? {
         require(source.startsWith("git:")) { "plugins install from git only: git:<url>[#ref]" }
         val url = source.removePrefix("git:")
         val name = url.substringBefore('#').trimEnd('/').substringAfterLast('/').substringAfterLast(':').removeSuffix(".git")
@@ -82,9 +83,9 @@ object InstalledPlugins {
         }
     }
 
-    fun list(dir: Path = DEFAULT_DIR): Map<String, SkillPin> = SkillLock.read(dir, LOCK)
+    public fun list(dir: Path = DEFAULT_DIR): Map<String, SkillPin> = SkillLock.read(dir, LOCK)
 
-    fun remove(dir: Path = DEFAULT_DIR, name: String): Boolean {
+    public fun remove(dir: Path = DEFAULT_DIR, name: String): Boolean {
         val pins = list(dir)
         if (name !in pins) return false
         dir.resolve(name).toFile().deleteRecursively()
@@ -96,7 +97,7 @@ object InstalledPlugins {
      * The plugins in jars that still match their pin, found by [java.util.ServiceLoader] through one class
      * loader over those jars. A jar with no pin, or changed since install, is skipped and told to [onRefused].
      */
-    fun load(dir: Path = DEFAULT_DIR, onRefused: (String) -> Unit = { System.err.println(it) }): List<SophiPlugin> {
+    public fun load(dir: Path = DEFAULT_DIR, onRefused: (String) -> Unit = { System.err.println(it) }): List<SophiPlugin> {
         if (!dir.isDirectory()) return emptyList()
         val pins = list(dir)
         val jars = dir.listDirectoryEntries().sorted().filter { it.resolve(JAR).isRegularFile() }.mapNotNull { d ->

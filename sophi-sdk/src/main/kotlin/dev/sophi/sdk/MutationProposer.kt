@@ -20,7 +20,7 @@ private val json = Json { ignoreUnknownKeys = true }
  * mutation happened; the caller can tell "no change" apart from "a real proposal" simply by
  * comparing the result against [incumbent].
  */
-suspend fun proposeMutation(
+internal suspend fun proposeMutation(
     provider: LLMProvider,
     model: String,
     incumbent: HarnessConfig,

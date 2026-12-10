@@ -9,10 +9,11 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import java.nio.file.Path
 
-sealed class LearnResult {
-    object NotReusable : LearnResult()
-    data class Learned(val id: String, val title: String, val updated: Boolean) : LearnResult()
-    data class Dropped(val stage: String, val reasons: List<String>) : LearnResult()
+@ExperimentalSophiApi
+public sealed class LearnResult {
+    public object NotReusable : LearnResult()
+    public data class Learned(val id: String, val title: String, val updated: Boolean) : LearnResult()
+    public data class Dropped(val stage: String, val reasons: List<String>) : LearnResult()
 }
 
 /**
@@ -21,7 +22,8 @@ sealed class LearnResult {
  * Every outcome except "not reusable" is one line in [log]. It never throws.
  */
 /** [maxTokens] should be the chat profile's: reasoning models think inside that budget first. */
-class AutoSkillLearner(
+@ExperimentalSophiApi
+public class AutoSkillLearner(
     provider: LLMProvider,
     model: String,
     skillsDir: Path,
@@ -34,7 +36,7 @@ class AutoSkillLearner(
     private val store = AutoSkillStore(skillsDir)
 
     /** [canSave] is asked right before writing: the user may switch learning off while this runs. */
-    suspend fun learn(turn: FinishedTurn, fromWeb: Boolean, canSave: () -> Boolean = { true }): LearnResult {
+    public suspend fun learn(turn: FinishedTurn, fromWeb: Boolean, canSave: () -> Boolean = { true }): LearnResult {
         val result = try { run(turn, fromWeb, canSave) } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
