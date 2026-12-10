@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<project xmlns="http://maven.apache.org/POM/4.0.0"
+<project child.project.url.inherit.append.path="false" xmlns="http://maven.apache.org/POM/4.0.0"
          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
     <modelVersion>4.0.0</modelVersion>
@@ -9,6 +9,27 @@
     <version>1.0.0-SNAPSHOT</version>
     <packaging>pom</packaging>
     <name>Sophi — Parent</name>
+    <description>Parent POM for the Sophi agent harness modules.</description>
+    <url>https://github.com/shukriev/SoPhi</url>
+
+    <licenses>
+        <license>
+            <name>Apache-2.0</name>
+            <url>https://www.apache.org/licenses/LICENSE-2.0.txt</url>
+            <distribution>repo</distribution>
+        </license>
+    </licenses>
+    <developers>
+        <developer>
+            <id>shukriev</id>
+            <name>shukriev</name>
+        </developer>
+    </developers>
+    <scm child.scm.connection.inherit.append.path="false" child.scm.developerConnection.inherit.append.path="false" child.scm.url.inherit.append.path="false">
+        <connection>scm:git:https://github.com/shukriev/SoPhi.git</connection>
+        <developerConnection>scm:git:git@github.com:shukriev/SoPhi.git</developerConnection>
+        <url>https://github.com/shukriev/SoPhi</url>
+    </scm>
 
     <modules>
         <module>sophi-ai</module>
@@ -368,6 +389,77 @@ java.util.logging.FileHandler.formatter = com.arcadedb.log.LogFormatter
     </pluginRepositories>
 
     <profiles>
+        <!-- mvn -P release deploy: signed jars with sources and javadoc to Maven Central (.github/workflows/release.yml).
+             Only sophi-sdk and what it depends on are published; excludeArtifacts keeps the rest out of the bundle. -->
+        <profile>
+            <id>release</id>
+            <properties>
+                <!-- -DautoPublish=true releases a validated deployment without the manual step in the Central portal -->
+                <autoPublish>false</autoPublish>
+            </properties>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-source-plugin</artifactId>
+                        <version>3.4.0</version>
+                        <executions>
+                            <execution>
+                                <id>attach-sources</id>
+                                <goals><goal>jar-no-fork</goal></goals>
+                            </execution>
+                        </executions>
+                    </plugin>
+                    <plugin>
+                        <groupId>org.jetbrains.dokka</groupId>
+                        <artifactId>dokka-maven-plugin</artifactId>
+                        <version>2.3.1</version>
+                        <executions>
+                            <execution>
+                                <phase>package</phase>
+                                <goals><goal>javadocJar</goal></goals>
+                            </execution>
+                        </executions>
+                    </plugin>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-gpg-plugin</artifactId>
+                        <version>3.2.8</version>
+                        <executions>
+                            <execution>
+                                <id>sign-artifacts</id>
+                                <phase>verify</phase>
+                                <goals><goal>sign</goal></goals>
+                                <configuration>
+                                    <gpgArguments>
+                                        <arg>--pinentry-mode</arg>
+                                        <arg>loopback</arg>
+                                    </gpgArguments>
+                                </configuration>
+                            </execution>
+                        </executions>
+                    </plugin>
+                    <plugin>
+                        <groupId>org.sonatype.central</groupId>
+                        <artifactId>central-publishing-maven-plugin</artifactId>
+                        <version>0.12.0</version>
+                        <extensions>true</extensions>
+                        <configuration>
+                            <publishingServerId>central</publishingServerId>
+                            <autoPublish>${autoPublish}</autoPublish>
+                            <excludeArtifacts>
+                                <artifact>sophi-hub</artifact>
+                                <artifact>sophi-gateway</artifact>
+                                <artifact>sophi-gateway-discord</artifact>
+                                <artifact>sophi-calendar</artifact>
+                                <artifact>sophi-cli</artifact>
+                                <artifact>sophi-web</artifact>
+                            </excludeArtifacts>
+                        </configuration>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
         <!-- On Windows the checkout path starts with a drive ("D:\..."), which can't follow the temp dir mid-path:
              keep one folder per checkout and module, emptied every run, inside the module's own target folder. -->
         <profile>

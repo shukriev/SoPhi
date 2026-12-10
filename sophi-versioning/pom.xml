@@ -12,6 +12,7 @@
 
     <artifactId>sophi-versioning</artifactId>
     <name>Sophi — Versioning</name>
+    <description>Version history and revert for Sophi skills, lessons, configs and agent definitions.</description>
 
     <dependencies>
         <dependency>

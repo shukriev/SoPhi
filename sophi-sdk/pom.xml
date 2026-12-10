@@ -12,6 +12,7 @@
 
     <artifactId>sophi-sdk</artifactId>
     <name>Sophi — Embeddable SDK</name>
+    <description>Embed the Sophi agent runtime in a JVM app, plus the ACP and RPC servers.</description>
 
     <dependencies>
         <dependency>

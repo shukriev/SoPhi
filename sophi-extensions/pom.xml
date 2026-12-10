@@ -12,6 +12,7 @@
 
     <artifactId>sophi-extensions</artifactId>
     <name>Sophi — Extension/Plugin SPI</name>
+    <description>Sophi plugins and lifecycle hooks.</description>
 
     <dependencies>
         <dependency>

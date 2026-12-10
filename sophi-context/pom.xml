@@ -12,6 +12,7 @@
 
     <artifactId>sophi-context</artifactId>
     <name>Sophi — Context</name>
+    <description>Indexes your projects for Sophi's search_context tool.</description>
 
     <dependencies>
         <dependency><groupId>com.sophiloop</groupId><artifactId>sophi-ai</artifactId></dependency>

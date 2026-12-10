@@ -12,6 +12,7 @@
 
     <artifactId>sophi-memory</artifactId>
     <name>Sophi — Memory</name>
+    <description>Long-term memory for Sophi agents (Jane's Theory).</description>
 
     <dependencies>
         <dependency>
