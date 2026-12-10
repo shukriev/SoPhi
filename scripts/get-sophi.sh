@@ -1,7 +1,7 @@
 #!/bin/sh
 # Installs the latest released sophi CLI on macOS or Linux, no checkout needed:
 #   curl -fsSL https://raw.githubusercontent.com/shukriev/SoPhi/main/scripts/get-sophi.sh | sh
-# Pin a version with SOPHI_VERSION=cli-v0.9.0. Re-run to upgrade.
+# Pin a version with SOPHI_VERSION=v1.2.0. Re-run to upgrade.
 # (scripts/install.sh is the other path: build from a local checkout of main.)
 set -eu
 
@@ -24,10 +24,10 @@ tag="${SOPHI_VERSION:-}"
 if [ -z "$tag" ]; then
     # Not /releases/latest: voice-tools releases live in the same repo.
     tag="$(curl -fsSL "https://api.github.com/repos/$repo/releases?per_page=100" \
-        | grep -o '"tag_name": *"cli-v[^"]*"' | head -n 1 | sed -E 's/.*"(cli-v[^"]*)"/\1/')"
+        | grep -oE '"tag_name": *"(cli-)?v[0-9][^"]*"' | head -n 1 | sed -E 's/.*"((cli-)?v[^"]*)"/\1/')"
 fi
 if [ -z "$tag" ]; then
-    echo "Error: no cli-v* release found in $repo." >&2
+    echo "Error: no v* release found in $repo." >&2
     exit 1
 fi
 

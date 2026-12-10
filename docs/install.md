@@ -3,7 +3,7 @@
 [← Back to the README](../README.md)
 
 
-**Installers (no Java needed).** Download from the newest `cli-v*`
+**Installers (no Java needed).** Download from the newest `v*`
 [release](https://github.com/shukriev/SoPhi/releases): `sophi-macos-arm64.pkg` (Apple Silicon), `sophi-macos-x64.pkg`
 (Intel) or `sophi-windows-x64.msi`, open it, then run `sophi` in a new terminal. Until code signing is set up,
 they are unsigned: on macOS approve the package once under System Settings → Privacy & Security;
@@ -22,8 +22,8 @@ curl -fsSL https://raw.githubusercontent.com/shukriev/SoPhi/main/scripts/get-sop
 irm https://raw.githubusercontent.com/shukriev/SoPhi/main/scripts/get-sophi.ps1 | iex
 ```
 
-Re-run to upgrade; set `SOPHI_VERSION=cli-v<x.y.z>` to pin a release. Maintainers publish
-a release by pushing a `cli-v*` tag (`.github/workflows/cli-release.yml`).
+Re-run to upgrade; set `SOPHI_VERSION=v<x.y.z>` to pin a release. Maintainers publish
+a release by pushing a `v*` tag (`.github/workflows/cli-release.yml` and `release.yml`).
 
 ## 🚀 Build
 
