@@ -5,7 +5,7 @@
     <modelVersion>4.0.0</modelVersion>
 
     <parent>
-        <groupId>dev.sophi</groupId>
+        <groupId>com.sophiloop</groupId>
         <artifactId>sophi-parent</artifactId>
         <version>1.0.0-SNAPSHOT</version>
     </parent>
@@ -15,51 +15,51 @@
 
     <dependencies>
         <dependency>
-            <groupId>dev.sophi</groupId>
+            <groupId>com.sophiloop</groupId>
             <artifactId>sophi-ai</artifactId>
         </dependency>
         <dependency>
-            <groupId>dev.sophi</groupId>
+            <groupId>com.sophiloop</groupId>
             <artifactId>sophi-core</artifactId>
         </dependency>
         <dependency>
-            <groupId>dev.sophi</groupId>
+            <groupId>com.sophiloop</groupId>
             <artifactId>sophi-extensions</artifactId>
         </dependency>
         <dependency>
-            <groupId>dev.sophi</groupId>
+            <groupId>com.sophiloop</groupId>
             <artifactId>sophi-learning</artifactId>
         </dependency>
         <dependency>
-            <groupId>dev.sophi</groupId>
+            <groupId>com.sophiloop</groupId>
             <artifactId>sophi-memory</artifactId>
         </dependency>
         <dependency>
-            <groupId>dev.sophi</groupId>
+            <groupId>com.sophiloop</groupId>
             <artifactId>sophi-mcp</artifactId>
         </dependency>
         <dependency>
-            <groupId>dev.sophi</groupId>
+            <groupId>com.sophiloop</groupId>
             <artifactId>sophi-hub</artifactId>
         </dependency>
         <dependency>
-            <groupId>dev.sophi</groupId>
+            <groupId>com.sophiloop</groupId>
             <artifactId>sophi-schedule</artifactId>
         </dependency>
         <dependency>
-            <groupId>dev.sophi</groupId>
+            <groupId>com.sophiloop</groupId>
             <artifactId>sophi-calendar</artifactId>
         </dependency>
         <dependency>
-            <groupId>dev.sophi</groupId>
+            <groupId>com.sophiloop</groupId>
             <artifactId>sophi-skills</artifactId>
         </dependency>
         <dependency>
-            <groupId>dev.sophi</groupId>
+            <groupId>com.sophiloop</groupId>
             <artifactId>sophi-sdk</artifactId>
         </dependency>
         <dependency>
-            <groupId>dev.sophi</groupId>
+            <groupId>com.sophiloop</groupId>
             <artifactId>sophi-versioning</artifactId>
         </dependency>
         <dependency>
