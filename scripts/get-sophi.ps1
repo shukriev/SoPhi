@@ -1,6 +1,6 @@
 # Installs the latest released sophi CLI on Windows, no checkout needed:
 #   irm https://raw.githubusercontent.com/shukriev/SoPhi/main/scripts/get-sophi.ps1 | iex
-# Pin a version with $env:SOPHI_VERSION = 'cli-v0.9.0'. Re-run to upgrade.
+# Pin a version with $env:SOPHI_VERSION = 'v1.2.0'. Re-run to upgrade.
 $ErrorActionPreference = 'Stop'
 
 $repo = 'shukriev/SoPhi'
@@ -18,9 +18,9 @@ $tag = $env:SOPHI_VERSION
 if (-not $tag) {
     # Not /releases/latest: voice-tools releases live in the same repo.
     $releases = Invoke-RestMethod "https://api.github.com/repos/$repo/releases?per_page=100"
-    $tag = ($releases | Where-Object { $_.tag_name -like 'cli-v*' } | Select-Object -First 1).tag_name
+    $tag = ($releases | Where-Object { $_.tag_name -match '^(cli-)?v\d' } | Select-Object -First 1).tag_name
 }
-if (-not $tag) { throw "No cli-v* release found in $repo." }
+if (-not $tag) { throw "No v* release found in $repo." }
 
 Write-Host "Downloading sophi $tag..."
 New-Item -ItemType Directory -Force -Path $installDir | Out-Null
