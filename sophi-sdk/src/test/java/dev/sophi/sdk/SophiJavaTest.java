@@ -1,10 +1,13 @@
 package dev.sophi.sdk;
 
+import dev.sophi.ai.providers.ProviderFactoryKt;
 import dev.sophi.core.session.SessionEntry;
+import dev.sophi.sdk.SophiJava;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
@@ -67,5 +70,27 @@ class SophiJavaTest {
         sophi.close();
         List<SessionEntry> branch = sophi.getRuntime().getSessionManager().load(id).branch();
         assertEquals("UserStopped", branch.get(branch.size() - 1).getMetadata().get("stopReason"));
+    }
+
+    /** docs/sdk.md "From Java", verbatim; extra lines: a temp sessions dir, no usage log, a fake provider set after the real one. */
+    @Test
+    void docsJavaExampleCompilesAndRuns() throws Exception {
+try (SophiJava sophi = SophiJava.build(b -> {
+    b.setProvider(ProviderFactoryKt.buildOpenAiCompatProvider(
+        "http://localhost:11434/v1",           // Ollama; vLLM is typically :8000/v1
+        null,                                  // no-auth mode for local servers
+        "qwen2.5:7b",
+        "openai-compat", Duration.ofSeconds(60), 2, null));
+    b.setProvider(JavaFakes.replying("ok"));
+    b.setSessionsDir(dir);
+    b.setUsageLogPath(null);
+    b.setModel("qwen2.5:7b");
+    b.contextWindowTokens(32_768);
+    b.setSystemPrompt("You are a build assistant.");
+})) {
+    String id = sophi.newSession("release-check").get();
+    String reply = sophi.turn(id, "What changed since the last tag?").get();
+    assertEquals("ok", reply);
+}
     }
 }

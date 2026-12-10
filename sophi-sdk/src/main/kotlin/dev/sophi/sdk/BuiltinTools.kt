@@ -41,8 +41,7 @@ import java.nio.file.Path
  * [BashSandbox.set]); [sandboxed] starts it in seatbelt on a Mac that has it (writes outside the
  * workspace, temp and tool caches fail).
  */
-@InternalSophiApi
-public fun buildBuiltinTools(root: Path = Path.of("").toAbsolutePath(), braveApiKey: String? = null, sandboxed: Boolean = false,
+internal fun buildBuiltinTools(root: Path = Path.of("").toAbsolutePath(), braveApiKey: String? = null, sandboxed: Boolean = false,
     sandbox: BashSandbox = BashSandbox(root).apply { if (sandboxed) set(SandboxMode.SEATBELT) },
     /** Background bash jobs; null = `bash(background)` is refused and `bash_output`/`bash_kill` aren't registered. */
     jobs: BashJobs? = null): List<Tool> {

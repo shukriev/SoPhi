@@ -30,6 +30,13 @@ class DocsExamplesTest : FunSpec({
         blocks.flatMap { it.lines() }.map { it.trim() }.filter { it.isNotEmpty() }.filterNot { it in here } shouldBe emptyList()
     }
 
+    test("every line of the java block in docs/sdk.md is in SophiJavaTest") {
+        val there = File("src/test/java/dev/sophi/sdk/SophiJavaTest.java").readLines().map { it.trim() }.toSet()
+        val block = Regex("```java\\n(.*?)```", RegexOption.DOT_MATCHES_ALL)
+            .findAll(File("../docs/sdk.md").readText()).single().groupValues[1]
+        block.lines().map { it.trim() }.filter { it.isNotEmpty() }.filterNot { it in there } shouldBe emptyList()
+    }
+
     test("docs/sdk.md example 1 compiles and runs") {
         val runtime = Sophi.runtime {
             sessionsDir = tempdir().toPath()
