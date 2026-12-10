@@ -15,6 +15,7 @@ val runtime = Sophi.runtime {
     provider = buildOpenAiCompatProvider(baseUrl = "http://localhost:1234/v1", apiKey = null, model = "qwen3-8b")
     model = "qwen3-8b"
     systemPrompt = "You are a build assistant."
+    contextWindowTokens(32_768)              // required: your model's context window, in tokens
 
     tool(MyCustomTool())                     // implement dev.sophi.core.tools.Tool
     grants(setOf("read_file"))               // tool names this runtime may use without confirmation
@@ -35,6 +36,7 @@ val runtime = Sophi.runtime {
     provider = buildClaudeProvider(apiKey = checkNotNull(System.getenv("ANTHROPIC_API_KEY")), model = claudeModel)
     model = claudeModel
     systemPrompt = "You are a build assistant."
+    contextWindowTokens(200_000)
 }
 ```
 
