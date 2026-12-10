@@ -59,7 +59,8 @@ dashboard, batch job) without standing up a separate service.
 
 `dev.sophi.sdk.SophiJava` wraps the runtime in `CompletableFuture`s: `newSession`,
 `turn`, and `turn` with a `Consumer<TurnEvent>` for streaming. Cancelling a turn's
-future stops the turn; the session records it as stopped by the user.
+future stops the turn; a turn already under way is saved as stopped by the user.
+`close()` waits up to 5 seconds for running turns to save themselves before closing the runtime.
 
 ```java
 import dev.sophi.ai.providers.ProviderFactoryKt;
@@ -87,11 +88,15 @@ Anything else on `SophiRuntime` is reachable through `sophi.getRuntime()`; its
 
 ## Stability
 
-The stable API (`Sophi`, `SophiRuntime`, `RuntimeBuilder`, `SophiJava` and the types they expose)
-follows semantic versioning from the first Maven Central release.
+The stable API is `Sophi`, `SophiRuntime`, `RuntimeBuilder`, `SophiJava`, `ModelInfo`,
+`FallbackModel` and `PlanFirstSettings`, except members marked with an annotation below. It follows semantic
+versioning from the first Maven Central release. Types these expose from other SoPhi modules
+(`sophi-core`, `sophi-memory`, `sophi-schedule` and the rest) aren't covered by that promise yet.
 
 APIs marked `@ExperimentalSophiApi` work, but may change in a minor release. Opt in with
 `@OptIn(ExperimentalSophiApi::class)` to use them.
 
 APIs marked `@InternalSophiApi` are SoPhi's own host glue (the CLI uses them). They carry no
 compatibility promise; don't build on them.
+
+Java callers see no opt-in check: the annotations still mark which promise applies.

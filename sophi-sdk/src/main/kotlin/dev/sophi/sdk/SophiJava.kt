@@ -4,15 +4,18 @@ import dev.sophi.core.agent.TurnEvent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.future.future
+import kotlinx.coroutines.job
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.CompletableFuture
 import java.util.function.Consumer
 
 /**
  * [SophiRuntime] for Java callers: each operation returns a [CompletableFuture]. Cancelling a turn's
  * future cancels the turn, which is saved as stopped by the user. [close] cancels running turns and
- * closes [runtime].
+ * closes [runtime], waiting up to 5 s for them to save themselves as stopped.
  */
 public class SophiJava(public val runtime: SophiRuntime) : AutoCloseable {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -27,7 +30,7 @@ public class SophiJava(public val runtime: SophiRuntime) : AutoCloseable {
         scope.future { runtime.streamTurn(sessionId, input) { onEvent.accept(it) } }
 
     override fun close() {
-        scope.cancel()
+        runBlocking { withTimeoutOrNull(5_000) { scope.coroutineContext.job.cancelAndJoin() } }
         runtime.close()
     }
 

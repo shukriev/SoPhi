@@ -56,4 +56,16 @@ class SophiJavaTest {
             assertEquals("UserStopped", reason);
         }
     }
+
+    @Test
+    void closeWaitsForARunningTurnToSaveItselfAsStopped() throws Exception {
+        CountDownLatch started = new CountDownLatch(1);
+        SophiJava sophi = sophi(JavaFakes.hanging(started));
+        String id = sophi.newSession(null).get(10, SECONDS);
+        sophi.turn(id, "hello");
+        assertTrue(started.await(5, SECONDS));
+        sophi.close();
+        List<SessionEntry> branch = sophi.getRuntime().getSessionManager().load(id).branch();
+        assertEquals("UserStopped", branch.get(branch.size() - 1).getMetadata().get("stopReason"));
+    }
 }

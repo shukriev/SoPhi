@@ -78,8 +78,10 @@ public class RuntimeBuilder {
     @ExperimentalSophiApi
     public var modelCatalog: ModelCatalog? = null
     /** Whether this provider bills (a cloud API); false for a local server, whose requests cost nothing. */
+    @ExperimentalSophiApi
     public var priced: Boolean = false
     /** The catalog provider to prefer when an id is listed by several (`anthropic`, `openrouter`, …). */
+    @ExperimentalSophiApi
     public var catalogProvider: String? = null
     private var maxUsd: Double? = null
     /**
@@ -389,6 +391,7 @@ public class RuntimeBuilder {
      * OpenAI-compat embedding provider from [embeddingBaseUrl] — lets tests exercise the
      * probe-success and probe-failure paths without a real embeddings endpoint.
      */
+    @ExperimentalSophiApi
     public fun memory(
         embeddingModel: String,
         embeddingBaseUrl: String,
@@ -409,6 +412,7 @@ public class RuntimeBuilder {
     private var householdMemory: JanesPalace? = null
 
     /** The household's shared memory, recalled next to this runtime's own. Ignored when [memory] is off; never closed here. */
+    @ExperimentalSophiApi
     public fun householdMemory(palace: JanesPalace): RuntimeBuilder = apply { householdMemory = palace }
 
     public fun build(): SophiRuntime {

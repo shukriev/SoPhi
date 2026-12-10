@@ -1,22 +1,40 @@
 package dev.sophi.sdk
 
+// docs/sdk.md imports, verbatim.
+import dev.sophi.sdk.Sophi
+import dev.sophi.ai.providers.buildOpenAiCompatProvider
+import dev.sophi.ai.providers.buildClaudeProvider
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.shouldBe
+import java.io.File
 
 // docs/sdk.md example 3, verbatim: example 1 registers it.
-private class MyCustomTool : dev.sophi.core.tools.Tool {
+class MyCustomTool : dev.sophi.core.tools.Tool {
     override val name = "my_tool"
     override val description = "Does something useful"
     override val parametersJson = """{"type":"object","properties":{}}"""
     override suspend fun execute(argumentsJson: String): String = "result"
 }
 
-/** Each ```kotlin block of docs/sdk.md, verbatim but for the provider (a fake) and paths (a temp dir). */
+/**
+ * Each ```kotlin block of docs/sdk.md, verbatim; the first test fails when the doc and this file drift.
+ * Extra lines only: a temp sessions dir, and a fake provider set after the doc's real one.
+ */
 class DocsExamplesTest : FunSpec({
+    test("every line of every kotlin block in docs/sdk.md is in this test") {
+        val here = File("src/test/kotlin/dev/sophi/sdk/DocsExamplesTest.kt").readLines().map { it.trim() }.toSet()
+        val blocks = Regex("```kotlin\\n(.*?)```", RegexOption.DOT_MATCHES_ALL)
+            .findAll(File("../docs/sdk.md").readText()).map { it.groupValues[1] }.toList()
+        blocks.size shouldBe 3
+        blocks.flatMap { it.lines() }.map { it.trim() }.filter { it.isNotEmpty() }.filterNot { it in here } shouldBe emptyList()
+    }
+
     test("docs/sdk.md example 1 compiles and runs") {
         val runtime = Sophi.runtime {
             sessionsDir = tempdir().toPath()
+            // any LLMProvider; here a local OpenAI-compatible server (LM Studio on :1234, llama.cpp on :8080)
+            provider = buildOpenAiCompatProvider(baseUrl = "http://localhost:1234/v1", apiKey = null, model = "qwen3-8b")
             provider = JavaFakes.replying("v1.2 added the doctor command.")
             model = "qwen3-8b"
             systemPrompt = "You are a build assistant."
@@ -31,16 +49,18 @@ class DocsExamplesTest : FunSpec({
         reply shouldBe "v1.2 added the doctor command."
     }
 
-    test("docs/sdk.md example 2 compiles and runs") {
-        val runtime = Sophi.runtime {
-            sessionsDir = tempdir().toPath()
-            val claudeModel = "<the Claude model id you chose>"   // required: SoPhi has no default model
-            provider = JavaFakes.replying("ok")
-            model = claudeModel
-            systemPrompt = "You are a build assistant."
-            contextWindowTokens(200_000)
+    // Compiled, not run: running it needs ANTHROPIC_API_KEY. Example 1 covers the runtime path.
+    test("docs/sdk.md example 2 compiles") {
+        @Suppress("UNUSED_VARIABLE") val example: () -> SophiRuntime = {
+            val runtime = Sophi.runtime {
+                val claudeModel = "<the Claude model id you chose>"   // required: SoPhi has no default model
+                provider = buildClaudeProvider(apiKey = checkNotNull(System.getenv("ANTHROPIC_API_KEY")), model = claudeModel)
+                model = claudeModel
+                systemPrompt = "You are a build assistant."
+                contextWindowTokens(200_000)
+            }
+            runtime
         }
-        runtime.config.model shouldBe "<the Claude model id you chose>"
     }
 
     test("docs/sdk.md example 3 compiles and runs") {
