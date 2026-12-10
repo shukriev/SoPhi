@@ -23,7 +23,8 @@ irm https://raw.githubusercontent.com/shukriev/SoPhi/main/scripts/get-sophi.ps1 
 ```
 
 Re-run to upgrade; set `SOPHI_VERSION=v<x.y.z>` to pin a release. Maintainers publish
-a release by pushing a `v*` tag (`.github/workflows/cli-release.yml` and `release.yml`).
+a release by pushing a `v*` tag (`.github/workflows/cli-release.yml` and `release.yml`);
+dry-run the Maven Central part first by running `release.yml` by hand from main.
 
 ## 🚀 Build
 

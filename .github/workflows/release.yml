@@ -1,19 +1,20 @@
 name: Release
 
 # Push a tag like `v1.2.0`: this publishes sophi-sdk and the modules it depends on to Maven Central,
-# and cli-release.yml builds the CLI installers from the same tag. Needs secrets CENTRAL_USERNAME and
-# CENTRAL_TOKEN (a central.sonatype.com user token), GPG_PRIVATE_KEY and GPG_PASSPHRASE.
-# By hand (workflow_dispatch, "Use workflow from" a v* tag): with autoPublish off, the deployment stops
-# at "validated" in the Central portal, where you publish or drop it.
+# and cli-release.yml builds the CLI installers from the same tag. The two run independently: if this
+# one fails, the CLI release still goes out; fix it and re-run this workflow on the tag.
+# Needs secrets CENTRAL_USERNAME and CENTRAL_TOKEN (a central.sonatype.com user token), GPG_PRIVATE_KEY
+# and GPG_PASSPHRASE, and the GPG public key on keys.openpgp.org or keyserver.ubuntu.com.
+# Dry run (workflow_dispatch from main, a version like 1.2.0): builds, signs and uploads, but stops at
+# "validated" in the Central portal; drop it there. Nothing is published and no tag is needed.
 on:
   push:
-    tags: [ 'v*' ]
+    tags: [ 'v[1-9]*' ]
   workflow_dispatch:
     inputs:
-      autoPublish:
-        description: 'Publish the deployment once Central validates it (off: publish or drop it in the portal)'
-        type: boolean
-        default: false
+      version:
+        description: 'Version to validate, X.Y.Z (dry run: the deployment stops at "validated"; drop it in the portal)'
+        required: true
 
 jobs:
   maven-central:
@@ -23,10 +24,12 @@ jobs:
 
       - name: Resolve version
         id: version
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
-          version="${GITHUB_REF_NAME#v}"
-          if [ "${{ github.ref_type }}" != "tag" ] || ! echo "$version" | grep -Eq '^[1-9][0-9]*\.[0-9]+\.[0-9]+$'; then
-            echo "Run this from a tag like vX.Y.Z with X >= 1, got: $GITHUB_REF_NAME" >&2
+          version="${INPUT_VERSION:-${GITHUB_REF_NAME#v}}"
+          if ! echo "$version" | grep -Eq '^[1-9][0-9]*\.[0-9]+\.[0-9]+$'; then
+            echo "Version must look like X.Y.Z with X >= 1, got: $version" >&2
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
@@ -41,13 +44,12 @@ jobs:
           server-username: CENTRAL_USERNAME
           server-password: CENTRAL_TOKEN
           gpg-private-key: ${{ secrets.GPG_PRIVATE_KEY }}
-          gpg-passphrase: MAVEN_GPG_PASSPHRASE
 
       - name: Set the version
         run: mvn -B org.codehaus.mojo:versions-maven-plugin:2.26.0:set -DnewVersion=${{ steps.version.outputs.version }} -DgenerateBackupPoms=false
 
       - name: Deploy to Maven Central
-        run: mvn -B -P release deploy -DskipITs=true -DautoPublish=${{ inputs.autoPublish == true }}
+        run: mvn -B -P release deploy -DskipITs=true -DautoPublish=${{ github.event_name == 'push' }}
         env:
           CENTRAL_USERNAME: ${{ secrets.CENTRAL_USERNAME }}
           CENTRAL_TOKEN: ${{ secrets.CENTRAL_TOKEN }}

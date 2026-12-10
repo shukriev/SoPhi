@@ -3,11 +3,11 @@ name: CLI Release
 # Push a tag like `v1.2.0`, or publish a release with that tag from the Releases page; CI
 # attaches the installers either way. The same tag publishes the Maven artifacts (release.yml).
 # scripts/get-sophi.sh and scripts/get-sophi.ps1 install the newest `v*` (or older `cli-v*`)
-# release, so the tag prefix is what keeps them clear of voice-tools releases.
+# release; their tag pattern, not this trigger, keeps them clear of voice-tools releases.
 # Run it by hand (workflow_dispatch) to build and smoke-test every installer without publishing.
 on:
   push:
-    tags: [ 'v*' ]
+    tags: [ 'v[1-9]*' ]
   workflow_dispatch:
 
 jobs:
