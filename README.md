@@ -149,7 +149,6 @@ More in [doc/Architecture.md](doc/Architecture.md).
 | 💻 `sophi-cli` | The `sophi` command |
 | 🌐 `sophi-web` | REST + SSE server |
 | 🛠️ `sophi-sdk` | `Sophi.runtime { }` for embedding, plus the ACP and RPC servers |
-| 🏗️ `sophi-infra` | Ready-made plugins (`MetricsPlugin`) |
 
 </details>
 

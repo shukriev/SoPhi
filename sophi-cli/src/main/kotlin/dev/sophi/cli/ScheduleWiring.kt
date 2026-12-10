@@ -4,10 +4,9 @@ import dev.sophi.memory.MemoryPlugin
 import dev.sophi.schedule.engine.ScheduleEngine
 import dev.sophi.sdk.Sophi
 import dev.sophi.sdk.TournamentTool
-import dev.sophi.sdk.buildBuiltinTools
 import java.nio.file.Path
 
-internal data class ScheduleRuntime(val engine: ScheduleEngine, val memoryPlugin: MemoryPlugin?)
+internal data class ScheduleRuntime(val engine: ScheduleEngine, val memoryPlugin: MemoryPlugin?, val runtime: dev.sophi.sdk.SophiRuntime)
 
 internal fun buildScheduleEngine(
     resolved: ResolvedProvider,
@@ -23,7 +22,7 @@ internal fun buildScheduleEngine(
     embeddingBaseUrl: String? = null,
     embeddingApiKey: String? = null,
     embeddingDimensions: Int = 1536,
-    onWarning: (String) -> Unit = {},
+    onWarning: (String) -> Unit = { System.err.println(it) },
     versioningHome: Path = defaultVersioningHome,
     evalsDir: Path = Path.of("evals"),
     llmTimeoutSeconds: Long = 60,
@@ -32,12 +31,13 @@ internal fun buildScheduleEngine(
     mcpConfigPath: Path? = null,
     planFirst: dev.sophi.core.dryrun.PlanFirst = dev.sophi.core.dryrun.PlanFirst.OUTSIDE,
     trustReadOnlyHints: Boolean = true,
+    /** Where scheduled runs' file tools act and what their checkpoints cover: the process's working directory. */
+    workspaceRoot: Path = Path.of("").toAbsolutePath(),
 ): ScheduleRuntime {
     val provider = buildProvider(resolved, apiKeyOption, llmTimeoutSeconds, llmMaxRetries)
     val model = resolved.model
     val contextWindowTokens = resolved.contextWindowTokens
     val registry = dev.sophi.core.tools.ToolRegistry()
-    buildBuiltinTools(braveApiKey = braveApiKeyOption).forEach { registry.register(it) }
     registry.register(
         TournamentTool(
             provider = provider, model = model, contextWindowTokens = contextWindowTokens,
@@ -51,6 +51,9 @@ internal fun buildScheduleEngine(
         this.sessionsDir = sessionsDir
         contextWindowTokens(contextWindowTokens)
         toolRegistry(registry)
+        // Same as an interactive session (CliRuntime): scheduled file changes are undoable.
+        builtinTools(root = workspaceRoot, braveApiKey = braveApiKeyOption)
+        checkpoints(onWarning = onWarning)
         agentsDir(agentsDir)
         auditLog()
         permissionRules(Path.of("").toAbsolutePath())
@@ -71,6 +74,8 @@ internal fun buildScheduleEngine(
             }
         }
     }
+    // launchd starts in /, cron in the home folder: both too broad to snapshot, so say so now, not silently per run.
+    runtime.checkpointStore?.refusal?.let(onWarning)
     val engine = runtime.scheduleEngine(
         taskStore = dev.sophi.schedule.store.TaskStore(scheduleDir.resolve("tasks.json")),
         runLog = dev.sophi.schedule.store.RunLog(scheduleDir.resolve("runs.jsonl")),
@@ -78,7 +83,7 @@ internal fun buildScheduleEngine(
         taskTimeoutMs = taskTimeoutSeconds * 1000,
         maxTokens = maxTokens
     )
-    return ScheduleRuntime(engine, runtime.memoryPlugin)
+    return ScheduleRuntime(engine, runtime.memoryPlugin, runtime)
 }
 
 /** Scheduled runs start from launchd, not a project directory: their MCP servers are the user-wide ones. */

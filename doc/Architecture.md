@@ -5,7 +5,7 @@
 | Field | Value |
 |-------|-------|
 | Current milestone | M7 — Jane's Theory memory (palace v1) complete; Phase 1 of the autonomous self-improvement roadmap (ADR-027) complete; `sophi-companion`/`sophi-cli` tool parity (ADR-028) complete; Phase 1.5 — eval/versioning/config tournament substrate (ADR-029) complete; Phase 2 — skill-write admission gate (ADR-030) complete; Phase 3 — memory consolidation visibility, bulk recovery & audit consistency (ADR-031) complete; Shadow-PR self-modification (ADR-032) complete |
-| Modules complete | sophi-ai, sophi-core (session, loop + tools, subagents), sophi-cli (print mode, full TUI), sophi-skills, sophi-extensions, sophi-mcp, sophi-hub, sophi-learning, sophi-web, sophi-sdk, sophi-infra, sophi-memory, sophi-store, sophi-schedule, sophi-versioning |
+| Modules complete | sophi-ai, sophi-core (session, loop + tools, subagents), sophi-cli (print mode, full TUI), sophi-skills, sophi-extensions, sophi-mcp, sophi-hub, sophi-learning, sophi-web, sophi-sdk, sophi-memory, sophi-store, sophi-schedule, sophi-versioning |
 | Modules in progress | sophi-calendar (native OS calendar integration — macOS only; Windows/Linux deferred) |
 | Designs approved, not yet implemented | None currently |
 | Last updated | 2026-09-06 |
@@ -66,10 +66,6 @@ Sophi is a Kotlin-native agent harness: the structural equivalent of Pi (earendi
 │ thin wrapper)  │  │(Markdown) │  │                    │
 └────────────────┘  └───────────┘  └────────────────────┘
 ┌──────────────────────────────────────────────────────────────┐
-│                       sophi-infra                            │
-│  Auth  ·  Budget tracker  ·  Observability                   │
-└──────────────────────────────────────────────────────────────┘
-┌──────────────────────────────────────────────────────────────┐
 │  sophi-versioning  (versioned artifact history)              │
 │  Version/VersionStore (skills, lessons, configs,             │
 │  agent defs) + Scorecard/ScorecardStore, own leaf            │
@@ -125,13 +121,12 @@ Sophi is a Kotlin-native agent harness: the structural equivalent of Pi (earendi
 | `sophi-web` | Web UI, WebSocket, SSE, REST endpoints | complete |
 | `sophi-sdk` | Embeddable library for Spring `@Service` beans. `RuntimeBuilder` is the single place a host assembles its tool set: `.builtinTools(root, braveApiKey)` (file/bash/fetch/search/date), `.subagentDelegation()`, `.goalDecomposition(plansDir)`, `.skillTools()` — plus the pre-existing `.schedule(dir)`, `.mcpConfig(path)`, `.memory(...)`. `sophi-cli` and `sophi-companion` both call the same methods (ADR-028). `.configVersion(id, versionStore)` applies a versioned `HarnessConfig` (system prompt/temperature/max tokens/critic on-off/top-k skills/tool-description overrides) at build time (ADR-029). `WriteSkillTool`/`InstallSkillTool` gate on static content checks before writing and implement `Tool.confirmationPreview` (a diff / source summary shown instead of raw JSON); `verifySkill` runs the eval suite before/after a trial skill version (ADR-030) | complete |
 | `sophi-companion` | **Moved to its own private repo in #81 (2026-09-13); this row is kept for reference.** OS tray/menu-bar desktop app (Compose Multiplatform Desktop) embedding `sophi-sdk` in-process: Chat/Sessions/MCP/Goals/Settings tabs, per-session `StateFlow` with one coroutine per turn, in-process `ScheduleEngine` poll loop, cross-platform native notifications, `jpackage` bundles. Standalone Gradle project — **not** in the root Maven `<modules>`; consumes `dev.sophi:sophi-sdk` via `mavenLocal()` (ADR-022). Shares `sophi-cli`'s full tool surface (ADR-028): builtin file/bash/fetch tools sandboxed to a configurable `workspaceDir` setting (default `~/.sophi/workspace`), calendar, skill invocation, subagent delegation, and goal decomposition — resolved per-turn via `SessionIdContext` (moved to `sophi-core` for this) rather than one hardcoded session id, since companion runs many concurrent chat sessions. Voice mode (`dev.sophi.companion.voice`): push-to-talk turns via local `whisper.cpp`/`piper` subprocesses (`VoiceController`, sentence-by-sentence TTS playback as the reply streams), with a `VoiceInstaller` that downloads, checksum-verifies, and extracts the tool binaries + models from a pinned GitHub release manifest into `~/.sophi/voice` — zero manual setup for the common case, driven from the Settings tab. The schedule-poll loop now surfaces a notification whenever background memory consolidation actually changes something, instead of running silently (ADR-031). `CompanionSettings` holds a `profiles: List<LlmProfile>` (each a full LLM + memory connection) plus `activeProfileName`, replacing the earlier duplicated top-level LLM/memory fields; `SettingsStore.load()` migrates any pre-profiles file into a single synthesized `"Default"` profile, and the Settings tab exposes one unified profile editor (dropdown selector, Save/Set Active/+New/Delete, dirty-edit discard confirmation) instead of separate active-connection/saved-profiles/memory sections. A companion-only, macOS-only check-in scheduler (`CheckInScheduler`, cron-driven via `dev.sophi.schedule.model.CronSchedules`) pops a native `osascript` text-entry dialog at configured times and records the reply into an Obsidian vault via a one-off, vault-scoped `SophiRuntime` turn (`obsidianVaultPath`/`jiraBaseUrl`/`checkIns` settings — config-file only, no Settings-tab UI yet). Ambient listening (`ambientListeningEnabled`, ADR-034): a new `AmbientListener` records fixed-duration mic clips through the same `AudioRecorder`/`WhisperTranscriber` while the window is open, filters whisper's known silence-hallucination artifacts, and writes notable batches to memory via `SophiRuntime.settleExternalTurn` tagged with a new `ambient` flag so `SignificanceEncoder` can classify third-party content correctly instead of defaulting to `USER_DIRECT`; reminder-shaped batches additionally run one turn on a second, memory-disabled `SophiRuntime` whose only tool is the existing `manage_scheduled_task` | complete |
-| `sophi-infra` | Auth, budget, observability | complete |
 
 **Dependency direction rules (never violate):**
 - `sophi-store` depends on nothing Sophi-internal (ArcadeDB + kotlin-stdlib only); any module
   may depend on it, it depends on none of them
 - `sophi-core` never imports from `sophi-context`; `sophi-context` depends only on `sophi-store`, `sophi-core`, `sophi-extensions` and `sophi-ai`
-- `sophi-core` never imports from `sophi-web`, `sophi-cli`, `sophi-sdk`, or `sophi-infra`
+- `sophi-core` never imports from `sophi-web`, `sophi-cli`, or `sophi-sdk`
 - `sophi-ai` never imports from `sophi-core`
 - `sophi-skills` has no dependency on `sophi-core`
 - `sophi-core` importing `sophi-ai` is allowed (established by ADR-017's `RiskClassifier`,
@@ -908,7 +903,7 @@ warning) any jar with no pin or a hash that no longer matches. `sophi plugins li
 | `sophi-extensions` | M3 | complete | [article-08](articles/article-08.md) |
 | `sophi-cli` full TUI | M2 | complete | [article-09](articles/article-09.md) |
 | `sophi-web` | M4 | complete | [article-10](articles/article-10.md) |
-| `sophi-sdk` + `sophi-infra` | M4 | complete | [article-11](articles/article-11.md) |
+| `sophi-sdk` (+ `sophi-infra`, deleted 2026-12) | M4 | complete | [article-11](articles/article-11.md) |
 | `sophi-core` subagent delegation | M5 | complete | [article-13](articles/article-13.md) |
 | `sophi-mcp` (client + server) | post-M5 | complete | — |
 | `sophi-learning` phase 1 — outcome capture | M6 | complete | [article-14](articles/article-14.md) |

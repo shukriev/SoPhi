@@ -592,6 +592,7 @@ class SophiRuntime internal constructor(
             savePendingPlan = planFirst?.let { settings ->
                 { plan -> settings.store.save(plan); auditPlan(plan, "plan.create", """{"plan":"${plan.id}","steps":${plan.steps.size}}""") }
             },
+            checkpoints = checkpointStore,
         )
     }
 }

@@ -174,6 +174,8 @@ class ScheduleEngine(
     private val planFirst: PlanFirst = PlanFirst.OFF,
     private val trustReadOnlyHints: Boolean = true,
     private val savePendingPlan: ((ChangePlan) -> Unit)? = null,
+    /** Snapshots the workspace before a round that changes files, so a scheduled run can be undone like a chat turn. */
+    private val checkpoints: dev.sophi.core.undo.CheckpointStore? = null,
 ) {
     suspend fun tickOnce(nowMs: Long = System.currentTimeMillis()) {
         val due = taskStore.list().filter { it.enabled && it.nextRunAtMs != null && it.nextRunAtMs <= nowMs }
@@ -339,7 +341,8 @@ class ScheduleEngine(
         confirmationPolicy = dev.sophi.core.tools.ConfirmationPolicy.DENY_ALL,
         grants = task.toolGrants,
         contextWindowTokens = contextWindowTokens,
-        audit = audit, permissions = taskRules(task, permissions), hooks = pluginRegistry
+        audit = audit, permissions = taskRules(task, permissions), hooks = pluginRegistry,
+        checkpoints = checkpoints
     )
 
     /**

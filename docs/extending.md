@@ -18,9 +18,6 @@ Steps to deploy...
 
 **Plugins** (`sophi-extensions`) hook into the turn lifecycle
 (`BEFORE_TURN` / `AFTER_TURN` / `BEFORE_TOOL` / `AFTER_TOOL` / `ON_ERROR`).
-`sophi-infra` ships one ready to use:
-
-- `MetricsPlugin(meterRegistry)` — emits Micrometer counters for turns started/completed/errored
 
 A dollar budget for a session is `RuntimeBuilder.budget(maxUsd)`, not a plugin (see **Models and cost** in [cli.md](cli.md)).
 
