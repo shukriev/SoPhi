@@ -1,5 +1,6 @@
 package dev.sophi.cli
 
+import com.github.ajalt.clikt.testing.test
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
 
@@ -13,6 +14,15 @@ import io.kotest.matchers.shouldBe
  * return` is what then keeps `sophi lessons ...` etc. from also starting a chat session.
  */
 class SophiCliTest : FunSpec({
+    test("sophi --version prints the version and starts nothing") {
+        val r = SophiCli(kotlin.io.path.createTempDirectory("settings").resolve("settings.json")).test("--version")
+        r.output shouldBe "sophi version ${sophiVersion()}\n"
+    }
+
+    test("the version comes from the jar manifest, or reads dev when run from classes") {
+        sophiVersion() shouldBe "dev"
+    }
+
     test("invokeWithoutSubcommand is enabled so the no-subcommand chat path can still run") {
         SophiCli().invokeWithoutSubcommand shouldBe true
     }

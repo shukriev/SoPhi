@@ -1,0 +1,20 @@
+name: Feature request
+description: Something SoPhi should do
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: The task or situation, not the solution.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help?
+  - type: dropdown
+    id: who
+    attributes:
+      label: How do you use SoPhi?
+      options: [CLI, SDK in my JVM app, RPC/ACP from another program, Companion app, Web API]

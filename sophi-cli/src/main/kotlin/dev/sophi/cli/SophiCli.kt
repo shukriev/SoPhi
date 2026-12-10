@@ -1,5 +1,7 @@
 package dev.sophi.cli
 
+import com.github.ajalt.clikt.parameters.options.versionOption
+
 import dev.sophi.core.tools.DEFAULT_DOCKER_IMAGE
 import dev.sophi.core.tools.SandboxMode
 import com.github.ajalt.clikt.parameters.types.choice
@@ -66,11 +68,14 @@ internal fun chooseEmbedding(
         EmbeddingChoice(resolved.embeddingModel, resolved.baseUrl, dimensions ?: 768)
     else EmbeddingChoice(model, baseUrl, dimensions ?: 1536)
 
+/** The release version stamped into the jar manifest; "dev" when run from classes. */
+internal fun sophiVersion(): String = SophiCli::class.java.`package`?.implementationVersion ?: "dev"
+
 class SophiCli(
     private val settingsFile: Path = DEFAULT_SETTINGS_FILE
 ) : CliktCommand(name = "sophi", help = "SoPhi — your AI agent, on your machine", invokeWithoutSubcommand = true) {
     private val settings = CliSettingsStore(settingsFile) { System.err.println(TextColors.yellow(it)) }
-    init { readSettingsFrom(settings) }
+    init { readSettingsFrom(settings); versionOption(sophiVersion()) }
 
     private val sessionId: String? by option(
         "--session", "-s",

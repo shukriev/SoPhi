@@ -11,8 +11,7 @@ the only backend `MacCalendarProviderTest` can't exercise, since its tests mock 
   Calendar).
 - The `sophi-cli` fat jar built: `mvn -pl sophi-cli -am package -DskipTests -q`
   → `sophi-cli/target/sophi-cli-1.0.0-SNAPSHOT.jar`
-- A running LLM provider (see `TESTING_SCHEDULE.md`'s Prerequisites section for the
-  same Ollama/Claude setup this doesn't repeat).
+- A running model provider (see [install.md](install.md) for a local model or Claude).
 
 ## 1. List calendars
 
