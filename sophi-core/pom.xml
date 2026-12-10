@@ -12,6 +12,7 @@
 
     <artifactId>sophi-core</artifactId>
     <name>Sophi — Core Agent Runtime</name>
+    <description>The Sophi agent loop, session tree, tools, compaction, plan-first, undo, permission rules and audit.</description>
 
     <dependencies>
         <dependency>

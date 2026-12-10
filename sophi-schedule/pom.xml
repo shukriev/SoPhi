@@ -12,6 +12,7 @@
 
     <artifactId>sophi-schedule</artifactId>
     <name>Sophi — Schedule</name>
+    <description>Sophi recurring, goal and page-watch tasks, the scheduler and the briefing.</description>
 
     <dependencies>
         <dependency>

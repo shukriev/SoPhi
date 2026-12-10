@@ -12,6 +12,7 @@
 
     <artifactId>sophi-mcp</artifactId>
     <name>Sophi — MCP</name>
+    <description>MCP client and server for Sophi.</description>
 
     <dependencies>
         <dependency>

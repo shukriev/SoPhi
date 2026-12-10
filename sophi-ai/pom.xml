@@ -12,6 +12,7 @@
 
     <artifactId>sophi-ai</artifactId>
     <name>Sophi — AI Provider Layer</name>
+    <description>Model providers for Sophi: local servers, any OpenAI-compatible API, Claude; model catalog and cost.</description>
 
     <dependencies>
         <dependency>

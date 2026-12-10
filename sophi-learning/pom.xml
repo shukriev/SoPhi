@@ -12,6 +12,7 @@
 
     <artifactId>sophi-learning</artifactId>
     <name>Sophi — Learning</name>
+    <description>Sophi learning: tool reliability, lessons from past sessions, feedback, fine-tuning dataset export.</description>
 
     <dependencies>
         <dependency>

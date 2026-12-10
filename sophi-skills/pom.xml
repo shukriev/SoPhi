@@ -12,6 +12,7 @@
 
     <artifactId>sophi-skills</artifactId>
     <name>Sophi — Skill Loader</name>
+    <description>Sophi skills from Markdown files with YAML frontmatter.</description>
 
     <dependencies>
         <dependency>

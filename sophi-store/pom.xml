@@ -12,6 +12,7 @@
 
     <artifactId>sophi-store</artifactId>
     <name>Sophi — Store</name>
+    <description>Embedded ArcadeDB (document, graph, vector) storage under Sophi memory and versioning.</description>
 
     <dependencies>
         <dependency>
