@@ -393,10 +393,6 @@ java.util.logging.FileHandler.formatter = com.arcadedb.log.LogFormatter
              Only sophi-sdk and what it depends on are published; excludeArtifacts keeps the rest out of the bundle. -->
         <profile>
             <id>release</id>
-            <properties>
-                <!-- -DautoPublish=true releases a validated deployment without the manual step in the Central portal -->
-                <autoPublish>false</autoPublish>
-            </properties>
             <build>
                 <plugins>
                     <plugin>
@@ -446,7 +442,6 @@ java.util.logging.FileHandler.formatter = com.arcadedb.log.LogFormatter
                         <extensions>true</extensions>
                         <configuration>
                             <publishingServerId>central</publishingServerId>
-                            <autoPublish>${autoPublish}</autoPublish>
                             <excludeArtifacts>
                                 <artifact>sophi-hub</artifact>
                                 <artifact>sophi-gateway</artifact>
