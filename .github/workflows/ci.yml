@@ -24,6 +24,11 @@ jobs:
       - name: Build and run unit tests
         run: mvn test -B -DskipITs=true
 
+      # Fails on a binary-incompatible change to the SDK's stable types (sophi-sdk/pom.xml, japicmp).
+      # A deliberate break belongs in a major version: run it with -Djapicmp.skip=true.
+      - name: SDK API compatibility
+        run: mvn verify -B -pl sophi-sdk -am -DskipTests -DskipITs=true
+
       - name: Upload test reports on failure
         if: failure()
         uses: actions/upload-artifact@v4

@@ -91,7 +91,7 @@ Anything else on `SophiRuntime` is reachable through `sophi.getRuntime()`; its
 The stable API is `Sophi`, `SophiRuntime`, `RuntimeBuilder`, `SophiJava`, `ModelInfo`,
 `FallbackModel` and `PlanFirstSettings`, except members marked with an annotation below. It follows semantic
 versioning from the first Maven Central release. Types these expose from other SoPhi modules
-(`sophi-core`, `sophi-memory`, `sophi-schedule` and the rest) aren't covered by that promise yet.
+(`sophi-core`, `sophi-memory`, `sophi-schedule` and the rest) aren't covered by that promise yet. CI fails a build that breaks binary compatibility of the stable types against the last release.
 
 APIs marked `@ExperimentalSophiApi` work, but may change in a minor release. Opt in with
 `@OptIn(ExperimentalSophiApi::class)` to use them.
