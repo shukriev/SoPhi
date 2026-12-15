@@ -15,9 +15,11 @@ import java.nio.file.Path
 import kotlin.io.path.createTempDirectory
 import kotlin.io.path.writeText
 
-enum class SkillVerificationRecommendation { PROMOTE, REVERT, MANUAL_REVIEW }
+@InternalSophiApi
+public enum class SkillVerificationRecommendation { PROMOTE, REVERT, MANUAL_REVIEW }
 
-data class SkillVerificationResult(val recommendation: SkillVerificationRecommendation, val reason: String)
+@InternalSophiApi
+public data class SkillVerificationResult(val recommendation: SkillVerificationRecommendation, val reason: String)
 
 private const val BORDERLINE_FRACTION_OF_CAP = 0.5
 
@@ -26,7 +28,7 @@ private const val BORDERLINE_FRACTION_OF_CAP = 0.5
  * but without its improvement requirement: a skill only affects behavior when the model chooses to
  * invoke it, so it doesn't need to move the suite's aggregate score to be worth keeping.
  */
-fun recommendFromScores(
+internal fun recommendFromScores(
     baselineScores: Map<String, List<Double>>,
     candidateScores: Map<String, List<Double>>,
     regressionCap: Double = 0.02
@@ -45,7 +47,8 @@ fun recommendFromScores(
     return SkillVerificationResult(SkillVerificationRecommendation.PROMOTE, "no category regressed beyond half the cap")
 }
 
-data class SkillVerificationOutcome(val result: SkillVerificationResult, val coverageWarning: String?)
+@InternalSophiApi
+public data class SkillVerificationOutcome(val result: SkillVerificationResult, val coverageWarning: String?)
 
 private class InvocationTrackingSkillTool(
     private val delegate: SkillTool,
@@ -83,7 +86,8 @@ private fun registryWithSkillTool(base: ToolRegistry, skillRegistry: SkillRegist
  * .coverageWarning] is non-null when no eval case invoked this skill during the candidate run,
  * meaning the result can't actually speak to this skill's own quality.
  */
-suspend fun verifySkill(
+@InternalSophiApi
+public suspend fun verifySkill(
     skillId: String,
     project: Boolean,
     globalSkillsHome: Path,

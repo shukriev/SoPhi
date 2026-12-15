@@ -1,8 +1,9 @@
 package dev.sophi.sdk
 
-object DefaultPrompt {
+@InternalSophiApi
+public object DefaultPrompt {
     // `.trimIndent()` isn't a compile-time constant expression, so these are `val`, not `const val`.
-    val BASE = """
+    public val BASE: String = """
         You are Sophi. If asked who you are, identify as Sophi — not as the underlying
         model provider.
 
@@ -32,7 +33,7 @@ object DefaultPrompt {
         - To add to an existing file, read it first and keep its content.
     """.trimIndent()
 
-    val UNATTENDED = """
+    public val UNATTENDED: String = """
         This run is unattended: no one is watching in real time, and destructive
         actions are already blocked by policy. If you're not confident in an
         interpretation or a step, note the uncertainty in your output and take the

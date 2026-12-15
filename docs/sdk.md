@@ -15,6 +15,7 @@ val runtime = Sophi.runtime {
     provider = buildOpenAiCompatProvider(baseUrl = "http://localhost:1234/v1", apiKey = null, model = "qwen3-8b")
     model = "qwen3-8b"
     systemPrompt = "You are a build assistant."
+    contextWindowTokens(32_768)              // required: your model's context window, in tokens
 
     tool(MyCustomTool())                     // implement dev.sophi.core.tools.Tool
     grants(setOf("read_file"))               // tool names this runtime may use without confirmation
@@ -35,6 +36,7 @@ val runtime = Sophi.runtime {
     provider = buildClaudeProvider(apiKey = checkNotNull(System.getenv("ANTHROPIC_API_KEY")), model = claudeModel)
     model = claudeModel
     systemPrompt = "You are a build assistant."
+    contextWindowTokens(200_000)
 }
 ```
 
@@ -52,3 +54,49 @@ class MyCustomTool : dev.sophi.core.tools.Tool {
 **Good for:** bolting an agent onto an existing JVM app (CI tool, internal
 dashboard, batch job) without standing up a separate service.
 
+
+## From Java
+
+`dev.sophi.sdk.SophiJava` wraps the runtime in `CompletableFuture`s: `newSession`,
+`turn`, and `turn` with a `Consumer<TurnEvent>` for streaming. Cancelling a turn's
+future stops the turn; a turn already under way is saved as stopped by the user.
+`close()` waits up to 5 seconds for running turns to save themselves before closing the runtime.
+
+```java
+import dev.sophi.ai.providers.ProviderFactoryKt;
+import dev.sophi.sdk.SophiJava;
+import java.time.Duration;
+
+try (SophiJava sophi = SophiJava.build(b -> {
+    b.setProvider(ProviderFactoryKt.buildOpenAiCompatProvider(
+        "http://localhost:11434/v1",           // Ollama; vLLM is typically :8000/v1
+        null,                                  // no-auth mode for local servers
+        "qwen2.5:7b",
+        "openai-compat", Duration.ofSeconds(60), 2, null));
+    b.setModel("qwen2.5:7b");
+    b.contextWindowTokens(32_768);
+    b.setSystemPrompt("You are a build assistant.");
+})) {
+    String id = sophi.newSession("release-check").get();
+    String reply = sophi.turn(id, "What changed since the last tag?").get();
+}
+```
+
+Anything else on `SophiRuntime` is reachable through `sophi.getRuntime()`; its
+`suspend` functions are not callable from Java.
+
+
+## Stability
+
+The stable API is `Sophi`, `SophiRuntime`, `RuntimeBuilder`, `SophiJava`, `ModelInfo`,
+`FallbackModel` and `PlanFirstSettings`, except members marked with an annotation below. It follows semantic
+versioning from the first Maven Central release. Types these expose from other SoPhi modules
+(`sophi-core`, `sophi-memory`, `sophi-schedule` and the rest) aren't covered by that promise yet.
+
+APIs marked `@ExperimentalSophiApi` work, but may change in a minor release. Opt in with
+`@OptIn(ExperimentalSophiApi::class)` to use them.
+
+APIs marked `@InternalSophiApi` are SoPhi's own host glue (the CLI uses them). They carry no
+compatibility promise; don't build on them.
+
+Java callers see no opt-in check: the annotations still mark which promise applies.

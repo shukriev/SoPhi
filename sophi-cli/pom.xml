@@ -98,6 +98,16 @@
     <build>
         <plugins>
             <plugin>
+                <groupId>org.jetbrains.kotlin</groupId>
+                <artifactId>kotlin-maven-plugin</artifactId>
+                <configuration>
+                    <args combine.children="append">
+                        <arg>-opt-in=dev.sophi.sdk.InternalSophiApi</arg>
+                        <arg>-opt-in=dev.sophi.sdk.ExperimentalSophiApi</arg>
+                    </args>
+                </configuration>
+            </plugin>
+            <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-plugin</artifactId>
                 <configuration>

@@ -20,13 +20,14 @@ private val tournamentJson = Json { ignoreUnknownKeys = true; encodeDefaults = t
 /** Fails toward OFF — a still-on-probation mutation mechanism must be explicitly opted into, the
  *  same direction as `SOPHI_ORCHESTRATOR_ENABLED` (ADR-027), not `SOPHI_TOT_SEARCH_ENABLED`'s
  *  fail-toward-ON. [env] is injectable for testing; System.getenv cannot be mutated in-process. */
-const val TOURNAMENT_ENABLED_ENV = "SOPHI_TOURNAMENT_ENABLED"
+internal const val TOURNAMENT_ENABLED_ENV = "SOPHI_TOURNAMENT_ENABLED"
 
 /** A challenger scoring more than this far above the incumbent is flagged suspect regardless of
  *  statistical significance — the suite/grader is part of what can be gamed. */
 private const val REWARD_HACKING_JUMP_THRESHOLD = 0.10
 
-data class TournamentResult(val accepted: Boolean, val reason: String, val requiresManualReview: Boolean)
+@InternalSophiApi
+public data class TournamentResult(val accepted: Boolean, val reason: String, val requiresManualReview: Boolean)
 
 private fun mean(xs: List<Double>): Double = xs.average()
 
@@ -41,7 +42,7 @@ private fun stddev(xs: List<Double>): Double {
  * is ignored — there's nothing to compare it against. Shared by [evaluateAcceptance] and
  * `SkillVerification.kt`'s `recommendFromScores`.
  */
-fun regressedCategories(
+internal fun regressedCategories(
     baselineScores: Map<String, List<Double>>,
     challengerScores: Map<String, List<Double>>,
     cap: Double
@@ -55,7 +56,8 @@ fun regressedCategories(
  * `"overall"` entry (the headline score across repeated runs). A category present only in one map
  * is ignored for the regression check — there's nothing to compare it against.
  */
-fun evaluateAcceptance(
+@InternalSophiApi
+public fun evaluateAcceptance(
     incumbentScores: Map<String, List<Double>>,
     challengerScores: Map<String, List<Double>>,
     perCategoryRegressionCap: Double = 0.02
@@ -87,11 +89,13 @@ fun evaluateAcceptance(
     )
 }
 
-data class TournamentRunResult(val challengerVersionId: String, val result: TournamentResult)
+@InternalSophiApi
+public data class TournamentRunResult(val challengerVersionId: String, val result: TournamentResult)
 
 /** Shared by `sophi tournament run`'s stdout output and [TournamentTool]'s tool output, so the
  *  two can't drift apart. */
-fun format(outcome: TournamentRunResult): String = buildString {
+@InternalSophiApi
+public fun format(outcome: TournamentRunResult): String = buildString {
     appendLine("challenger version: ${outcome.challengerVersionId}")
     appendLine("accepted=${outcome.result.accepted}  reason=${outcome.result.reason}")
     if (outcome.result.requiresManualReview) {
@@ -110,7 +114,8 @@ fun format(outcome: TournamentRunResult): String = buildString {
  * the incumbent and the challenger through [cases] [runsPerConfig] times each, and evaluates the
  * result. [runsPerConfig] doubles as the noise-floor sample size [evaluateAcceptance] needs.
  */
-suspend fun runTournament(
+@InternalSophiApi
+public suspend fun runTournament(
     incumbentVersionId: String,
     versionStore: VersionStore,
     scorecardStore: ScorecardStore,
@@ -162,17 +167,20 @@ suspend fun runTournament(
 /** Shared by `sophi tournament promote` (human-confirmed) and `sophi config activate` (instant,
  *  no confirmation) — both just record a new [ArtifactType.CONFIG] version copying [versionId]'s
  *  content forward, distinguished by [note] for [tournamentStatus]'s counters. */
-fun activateConfigVersion(store: VersionStore, versionId: String, note: String): Version {
+@InternalSophiApi
+public fun activateConfigVersion(store: VersionStore, versionId: String, note: String): Version {
     val target = store.get(versionId) ?: error("no such version: $versionId")
     return store.record(ArtifactType.CONFIG, target.artifactId, target.content, ProducedBy.HUMAN, note)
 }
 
-data class TournamentStatus(val challengersProposed: Int, val promotionsAccepted: Int)
+@InternalSophiApi
+public data class TournamentStatus(val challengersProposed: Int, val promotionsAccepted: Int)
 
 /** [challengersProposed] counts only original tournament proposals (ProducedBy.TOURNAMENT, no
  *  note) — [activateConfigVersion] always records ProducedBy.HUMAN, so promoting a challenger
  *  never double-counts as a second proposal. */
-fun tournamentStatus(store: VersionStore): TournamentStatus {
+@InternalSophiApi
+public fun tournamentStatus(store: VersionStore): TournamentStatus {
     val configVersions = store.allForType(ArtifactType.CONFIG)
     return TournamentStatus(
         challengersProposed = configVersions.count { it.producedBy == ProducedBy.TOURNAMENT && it.note == null },

@@ -23,7 +23,8 @@ import java.nio.file.Path
  * Uses its own empty ToolRegistry for the eval sub-agent runTournament drives internally — never
  * the caller's full registry — so the eval agent can't recursively call this tool.
  */
-class TournamentTool(
+@InternalSophiApi
+public class TournamentTool(
     private val provider: LLMProvider,
     private val model: String,
     private val contextWindowTokens: Int,
@@ -36,15 +37,15 @@ class TournamentTool(
 ) : Tool {
     private val sessionManager = FileSessionManager(sessionsDir)
 
-    override val name = "run_tournament"
-    override val description =
+    override val name: String = "run_tournament"
+    override val description: String =
         "Propose a config mutation and score it against the eval suite (2 configs x eval cases x " +
             "repeated runs, so this can take several minutes). Reports whether the challenger was " +
             "accepted, the score delta versus the incumbent, and whether it looks worth a manual " +
             "`sophi tournament promote`. Requires SOPHI_TOURNAMENT_ENABLED=true in the environment " +
             "and a seeded default config version (`sophi config seed`)."
-    override val parametersJson = """{"type":"object","properties":{}}"""
-    override fun riskLevel(argumentsJson: String) = RiskLevel.SAFE
+    override val parametersJson: String = """{"type":"object","properties":{}}"""
+    override fun riskLevel(argumentsJson: String): RiskLevel = RiskLevel.SAFE
 
     override suspend fun execute(argumentsJson: String): String {
         val db = runCatching { VersioningStores.db(versioningHome, sharedRoot, shared) }

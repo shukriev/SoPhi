@@ -21,7 +21,7 @@ import java.time.Instant
 import java.util.zip.GZIPInputStream
 
 /** One model as the catalog describes it. Prices are USD per 1M tokens; null when the catalog has none. */
-data class ModelInfo(
+public data class ModelInfo(
     val provider: String,
     val id: String,
     val contextTokens: Int?,
@@ -43,14 +43,15 @@ data class ModelInfo(
  * `{"<provider>":{"<id>":{"c":ctx,"o":out,"i":in,"p":outPrice,"r":cacheRead,"t":1,"x":1,"v":1,"k":"<canonical>"}}}`.
  * It only describes models; it never picks one.
  */
-class ModelCatalog(private val entries: List<ModelInfo>) {
-    fun size(): Int = entries.size
+@ExperimentalSophiApi
+public class ModelCatalog(private val entries: List<ModelInfo>) {
+    public fun size(): Int = entries.size
 
     /**
      * [model] by exact id (any case) or by the part after the last `/` (`anthropic/claude-x` ≈ `claude-x`).
      * Ranked: [preferProvider] exact, [preferProvider] bare, any exact, any bare; ties go to file order.
      */
-    fun find(model: String, preferProvider: String? = null): ModelInfo? {
+    public fun find(model: String, preferProvider: String? = null): ModelInfo? {
         val bare = model.substringAfterLast('/')
         fun rank(e: ModelInfo): Int? {
             val exact = e.id.equals(model, ignoreCase = true)
@@ -64,7 +65,7 @@ class ModelCatalog(private val entries: List<ModelInfo>) {
      * The base model of a local build such as `qwen3-8b-q4_k_m` or `lmstudio-community/qwen3-8b@q4_k_m`:
      * capabilities only (OR over every entry of that base), never a price or a window — the server's window wins.
      */
-    fun base(localModel: String): ModelInfo? {
+    public fun base(localModel: String): ModelInfo? {
         val name = normaliseLocal(localModel)
         val hits = entries.filter { it.baseModel?.substringAfterLast('/')?.lowercase() == name }
         if (hits.isEmpty()) return null
@@ -77,11 +78,11 @@ class ModelCatalog(private val entries: List<ModelInfo>) {
     }
 
     /** Every entry whose `provider/id` contains [query] (any case). */
-    fun search(query: String): List<ModelInfo> =
+    public fun search(query: String): List<ModelInfo> =
         entries.filter { "${it.provider}/${it.id}".contains(query, ignoreCase = true) }
 
-    companion object {
-        const val SOURCE_URL = "https://models.dev/api.json"
+    public companion object {
+        public const val SOURCE_URL: String = "https://models.dev/api.json"
         private val QUANT = Regex("""[-_.](q\d\w*|iq\d\w*|f16|bf16|fp8|int4|int8|mlx|\d+bit)$""")
 
         internal fun normaliseLocal(id: String): String {
@@ -94,7 +95,7 @@ class ModelCatalog(private val entries: List<ModelInfo>) {
         }
 
         /** Raw `https://models.dev/api.json` → the compact form. */
-        fun trim(modelsDevJson: String): String {
+        public fun trim(modelsDevJson: String): String {
             val root = Json.parseToJsonElement(modelsDevJson).jsonObject
             val out = root.mapNotNull { (provider, p) ->
                 val models = (p as? JsonObject)?.get("models") as? JsonObject ?: return@mapNotNull null
@@ -126,7 +127,7 @@ class ModelCatalog(private val entries: List<ModelInfo>) {
         private fun JsonObject.flag(key: String): Boolean = (this[key] as? JsonPrimitive)?.booleanOrNull == true
 
         /** The compact form → a catalog. Throws when it isn't a JSON object. */
-        fun parse(compactJson: String): ModelCatalog = fromObject(Json.parseToJsonElement(compactJson).jsonObject)
+        public fun parse(compactJson: String): ModelCatalog = fromObject(Json.parseToJsonElement(compactJson).jsonObject)
 
         private fun fromObject(root: JsonObject): ModelCatalog = ModelCatalog(root.flatMap { (provider, models) ->
             (models as? JsonObject).orEmpty().mapNotNull { (id, e) ->
@@ -147,10 +148,10 @@ class ModelCatalog(private val entries: List<ModelInfo>) {
         private val bundledCatalog: ModelCatalog by lazy { fromObject(bundledJson) }
 
         /** The snapshot shipped in the jar; empty when it's missing. */
-        fun bundled(): ModelCatalog = bundledCatalog
+        public fun bundled(): ModelCatalog = bundledCatalog
 
         /** [cache] (or the snapshot when it's missing or broken), with [user]'s fields laid over it. */
-        fun load(cache: Path?, user: Path?, onWarning: (String) -> Unit): ModelCatalog {
+        public fun load(cache: Path?, user: Path?, onWarning: (String) -> Unit): ModelCatalog {
             fun read(f: Path?, warn: (String) -> String) = f?.takeIf { Files.exists(it) }?.let { p ->
                 runCatching { Json.parseToJsonElement(Files.readString(p)).jsonObject }
                     .onFailure { onWarning(warn("${it.message?.lineSequence()?.first()}")) }.getOrNull()
@@ -169,7 +170,7 @@ class ModelCatalog(private val entries: List<ModelInfo>) {
          * Fetches and writes [cache] when it's missing or older than [maxAge]; true when it wrote. Never throws.
          * A download with fewer than [minModels] models (models.dev changed shape) keeps the old file.
          */
-        fun refreshIfStale(
+        public fun refreshIfStale(
             cache: Path,
             maxAge: Duration = Duration.ofDays(1),
             minModels: Int = 1000,
@@ -187,7 +188,7 @@ class ModelCatalog(private val entries: List<ModelInfo>) {
         }
 
         /** Writes via a temp file and an atomic move, so a killed write never leaves half a file. */
-        fun writeAtomically(target: Path, bytes: ByteArray) {
+        public fun writeAtomically(target: Path, bytes: ByteArray) {
             val dir = Files.createDirectories(target.toAbsolutePath().parent)
             val tmp = Files.createTempFile(dir, "models", ".tmp")
             try {
@@ -198,7 +199,7 @@ class ModelCatalog(private val entries: List<ModelInfo>) {
             }
         }
 
-        fun fetchModelsDev(): String {
+        public fun fetchModelsDev(): String {
             val http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).followRedirects(HttpClient.Redirect.NORMAL).build()
             val res = http.send(HttpRequest.newBuilder(URI(SOURCE_URL)).timeout(Duration.ofSeconds(30)).GET().build(),
                 HttpResponse.BodyHandlers.ofString())

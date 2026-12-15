@@ -17,7 +17,7 @@ private data class SkillReadArgs(val name: String? = null)
  * guidance, not write_skill's own immediate success (WriteSkillTool already verifies that itself
  * by re-parsing before returning).
  */
-class SkillInvocationPlugin(private val store: SkillInvocationStore) : SophiPlugin {
+internal class SkillInvocationPlugin(private val store: SkillInvocationStore) : SophiPlugin {
     override val name = "skill-invocations"
     private val json = Json { ignoreUnknownKeys = true }
 

@@ -1,6 +1,6 @@
 package dev.sophi.sdk
 
-object Sophi {
-    fun runtime(block: RuntimeBuilder.() -> Unit): SophiRuntime =
+public object Sophi {
+    public fun runtime(block: RuntimeBuilder.() -> Unit): SophiRuntime =
         RuntimeBuilder().apply(block).build()
 }

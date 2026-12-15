@@ -6,7 +6,8 @@ import dev.sophi.skills.SkillVersion
 import kotlinx.serialization.Serializable
 
 @Serializable
-data class SkillVersionAttribution(
+@InternalSophiApi
+public data class SkillVersionAttribution(
     val skillId: String,
     val versionId: String,
     val versionTs: Long,
@@ -22,7 +23,8 @@ data class SkillVersionAttribution(
  * immediately followed (in the same session, excluding the read's own logged ToolEvent) by a
  * failing ToolEvent versus a clean one.
  */
-fun computeSkillAttribution(
+@InternalSophiApi
+public fun computeSkillAttribution(
     versions: List<SkillVersion>,
     invocations: List<SkillInvocationEvent>,
     toolEvents: List<ToolEvent>
@@ -52,7 +54,8 @@ fun computeSkillAttribution(
  * version at all (installed, hand-authored, or read before versioning shipped), or an invocation
  * that predates that skill's earliest recorded version.
  */
-fun computeUnattributedInvocationCounts(
+@InternalSophiApi
+public fun computeUnattributedInvocationCounts(
     versions: List<SkillVersion>,
     invocations: List<SkillInvocationEvent>
 ): Map<String, Int> {

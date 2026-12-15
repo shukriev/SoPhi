@@ -46,7 +46,7 @@ private fun StringBuilder.turn(cls: String, role: String, body: String) =
  * left out. Every text is secret-redacted and HTML-escaped; tool results and `<think>` blocks sit in a `<details>`,
  * and a tool result over [MAX_RESULT] chars is cut with a note.
  */
-fun renderSessionHtml(session: AgentSession): String {
+internal fun renderSessionHtml(session: AgentSession): String {
     val title = safe(session.title ?: "Sophi session ${session.id}")
     val sb = StringBuilder("<!DOCTYPE html>\n<html><head><meta charset=\"utf-8\"><title>$title</title>\n")
         .append("<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'\">\n")
@@ -79,10 +79,11 @@ fun renderSessionHtml(session: AgentSession): String {
     return sb.append("</body></html>\n").toString()
 }
 
-fun defaultSessionHtmlPath(sessionId: String): Path = Path.of("sophi-session-$sessionId.html")
+internal fun defaultSessionHtmlPath(sessionId: String): Path = Path.of("sophi-session-$sessionId.html")
 
 /** Writes [sessionId] as HTML to [out] (default `./sophi-session-<id>.html`); refuses to overwrite unless [force]. */
-fun exportSessionHtml(sessions: SessionManager, sessionId: String, out: Path? = null, force: Boolean = false): Path {
+@InternalSophiApi
+public fun exportSessionHtml(sessions: SessionManager, sessionId: String, out: Path? = null, force: Boolean = false): Path {
     val target = out ?: defaultSessionHtmlPath(sessionId)
     check(force || !Files.exists(target)) { "$target already exists; use --force to overwrite" }
     Files.writeString(target, renderSessionHtml(sessions.load(sessionId)))

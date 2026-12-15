@@ -45,19 +45,20 @@ private data class WriteSkillArgs(
  * [resolveWritePath] is the single place both execute() and confirmationPreview() compute a
  * target path from an id, so the two can never diverge.
  */
-class WriteSkillTool(
+@InternalSophiApi
+public class WriteSkillTool(
     private val resolveTargetDir: (project: Boolean) -> Path = { project ->
         if (project) Path.of(".sophi", "skills")
         else Path.of(System.getProperty("user.home"), ".sophi", "skills")
     }
 ) : Tool {
-    override val name = "write_skill"
-    override val description = "Create or update a site-specific skill documenting a website's workflows so " +
+    override val name: String = "write_skill"
+    override val description: String = "Create or update a site-specific skill documenting a website's workflows so " +
         "Sophi can recall it on a future visit instead of re-exploring. The body is built from '## Map' (what " +
         "the site is), '## Procedures' (how to do one task you performed), '## Known unknowns' and " +
         "'## Last updated'; mode=map (the default) cannot write Procedures. Never include credentials, tokens, " +
         "or secrets in the body."
-    override val parametersJson = """
+    override val parametersJson: String = """
         {"type":"object","properties":{
           "id":{"type":"string","description":"site-<slug> derived from the hostname, e.g. site-github-com, or site-<slug>/<member> for a domain member, e.g. site-maidplus-de/companies"},
           "title":{"type":"string"},
@@ -72,8 +73,8 @@ class WriteSkillTool(
 
     private val json = Json { ignoreUnknownKeys = true }
 
-    override fun riskLevel(argumentsJson: String) = RiskLevel.DESTRUCTIVE
-    override fun effects(argumentsJson: String) = setOf(dev.sophi.core.tools.EffectKind.WRITES)
+    override fun riskLevel(argumentsJson: String): RiskLevel = RiskLevel.DESTRUCTIVE
+    override fun effects(argumentsJson: String): Set<dev.sophi.core.tools.EffectKind> = setOf(dev.sophi.core.tools.EffectKind.WRITES)
 
     override suspend fun execute(argumentsJson: String): String = synchronized(SkillVersionsLock) { write(argumentsJson) }
 

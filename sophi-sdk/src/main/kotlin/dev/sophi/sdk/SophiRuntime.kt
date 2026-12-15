@@ -63,9 +63,9 @@ import java.nio.file.Path
 private fun AgentSession.lastAssistantReply(): String =
     branch().lastOrNull { it.role == EntryRole.ASSISTANT }?.content ?: ""
 
-class SophiRuntime internal constructor(
+public class SophiRuntime internal constructor(
     internal val agentLoop: AgentLoop,
-    val sessionManager: SessionManager,
+    public val sessionManager: SessionManager,
     internal val pluginRegistry: PluginRegistry,
     config: AgentConfig,
     private val mcpClientManager: McpClientManager? = null,
@@ -74,57 +74,58 @@ class SophiRuntime internal constructor(
      * that track session lifecycles can call [LearningPlugin.recordSessionEnd] when a session
      * closes; [SophiRuntime] itself has no per-session end signal, so [close] does not call it.
      */
-    val learningPlugin: LearningPlugin? = null,
+    public val learningPlugin: LearningPlugin? = null,
     internal val toolRegistry: ToolRegistry = ToolRegistry(),
     /** Every model request of the session goes through this one: metered, budgeted, and following [switchModel]. */
-    val provider: LLMProvider? = null,
+    public val provider: LLMProvider? = null,
     contextWindowTokens: Int = 0,
     private val skillsDir: Path = Path.of(System.getProperty("user.home"), ".sophi", "skills"),
-    val memoryPlugin: MemoryPlugin? = null,
+    public val memoryPlugin: MemoryPlugin? = null,
     internal val agentDefinitions: List<AgentDefinition> = emptyList(),
     private val schedulesDir: Path = Path.of(System.getProperty("user.home"), ".sophi", "schedule"),
     private val contextEngine: ContextEngine? = null,
     /** Public so the CLI's /compact uses the same mode as the loop. */
-    val compactionMode: dev.sophi.core.context.CompactionMode = dev.sophi.core.context.CompactionMode.STRUCTURED,
+    public val compactionMode: dev.sophi.core.context.CompactionMode = dev.sophi.core.context.CompactionMode.STRUCTURED,
     private val deferToolsOver: Int = dev.sophi.mcp.config.DEFAULT_DEFER_TOOLS_OVER,
     /** Null when [RuntimeBuilder.checkpoints] is off. Public so a host running its own loops (/goal, /plan) snapshots too. */
-    val checkpointStore: CheckpointStore? = null,
+    public val checkpointStore: CheckpointStore? = null,
     /** The sink [RuntimeBuilder.auditLog] or [RuntimeBuilder.audit] set, or null when auditing is off. */
-    val auditSink: AuditSink? = null,
+    public val auditSink: AuditSink? = null,
     /** The rules [RuntimeBuilder.permissionRules] or [RuntimeBuilder.permissions] set, or null when none were configured. */
-    val permissionRules: dev.sophi.core.permissions.PermissionRules? = null,
+    public val permissionRules: dev.sophi.core.permissions.PermissionRules? = null,
     /** Where `bash` runs; a host switches it with [dev.sophi.core.tools.BashSandbox.set]. Null without [RuntimeBuilder.builtinTools]. */
-    val bashSandbox: dev.sophi.core.tools.BashSandbox? = null,
+    public val bashSandbox: dev.sophi.core.tools.BashSandbox? = null,
     private val metered: MeteredProvider? = null,
     /** Background `bash` jobs; [close] kills them. Null without [RuntimeBuilder.builtinTools]. */
-    val jobs: dev.sophi.core.tools.BashJobs? = null,
+    public val jobs: dev.sophi.core.tools.BashJobs? = null,
     /** Where MCP secrets come from; null without [RuntimeBuilder.credentials]. */
     private val credentials: dev.sophi.core.credentials.CredentialStore? = null,
     private val mcpOAuth: dev.sophi.mcp.auth.McpOAuth? = null,
     /** Null unless [RuntimeBuilder.planFirst] was called. */
-    val planFirst: PlanFirstSettings? = null,
+    public val planFirst: PlanFirstSettings? = null,
     /** Subagents running in the background; [close] cancels them. Null without [RuntimeBuilder.subagentDelegation]. */
-    val subagents: dev.sophi.core.agent.BackgroundSubagents? = null,
+    public val subagents: dev.sophi.core.agent.BackgroundSubagents? = null,
     /** Holds what the read check kept from the model; null when neither [RuntimeBuilder.guardian] nor a read check is on. */
     private val guardian: dev.sophi.core.tools.LlmGuardian? = null,
 ) {
     /** The model and prompt turns run with; [switchModel] changes the model. */
-    @Volatile var config: AgentConfig = config
+    @Volatile public var config: AgentConfig = config
         private set
 
     /** The current model's context window, in tokens. */
-    @Volatile var contextWindowTokens: Int = contextWindowTokens
+    @Volatile public var contextWindowTokens: Int = contextWindowTokens
         private set
 
     /** What this session's requests have cost, and its budget ([CostMeter.maxUsd]). */
-    val costMeter: CostMeter = metered?.meter ?: CostMeter({ null })
+    @ExperimentalSophiApi
+    public val costMeter: CostMeter = metered?.meter ?: CostMeter({ null })
 
     /**
      * Switches to [model] with window [contextWindowTokens]. Requests for the start model go to [model]
      * from the next request on, even mid-turn; ones naming another model keep theirs. The window
      * applies from the next turn (a running turn keeps the one it started with).
      */
-    fun switchModel(model: String, contextWindowTokens: Int) {
+    public fun switchModel(model: String, contextWindowTokens: Int) {
         require(contextWindowTokens > 0) { "contextWindowTokens must be positive" }
         config = config.copy(model = model)
         metered?.activeModel = model
@@ -133,11 +134,11 @@ class SophiRuntime internal constructor(
     }
 
     /** Always present: with [RuntimeBuilder.checkpoints] off it still reverses recorded moves. */
-    val fileRestorer: FileRestorer = FileRestorer(checkpointStore)
+    public val fileRestorer: FileRestorer = FileRestorer(checkpointStore)
     private val skillInstaller = SkillInstaller()
     private val proposalStore get() = ProposalStore(schedulesDir.resolve("proposals.jsonl"))
 
-    fun close() {
+    public fun close() {
         subagents?.close() // first: their runs still use the tools closed below
         mcpClientManager?.close()
         memoryPlugin?.close()
@@ -146,23 +147,23 @@ class SophiRuntime internal constructor(
         bashSandbox?.close()
     }
 
-    fun toolNames(): List<String> = toolRegistry.names()
+    public fun toolNames(): List<String> = toolRegistry.names()
 
-    fun skills(): List<Pair<String, Skill>> = SkillRegistry.load(skillsDir, skillsDir).all()
+    public fun skills(): List<Pair<String, Skill>> = SkillRegistry.load(skillsDir, skillsDir).all()
     /**
      * A skill the install scan flags stays out (its findings are in [InstallResult.findings]) until
      * called again with [confirm]. [update] replaces skills already installed and moves their pins.
      */
-    fun installSkill(source: String, update: Boolean = false, confirm: Boolean = false): InstallResult =
+    public fun installSkill(source: String, update: Boolean = false, confirm: Boolean = false): InstallResult =
         skillInstaller.install(source, skillsDir, update = update, confirm = { _, _ -> confirm })
-    fun removeSkill(id: String): Boolean =
+    public fun removeSkill(id: String): Boolean =
         (isAutoSkillId(id) && AutoSkillStore(skillsDir).remove(id)) || skillInstaller.remove(skillsDir, id)
 
-    fun proposals(status: String? = null): List<Proposal> = proposalStore.list(status)
-    fun acceptProposal(id: String): Boolean = proposalStore.accept(id)
-    fun rejectProposal(id: String, reason: String): Boolean = proposalStore.reject(id, reason)
+    public fun proposals(status: String? = null): List<Proposal> = proposalStore.list(status)
+    public fun acceptProposal(id: String): Boolean = proposalStore.accept(id)
+    public fun rejectProposal(id: String, reason: String): Boolean = proposalStore.reject(id, reason)
 
-    suspend fun newSession(title: String? = null): String = createSession(title).id.also { sessionStarted(it) }
+    public suspend fun newSession(title: String? = null): String = createSession(title).id.also { sessionStarted(it) }
 
     /** [newSession] without the [sessionStarted] hook, for a caller that cannot suspend; it fires that itself. */
     internal fun createSession(title: String? = null): AgentSession =
@@ -172,7 +173,7 @@ class SophiRuntime internal constructor(
         }
 
     /** Summarises the older part of [session] with the current model, saves it, and returns the compacted session. */
-    suspend fun compact(session: AgentSession): AgentSession {
+    public suspend fun compact(session: AgentSession): AgentSession {
         val p = checkNotNull(provider) { "No provider" }
         val compactor = dev.sophi.core.context.ContextCompactor(
             p, dev.sophi.core.context.Summariser(p, compactionMode, contextWindowTokens, dev.sophi.ai.system1.Judgments.COMPACTOR),
@@ -181,13 +182,13 @@ class SophiRuntime internal constructor(
     }
 
     /** The entries from the root to [session]'s tip. */
-    fun branch(session: AgentSession): List<SessionEntry> = session.branch()
+    public fun branch(session: AgentSession): List<SessionEntry> = session.branch()
 
     /**
      * What `checkout(session, entryId, files = true)` would restore: the files the rounds after [entryId] changed.
      * Null when there is nothing to restore. Ask before the checkout; after it those rounds are off the branch.
      */
-    fun checkoutPlan(session: AgentSession, entryId: String): RestorePlan? {
+    public fun checkoutPlan(session: AgentSession, entryId: String): RestorePlan? {
         val branch = session.branch()
         val at = branch.indexOfFirst { it.id == entryId }
         return branch.getOrNull(at + 1)?.takeIf { at >= 0 }?.let { fileRestorer.plan(session, it.id) }
@@ -198,7 +199,7 @@ class SophiRuntime internal constructor(
      * restored too, without asking (a host that wants to ask uses [checkoutPlan]); returns what was restored.
      * Unknown [entryId]: [IllegalArgumentException].
      */
-    suspend fun checkout(session: AgentSession, entryId: String, files: Boolean = false): List<String> {
+    public suspend fun checkout(session: AgentSession, entryId: String, files: Boolean = false): List<String> {
         val plan = if (files) checkoutPlan(session, entryId) else null
         session.checkout(entryId)
         sessionManager.save(session) // the tip is saved, so a resume lands here
@@ -207,16 +208,17 @@ class SophiRuntime internal constructor(
     }
 
     /** The plugin hooks; a host running its own [AgentLoop] (/goal) passes these so its tools fire them too. */
-    val hooks: dev.sophi.core.agent.LoopHooks get() = pluginRegistry
+    internal val hooks: dev.sophi.core.agent.LoopHooks get() = pluginRegistry
 
     /** Fires ON_SESSION_START. [newSession] calls it; a host that creates or resumes sessions itself calls it once per session. */
-    suspend fun sessionStarted(sessionId: String) {
+    @InternalSophiApi
+    public suspend fun sessionStarted(sessionId: String) {
         runCatching { pluginRegistry.dispatch(HookPoint.ON_SESSION_START, HookContext(sessionId)) }
     }
 
-    suspend fun turn(sessionId: String, input: String): String = streamTurn(sessionId, input) { }
+    public suspend fun turn(sessionId: String, input: String): String = streamTurn(sessionId, input) { }
 
-    suspend fun streamTurn(sessionId: String, input: String, onEvent: suspend (TurnEvent) -> Unit): String =
+    public suspend fun streamTurn(sessionId: String, input: String, onEvent: suspend (TurnEvent) -> Unit): String =
         streamTurn(sessionManager.load(sessionId), input, onEvent = onEvent).lastAssistantReply()
 
     /**
@@ -227,7 +229,7 @@ class SophiRuntime internal constructor(
      * [images] go with [input] to a model that can see images (see [RuntimeBuilder.supportsImages]);
      * steers and follow-ups from [inbox] are text only. Plugins and hooks see only the text.
      */
-    suspend fun streamTurn(
+    public suspend fun streamTurn(
         session: AgentSession,
         input: String,
         inbox: TurnInbox? = null,
@@ -268,13 +270,15 @@ class SophiRuntime internal constructor(
     private val releasedReads = mutableMapOf<String, List<dev.sophi.core.tools.HeldRead>>()
 
     /** Tool results the read check held from the model, for a host's UI; empty when it is off. */
-    fun heldReads(): List<dev.sophi.core.tools.HeldRead> = guardian?.held().orEmpty()
+    @InternalSophiApi
+    public fun heldReads(): List<dev.sophi.core.tools.HeldRead> = guardian?.held().orEmpty()
 
     /**
      * Queues held read [id] for its session's next turn, fenced as data, and audits the release. Only [actor], the
      * session's owner, may release one; false = unknown, expired or someone else's. The model has no tool for this.
      */
-    fun releaseRead(id: String, actor: String = LOCAL_ACTOR): Boolean {
+    @InternalSophiApi
+    public fun releaseRead(id: String, actor: String = LOCAL_ACTOR): Boolean {
         val read = guardian?.release(id, actor) ?: return false
         synchronized(releasedReads) { releasedReads[read.session] = releasedReads[read.session].orEmpty() + read }
         auditSink?.recordQuietly {
@@ -359,7 +363,7 @@ class SophiRuntime internal constructor(
      * through streamTurn: the CLI's /goal drives PlanRunner directly, and its planner should see
      * the same context a chat turn would. Never throws; a failing plugin yields no context.
      */
-    suspend fun contextFor(sessionId: String, input: String): List<String> =
+    internal suspend fun contextFor(sessionId: String, input: String): List<String> =
         runCatching { pluginRegistry.collectContext(sessionId, input) }.getOrDefault(emptyList())
 
     /**
@@ -367,7 +371,8 @@ class SophiRuntime internal constructor(
      * ON_ERROR) hooks [streamTurn] would. /goal runs a whole plan through PlanRunner rather than
      * streamTurn, and without this its episode never reaches memory encoding or learning.
      */
-    suspend fun settleExternalTurn(
+    @ExperimentalSophiApi
+    public suspend fun settleExternalTurn(
         sessionId: String,
         userInput: String,
         assistantReply: String,
@@ -410,7 +415,7 @@ class SophiRuntime internal constructor(
      * recorded any. A plain call when plan-first is off, or inside an outer plan-first scope (the outer one collects).
      * Hosts running their own loops (/goal, /plan) wrap them in this so they plan the same way a chat turn does.
      */
-    suspend fun <T> planFirstScope(sessionId: String, task: String, block: suspend () -> T): Pair<T, ChangePlan?> =
+    public suspend fun <T> planFirstScope(sessionId: String, task: String, block: suspend () -> T): Pair<T, ChangePlan?> =
         planFirstScopeWithReads(sessionId, task, block).let { (r, p, _) -> r to p }
 
     /** [planFirstScope], plus the lookups that ran on a server's read-only word when nothing was recorded. */
@@ -427,11 +432,11 @@ class SophiRuntime internal constructor(
         return Triple(result, plan, emptyList())
     }
 
-    fun plans(): List<ChangePlan> = plansOrThrow().list()
-    fun plan(id: String): ChangePlan? = plansOrThrow().get(id)
+    public fun plans(): List<ChangePlan> = plansOrThrow().list()
+    public fun plan(id: String): ChangePlan? = plansOrThrow().get(id)
 
     /** Approves a pending plan, minus the [dropped] step numbers. Only what's approved here can run. */
-    fun approvePlan(id: String, dropped: Set<Int> = emptySet()): ChangePlan {
+    public fun approvePlan(id: String, dropped: Set<Int> = emptySet()): ChangePlan {
         val plan = planOrThrow(id)
         check(plan.status == PlanStatus.PENDING) { "Only a pending plan can be approved; ${plan.id} is ${plan.status.name.lowercase()}" }
         dropped.firstOrNull { n -> plan.steps.none { it.n == n } }?.let { throw IllegalArgumentException("This plan has no step $it") }
@@ -447,7 +452,7 @@ class SophiRuntime internal constructor(
      * Replays an approved plan, then notes the outcome in [session] — pass the host's live session object, so its next
      * turn carries the note — or, when null, in the plan's session on disk (if it still exists).
      */
-    suspend fun runPlan(id: String, session: AgentSession? = null, onStep: suspend (StepResult) -> Unit = {}): ChangePlan {
+    public suspend fun runPlan(id: String, session: AgentSession? = null, onStep: suspend (StepResult) -> Unit = {}): ChangePlan {
         val plan = planOrThrow(id)
         val checkpoint: (suspend () -> Unit)? = checkpointStore?.let { cs -> { cs.snapshot() } }
         val done = try {
@@ -459,7 +464,7 @@ class SophiRuntime internal constructor(
     }
 
     /** Schedules an approved plan to replay at [atMs] (no model run then); returns the scheduled task's id. */
-    fun schedulePlan(id: String, atMs: Long): String {
+    public fun schedulePlan(id: String, atMs: Long): String {
         val plan = planOrThrow(id)
         check(plan.status == PlanStatus.APPROVED) { "Only an approved plan can be scheduled; ${plan.id} is ${plan.status.name.lowercase()}" }
         val task = ScheduledTask(name = "plan: ${plan.task.take(40)}", trigger = Trigger.Once(atMs), mode = TaskMode.Recurring,
@@ -467,7 +472,7 @@ class SophiRuntime internal constructor(
         return TaskStore(schedulesDir.resolve("tasks.json")).add(task).id
     }
 
-    fun cancelPlan(id: String): ChangePlan {
+    public fun cancelPlan(id: String): ChangePlan {
         val plan = planOrThrow(id)
         check(plan.status == PlanStatus.PENDING || plan.status == PlanStatus.APPROVED) {
             "${plan.id} is ${plan.status.name.lowercase()}; only a pending or approved plan can be cancelled"
@@ -476,7 +481,7 @@ class SophiRuntime internal constructor(
     }
 
     /** Secret values masked, for showing plan arguments. */
-    fun maskSecrets(text: String): String = mcpClientManager?.mask?.mask(text) ?: text
+    public fun maskSecrets(text: String): String = mcpClientManager?.mask?.mask(text) ?: text
 
     private fun notePlanOutcome(plan: ChangePlan, live: AgentSession?) {
         runCatching {
@@ -500,13 +505,14 @@ class SophiRuntime internal constructor(
      * whether that (LLM-cost) evaluator is configured. A no-op for memory when [learningPlugin]
      * isn't configured — there is no outcome signal to give it, so none is fabricated.
      */
-    suspend fun recordSessionEnd(sessionId: String) {
+    @ExperimentalSophiApi
+    public suspend fun recordSessionEnd(sessionId: String) {
         runCatching { pluginRegistry.dispatch(HookPoint.ON_SESSION_END, HookContext(sessionId)) }
         val mechanical = learningPlugin?.let { runCatching { it.recordSessionEnd(sessionId) }.getOrNull() }
         mechanical?.let { memoryPlugin?.recordSessionEnd(sessionId, success = it.outcome == "completed") }
     }
 
-    suspend fun connectMcpServer(config: McpServerConfig, onFailure: (Throwable) -> Unit = {}): List<String> {
+    public suspend fun connectMcpServer(config: McpServerConfig, onFailure: (Throwable) -> Unit = {}): List<String> {
         val manager = requireNotNull(mcpClientManager) {
             "MCP not configured for this runtime — build it via RuntimeBuilder.mcpConfig(...)"
         }
@@ -520,7 +526,7 @@ class SophiRuntime internal constructor(
      * Signs [config]'s remote server in through the browser ([openBrowser] shows the sign-in page), then reconnects it,
      * returning its tool names. The only path in Sophi that opens a browser for a sign-in.
      */
-    suspend fun mcpLogin(config: McpServerConfig, openBrowser: (java.net.URI) -> Unit): Result<List<String>> = runCatching {
+    public suspend fun mcpLogin(config: McpServerConfig, openBrowser: (java.net.URI) -> Unit): Result<List<String>> = runCatching {
         val oauth = requireNotNull(mcpOAuth) { "MCP sign-in needs credentials() on the RuntimeBuilder" }
         val manager = requireNotNull(mcpClientManager) { "MCP not configured for this runtime" }
         val resolved = dev.sophi.mcp.config.resolveSecrets(config, credentials, manager.mask)
@@ -531,15 +537,15 @@ class SophiRuntime internal constructor(
     }
 
     /** Forgets [serverName]'s sign-in and disconnects it. */
-    suspend fun mcpLogout(serverName: String) {
+    public suspend fun mcpLogout(serverName: String) {
         mcpOAuth?.logout(serverName)
         mcpClientManager?.let { disconnectMcpServer(serverName) }
     }
 
     /** Whether [serverName] has a stored sign-in. */
-    fun mcpSignedIn(serverName: String): Boolean = mcpOAuth?.hasSignIn(serverName) == true
+    public fun mcpSignedIn(serverName: String): Boolean = mcpOAuth?.hasSignIn(serverName) == true
 
-    suspend fun disconnectMcpServer(serverName: String) {
+    public suspend fun disconnectMcpServer(serverName: String) {
         val manager = requireNotNull(mcpClientManager) {
             "MCP not configured for this runtime — build it via RuntimeBuilder.mcpConfig(...)"
         }
@@ -549,7 +555,7 @@ class SophiRuntime internal constructor(
             .forEach { toolRegistry.unregister(it) }
     }
 
-    fun scheduleEngine(
+    public fun scheduleEngine(
         taskStore: TaskStore,
         runLog: RunLog,
         notifier: Notifier,

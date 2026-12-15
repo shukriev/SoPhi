@@ -10,13 +10,15 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
-data class ToolCallRecord(val name: String, val argsJson: String, val result: String, val isError: Boolean)
+@ExperimentalSophiApi
+public data class ToolCallRecord(val name: String, val argsJson: String, val result: String, val isError: Boolean)
 
 /** One finished chat turn: what the user asked, the tools it took, and the final answer. */
-data class FinishedTurn(val request: String, val toolCalls: List<ToolCallRecord>, val answer: String)
+@ExperimentalSophiApi
+public data class FinishedTurn(val request: String, val toolCalls: List<ToolCallRecord>, val answer: String)
 
 @Serializable
-data class Reflection(
+internal data class Reflection(
     val reusable: Boolean = false,
     val update: String? = null,
     val id: String = "",
@@ -27,7 +29,7 @@ data class Reflection(
 )
 
 /** Asks the model whether a finished turn is a workflow worth saving as an auto-skill. */
-class WorkflowReflector(
+internal class WorkflowReflector(
     private val provider: LLMProvider,
     private val model: String,
     private val timeoutMs: Long = 600_000,

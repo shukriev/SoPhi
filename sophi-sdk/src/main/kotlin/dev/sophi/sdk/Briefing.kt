@@ -24,14 +24,14 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.time.Duration.Companion.seconds
 
-enum class OutcomeStatus { DONE, WAITING, FAILED, SKIPPED }
+internal enum class OutcomeStatus { DONE, WAITING, FAILED, SKIPPED }
 
 /**
  * One thing a schedule or background subagent did: what the morning briefing (and the companion dashboard) list.
  * Derived from the run log and live subagents, never stored. [source] is `schedule` or `subagent`; [id] the task id
  * or `b1`; [detail] the summary, error or skip reason; [planId] the plan a WAITING run left for approval.
  */
-data class Outcome(
+internal data class Outcome(
     val source: String, val id: String, val name: String, val atMs: Long,
     val status: OutcomeStatus, val detail: String, val sessionId: String?, val planId: String? = null,
 )
@@ -40,7 +40,7 @@ data class Outcome(
  * The runs that finished in [sinceMs]..[untilMs] and the subagents started in it that have ended, oldest first.
  * A run is WAITING only while the plan it left is still pending in [plans]; approved, cancelled or gone, it's DONE.
  */
-fun outcomes(
+internal fun outcomes(
     runs: List<RunRecord>, tasks: List<ScheduledTask>, subagents: List<BackgroundSubagents.Info>,
     sinceMs: Long, untilMs: Long, plans: ChangePlanStore? = null,
 ): List<Outcome> {
@@ -70,7 +70,7 @@ fun outcomes(
 }
 
 /** The deterministic briefing body: Done, Failed or paused, Needs you; empty sections left out. */
-fun renderBriefing(
+internal fun renderBriefing(
     outcomes: List<Outcome>, tasks: List<ScheduledTask>, sinceMs: Long, untilMs: Long,
     zone: ZoneId = ZoneId.systemDefault(),
 ): String {
@@ -127,13 +127,15 @@ private const val STAMP = "briefing-last"
 private const val DAY_MS = 86_400_000L
 
 /** The last briefing's time from [scheduleDir], else 24h before [nowMs]; never more than 7 days back. */
-fun briefingWindowStart(scheduleDir: Path, nowMs: Long): Long {
+@InternalSophiApi
+public fun briefingWindowStart(scheduleDir: Path, nowMs: Long): Long {
     val last = runCatching { Files.readString(scheduleDir.resolve(STAMP)).trim().toLong() }.getOrNull()
     return last?.coerceAtLeast(nowMs - 7 * DAY_MS) ?: (nowMs - DAY_MS)
 }
 
 /** Records that the user was briefed at [nowMs]; the next briefing starts there. */
-fun markBriefed(scheduleDir: Path, nowMs: Long) {
+@InternalSophiApi
+public fun markBriefed(scheduleDir: Path, nowMs: Long) {
     Files.createDirectories(scheduleDir)
     Files.writeString(scheduleDir.resolve(STAMP), nowMs.toString())
 }
@@ -143,7 +145,8 @@ fun markBriefed(scheduleDir: Path, nowMs: Long) {
  * [sinceMs]..[nowMs]: a lede from [model] when anything happened and the call works, then the template.
  * [plans] is the change-plan store `sophi plans` reads, to tell which plans still wait for the user.
  */
-suspend fun briefing(
+@InternalSophiApi
+public suspend fun briefing(
     scheduleDir: Path, sinceMs: Long, nowMs: Long, provider: LLMProvider? = null, model: String? = null,
     subagents: List<BackgroundSubagents.Info> = emptyList(), zone: ZoneId = ZoneId.systemDefault(),
     plans: ChangePlanStore = ChangePlanStore(),

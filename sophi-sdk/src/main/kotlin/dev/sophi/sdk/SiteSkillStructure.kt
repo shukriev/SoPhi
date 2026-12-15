@@ -8,7 +8,7 @@ package dev.sophi.sdk
  * real site skill this system wrote was a dashboard inventory filed under a protocol that asked
  * for workflows — a tour wearing a procedure's heading, with nobody able to tell the difference.
  */
-enum class SiteSkillMode { MAP, PROCEDURE }
+internal enum class SiteSkillMode { MAP, PROCEDURE }
 
 /** Section headings a site skill is built from, matched case-insensitively at `##` level. */
 private const val MAP = "map"
@@ -27,7 +27,7 @@ private val H3 = Regex("""(?m)^###[ \t]+(.+?)[ \t]*$""")
  * act. Null return means the caller sent something unrecognised, which is an error rather than a
  * default.
  */
-fun siteSkillModeOf(raw: String?): SiteSkillMode? {
+internal fun siteSkillModeOf(raw: String?): SiteSkillMode? {
     val trimmed = raw?.trim().orEmpty()
     if (trimmed.isEmpty()) return SiteSkillMode.MAP
     return when (trimmed.lowercase()) {
@@ -44,7 +44,7 @@ fun siteSkillModeOf(raw: String?): SiteSkillMode? {
  * Unknown `##` headings are tolerated deliberately — a skill may carry notes this validator has no
  * opinion about, and rejecting them would make the format brittle for no safety gain.
  */
-fun checkSiteSkillStructure(body: String, mode: SiteSkillMode): List<String> = buildList {
+internal fun checkSiteSkillStructure(body: String, mode: SiteSkillMode): List<String> = buildList {
     val headings = H2.findAll(body).map { it.groupValues[1].trim().lowercase() }.toList()
     val recognised = headings.filter { it in RECOGNISED }
 
@@ -80,11 +80,11 @@ fun checkSiteSkillStructure(body: String, mode: SiteSkillMode): List<String> = b
 private fun procedureEntryCount(body: String): Int = procedureNames(body).size
 
 /** The `### ` entries under `## Procedures`, in document order. Empty for an unsectioned body. */
-fun procedureNames(body: String): List<String> =
+internal fun procedureNames(body: String): List<String> =
     H3.findAll(sectionBody(body, PROCEDURES)).map { it.groupValues[1].trim() }.toList()
 
 /** How many `-` bullets sit under `## Known unknowns`. */
-fun knownUnknownCount(body: String): Int =
+internal fun knownUnknownCount(body: String): Int =
     sectionBody(body, KNOWN_UNKNOWNS).lines().count { it.trimStart().startsWith("- ") }
 
 /** The text under [heading], up to the next `##` or end of body; empty when absent. */

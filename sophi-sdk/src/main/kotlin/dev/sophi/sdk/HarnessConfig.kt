@@ -14,7 +14,8 @@ import java.security.MessageDigest
  * time.
  */
 @Serializable
-data class HarnessConfig(
+@InternalSophiApi
+public data class HarnessConfig(
     val systemPrompt: String? = null,
     val temperature: Double = 0.7,
     val maxTokens: Int = 4096,
@@ -23,7 +24,7 @@ data class HarnessConfig(
     val topKSkills: Int? = null,
     val toolDescriptionOverrides: Map<String, String> = emptyMap()
 ) {
-    fun hash(): String {
+    public fun hash(): String {
         val json = Json { encodeDefaults = true }.encodeToString(serializer(), this)
         return MessageDigest.getInstance("SHA-256").digest(json.toByteArray()).joinToString("") { "%02x".format(it) }
     }

@@ -19,10 +19,12 @@ import java.util.concurrent.TimeUnit
 import kotlin.time.Duration
 
 /** One line of `sophi doctor`: what was checked, whether it's fine, and for a failure how to fix it. */
-data class DoctorCheck(val name: String, val ok: Boolean, val detail: String, val fix: String? = null)
+@InternalSophiApi
+public data class DoctorCheck(val name: String, val ok: Boolean, val detail: String, val fix: String? = null)
 
 /** Pinned skills whose files no longer match their install pin: `sophi` leaves them out. */
-fun checkSkillPins(globalDir: Path, projectDir: Path): List<DoctorCheck> {
+@InternalSophiApi
+public fun checkSkillPins(globalDir: Path, projectDir: Path): List<DoctorCheck> {
     val refused = SkillRegistry.load(globalDir, projectDir).refused
     if (refused.isEmpty()) return listOf(DoctorCheck("skills", true, "every pinned skill matches its install"))
     return refused.map { DoctorCheck("skills", false, it, "reinstall it with `sophi skill install --update`, or remove it") }
@@ -32,7 +34,8 @@ fun checkSkillPins(globalDir: Path, projectDir: Path): List<DoctorCheck> {
  * Connects each enabled server alone through [connect] (its tool count back) within [timeout]. A connect that
  * ignores cancellation is abandoned, not waited for.
  */
-suspend fun checkMcpServers(
+@InternalSophiApi
+public suspend fun checkMcpServers(
     configs: List<McpServerConfig>,
     configPath: Path,
     connect: suspend (McpServerConfig) -> Int,
@@ -65,7 +68,8 @@ suspend fun checkMcpServers(
  * The connect `sophi` itself makes (Keychain secrets, stored sign-ins), for [checkMcpServers]: connects, counts
  * the tools, disconnects. Never opens a browser.
  */
-fun mcpToolCounter(manager: McpClientManager = doctorMcpManager()): suspend (McpServerConfig) -> Int = { config ->
+@InternalSophiApi
+public fun mcpToolCounter(manager: McpClientManager = doctorMcpManager()): suspend (McpServerConfig) -> Int = { config ->
     // Disconnect in finally: connectOne keeps the session even when listTools then fails.
     try {
         var failure: Throwable? = null
@@ -88,7 +92,8 @@ private fun doctorMcpManager(): McpClientManager {
  * Runs [command] for up to [timeout]. Missing, non-zero or too slow: a failure with [hint] as its fix when
  * [required], else ok with [hint] as information.
  */
-fun checkCommand(name: String, command: List<String>, timeout: Duration, required: Boolean, hint: String): DoctorCheck {
+@InternalSophiApi
+public fun checkCommand(name: String, command: List<String>, timeout: Duration, required: Boolean, hint: String): DoctorCheck {
     val ok = try {
         val p = ProcessBuilder(command).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start()
         p.waitFor(timeout.inWholeMilliseconds, TimeUnit.MILLISECONDS).also { done -> if (!done) p.destroyForcibly() } && p.exitValue() == 0

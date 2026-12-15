@@ -19,7 +19,7 @@ import kotlin.io.path.readText
  * Keyed by [AgentDefinition.name] (the YAML frontmatter field, not the filename) — the same
  * identity `SubagentTool`/`AgentDefinitionLoader.load()`'s own sort already treat as canonical.
  */
-fun snapshotIfChanged(
+internal fun snapshotIfChanged(
     file: Path,
     definition: AgentDefinition,
     versionStore: VersionStore,
@@ -37,7 +37,7 @@ fun snapshotIfChanged(
  * already provides. This is how the orchestrator's own definition file — and every other agent
  * definition — gets captured on every load, since no dedicated write path exists for these files.
  */
-fun loadAndVersionAgentDefinitions(
+internal fun loadAndVersionAgentDefinitions(
     directory: Path,
     versionStore: VersionStore,
     onWarning: (String) -> Unit = {}

@@ -1,5 +1,6 @@
 package dev.sophi.sdk.acp
 
+import dev.sophi.sdk.InternalSophiApi
 import dev.sophi.sdk.rpc.RpcEvent
 import dev.sophi.sdk.rpc.RpcServer
 import dev.sophi.sdk.rpc.decodeRpcEvent
@@ -33,7 +34,8 @@ private const val APPROVE_ID = "acp-approve-plan" // the id on our approve_plan,
  * only after the client allows the plan (it replays as a turn) or rejects it (it is cancelled). Wire [relay] as
  * the RPC server's `out`; [out] gets one JSON-RPC message per line, [log] what an ACP client has no place for (stderr).
  */
-class AcpServer(private val rpc: RpcServer, private val log: (String) -> Unit = {}, private val out: (String) -> Unit) {
+@InternalSophiApi
+public class AcpServer(private val rpc: RpcServer, private val log: (String) -> Unit = {}, private val out: (String) -> Unit) {
     private val lock = Any()
     private val commands = Channel<String>(Channel.UNLIMITED)
     /** Guarded by [lock], as is every write to [out]. */
@@ -47,7 +49,7 @@ class AcpServer(private val rpc: RpcServer, private val log: (String) -> Unit = 
     private var replaying = false // the prompt now waits for approve_plan's replay turn
 
     /** Serves [input] until it closes, then lets the RPC server finish its turn. */
-    suspend fun run(input: ReceiveChannel<String>) = coroutineScope {
+    public suspend fun run(input: ReceiveChannel<String>): Unit = coroutineScope {
         val server = launch { rpc.run(commands) }
         for (line in input) if (line.isNotBlank()) handle(line)
         commands.close()
@@ -152,7 +154,7 @@ class AcpServer(private val rpc: RpcServer, private val log: (String) -> Unit = 
     private fun command(c: JsonObject) { commands.trySend(c.toString()) }
 
     /** The RPC server's `out`: maps each of its events onto ACP. */
-    fun relay(line: String) {
+    public fun relay(line: String) {
         when (val e = decodeRpcEvent(line)) {
             is RpcEvent.Token -> update(chunk("agent_message_chunk", e.text))
             is RpcEvent.ReasoningToken -> update(chunk("agent_thought_chunk", e.text))

@@ -18,10 +18,12 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 
-enum class GoalStatus { Met, Exhausted, Failed, Interrupted, Declined }
+@InternalSophiApi
+public enum class GoalStatus { Met, Exhausted, Failed, Interrupted, Declined }
 
 /** How a [runGoal] ended. [changePlan] is what the run recorded under plan-first, for the host to review. */
-data class GoalResult(val status: GoalStatus, val reply: String, val error: Throwable? = null, val changePlan: ChangePlan? = null)
+@InternalSophiApi
+public data class GoalResult(val status: GoalStatus, val reply: String, val error: Throwable? = null, val changePlan: ChangePlan? = null)
 
 /**
  * Plans [task], asks [approve], then runs the plan step by step on this runtime's loop until it is done:
@@ -29,7 +31,8 @@ data class GoalResult(val status: GoalStatus, val reply: String, val error: Thro
  * summary entry to [session] and saves it; one /undo reverses the whole run. Cancelling records the
  * interruption, then rethrows.
  */
-suspend fun SophiRuntime.runGoal(
+@InternalSophiApi
+public suspend fun SophiRuntime.runGoal(
     session: AgentSession,
     task: String,
     check: String? = null,
