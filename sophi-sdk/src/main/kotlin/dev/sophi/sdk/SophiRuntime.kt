@@ -63,7 +63,7 @@ import java.nio.file.Path
 private fun AgentSession.lastAssistantReply(): String =
     branch().lastOrNull { it.role == EntryRole.ASSISTANT }?.content ?: ""
 
-public class SophiRuntime internal constructor(
+public class SophiRuntime @InternalSophiApi internal constructor(
     internal val agentLoop: AgentLoop,
     public val sessionManager: SessionManager,
     internal val pluginRegistry: PluginRegistry,

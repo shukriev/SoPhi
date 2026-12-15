@@ -138,6 +138,57 @@
                     <environmentVariables><SOPHI_CONTEXT_EMBED></SOPHI_CONTEXT_EMBED></environmentVariables>
                 </configuration>
             </plugin>
+            <!-- verify fails on a binary-incompatible change to the stable types (docs/sdk.md, Stability)
+                 against the first published release; annotated members are free to change -->
+            <plugin>
+                <groupId>com.github.siom79.japicmp</groupId>
+                <artifactId>japicmp-maven-plugin</artifactId>
+                <version>0.28.0</version>
+                <configuration>
+                    <oldVersion>
+                        <dependency>
+                            <groupId>${project.groupId}</groupId>
+                            <artifactId>${project.artifactId}</artifactId>
+                            <version>1.2.0</version>
+                        </dependency>
+                    </oldVersion>
+                    <parameter>
+                        <breakBuildOnBinaryIncompatibleModifications>true</breakBuildOnBinaryIncompatibleModifications>
+                        <onlyModified>true</onlyModified>
+                        <includes>
+                            <include>dev.sophi.sdk.Sophi</include>
+                            <include>dev.sophi.sdk.SophiRuntime</include>
+                            <include>dev.sophi.sdk.RuntimeBuilder</include>
+                            <include>dev.sophi.sdk.SophiJava</include>
+                            <include>dev.sophi.sdk.SophiJava$Companion</include>
+                            <include>dev.sophi.sdk.ModelInfo</include>
+                            <include>dev.sophi.sdk.FallbackModel</include>
+                            <include>dev.sophi.sdk.PlanFirstSettings</include>
+                        </includes>
+                        <excludes>
+                            <exclude>@dev.sophi.sdk.ExperimentalSophiApi</exclude>
+                            <exclude>@dev.sophi.sdk.InternalSophiApi</exclude>
+                            <!-- Kotlin internal compiles to public bytecode with a $sophi_sdk suffix. japicmp's (*)
+                                 matches exactly one parameter, so there is a pattern per count.
+                                 ponytail: up to 4 parameters; an internal member with more fails verify, add a line. -->
+                            <exclude>dev.sophi.sdk.*#*$sophi_sdk()</exclude>
+                            <exclude>dev.sophi.sdk.*#*$sophi_sdk(*)</exclude>
+                            <exclude>dev.sophi.sdk.*#*$sophi_sdk(*,*)</exclude>
+                            <exclude>dev.sophi.sdk.*#*$sophi_sdk(*,*,*)</exclude>
+                            <exclude>dev.sophi.sdk.*#*$sophi_sdk(*,*,*,*)</exclude>
+                            <!-- SophiRuntime's internal constructor as 1.2.0 shipped it, before it carried
+                                 @InternalSophiApi; drop this once the baseline moves past 1.2.0 -->
+                            <exclude>dev.sophi.sdk.SophiRuntime#SophiRuntime(*,*,*,*,*,*,*,*,*,*,*,*,*,*,*,*,*,*,*,*,*,*,*,*,*,*,*)</exclude>
+                        </excludes>
+                    </parameter>
+                </configuration>
+                <executions>
+                    <execution>
+                        <phase>verify</phase>
+                        <goals><goal>cmp</goal></goals>
+                    </execution>
+                </executions>
+            </plugin>
         </plugins>
     </build>
 </project>
