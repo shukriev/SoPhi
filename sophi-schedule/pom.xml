@@ -5,25 +5,26 @@
     <modelVersion>4.0.0</modelVersion>
 
     <parent>
-        <groupId>dev.sophi</groupId>
+        <groupId>com.sophiloop</groupId>
         <artifactId>sophi-parent</artifactId>
         <version>1.0.0-SNAPSHOT</version>
     </parent>
 
     <artifactId>sophi-schedule</artifactId>
     <name>Sophi — Schedule</name>
+    <description>Sophi recurring, goal and page-watch tasks, the scheduler and the briefing.</description>
 
     <dependencies>
         <dependency>
-            <groupId>dev.sophi</groupId>
+            <groupId>com.sophiloop</groupId>
             <artifactId>sophi-core</artifactId>
         </dependency>
         <dependency>
-            <groupId>dev.sophi</groupId>
+            <groupId>com.sophiloop</groupId>
             <artifactId>sophi-ai</artifactId>
         </dependency>
         <dependency>
-            <groupId>dev.sophi</groupId>
+            <groupId>com.sophiloop</groupId>
             <artifactId>sophi-extensions</artifactId>
         </dependency>
         <dependency>
