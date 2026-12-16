@@ -100,8 +100,11 @@ jobs:
           echo "$P12" | base64 --decode > "$RUNNER_TEMP/certs.p12"
           security import "$RUNNER_TEMP/certs.p12" -P "$P12_PASSWORD" -A -f pkcs12 -k "$KEYCHAIN"
           rm "$RUNNER_TEMP/certs.p12"
-          curl -fsSL https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer -o "$RUNNER_TEMP/DeveloperIDG2CA.cer"
-          security import "$RUNNER_TEMP/DeveloperIDG2CA.cer" -k "$KEYCHAIN"
+          # A Keychain Access export usually carries this intermediate already; importing it twice fails.
+          if ! security find-certificate -c "Developer ID Certification Authority" "$KEYCHAIN" >/dev/null 2>&1; then
+            curl -fsSL https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer -o "$RUNNER_TEMP/DeveloperIDG2CA.cer"
+            security import "$RUNNER_TEMP/DeveloperIDG2CA.cer" -k "$KEYCHAIN"
+          fi
           security set-key-partition-list -S apple-tool:,apple: -k "$keychain_password" "$KEYCHAIN" >/dev/null
           security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
 
