@@ -13,11 +13,35 @@ data class Plan(
     /** Tree edge: the step in the parent plan that this plan decomposes. Null on a root plan. */
     val parentStepId: String? = null,
     /** 0 on a root plan; parent depth + 1 on a sub-plan. */
-    val depth: Int = 0
+    val depth: Int = 0,
+    /** Why this version exists (the replan reason); null on a first plan. */
+    val reason: String? = null
 ) {
     companion object {
         fun newId(): String = "plan_" + UUID.randomUUID()
     }
+}
+
+/**
+ * A replan can reuse an id a Done step already holds; two steps then share one key in every
+ * id-keyed map. Later duplicates are renamed to the first free "step_N", and dependsOn entries
+ * that follow are pointed at the new id.
+ */
+internal fun Plan.withUniqueStepIds(): Plan {
+    if (steps.map { it.id }.toSet().size == steps.size) return this
+    val all = steps.map { it.id }.toSet()
+    val taken = mutableSetOf<String>()
+    val renamed = mutableMapOf<String, String>()
+    val out = steps.map { s ->
+        val deps = s.dependsOn.map { renamed[it] ?: it }
+        val id = if (s.id in taken) {
+            generateSequence(1) { it + 1 }.map { "step_$it" }.first { it !in all && it !in taken }
+                .also { renamed[s.id] = it }
+        } else s.id
+        taken += id
+        s.copy(id = id, dependsOn = deps)
+    }
+    return copy(steps = out)
 }
 
 @Serializable

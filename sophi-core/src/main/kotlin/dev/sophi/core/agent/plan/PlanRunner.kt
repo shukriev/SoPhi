@@ -108,6 +108,7 @@ class PlanRunner(
     ): PlanOutcome {
         var plan = (initialPlan ?: planner.plan(goalPrompt, context))
             .copy(parentStepId = parentStepId, depth = depth)
+            .withUniqueStepIds()
         // Only announce a plan this runner generated: a caller supplying initialPlan has already
         // rendered it, and PlanReady would make it look like a second, different plan.
         if (initialPlan == null) onProgress(PlanProgressEvent.PlanReady(plan))
@@ -144,7 +145,7 @@ class PlanRunner(
                     else "step ${it.id}'s sub-plan (${it.childPlanId}) was exhausted"
                 } ?: "no step could make progress (unresolved dependency)"
                 plan = planner.replan(plan, anchor.id, reason, context)
-                    .copy(parentStepId = parentStepId, depth = depth)
+                    .copy(parentStepId = parentStepId, depth = depth, reason = reason).withUniqueStepIds()
                 planLog?.append(plan)
                 replans.add(ReplanEvent(anchor.id, reason, plan.version))
                 onProgress(PlanProgressEvent.Replanned(plan, anchor.id, reason))
@@ -158,15 +159,18 @@ class PlanRunner(
             val evidence = plan.steps.mapNotNull { step ->
                 stepOutputs[step.id]?.let { "Step ${step.id} (${step.instruction}):\n$it" }
             }.joinToString("\n\n")
-            if (checkStopCondition(stopCondition, goalPrompt, evidence)) {
+            val verdict = checkStopCondition(stopCondition, goalPrompt, evidence)
+            if (verdict.met) {
                 return finish(PlanFinalStatus.Met, lastOutput, plan, replans, decompositions, depth)
             }
             if (replans.size >= config.maxReplans || !budget.hasRoom()) {
                 return finish(PlanFinalStatus.Exhausted, lastOutput, plan, replans, decompositions, depth)
             }
             val anchorId = plan.steps.last().id
-            val reason = "stop condition not met after all steps completed"
-            plan = planner.replan(plan, anchorId, reason, context).copy(parentStepId = parentStepId, depth = depth)
+            val reason = "stop condition not met after all steps completed" +
+                if (verdict.said.isBlank()) "" else "; judge said: \"${verdict.said}\""
+            plan = planner.replan(plan, anchorId, reason, context)
+                .copy(parentStepId = parentStepId, depth = depth, reason = reason).withUniqueStepIds()
             planLog?.append(plan)
             replans.add(ReplanEvent(anchorId, reason, plan.version))
             onProgress(PlanProgressEvent.Replanned(plan, anchorId, reason))
@@ -353,16 +357,16 @@ class PlanRunner(
         }
     }
 
-    private suspend fun checkStopCondition(stopCondition: StopCondition, goalPrompt: String, evidence: String): Boolean =
+    private suspend fun checkStopCondition(stopCondition: StopCondition, goalPrompt: String, evidence: String): JudgeVerdict =
         when (stopCondition) {
             is StopCondition.LlmJudged -> judge(goalPrompt, evidence)
             is StopCondition.ShellCheck -> {
                 val exit = shellRunner(stopCondition.command)
-                if (stopCondition.expectExitZero) exit == 0 else exit != 0
+                JudgeVerdict(if (stopCondition.expectExitZero) exit == 0 else exit != 0, "")
             }
         }
 
-    private suspend fun judge(goal: String, stepResults: String): Boolean {
+    private suspend fun judge(goal: String, stepResults: String): JudgeVerdict {
         val prompt = "Goal: $goal\n\nResults of the plan steps, in order:\n$stepResults\n\n" +
             "Has the goal been fully achieved? Answer with exactly one word: YES or NO."
         val response = provider.complete(
@@ -377,10 +381,16 @@ class PlanRunner(
         )
         // Local models may put their reasoning inline (`<think>…</think>`, or only the closing tag when the
         // template opened it) or bold the verdict; the answer is what follows the reasoning.
-        val verdict = (response as? LLMResponse.Text)?.content?.substringAfterLast("</think>") ?: return false
-        return verdict.trim().trimStart('*', '`', '"', '\'').uppercase().startsWith("YES")
+        val verdict = (response as? LLMResponse.Text)?.content?.substringAfterLast("</think>") ?: return JudgeVerdict(false, "")
+        return JudgeVerdict(
+            verdict.trim().trimStart('*', '`', '"', '\'').uppercase().startsWith("YES"),
+            verdict.trim().take(160)
+        )
     }
 }
+
+/** [said] is the judge's own words, so a replan can tell the planner what was missing. */
+private data class JudgeVerdict(val met: Boolean, val said: String)
 
 /**
  * The one construction path for a PlanRunner outside sophi-schedule. Both entry points
