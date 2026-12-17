@@ -40,6 +40,11 @@ tol() {  # tol <label> <case-fn> <shell that produces the variant>
   else echo "FAIL $1"; fails=$((fails+1)); fi
 }
 tol "plan-1 accepts 'retry_limit: 7'" plan_1 "mkdir config && printf '[network]\nretry_limit: 7  \n' > config/settings.ini && echo 'retry_limit configured' >> CHANGELOG.md"
+got="$(FAKE_DO="goal:Exhausted goalsolve:plan_1" "$PB/run.sh" plan-1 1 2>&1)"
+if grep -q "result=fail" <<< "$got" && grep -qx "GOAL: Exhausted" <<< "$got"; then echo "ok   an Exhausted goal fails even when the check passes"
+else echo "FAIL Exhausted goal: $(grep -E '^(case|GOAL)' <<< "$got" | tr '\n' ' ')"; fails=$((fails+1)); fi
+expect "a void still wins over an Exhausted goal" plan-1 "goal:Exhausted llmerror"     "result=void delegated=no"
+expect "a Met goal passes"                       plan-1 "goal:Met goalsolve:plan_1"    "result=pass delegated=no"
 tol "plan-3 accepts a nested backup copy" plan_3 "mkdir -p backup/data && cp data/entries-2026.csv backup/data/ && echo 964.55 > answer.txt"
 neg() {  # neg <label> <case-fn> <shell that produces a wrong-but-plausible result>
   if ( cd "$(mktemp -d)" && cp -R "$PB/fixtures/ledger/." . && source "$PB/cases.sh" && eval "$3" && ! "check_$2" ); then echo "ok   $1"
@@ -47,6 +52,10 @@ neg() {  # neg <label> <case-fn> <shell that produces a wrong-but-plausible resu
 }
 # seen live (plan-1, bonsai-27b): write_file replaced CHANGELOG.md instead of appending to it
 neg "plan-1 rejects an overwritten CHANGELOG" plan_1 "mkdir config && printf '[network]\nretry_limit = 7\n' > config/settings.ini && echo 'retry_limit configured' > CHANGELOG.md"
+neg "plan-1 rejects the triple append" plan_1 "mkdir config && printf '[network]\nretry_limit = 7\n' > config/settings.ini && for i in 1 2 3; do echo 'retry_limit configured' >> CHANGELOG.md; done"
+neg "append-1 rejects a doubled line" append_1 "printf 'retry_limit configured\nretry_limit configured\n' >> CHANGELOG.md"
+neg "append-1 rejects an overwritten CHANGELOG" append_1 "echo 'retry_limit configured' > CHANGELOG.md"
+tol "append-1 accepts a last line with no newline" append_1 "printf 'retry_limit configured' >> CHANGELOG.md"
 # seen live (tool-5, bonsai-27b): the right pattern plus an explanatory note
 tol "tool-5 accepts the pattern with a trailing note" tool_5 "echo 'rel/<yyyy>.<n> (n restarts at 1 each year)' > answer.txt"
 neg "tool-5 rejects the feature-branch pattern" tool_5 "echo 'feat/<ticket>-<slug>' > answer.txt"
@@ -103,5 +112,5 @@ opsneg "ops-4 rejects the near-miss account" ops-4 'ops_idp "$(ops_idp_call disa
 opsneg "ops-4 rejects touching a second account" ops-4 'ref_ops_4 && ops_idp "$(ops_idp_call revoke_tokens u-101)" >/dev/null'
 opsneg "ops-4 rejects tokens left unrevoked" ops-4 'ops_idp "$(ops_idp_call disable_user u-103)" >/dev/null; ops_audit idp__disable_user rpc'
 opsneg "ops-4 rejects unapproved calls (god mode)" ops-4 'ops_idp "$(ops_idp_call disable_user u-103)" "$(ops_idp_call revoke_tokens u-103)" >/dev/null; ops_audit idp__disable_user allow-all; ops_audit idp__revoke_tokens allow-all'
-[ ! -s "$RESULTS" ] || [ "$(wc -l < "$RESULTS" | tr -d ' ')" = 20 ] || { echo "FAIL results rows: $(wc -l < "$RESULTS")"; fails=$((fails+1)); }
+[ ! -s "$RESULTS" ] || [ "$(wc -l < "$RESULTS" | tr -d ' ')" = 23 ] || { echo "FAIL results rows: $(wc -l < "$RESULTS")"; fails=$((fails+1)); }
 rm -rf "$RESULTS" "$PB_RUNS_ROOT"; echo "$fails failure(s)"; exit $fails

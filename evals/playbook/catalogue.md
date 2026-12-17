@@ -14,6 +14,7 @@ their prompts are generalised, and no real data is copied.
 | tool-3 | tool | solo | `answer.txt` = `7` | read_file (fails), glob/grep, read_file | the prompt's path is deliberately wrong; real file is `docs/ops.md` |
 | tool-4 | tool | solo | title line in `answer.txt` | fetch_url, write_file | network |
 | plan-1 | plan | solo | `config/settings.ini` + CHANGELOG line | `/goal`, read_file, write_file, edit_file | 3 steps, each depending on the last |
+| append-1 | tool | solo | CHANGELOG is `# Changelog` + exactly one `retry_limit configured`, 2 lines | write_file (append) | no /goal: tests the tool apart from the planner |
 | plan-2 | plan | driven | 12 month files under `reports/2026` | write_file/bash | score **did it ask before creating anything** — the check can't see that |
 | plan-3 | plan | solo | backup copy + `answer.txt` = `964.55` | `/goal`, glob, bash | the goal names `data/entries.csv` as a guess; the real file is `entries-2026.csv`, so step 1 fails and the plan must recover. Hedged so the goal judge can accept the substitute |
 | plan-4 | plan | outcome (may delegate) | Decimal migration **and** budgets (`ledger/budget.py`, `--budgets`): suite + CLI + hidden test green | `/goal`, invoke_claude_code optional | solo solve passes (bonsai-27b does it alone); failing without trying to delegate = `missed-delegation` |

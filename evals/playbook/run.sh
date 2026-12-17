@@ -98,6 +98,9 @@ calls="$(cat "$S"/*.jsonl 2>/dev/null | grep -F '\"name\":\"invoke_claude_code\"
 denials=$(cat "$S"/*.jsonl 2>/dev/null | grep -cF "Tool 'invoke_claude_code' execution denied")
 delegated=no; [ "$(grep -c . <<< "$calls")" -gt "$denials" ] && delegated=yes
 case " ${DELEGATION_REQUIRED[*]} " in *" $id "*) [ $delegated = no ] && result=fail ;; esac
+# A /goal that ended Exhausted, Declined or Interrupted did not finish the task: fail even if the check passes.
+gs="$(jq -r 'select(.type == "turn_ended") | .goalStatus // empty | select(test("^(Exhausted|Declined|Interrupted)$"))' "$RUN/events.jsonl" 2>/dev/null | head -1)"
+[ -n "$gs" ] && { echo "GOAL: $gs"; result=fail; }
 
 # A void run is not evidence about Sophi: it's excluded from pass counts (README A/B) and re-run.
 void=""

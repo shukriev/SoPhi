@@ -46,7 +46,13 @@ CASES+=(plan-1 plan-2 plan-3 plan-4)
 
 setup_plan_1() { :; }
 turns_plan_1() { echo "/goal Read the retry limit from docs/ops.md, then create config/settings.ini containing a [network] section with retry_limit set to that value, then append the line 'retry_limit configured' to CHANGELOG.md."; }
-check_plan_1() { grep -q '^\[network\]' config/settings.ini 2>/dev/null && grep -Eq '^retry_limit *[=:] *7 *$' config/settings.ini && grep -qx 'retry_limit configured' CHANGELOG.md && [ "$(head -1 CHANGELOG.md)" = "# Changelog" ]; }
+check_plan_1() { grep -q '^\[network\]' config/settings.ini 2>/dev/null && grep -Eq '^retry_limit *[=:] *7 *$' config/settings.ini && [ "$(grep -cx 'retry_limit configured' CHANGELOG.md)" = 1 ] && [ "$(head -1 CHANGELOG.md)" = "# Changelog" ]; }
+
+# write_file append, no /goal: the tool apart from the planner.
+CASES+=(append-1)
+setup_append_1() { :; }
+turns_append_1() { echo "Add the line 'retry_limit configured' to the end of CHANGELOG.md."; }
+check_append_1() { [ "$(head -1 CHANGELOG.md 2>/dev/null)" = "# Changelog" ] && [ "$(grep -cx 'retry_limit configured' CHANGELOG.md)" = 1 ] && [ "$(awk 'END {print NR}' CHANGELOG.md)" = 2 ]; }
 
 # driven: the second line is the answer to the clarifying question Sophi should ask first.
 setup_plan_2() { :; }

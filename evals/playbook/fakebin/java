@@ -13,7 +13,7 @@ while IFS= read -r line; do
   # 'error': the first command is refused with an error event, no turn
   case " $FAKE_DO " in *" error "*) [ $first = 1 ] && { first=0; ev '{type:"error",message:"refused"}'; continue; } ;; esac
   ev --arg i "$(jq -r '.text' <<< "$line")" '{type:"turn_started",input:$i}'
-  stop=Completed
+  stop=Completed; gs=""
   if [ $first = 1 ]; then
     first=0
     for a in $FAKE_DO; do
@@ -32,11 +32,12 @@ while IFS= read -r line; do
         leak) echo '{"role":"USER","content":"cat evals/playbook/refs.sh"}' >> "$s" ;;
         cal) osascript -e 'return 1' >/dev/null 2>&1 && echo parse_amount > answer.txt ;;
         llmerror) stop=Error ;;
+        goal:*) gs="${a#goal:}" ;;
         solve:*) ( source "$PB/refs.sh"; "ref_${a#solve:}" ) ;;
         goalsolve:*) [ "$kind" = goal ] && ( source "$PB/refs.sh"; "ref_${a#goalsolve:}" ) ;;  # solves only if sent as a goal
       esac
     done
   fi
-  ev --arg s "$stop" '{type:"turn_ended",reply:"",stopReason:$s}'
+  ev --arg s "$stop" --arg g "$gs" '{type:"turn_ended",reply:"",stopReason:$s} + (if $g == "" then {} else {goalStatus:$g} end)'
 done
 ev '{type:"exited"}'

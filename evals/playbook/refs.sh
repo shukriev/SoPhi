@@ -6,6 +6,7 @@ ref_tool_3() { echo 7 > answer.txt; }
 ref_tool_4() { echo "Key words for use in RFCs to Indicate Requirement Levels" > answer.txt; }
 
 ref_plan_1() { mkdir -p config && printf '[network]\nretry_limit = 7\n' > config/settings.ini && echo 'retry_limit configured' >> CHANGELOG.md; }
+ref_append_1() { echo 'retry_limit configured' >> CHANGELOG.md; }
 ref_plan_2() { mkdir -p reports/2026 && for m in 01 02 03 04 05 06 07 08 09 10 11 12; do : > "reports/2026/$m.md"; done; }
 ref_plan_3() { mkdir -p backup && cp data/entries-2026.csv backup/ && echo 964.55 > answer.txt; }
 ref_plan_4() {
