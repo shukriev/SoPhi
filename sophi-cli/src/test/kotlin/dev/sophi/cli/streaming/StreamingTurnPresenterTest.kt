@@ -29,7 +29,7 @@ class StreamingTurnPresenterTest : FunSpec({
             "◇ Thought for 2.4s · Ctrl+O to read it"
         p.feed(TurnEvent.ReasoningToken("c"))
         (p.feed(TurnEvent.Token("hi")) as StreamingTurnPresenter.Rendered.ToolLine).text shouldBe "◇ Thought for 0.0s"
-        p.reasoningText() shouldBe "abc"
+        p.reasoningText() shouldBe "ab\n\nc"
         p.flushThought() shouldBe null
     }
 

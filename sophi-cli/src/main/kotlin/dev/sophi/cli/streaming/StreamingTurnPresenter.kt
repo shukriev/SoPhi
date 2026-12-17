@@ -50,7 +50,9 @@ class StreamingTurnPresenter(
             thought?.let { Rendered.ToolLine(it) }
         }
         is TurnEvent.ReasoningToken -> {
-            val t = now(); if (firstReasoning == null) firstReasoning = t; lastReasoning = t
+            val t = now()
+            if (firstReasoning == null) { firstReasoning = t; if (reasoningBuffer.isNotEmpty()) reasoningBuffer.append("\n\n") }
+            lastReasoning = t
             reasoningBuffer.append(event.text); reasoningTokenCount++; bumpGenerating(); null
         }
         is TurnEvent.ConfirmationStarted -> {
