@@ -72,4 +72,16 @@ class ConsoleGoldenTest : FunSpec({
                 req("c3", "write_file", """{"path":"api/src/test/kotlin/acme/auth/LoginRateLimiterTest.kt"}""", dev.sophi.core.tools.RiskLevel.DESTRUCTIVE))))
         }
     }
+
+    test("ask-user") {
+        withDslPalette {
+            val rec = com.github.ajalt.mordant.terminal.TerminalRecorder(width = 112)
+            val asker = TerminalUserAsker(com.github.ajalt.mordant.terminal.Terminal(terminalInterface = rec), ScriptedInputSource(emptyList(), answers = listOf("a")))
+            val choices = listOf("Commit", "Commit and open a PR", "Leave it uncommitted").map { dev.sophi.core.tools.Choice(it) }
+            kotlinx.coroutines.runBlocking {
+                asker.ask(dev.sophi.core.tools.UserQuestion("s", "Commit this?", choices, allowFreeText = true, unattended = false, deadlineMs = null), null)
+            }
+            assertGolden("ask-user", rec.output().trimEnd('\n'))
+        }
+    }
 })

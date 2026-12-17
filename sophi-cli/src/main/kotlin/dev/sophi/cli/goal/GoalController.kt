@@ -2,6 +2,10 @@ package dev.sophi.cli.goal
 
 import dev.sophi.cli.InputSource
 import dev.sophi.cli.LiveRegion
+import dev.sophi.cli.Option
+import dev.sophi.cli.Role
+import dev.sophi.cli.needsYou
+import dev.sophi.cli.paint
 import dev.sophi.core.agent.TurnEvent
 import dev.sophi.core.agent.plan.PlanLog
 import dev.sophi.core.session.AgentSession
@@ -41,16 +45,14 @@ class GoalController(
         lateinit var renderer: GoalRenderer
         val approved = CompletableDeferred<Unit>()
         suspend fun approve(plan: dev.sophi.core.agent.plan.Plan): Boolean {
-            output("Plan ${plan.id} — ${plan.steps.size} steps:")
-            plan.steps.forEachIndexed { i, step ->
-                val dep = if (step.dependsOn.isEmpty()) "" else "   (after ${step.dependsOn.joinToString(", ")})"
-                output("  ${i + 1}. [${step.id}] ${step.instruction}$dep")
+            val steps = plan.steps.mapIndexed { i, step ->
+                val dep = if (step.dependsOn.isEmpty()) "" else "  " + paint(Role.F, "(after ${step.dependsOn.joinToString(", ")})")
+                "${i + 1}  ${step.instruction}$dep"
             }
-            output(args.check?.let { "Stop condition: shell check `$it` (expect exit 0)" } ?: "Stop condition: LLM-judged")
-            val yes = !interactive || run {
-                output("Run this plan? [y/N] ")
-                input.readLine()?.trim()?.lowercase() in setOf("y", "yes")
-            }
+            val stop = paint(Role.F, args.check?.let { "Stop condition: shell check `$it` (expect exit 0)" } ?: "Stop condition: LLM-judged")
+            output(needsYou("Plan ${plan.id} · ${plan.steps.size} steps", steps + stop,
+                listOf(Option('A', "Run"), Option('B', "Cancel")), "Type A to run · anything else cancels"))
+            val yes = !interactive || input.readLine()?.trim()?.lowercase() in setOf("a", "y", "yes")
             if (!yes) { output("Cancelled."); return false }
             renderer = GoalRenderer(session, plan, liveRegion, output, autoExitTokenView)
             approved.complete(Unit)

@@ -128,6 +128,23 @@ class GoalControllerTest : FunSpec({
         runtime.plans().single().status shouldBe dev.sophi.core.dryrun.PlanStatus.CANCELLED
     }
 
+    test("the run question offers A Run and B Cancel; a runs, blank cancels") {
+        val provider = mockk<LLMProvider>()
+        provider.completes("YES")
+        val (gc, out) = controller(runtime(provider), ScriptedInputSource(listOf("")))
+        runBlocking { gc.run(AgentSession(id = "s1"), "do the thing") }.shouldBeInstanceOf<GoalRunResult.Declined>()
+        out.joinToString("\n").let {
+            it shouldContain "[A] Run"
+            it shouldContain "[B] Cancel"
+            it shouldContain "Cancelled."
+        }
+        val p2 = mockk<LLMProvider>()
+        every { p2.stream(any()) } returns flowOf(StreamEvent.Content("done"))
+        p2.completes("YES")
+        val (gc2, _) = controller(runtime(p2), ScriptedInputSource(listOf("a")))
+        runBlocking { gc2.run(AgentSession(id = "s2"), "do the thing") }.shouldBeInstanceOf<GoalRunResult.Ran>()
+    }
+
     test("declining the preview leaves session.entries empty, never calls planner.plan twice, and returns Declined") {
         val provider = mockk<LLMProvider>()
         provider.completes("YES")
