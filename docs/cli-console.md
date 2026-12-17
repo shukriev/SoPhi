@@ -21,7 +21,7 @@ The artboards are in a private canvas, "SoPhi CLI console mockup". It is not par
 
 ## Palette
 
-Roles are the `Role` enum in `Console.kt`. Colours are tuned for a dark background. Tinted backgrounds are blended onto `#100f30` and used only at truecolor. Plain text keeps the terminal's own foreground. `NO_COLOR` (set and non-empty) or a terminal that is not interactive gets plain text.
+Roles are the `Role` enum in `Console.kt`. Colours are tuned for a dark background. Tinted backgrounds are blended onto `#100f30` and used only at truecolor. Plain text keeps the terminal's own foreground. `NO_COLOR` (set and non-empty) or a terminal that is not interactive, or one with no colour support, gets plain text.
 
 | role | truecolor | 256 | 16 | no colour |
 |---|---|---|---|---|
@@ -56,7 +56,7 @@ Applies to every prompt that needs the user (phase 2 brings the code in line).
 
 ## Golden format
 
-A golden file is what the renderer prints into a 112-column test sink with the DSL palette, one line per row. The test helper `dslLines` turns the raw output into the normal form:
+A golden file is what the renderer prints at width 112 with the DSL palette, one line per row. The test helper `dslLines` turns the raw output into the normal form:
 
 - A line is `role:text` segments joined by `|`, with no trailing `|`. Role names are the `Role` names in lower case.
 - Unpainted text (column padding, the space after `✓`) is its own `t:` segment and is never folded into a neighbour.
