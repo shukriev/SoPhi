@@ -16,6 +16,7 @@ class TerminalConfirmationPolicy(
         val single = requests.size == 1
         val offerRules = rules != null && requests.all { it.alwaysAllow != null }
         val toWrite = if (offerRules) requests.flatMap { it.alwaysAllow.orEmpty() } else emptyList()
+        val ruleList = toWrite.distinct().joinToString(", ") { "${it.tool} ${it.pattern ?: "(any call)"}" }
         val answers = buildList {
             add(ConfirmAnswer.YES)
             if (offerRules) { add(ConfirmAnswer.SESSION); if (single) add(ConfirmAnswer.ALWAYS) }
@@ -26,8 +27,8 @@ class TerminalConfirmationPolicy(
             val key = 'A' + i
             when (a) {
                 ConfirmAnswer.YES -> Option(key, if (single) "Allow once" else "Allow all")
-                ConfirmAnswer.SESSION -> Option(key, if (single) "Allow for this session" else "Allow these for this session")
-                ConfirmAnswer.ALWAYS -> Option(key, "Always allow", "saves " + toWrite.joinToString(", ") { "${it.tool} ${it.pattern ?: "(any call)"}" } + " to .sophi/permissions.json")
+                ConfirmAnswer.SESSION -> Option(key, if (single) "Allow for this session" else "Allow these for this session", "allows " + ruleList + " until sophi exits")
+                ConfirmAnswer.ALWAYS -> Option(key, "Always allow", "saves $ruleList to .sophi/permissions.json")
                 ConfirmAnswer.SHOW_ALL -> Option(key, "Show every diff")
                 ConfirmAnswer.NO -> Option(key, "Deny")
             }
@@ -42,7 +43,7 @@ class TerminalConfirmationPolicy(
             if (answer == ConfirmAnswer.SHOW_ALL) {
                 requests.forEach { r ->
                     terminal.println(paint(Role.TOOL, r.toolName))
-                    diffLines(r.preview ?: argSummary(r.argumentsJson)).forEach(terminal::println)
+                    approvalBody(r).forEach(terminal::println)
                 }
                 continue
             }
@@ -58,8 +59,10 @@ class TerminalConfirmationPolicy(
         }
     }
 
+    private fun approvalBody(r: ConfirmationRequest): List<String> = r.preview?.let(::diffLines) ?: approvalLines(r.argumentsJson)
+
     private fun singleBody(r: ConfirmationRequest): List<String> =
-        listOf(paint(Role.TOOL, r.toolName) + (riskTag(r.riskLevel)?.let { "  $it" } ?: "")) + diffLines(r.preview ?: argSummary(r.argumentsJson))
+        listOf(paint(Role.TOOL, r.toolName) + (riskTag(r.riskLevel)?.let { "  $it" } ?: "")) + approvalBody(r)
 
     // edit_file/write_file have no confirmationPreview, so their rows show no +/- counts (the artboard's `new · +40` isn't produced).
     private fun batchBody(requests: List<ConfirmationRequest>): List<String> {

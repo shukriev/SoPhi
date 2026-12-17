@@ -167,4 +167,46 @@ class TerminalConfirmationPolicyTest : FunSpec({
         runBlocking { policy.confirm(listOf(alwaysRequest)) } shouldBe mapOf("c1" to true)
         recorder.output() shouldContain "Could not save the rule:"
     }
+
+    fun shown(vararg requests: ConfirmationRequest, answers: List<ConfirmAnswer> = listOf(ConfirmAnswer.NO), rules: dev.sophi.core.permissions.PermissionRules? = null): String {
+        val r = TerminalRecorder()
+        runBlocking { TerminalConfirmationPolicy(Terminal(terminalInterface = r), ScriptedInputSource(emptyList(), confirmAnswers = answers), rules).confirm(requests.toList()) }
+        return r.output()
+    }
+    test("a multi-line command shows every line as its own row, not collapsed") {
+        val out = shown(ConfirmationRequest("c1", "bash", """{"command":"echo done\nrm -rf ~/src"}""", RiskLevel.DESTRUCTIVE))
+        out shouldContain "┃ echo done"
+        out shouldContain "┃ rm -rf ~/src"
+        out shouldNotContain "echo done rm"
+    }
+    test("invoke_claude_code shows both the project and the task") {
+        val out = shown(ConfirmationRequest("c1", "invoke_claude_code", """{"project_path":"~/code/acme-api","task":"fix the flaky test"}""", RiskLevel.DESTRUCTIVE))
+        out shouldContain "project_path: ~/code/acme-api"
+        out shouldContain "task: fix the flaky test"
+    }
+    test("write_file shows its content, and a long value is cut with its length") {
+        val out = shown(ConfirmationRequest("c1", "write_file", """{"path":"a.txt","content":"${"x".repeat(500)}"}""", RiskLevel.DESTRUCTIVE))
+        out shouldContain "path: a.txt"
+        out shouldContain "content: " + "x".repeat(400) + "… (500 chars)"
+    }
+    test("control sequences in an argument never reach the terminal") {
+        val out = shown(ConfirmationRequest("c1", "bash", "{\"command\":\"ls\\u001b[2J\"}", RiskLevel.DESTRUCTIVE))
+        out shouldNotContain "\u001b[2J"
+    }
+    test("Show every diff prints every argument of a call without a preview") {
+        val two = listOf(
+            ConfirmationRequest("c1", "bash", """{"command":"ls"}""", RiskLevel.CAUTION),
+            ConfirmationRequest("c2", "write_file", """{"path":"a.txt","content":"hello-body"}""", RiskLevel.DESTRUCTIVE),
+            ConfirmationRequest("c3", "apply_patch", "{}", RiskLevel.CAUTION, preview = "+new"),
+        )
+        val out = shown(*two.toTypedArray(), answers = listOf(ConfirmAnswer.SHOW_ALL, ConfirmAnswer.NO))
+        out shouldContain "content: hello-body"
+    }
+    test("the session option says what it allows until sophi exits, with any call for a null pattern") {
+        val dir = java.nio.file.Files.createTempDirectory("rules")
+        val any = dev.sophi.core.permissions.PermissionRule("okta.deactivate_user", null, dev.sophi.core.permissions.Effect.ALLOW)
+        shown(alwaysRequest, rules = freshRules(dir)) shouldContain "allows bash git status until sophi exits"
+        shown(alwaysRequest.copy(alwaysAllow = listOf(any)), rules = freshRules(dir)) shouldContain "allows okta.deactivate_user (any call) until sophi exits"
+        shown(alwaysRequest, alwaysRequest.copy(callId = "c2", alwaysAllow = listOf(any)), rules = freshRules(dir)) shouldContain "allows bash git status, okta.deactivate_user (any call) until sophi exits"
+    }
 })

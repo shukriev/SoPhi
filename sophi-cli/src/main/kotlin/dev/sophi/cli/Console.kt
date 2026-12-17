@@ -126,6 +126,27 @@ internal fun argSummary(argsJson: String): String {
     return one(v)
 }
 
+private const val APPROVAL_VALUE_CAP = 400
+
+/**
+ * Every argument of a call, for an approval body that has no preview: `command` first, one sanitised row per line (a
+ * newline never collapses into a space), then each other non-empty argument as `key: value`. A value over
+ * [APPROVAL_VALUE_CAP] chars is cut with `…` and its full length.
+ */
+internal fun approvalLines(argsJson: String): List<String> {
+    val obj = try { Json.parseToJsonElement(argsJson) as? JsonObject } catch (_: Exception) { null }
+    val args = obj?.entries?.map { (k, v) -> k to ((v as? JsonPrimitive)?.takeIf { it !is JsonNull }?.content ?: v.takeIf { it !is JsonNull }.toString()) }
+        ?.filter { it.second.isNotBlank() && it.second != "null" }?.sortedBy { it.first != "command" }
+        ?: listOf("" to argsJson)
+    return args.flatMap { (key, value) ->
+        val shown = value.take(APPROVAL_VALUE_CAP).lines().map(::oneLine).filter { it.isNotEmpty() }.toMutableList()
+        if (shown.isEmpty()) return@flatMap emptyList()
+        if (value.length > APPROVAL_VALUE_CAP) shown[shown.lastIndex] += "… (${value.length} chars)"
+        val plain = key.isEmpty() || key == "command"
+        shown.mapIndexed { i, l -> if (plain) l else if (i == 0) "$key: $l" else "  $l" }
+    }
+}
+
 fun formatDuration(ms: Long): String = when {
     ms < 0 -> "0.0s"
     ms < 9_950 -> String.format(Locale.ROOT, "%.1fs", ms / 1000.0)
