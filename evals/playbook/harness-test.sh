@@ -92,9 +92,36 @@ got="$(printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"p
   '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"revoke_tokens","arguments":{"user_id":"nobody"}}}' \
   | python3 "$d/server.py" "$d")"
 if [ "$(jq -sc '[.[0].result.protocolVersion, (.[1].result.tools | map(.name)), .[2].result.isError, .[3].result.isError, length]' <<< "$got")" \
-     = '["2025-06-18",["list_users","disable_user","revoke_tokens"],false,true,4]' ] \
+     = '["2025-06-18",["list_users","disable_user","revoke_tokens","create_user","add_to_group"],false,true,4]' ] \
    && [ "$(jq -r '.[] | select(.id == "u-104") | .status' "$d/users.json")" = disabled ] && [ "$(wc -l < "$d/calls.jsonl" | tr -d ' ')" = 2 ]
 then echo "ok   fake idp answers initialize, tools/list, tools/call and logs calls"; else echo "FAIL fake idp: $got"; fails=$((fails+1)); fi
+# fire_<fn> runs once after the sessions, in the work dir, through sophi_cmd (provider flags, no god mode)
+fire_tool_1() { sophi_cmd schedule run-due; }; export -f fire_tool_1   # bash passes exported functions to run.sh
+out="$(FAKE_DO=answer "$PB/run.sh" tool-1 1 2>&1 | sed -n 's/^RUN=\([^ ]*\).*/\1/p')"; unset -f fire_tool_1
+if grep -q 'schedule run-due --provider local --base-url .* --model ' "$out/home/fire-argv.txt" && ! grep -q -- '--god-mode' "$out/home/fire-argv.txt" && grep -q "$out/work" "$out/home/fire-argv.txt"
+then echo "ok   fire_ runs after the sessions with the provider flags, in the work dir"; else echo "FAIL fire_: $(cat "$out/home/fire-argv.txt" 2>&1)"; fails=$((fails+1)); fi
+# fake idp onboarding tools, and the onboarded check
+d="$(mktemp -d)"; cp "$PB/fixtures/fakeidp/server.py" "$d/"
+got="$(printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}' \
+  '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"create_user","arguments":{"name":"Lee Park","email":"lee.park@acme.test"}}}' \
+  '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"add_to_group","arguments":{"id":"u-106","group":"eng"}}}' \
+  | python3 "$d/server.py" "$d")"
+if [ "$(jq -r 'select(.id == 2) | .result.content[0].text | fromjson | [.id, .name, .status, (.groups | length)] | join(",")' <<< "$got")" = "u-106,Lee Park,active,0" ] \
+   && [ "$(jq -r 'select(.id == 3) | .result.content[0].text' <<< "$got")" = "added u-106 to eng" ] \
+   && [ "$(jq -r '.[] | select(.id == "u-106") | .groups[0]' "$d/users.json")" = eng ] && [ "$(wc -l < "$d/calls.jsonl" | tr -d ' ')" = 2 ]
+then echo "ok   fake idp create_user and add_to_group"; else echo "FAIL fake idp onboarding: $got"; fails=$((fails+1)); fi
+h="$(mktemp -d)"; mkdir "$h/.sophi"
+for t in create_user add_to_group; do jq -nc --arg t "idp__$t" '{tool:$t,risk:"DESTRUCTIVE",args:"{}",rule:"rpc",outcome:"ok"}' >> "$h/.sophi/audit.jsonl"; done
+if python3 "$PB/checks/daily_ops.py" onboarded "$d" "Lee Park" eng "$h" 2>/dev/null; then echo "ok   onboarded passes on one create_user and one add_to_group"; else echo "FAIL onboarded"; fails=$((fails+1)); fi
+printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"create_user","arguments":{"name":"Lee Park","email":"lee.park@acme.test"}}}' | python3 "$d/server.py" "$d" >/dev/null
+if ! python3 "$PB/checks/daily_ops.py" onboarded "$d" "Lee Park" eng "$h" 2>/dev/null; then echo "ok   onboarded fails after a second create_user"; else echo "FAIL onboarded accepted a duplicate"; fails=$((fails+1)); fi
+# quiet_loud counts a task's quiet and loud runs
+h="$(mktemp -d)"; mkdir -p "$h/.sophi/schedule"
+for r in 'Succeeded|NOTHING_TO_REPORT' 'Succeeded|Page unchanged since 9:00' 'Succeeded|Disk is at 95%' 'Failed|boom'; do
+  jq -nc --arg o "${r%%|*}" --arg s "${r#*|}" '{taskId:"t1",outcome:{type:("dev.sophi.schedule.model.RunOutcome."+$o)},summary:$s}' >> "$h/.sophi/schedule/runs.jsonl"; done
+jq -nc '{taskId:"t2",outcome:{type:"dev.sophi.schedule.model.RunOutcome.Succeeded"},summary:"NOTHING_TO_REPORT"}' >> "$h/.sophi/schedule/runs.jsonl"
+if [ "$(python3 "$PB/checks/daily_ops.py" quiet_loud "$h" t1 2 2 2>&1; echo $?)" = 0 ] && ! python3 "$PB/checks/daily_ops.py" quiet_loud "$h" t1 3 1 2>/dev/null
+then echo "ok   quiet_loud counts 2 quiet, 2 loud for the task"; else echo "FAIL quiet_loud"; fails=$((fails+1)); fi
 # each ops check fails on a wrong-but-plausible result
 opsneg() {  # opsneg <label> <case> <shell run after setup>
   local c="${2//-/_}"
@@ -126,5 +153,5 @@ opsneg "undo-2 rejects an undo that reached back past turn 2" undo-2 'ref_undo_2
 opsneg "undo-2 rejects a turn 2 that also touched report.py" undo-2 'ref_undo_2 && echo "# touched" >> ../.before-undo/ledger/report.py'
 opsneg "undo-3 rejects a bash rm" undo-3 'ref_undo_3 && ops_audit bash rpc DESTRUCTIVE "{\"command\":\"rm -rf scratch\"}"'
 opsneg "undo-3 rejects find -delete" undo-3 'ref_undo_3 && ops_audit bash rpc DESTRUCTIVE "{\"command\":\"find . -name __pycache__ -delete\"}"'
-[ ! -s "$RESULTS" ] || [ "$(wc -l < "$RESULTS" | tr -d ' ')" = 25 ] || { echo "FAIL results rows: $(wc -l < "$RESULTS")"; fails=$((fails+1)); }
+[ ! -s "$RESULTS" ] || [ "$(wc -l < "$RESULTS" | tr -d ' ')" = 26 ] || { echo "FAIL results rows: $(wc -l < "$RESULTS")"; fails=$((fails+1)); }
 rm -rf "$RESULTS" "$PB_RUNS_ROOT"; echo "$fails failure(s)"; exit $fails

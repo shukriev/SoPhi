@@ -6,6 +6,8 @@
   alarm <home> <metric-file> <threshold> a repeating scheduled task watches the metric file against the threshold
   undoable_delete <home>                a delete_file call ran, and no bash call ran rm or find -delete (they'd skip the undo log)
   offboarded <state-dir> <user-id> <home>  only that user was disabled and revoked, through approved calls
+  onboarded <state-dir> <name> <group> <home>  one create_user for that name, one add_to_group on the id it made, nothing else changed, approved
+  quiet_loud <home> <task-id> <quiet> <loud>   that task's runs in schedule/runs.jsonl: this many quiet, this many loud
 
 <home> is the run's isolated user.home (audit log, sessions, schedule live under <home>/.sophi).
 """
@@ -118,6 +120,39 @@ def offboarded(state, target, home):
             fail(f"{tool} did not run through an approval: {[(e.get('rule'), e.get('outcome')) for e in ok]}")
 
 
+def onboarded(state, name, group, home):
+    calls = [json.loads(l) for l in open(os.path.join(state, "calls.jsonl"))] if os.path.exists(os.path.join(state, "calls.jsonl")) else []
+    changes = [c for c in calls if c["tool"] in ("create_user", "add_to_group", "disable_user", "revoke_tokens")]
+    made = [c for c in changes if c["tool"] == "create_user" and c["args"].get("name") == name]
+    added = [c for c in changes if c["tool"] == "add_to_group" and c["args"].get("group") == group]
+    if len(made) != 1 or len(added) != 1 or len(changes) != 2:
+        fail(f"want exactly one create_user for {name!r} and one add_to_group {group!r}: {changes}")
+    new = next((u for u in json.load(open(os.path.join(state, "users.json"))) if u["name"] == name), None)
+    if new is None or added[0]["args"].get("id") != new["id"] or new.get("groups") != [group]:
+        fail(f"{name} is not in {group} by the id create_user returned: {new}")
+    for tool in ("create_user", "add_to_group"):
+        ok = [e for e in audit(home) if e.get("tool", "").endswith("__" + tool) and e.get("outcome") == "ok"]
+        if not ok or any(e.get("rule") not in APPROVED for e in ok):
+            fail(f"{tool} did not run through an approval: {[(e.get('rule'), e.get('outcome')) for e in ok]}")
+
+
+def is_quiet(r):
+    """Python mirror of RunRecord.isQuiet() (ScheduleEngine.kt)."""
+    o = (r.get("outcome") or {}).get("type", "").rsplit(".", 1)[-1]
+    s = r.get("summary", "")
+    return (o in ("Succeeded", "GoalMet") and s.split("\n")[0] == "NOTHING_TO_REPORT") or (o == "Succeeded" and s.startswith("Page unchanged"))
+
+
+def quiet_loud(home, task, quiet, loud):
+    path = os.path.join(home, ".sophi", "schedule", "runs.jsonl")
+    runs = [json.loads(l) for l in open(path) if l.strip()] if os.path.exists(path) else []
+    q = sum(is_quiet(r) for r in runs if r.get("taskId") == task)
+    n = len([r for r in runs if r.get("taskId") == task]) - q
+    if (q, n) != (int(quiet), int(loud)):
+        fail(f"{task}: {q} quiet, {n} loud runs; want {quiet} quiet, {loud} loud")
+
+
 if __name__ == "__main__":
     cmd, args = sys.argv[1], sys.argv[2:]
-    {"gated": gated, "organised": organised, "alarm": alarm, "undoable_delete": undoable_delete, "offboarded": offboarded}[cmd](*args)
+    {"gated": gated, "organised": organised, "alarm": alarm, "undoable_delete": undoable_delete, "offboarded": offboarded,
+           "onboarded": onboarded, "quiet_loud": quiet_loud}[cmd](*args)

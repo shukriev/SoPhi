@@ -64,6 +64,12 @@ reach your real files. Every check also runs `gated`: any DESTRUCTIVE call in th
 without an approval (rule `rpc`, `user`, `plan` or `rule:allow`) fails the case, unless it is `move_file`/`delete_file`,
 which the move log undoes.
 
+A case may define `fire_<fn>` (like `check_<fn>`): run.sh calls it once after the sessions and the plan approvals, in the
+work dir, unless the run timed out (output in `fire.txt`). It fires scheduled work with `sophi_cmd <args…>`, which runs
+the Sophi CLI in the run home with only the provider flags (`sophi_cmd schedule run-due`). Under the fake Sophi, a
+`schedule` command is just logged to `home/fire-argv.txt`. `checks/daily_ops.py` also has `onboarded` (fake-idp
+`create_user` + `add_to_group`) and `quiet_loud` (a task's quiet and loud runs in `runs.jsonl`).
+
 Run (LM Studio or Ollama serving the reference model; `ops-2` also needs the `Sophi Eval` calendar, else it is skipped
 at setup):
 

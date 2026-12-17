@@ -2,6 +2,8 @@
 # Fake `sophi --mode rpc` for harness-test.sh: speaks the JSON-lines protocol on stdin/stdout.
 # Per prompt/goal line the FIRST turn performs the $FAKE_DO actions in order (later turns just end).
 home="${1#-Duser.home=}"; s="$home/.sophi/sessions/fake.jsonl"; mkdir -p "${s%/*}"
+# a one-shot CLI command (sophi_cmd schedule …): log argv and cwd, no rpc
+case " $* " in *" schedule "*) echo "$* $PWD" >> "$home/fire-argv.txt"; exit 0 ;; esac
 ev() { jq -nc "$@"; }
 case " $FAKE_DO " in *" nostart "*) echo "usage error: no model server" >&2; exit 2 ;; esac
 mem=true; reason=null; case " $FAKE_DO " in *" memoff "*) mem=false; reason='"embeddings endpoint unreachable"' ;; esac

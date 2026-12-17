@@ -71,6 +71,15 @@ undo_from() {
   rm -rf "$RUN/.before-undo"; cp -R "$RUN/work" "$RUN/.before-undo"
   jq -nc --arg e "$id" '{type:"checkout",entryId:$e,files:true}' >&3 && await_turn
 }
+# One-shot Sophi CLI command (not rpc) in the run's home, with the case's provider flags only (no god mode, no memory):
+# a fire_<fn> phase uses it, e.g. `sophi_cmd schedule run-due`. Cwd is the caller's.
+sophi_cmd() {
+  local p=() i
+  for ((i=0; i<${#FLAGS[@]}; i++)); do
+    case "${FLAGS[i]}" in --provider|--base-url|--model|--max-tokens|--llm-timeout-seconds) p+=("${FLAGS[i]}" "${FLAGS[i+1]}") ;; esac
+  done
+  HOME="$SHOME" PATH="$SPATH" java -Duser.home="$RUN/home" -jar "$JAR" "$@" "${p[@]}" < /dev/null
+}
 # One Sophi process over a pair of FIFOs (bash 3.2 on macOS has no coproc). Reading events while a turn
 # runs is what keeps the client from deadlocking on a full pipe.
 session() {
@@ -103,6 +112,8 @@ declare -F "turns_${fn}_2" >/dev/null && [ ! -e "$RUN/.timed-out" ] && session "
 [ $is_ops = yes ] && [ ! -e "$RUN/.timed-out" ] && for p in $(jq -r 'select(.type == "plan_ready") | .planId' "$RUN/events.jsonl" 2>/dev/null); do
   HOME="$SHOME" PATH="$SPATH" java -Duser.home="$RUN/home" -jar "$JAR" plans approve "$p" >> "$RUN/plans.txt" 2>&1 < /dev/null
 done
+# A case's fire_<fn> (Triggers/Runbooks/Reports) fires its scheduled work once now, in the work dir.
+declare -F "fire_$fn" >/dev/null && [ ! -e "$RUN/.timed-out" ] && "fire_$fn" >> "$RUN/fire.txt" 2>&1
 pkill -P $WATCHDOG 2>/dev/null; kill $WATCHDOG 2>/dev/null
 
 if "check_$fn" >/dev/null 2>&1; then result=pass; else result=fail; fi
