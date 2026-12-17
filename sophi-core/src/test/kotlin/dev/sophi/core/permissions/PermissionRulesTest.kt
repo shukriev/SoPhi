@@ -11,6 +11,7 @@ import io.kotest.matchers.string.shouldContain
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
 import kotlin.io.path.createTempDirectory
+import kotlin.io.path.exists
 import kotlin.io.path.writeText
 
 private fun subject(s: String) = PermissionSubject(s)
@@ -147,6 +148,17 @@ class PermissionRulesTest : FunSpec({
         r.untrusted.shouldBeEmpty()
         r.addProjectAllows(listOf(PermissionRule("write_file", null, ALLOW)))
         PermissionRules.load(globalFile, globalFile, trustFile).active.size shouldBe 2
+    }
+
+    test("session allows apply, are never written, and survive tightened") {
+        val r = load()
+        r.decide("bash", listOf(subject("git push"))) shouldBe null
+        r.addSessionAllows(listOf(PermissionRule("bash", "git push", ALLOW)))
+        r.decide("bash", listOf(subject("git push"))) shouldBe ALLOW
+        r.tightened(listOf(PermissionRule("bash", "rm *", DENY))).decide("bash", listOf(subject("git push"))) shouldBe ALLOW
+        projectFile.exists() shouldBe false
+        globalFile.exists() shouldBe false
+        load().decide("bash", listOf(subject("git push"))) shouldBe null
     }
 
     test("a malformed file throws PermissionRulesException naming it") {

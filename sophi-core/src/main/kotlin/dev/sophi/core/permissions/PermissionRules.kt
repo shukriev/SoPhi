@@ -73,10 +73,14 @@ class PermissionRules(
     private var base: PermissionRules? = null
     private var extra: List<PermissionRule> = emptyList()
 
+    /** "Allow for this session": in memory only, never written, gone on restart. */
+    @Volatile
+    private var sessionAllows: List<PermissionRule> = emptyList()
+
     val global: List<PermissionRule> get() = base?.global ?: snap.global
 
     /** Rules in effect: global, project deny/ask, trusted project allow. */
-    val active: List<PermissionRule> get() = base?.let { it.active + extra } ?: snap.active
+    val active: List<PermissionRule> get() = base?.let { it.active + extra } ?: (snap.active + sessionAllows)
 
     /** Project allow rules not trusted yet (R2). */
     val untrusted: List<PermissionRule> get() = base?.untrusted ?: snap.untrusted
@@ -160,6 +164,13 @@ class PermissionRules(
         val trusted = current.trusted + rules
         saveTrust(trustFile ?: return, file, trusted)
         snap = Snapshot(current.global, onDisk, trusted)
+    }
+
+    /** "Allow for this session": [rules] apply until the process ends; nothing is written to disk. */
+    @Synchronized
+    fun addSessionAllows(rules: List<PermissionRule>) {
+        base?.let { it.addSessionAllows(rules); return }
+        sessionAllows = sessionAllows + rules
     }
 
     private fun saveTrust(trustPath: Path, file: Path, trusted: Set<PermissionRule>) {
