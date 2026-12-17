@@ -10,12 +10,12 @@ The interactive console prints through one palette and a fixed set of screens. E
 | tool rows + result | Main, Coding | `tool-rows.dsl` | `toolRow()` |
 | permission, single | Permission | lands in phase 2 | `TerminalConfirmationPolicy` |
 | permission, batch with diff | Coding (start) | lands in phase 2 | `TerminalConfirmationPolicy` |
-| plan-first review + results | PlanFirst | lands in a later phase | `PlanReview` |
-| goal checklist | Goal | lands in a later phase | `GoalRenderer` |
-| settings menu | Settings | lands in a later phase | `SettingsMenu` |
-| status bar, three states | all (footer) | lands in a later phase | `StatusBar` |
+| plan-first review + results | PlanFirst | lands in phase 3 | `PlanReview` |
+| goal checklist | Goal | lands in phase 5 | `GoalRenderer` |
+| settings menu | Settings | lands in phase 6 | `SettingsMenu` |
+| status bar, three states | all (footer) | lands in phase 4 | `StatusBar` |
 | ask_user | Coding (`Commit this?`) | lands in phase 2 | `TerminalUserAsker` |
-| changed-files summary | Coding (end of turn) | lands in a later phase | `TurnController` |
+| changed-files summary | Coding (end of turn) | lands in phase 7 | `TurnController` |
 
 The artboards are in a private canvas, "SoPhi CLI console mockup". It is not part of this repository.
 
