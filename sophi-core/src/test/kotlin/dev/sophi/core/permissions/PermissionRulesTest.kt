@@ -161,6 +161,23 @@ class PermissionRulesTest : FunSpec({
         load().decide("bash", listOf(subject("git push"))) shouldBe null
     }
 
+    test("a session allow never overrides a deny or ask rule for the same call") {
+        for (effect in listOf(DENY, Effect.ASK)) {
+            write(projectFile, """[{"tool":"bash","pattern":"git push","effect":"${effect.name.lowercase()}"}]""")
+            val r = load()
+            r.addSessionAllows(listOf(PermissionRule("bash", "git push", ALLOW)))
+            r.decide("bash", listOf(subject("git push"))) shouldBe effect
+        }
+    }
+
+    test("adding the same session allow twice keeps one") {
+        val r = load()
+        val rule = PermissionRule("bash", "git push", ALLOW)
+        r.addSessionAllows(listOf(rule))
+        r.addSessionAllows(listOf(rule, rule))
+        r.active.count { it == rule } shouldBe 1
+    }
+
     test("a malformed file throws PermissionRulesException naming it") {
         for (bad in listOf("{not json", """[{"tool":"bash","effect":"maybe"}]""", """[{"tool":"","effect":"deny"}]""")) {
             write(projectFile, bad)

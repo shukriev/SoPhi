@@ -170,7 +170,7 @@ class PermissionRules(
     @Synchronized
     fun addSessionAllows(rules: List<PermissionRule>) {
         base?.let { it.addSessionAllows(rules); return }
-        sessionAllows = sessionAllows + rules
+        sessionAllows = (sessionAllows + rules).distinct()
     }
 
     private fun saveTrust(trustPath: Path, file: Path, trusted: Set<PermissionRule>) {
