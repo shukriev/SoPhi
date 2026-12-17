@@ -106,8 +106,12 @@ internal fun plainWidth(s: String): Int = s.replace(ANSI, "").replace(DSL_MARK, 
 
 private fun cut(s: String, n: Int): String = if (s.length <= n) s else if (n <= 1) s.take(n) else s.take(n - 1) + "…"
 
+/** One printable line: no ANSI, tabs as spaces, CR dropped, whitespace runs collapsed, trimmed. */
+private fun oneLine(s: String): String =
+    s.replace(ANSI, "").replace('\t', ' ').replace("\r", "").replace(Regex("\\s+"), " ").trim()
+
 internal fun argSummary(argsJson: String): String {
-    val one = { s: String -> s.replace(Regex("[\\r\\n]+"), " ").trim() }
+    val one = ::oneLine
     val obj = try { Json.parseToJsonElement(argsJson) as? JsonObject } catch (_: Exception) { null } ?: return one(argsJson)
     fun prim(k: String) = (obj[k] as? JsonPrimitive)?.content
     val v = ARG_KEYS.firstNotNullOfOrNull { prim(it) } ?: obj.values.firstNotNullOfOrNull { (it as? JsonPrimitive)?.content } ?: ""
@@ -142,7 +146,7 @@ fun toolRow(name: String, argsJson: String, result: String, isError: Boolean, du
         }
         else -> paint(markRole, cut("$mark $name  $right", w))
     }
-    val first = result.split('\n').map { it.replace(ANSI, "").replace('\t', ' ').replace("\r", "").replace(Regex(" {2,}"), " ").trim() }.firstOrNull { it.isNotEmpty() }
+    val first = result.split('\n').map(::oneLine).firstOrNull { it.isNotEmpty() }
         ?: return head
     val line = cut("    → $first", w)
     val body = line.trimStart(' ')

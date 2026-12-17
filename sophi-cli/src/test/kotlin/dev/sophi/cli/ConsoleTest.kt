@@ -36,6 +36,11 @@ class ConsoleTest : FunSpec({
         listOf("", "not json", "[1,2]", "{}", """{"command":"a\nb"}""").forEach { argSummary(it).contains('\n') shouldBe false }
         argSummary("""{"command":"a\nb"}""") shouldBe "a b"
     }
+    test("argSummary sanitises tabs, runs of spaces and ANSI, and the row stays within width") {
+        val args = """{"command":"a\n\tb   c\u001b[31m"}"""
+        argSummary(args) shouldBe "a b c"
+        toolRow("bash", args, "", false, 1000, width = 40).lines().forEach { plainWidth(it) shouldBeLessThanOrEqualTo 40 }
+    }
     test("formatDuration") { formatDuration(400) shouldBe "0.4s"; formatDuration(12_300) shouldBe "12s"; formatDuration(252_000) shouldBe "4m 12s" }
     test("rule is capped at 112: dashes at NONE, ─ in the DSL") {
         rule(200) shouldBe "-".repeat(112)
