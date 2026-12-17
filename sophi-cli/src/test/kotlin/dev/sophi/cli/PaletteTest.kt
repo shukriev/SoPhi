@@ -2,6 +2,8 @@ package dev.sophi.cli
 
 import com.github.ajalt.mordant.rendering.AnsiLevel
 import com.github.ajalt.mordant.rendering.TextColors
+import com.github.ajalt.mordant.rendering.TextStyle
+import com.github.ajalt.mordant.rendering.TextStyles
 import com.github.ajalt.mordant.terminal.TerminalInfo
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
@@ -33,6 +35,12 @@ class PaletteTest : FunSpec({
     test("TRUECOLOR paints M with #a49fc3 and ANSI16 paints OK green") {
         Palette(Palette.Level.TRUECOLOR).paint(Role.M, "m") shouldBe TextColors.rgb("#a49fc3", AnsiLevel.TRUECOLOR)("m")
         Palette(Palette.Level.ANSI16).paint(Role.OK, "ok") shouldBe TextColors.green("ok")
+    }
+    test("ANSI256 and TRUECOLOR carry bold and backgrounds where the palette says so") {
+        Palette(Palette.Level.ANSI256).paint(Role.P, "p") shouldBe (TextColors.rgb("#c9a0e8", AnsiLevel.ANSI256) + TextStyles.bold)("p")
+        Palette(Palette.Level.ANSI256).paint(Role.KEY, "k") shouldBe TextStyle(inverse = true)("k")
+        Palette(Palette.Level.TRUECOLOR).paint(Role.WARN, "w") shouldBe
+            ((TextColors.rgb("#f5c26b", AnsiLevel.TRUECOLOR) on TextColors.rgb("#3a2f3a").bg) + TextStyles.bold)("w")
     }
     test("DSL output normalises to the artboard form") {
         val raw = withDslPalette { paint(Role.OK, "✓") + " " + paint(Role.TOOL, "bash") + paint(Role.M, "  ls") + "   \n\n" + paint(Role.F, "a") + paint(Role.F, "b") }

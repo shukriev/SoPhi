@@ -7,6 +7,7 @@ import com.github.ajalt.mordant.rendering.TextStyles
 import com.github.ajalt.mordant.terminal.TerminalInfo
 import java.util.Locale
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
@@ -52,28 +53,25 @@ class Palette(val level: Level) {
             }
             return s
         }
-        val s: TextStyle = run {
-            when (role) {
-                Role.M -> fg("#a49fc3")
-                Role.F -> fg("#8a85b0")
-                Role.P -> fg("#c9a0e8") + TextStyles.bold
-                Role.OK -> fg("#7ee0b5")
-                Role.TOOL -> fg("#e8d4f8")
-                Role.CODE -> on("#e8d4f8", "#2a234a")
-                Role.RULE -> fg("#443864")
-                Role.NY -> fg("#f7b8d0") + TextStyles.bold
-                Role.BAR -> fg("#f0a0c0")
-                Role.WARN -> on("#f5c26b", "#3a2f3a", bold = true)
-                Role.DEL -> fg("#ff9d9d")
-                Role.ADD -> on("#7ee0b5", "#1b243d")
-                Role.RM -> on("#ff9d9d", "#281b39")
-                Role.HUNK -> fg("#7c95ff")
-                Role.KEY -> if (level == Level.TRUECOLOR) on("#e8d4f8", "#3b3b8f", bold = true) else TextStyle(inverse = true)
-                Role.KEYON -> if (level == Level.TRUECOLOR) on("#14144a", "#c9a0e8", bold = true) else TextStyle(inverse = true, bold = true)
-                Role.T -> TextStyle()
-            }
+        return when (role) {
+            Role.M -> fg("#a49fc3")
+            Role.F -> fg("#8a85b0")
+            Role.P -> fg("#c9a0e8") + TextStyles.bold
+            Role.OK -> fg("#7ee0b5")
+            Role.TOOL -> fg("#e8d4f8")
+            Role.CODE -> on("#e8d4f8", "#2a234a")
+            Role.RULE -> fg("#443864")
+            Role.NY -> fg("#f7b8d0") + TextStyles.bold
+            Role.BAR -> fg("#f0a0c0")
+            Role.WARN -> on("#f5c26b", "#3a2f3a", bold = true)
+            Role.DEL -> fg("#ff9d9d")
+            Role.ADD -> on("#7ee0b5", "#1b243d")
+            Role.RM -> on("#ff9d9d", "#281b39")
+            Role.HUNK -> fg("#7c95ff")
+            Role.KEY -> if (level == Level.TRUECOLOR) on("#e8d4f8", "#3b3b8f", bold = true) else TextStyle(inverse = true)
+            Role.KEYON -> if (level == Level.TRUECOLOR) on("#14144a", "#c9a0e8", bold = true) else TextStyle(inverse = true, bold = true)
+            Role.T -> TextStyle()
         }
-        return s
     }
 
     companion object {
@@ -103,32 +101,35 @@ private val ANSI = Regex("\u001b\\[[0-9;?]*[ -/]*[@-~]")
 private val OSC = Regex("\u001b\\][^\u0007\u001b]*(\u0007|\u001b\\\\)?")
 private val CHARSET = Regex("\u001b[()][0-9A-Za-z]")
 private val CTRL = Regex("[\u0000-\u001f\u007f]")
+private val SPACES = Regex("\\s+")
 private val DSL_MARK = Regex("[a-z]+|")
 private val ARG_KEYS = listOf("command", "path", "file_path", "pattern", "url", "query")
 
-/** Display length with ANSI codes and DSL markers removed. */
 /** Terminal columns as the console uses them: 0 or less means unknown (80), at most 112. */
 internal fun consoleWidth(raw: Int): Int = (if (raw > 0) raw else 80).coerceAtMost(MAX_WIDTH)
 
+/** Display length with ANSI codes and DSL markers removed. */
+// ponytail: counts chars, so a wide (CJK) glyph is one column and `take` can split a surrogate pair; a width library if it matters
 internal fun plainWidth(s: String): Int = s.replace(ANSI, "").replace(DSL_MARK, "").length
 
 private fun cut(s: String, n: Int): String = if (s.length <= n) s else if (n <= 1) s.take(n) else s.take(n - 1) + "…"
 
 /** One printable line: no ANSI, tabs as spaces, CR dropped, whitespace runs collapsed, trimmed. */
 private fun oneLine(s: String): String =
-    s.replace(ANSI, "").replace(OSC, "").replace(CHARSET, "").replace('\t', ' ').replace("\r", "").replace(Regex("\\s+"), " ").replace(CTRL, "").trim()
+    s.replace(ANSI, "").replace(OSC, "").replace(CHARSET, "").replace('\t', ' ').replace("\r", "").replace(SPACES, " ").replace(CTRL, "").trim()
 
 internal fun argSummary(argsJson: String): String {
     val one = ::oneLine
     val obj = try { Json.parseToJsonElement(argsJson) as? JsonObject } catch (_: Exception) { null } ?: return one(argsJson)
-    fun prim(k: String) = (obj[k] as? JsonPrimitive)?.content
-    val v = ARG_KEYS.firstNotNullOfOrNull { prim(it) } ?: obj.values.firstNotNullOfOrNull { (it as? JsonPrimitive)?.content } ?: ""
+    fun prim(k: String) = (obj[k] as? JsonPrimitive)?.takeIf { it !is JsonNull }?.content?.takeIf { it.isNotEmpty() }
+    val v = ARG_KEYS.firstNotNullOfOrNull { prim(it) } ?: obj.keys.firstNotNullOfOrNull { prim(it) } ?: ""
     return one(v)
 }
 
 fun formatDuration(ms: Long): String = when {
-    ms < 10_000 -> String.format(Locale.ROOT, "%.1fs", ms / 1000.0)
-    ms < 60_000 -> "${ms / 1000}s"
+    ms < 0 -> "0.0s"
+    ms < 9_950 -> String.format(Locale.ROOT, "%.1fs", ms / 1000.0)
+    ms < 60_000 -> "${(ms + 500) / 1000}s"
     else -> "${ms / 60_000}m ${ms / 1000 % 60}s"
 }
 

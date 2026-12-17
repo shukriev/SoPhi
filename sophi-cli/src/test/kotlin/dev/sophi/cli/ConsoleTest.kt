@@ -39,7 +39,23 @@ class ConsoleTest : FunSpec({
     test("argSummary sanitises tabs, runs of spaces and ANSI, and the row stays within width") {
         val args = """{"command":"a\n\tb   c\u001b[31m"}"""
         argSummary(args) shouldBe "a b c"
-        toolRow("bash", args, "", false, 1000, width = 40).lines().forEach { plainWidth(it) shouldBeLessThanOrEqualTo 40 }
+        toolRow("bash", args, "x".repeat(300), false, 1000, width = 40).lines().forEach { plainWidth(it) shouldBeLessThanOrEqualTo 40 }
+    }
+    test("argSummary skips JSON null and empty values") {
+        argSummary("""{"path":null}""") shouldBe ""
+        argSummary("""{"command":"","path":"a.kt"}""") shouldBe "a.kt"
+    }
+    test("formatDuration rounds up to 10s and never goes negative") {
+        formatDuration(9_960) shouldBe "10s"; formatDuration(-100) shouldBe "0.0s"
+    }
+    test("DSL: roles for diff, todo and thought lines; width 0 and a long error result stay bounded") {
+        withDslPalette {
+            dslLines(diffLines("+++ a\n+x\n--- b\n-y\n@@ h\n c").joinToString("\n")) shouldBe listOf("t:+++ a", "add:+x", "t:--- b", "rm:-y", "hunk:@@ h", "f: c")
+            dslLines(todoLines(listOf(dev.sophi.core.tools.TodoItem("a", "done")))) shouldBe listOf("ok:✓|t: a")
+            dslLines(thoughtLine(1.0, false)) shouldBe listOf("f:◇ Thought for 1.0s")
+            toolRow("bash", "{}", "e".repeat(300), true, 5, width = 0).lines().forEach { plainWidth(it) shouldBeLessThanOrEqualTo 0 }
+            dslLines(toolRow("bash", "{}", "boom", true, 5, width = 30)).last() shouldBe "t:    |del:→ boom"
+        }
     }
     test("formatDuration") { formatDuration(400) shouldBe "0.4s"; formatDuration(12_300) shouldBe "12s"; formatDuration(252_000) shouldBe "4m 12s" }
     test("rule is capped at 112: dashes at NONE, ─ in the DSL") {
