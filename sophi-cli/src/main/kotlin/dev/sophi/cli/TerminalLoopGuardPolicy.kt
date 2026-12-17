@@ -8,7 +8,7 @@ class TerminalLoopGuardPolicy(
     private val input: InputSource
 ) : LoopGuardPolicy {
     override suspend fun askToContinue(reason: String): Boolean {
-        terminal.println(needsYou("SoPhi seems stuck", listOf(paint(Role.M, reason)),
+        terminal.println(needsYou("SoPhi seems stuck", listOf(paint(Role.M, modelLine(reason))),
             listOf(Option('A', "Keep going"), Option('B', "Stop")), "Press A or B · Enter or Esc stops"))
         return input.awaitConfirmation(listOf(ConfirmAnswer.YES, ConfirmAnswer.NO)) == ConfirmAnswer.YES
     }

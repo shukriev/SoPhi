@@ -11,6 +11,8 @@ case " $* " in *" --mode "*|*" plans "*|*" run "*|*" runbooks "*) ;; *)
   for a in $FAKE_DO; do case "$a" in
     tty-ask) printf '\r\033[0J⠋ x\r\033[0J'; printf '● SoPhi needs your approval to:\n┃\n┃ [A] Allow once\n┃ [D] Deny\n┃\n  Press A to D · Enter or Esc denies\n'
       IFS= read -rn1 k; printf '%s' "$k" > "$home/tty-answer.txt"; echo ;;
+    tty-planask) printf '● Plan the migration?\n┃\n┃ [A] Yes\n┃ [B] No\n┃\n  Type a letter · Esc skips\n'
+      IFS= read -r k; printf '%s' "$k" > "$home/tty-planask-answer.txt" ;;
     tty-goal) printf '● Plan p1 · 2 steps\n┃\n┃ 1  x\n┃\n┃ [A] Run\n┃ [B] Cancel\n┃\n  Type A to run · anything else cancels\nyou › '
       IFS= read -r k; printf '%s' "$k" > "$home/tty-goal-answer.txt"
       # a driver that took this block's prompt for a turn prompt has already sent its next line: record it

@@ -118,6 +118,9 @@ private fun cut(s: String, n: Int): String = if (s.length <= n) s else if (n <= 
 private fun sanitize(s: String): String =
     s.replace(ANSI, "").replace(OSC, "").replace(CHARSET, "").replace('\t', ' ').replace("\r", "").replace(CTRL, "")
 
+/** Model-supplied text on one row: a newline becomes a space, control codes go, spacing is kept (a rule pattern shown must equal the saved one). */
+internal fun modelLine(s: String): String = sanitize(s.replace("\r\n", " ").replace('\n', ' '))
+
 /** [sanitize] plus whitespace runs (a newline too) collapsed to one space, trimmed. */
 private fun oneLine(s: String): String =
     s.replace(ANSI, "").replace(OSC, "").replace(CHARSET, "").replace('\t', ' ').replace("\r", "").replace(SPACES, " ").replace(CTRL, "").trim()
@@ -232,7 +235,7 @@ fun needsYou(title: String, body: List<String>, options: List<Option>, hint: Str
     body.forEach { add("$bar $it") }
     if (body.isNotEmpty() && options.isNotEmpty()) add(bar)
     options.forEachIndexed { i, o ->
-        add("$bar " + paint(if (i == selected) Role.KEYON else Role.KEY, " ${o.key} ") + " " + oneLine(o.label) + (o.note?.let { "  " + paint(Role.F, oneLine(it)) } ?: ""))
+        add("$bar " + paint(if (i == selected) Role.KEYON else Role.KEY, " ${o.key} ") + " " + oneLine(o.label) + (o.note?.let { "  " + paint(Role.F, modelLine(it)) } ?: ""))
     }
     if (hint.isNotEmpty()) { if (body.isNotEmpty() || options.isNotEmpty()) add(bar); add("  " + paint(Role.F, hint)) }
 }.joinToString("\n")

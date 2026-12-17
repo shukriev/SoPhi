@@ -129,6 +129,10 @@ class ConsoleTest : FunSpec({
             listOf(Option('A', "Post\ngres\u001b]0;x\u0007", "one\nserver\u001b[31m")), "hint").lines()
         out shouldBe listOf("● Which database?", "┃", "┃ [A] Post gres  one server", "┃", "  hint")
     }
+    test("an option note keeps its spacing, so a shown rule pattern equals the saved one") {
+        needsYou("T", emptyList(), listOf(Option('A', "Allow", "allows bash echo  hi\u001b[2J\nx until sophi exits")), "").lines()[2] shouldBe
+            "┃ [A] Allow  allows bash echo  hi x until sophi exits"
+    }
     test("diffLines drops control sequences from a preview line and keeps its indentation") {
         diffLines("+    val x = 1\u001b[2J\u0007\u001b]0;t\u0007").single() shouldBe "+    val x = 1"
     }

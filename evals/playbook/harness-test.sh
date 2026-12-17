@@ -30,6 +30,11 @@ if [ "$(cat "$(ls -dt "$PB_RUNS_ROOT"/sophi-pb-console-1-1.* | head -1)/home/tty
 expect "tty: a /goal block's own you › is not a turn prompt" console-1 "tty-ask tty-goal solve:coding_1" "result=pass delegated=no"
 r="$(ls -dt "$PB_RUNS_ROOT"/sophi-pb-console-1-1.* | head -1)/home"
 if [ "$(cat "$r/tty-goal-answer.txt" 2>/dev/null)" = A ] && [ ! -e "$r/tty-goal-early.txt" ]; then echo "ok   tty: the goal block got A and no early turn"; else echo "FAIL tty goal: answer '$(cat "$r/tty-goal-answer.txt" 2>/dev/null)', early '$(cat "$r/tty-goal-early.txt" 2>/dev/null)'"; fails=$((fails+1)); fi
+export PLAYBOOK_RUN_TIMEOUT=25   # a driver that miscounts hangs: fail fast
+expect "tty: an ask_user titled Plan... is not a goal block" console-1 "tty-ask tty-planask solve:coding_1" "result=pass delegated=no"
+unset PLAYBOOK_RUN_TIMEOUT
+r="$(ls -dt "$PB_RUNS_ROOT"/sophi-pb-console-1-1.* | head -1)/home"
+if [ "$(cat "$r/tty-planask-answer.txt" 2>/dev/null)" = A ]; then echo "ok   tty: the Plan-titled question got A"; else echo "FAIL tty planask: answer '$(cat "$r/tty-planask-answer.txt" 2>/dev/null)'"; fails=$((fails+1)); fi
 cc() { printf '%b' "$1" > "$PB_RUNS_ROOT/c.txt"; python3 -I "$PB/checks/console.py" "$PB_RUNS_ROOT/c.txt" >/dev/null 2>&1; }
 base='you › \n✓ bash   x   0.1s\n    → ok\n● T\n'
 if cc "${base}┃ [A] Allow once\n┃ [D] Deny\n" && cc "${base}┃  A  Allow once\n┃  D  Deny\n" && ! cc "${base}┃ A change\n┃ D line removed\n┃ [D] Deny\n"; then echo "ok   console.py wants real option rows, not prose"; else echo "FAIL console.py option rows"; fails=$((fails+1)); fi
@@ -267,5 +272,5 @@ out="$(RESULTS=$R3 "$PB/numbers.sh" --machine M rel-t3 2>&1)"
 if grep -qxF '| **coding with undo** | **block** | not yet | not gating |' <<< "$out" && ! grep -q 'done' <<< "$out"
 then echo "ok   a 30b column at 3/3 reads not gating, never done; absent reference model reads not yet"; else echo "FAIL 30b gating: $out"; fails=$((fails+1)); fi
 rm -f "$R" "$R3"
-[ ! -s "$RESULTS" ] || [ "$(wc -l < "$RESULTS" | tr -d ' ')" = 34 ] || { echo "FAIL results rows: $(wc -l < "$RESULTS")"; fails=$((fails+1)); }
+[ ! -s "$RESULTS" ] || [ "$(wc -l < "$RESULTS" | tr -d ' ')" = 35 ] || { echo "FAIL results rows: $(wc -l < "$RESULTS")"; fails=$((fails+1)); }
 rm -rf "$RESULTS" "$PB_RUNS_ROOT"; echo "$fails failure(s)"; exit $fails
