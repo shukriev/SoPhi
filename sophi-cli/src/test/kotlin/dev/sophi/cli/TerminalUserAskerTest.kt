@@ -27,7 +27,7 @@ class TerminalUserAskerTest : FunSpec({
         val (a, rec) = asker("2")
         runBlocking { a.ask(q(), null) } shouldBe Answer.Reply(CHOICES[1], null)
         rec.output() shouldContain "● Which database?"
-        rec.output() shouldContain "[A] Postgres"
+        rec.output() shouldContain "[A] Postgres  one server"
         rec.output() shouldContain "[B] SQLite"
     }
 

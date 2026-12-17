@@ -50,8 +50,10 @@ class GoalController(
                 "${i + 1}  ${step.instruction}$dep"
             }
             val stop = paint(Role.F, args.check?.let { "Stop condition: shell check `$it` (expect exit 0)" } ?: "Stop condition: LLM-judged")
+            // Non-interactive runs auto-approve: show the plan, ask nothing.
             output(needsYou("Plan ${plan.id} · ${plan.steps.size} steps", steps + stop,
-                listOf(Option('A', "Run"), Option('B', "Cancel")), "Type A to run · anything else cancels"))
+                if (interactive) listOf(Option('A', "Run"), Option('B', "Cancel")) else emptyList(),
+                if (interactive) "Type A to run · anything else cancels" else ""))
             val yes = !interactive || input.readLine()?.trim()?.lowercase() in setOf("a", "y", "yes")
             if (!yes) { output("Cancelled."); return false }
             renderer = GoalRenderer(session, plan, liveRegion, output, autoExitTokenView)

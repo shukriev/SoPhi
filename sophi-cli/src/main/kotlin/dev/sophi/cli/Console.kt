@@ -202,12 +202,11 @@ fun needsYou(title: String, body: List<String>, options: List<Option>, hint: Str
     add(paint(Role.BAR, "●") + " " + paint(Role.NY, title))
     add(bar)
     body.forEach { add("$bar $it") }
-    add(bar)
+    if (body.isNotEmpty() && options.isNotEmpty()) add(bar)
     options.forEachIndexed { i, o ->
         add("$bar " + paint(if (i == selected) Role.KEYON else Role.KEY, " ${o.key} ") + " " + o.label + (o.note?.let { "  " + paint(Role.F, it) } ?: ""))
     }
-    add(bar)
-    add("  " + paint(Role.F, hint))
+    if (hint.isNotEmpty()) { add(bar); add("  " + paint(Role.F, hint)) }
 }.joinToString("\n")
 
 internal fun riskTag(level: dev.sophi.core.tools.RiskLevel): String? = when (level) {

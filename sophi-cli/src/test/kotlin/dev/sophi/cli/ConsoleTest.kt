@@ -109,6 +109,10 @@ class ConsoleTest : FunSpec({
         needsYou("SoPhi needs your approval to:", listOf("bash"), listOf(Option('A', "Allow once"), Option('B', "Deny")), "Press A to B · Enter or Esc denies").lines() shouldBe
             listOf("● SoPhi needs your approval to:", "┃", "┃ bash", "┃", "┃ [A] Allow once", "┃ [B] Deny", "┃", "  Press A to B · Enter or Esc denies")
     }
+    test("needsYou with an empty body prints a single bar before the options") {
+        needsYou("Commit this?", emptyList(), listOf(Option('A', "Yes")), "hint").lines() shouldBe
+            listOf("● Commit this?", "┃", "┃ [A] Yes", "┃", "  hint")
+    }
     test("riskTag is null for SAFE") {
         riskTag(dev.sophi.core.tools.RiskLevel.SAFE) shouldBe null
         riskTag(dev.sophi.core.tools.RiskLevel.CAUTION) shouldBe "[CAUTION]"

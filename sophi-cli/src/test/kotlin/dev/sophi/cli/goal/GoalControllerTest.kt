@@ -21,6 +21,7 @@ import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import io.kotest.matchers.types.shouldBeInstanceOf
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -143,6 +144,19 @@ class GoalControllerTest : FunSpec({
         p2.completes("YES")
         val (gc2, _) = controller(runtime(p2), ScriptedInputSource(listOf("a")))
         runBlocking { gc2.run(AgentSession(id = "s2"), "do the thing") }.shouldBeInstanceOf<GoalRunResult.Ran>()
+    }
+
+    test("non-interactive prints the plan without asking") {
+        val provider = mockk<LLMProvider>()
+        every { provider.stream(any()) } returns flowOf(StreamEvent.Content("done"))
+        provider.completes("YES")
+        val (gc, out) = controller(runtime(provider), ScriptedInputSource(emptyList()), interactive = false)
+        runBlocking { gc.run(AgentSession(id = "s1"), "do the thing") }
+        out.joinToString("\n").let {
+            it shouldContain "1  do it"
+            it shouldNotContain "[A]"
+            it shouldNotContain "Type A"
+        }
     }
 
     test("declining the preview leaves session.entries empty, never calls planner.plan twice, and returns Declined") {
