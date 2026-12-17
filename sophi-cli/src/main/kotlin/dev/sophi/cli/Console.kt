@@ -193,3 +193,25 @@ fun todoLines(items: List<dev.sophi.core.tools.TodoItem>): String =
             else -> paint(Role.F, "○") + " " + it.text
         }
     }
+
+data class Option(val key: Char, val label: String, val note: String? = null)
+
+/** The shared "a person must decide" block: heading, bar-framed body, lettered options, a hint. */
+fun needsYou(title: String, body: List<String>, options: List<Option>, hint: String, selected: Int? = null): String = buildList {
+    val bar = paint(Role.BAR, "┃")
+    add(paint(Role.BAR, "●") + " " + paint(Role.NY, title))
+    add(bar)
+    body.forEach { add("$bar $it") }
+    add(bar)
+    options.forEachIndexed { i, o ->
+        add("$bar " + paint(if (i == selected) Role.KEYON else Role.KEY, " ${o.key} ") + " " + o.label + (o.note?.let { "  " + paint(Role.F, it) } ?: ""))
+    }
+    add(bar)
+    add("  " + paint(Role.F, hint))
+}.joinToString("\n")
+
+internal fun riskTag(level: dev.sophi.core.tools.RiskLevel): String? = when (level) {
+    dev.sophi.core.tools.RiskLevel.SAFE -> null
+    dev.sophi.core.tools.RiskLevel.CAUTION -> paint(Role.WARN, " CAUTION ")
+    dev.sophi.core.tools.RiskLevel.DESTRUCTIVE -> paint(Role.WARN, " DESTRUCTIVE ")
+}

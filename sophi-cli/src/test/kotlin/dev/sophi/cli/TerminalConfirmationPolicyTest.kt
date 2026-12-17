@@ -16,12 +16,12 @@ class TerminalConfirmationPolicyTest : FunSpec({
     val bashRequest = ConfirmationRequest("c1", "bash", """{"command":"ls"}""", RiskLevel.DESTRUCTIVE)
 
     test("confirm() returns true for the single request when the answer is yes") {
-        val policy = TerminalConfirmationPolicy(Terminal(), ScriptedInputSource(emptyList(), listOf(true)))
+        val policy = TerminalConfirmationPolicy(Terminal(), ScriptedInputSource(emptyList(), confirmAnswers = listOf(ConfirmAnswer.YES)))
         runBlocking { policy.confirm(listOf(bashRequest)) } shouldBe mapOf("c1" to true)
     }
 
     test("confirm() returns false for the single request when the answer is no") {
-        val policy = TerminalConfirmationPolicy(Terminal(), ScriptedInputSource(emptyList(), listOf(false)))
+        val policy = TerminalConfirmationPolicy(Terminal(), ScriptedInputSource(emptyList(), confirmAnswers = listOf(ConfirmAnswer.NO)))
         runBlocking { policy.confirm(listOf(bashRequest)) } shouldBe mapOf("c1" to false)
     }
 
@@ -40,7 +40,7 @@ class TerminalConfirmationPolicyTest : FunSpec({
             bashRequest,
             ConfirmationRequest("c2", "write_file", "{}", RiskLevel.DESTRUCTIVE)
         )
-        val policy = TerminalConfirmationPolicy(Terminal(), ScriptedInputSource(emptyList(), listOf(true)))
+        val policy = TerminalConfirmationPolicy(Terminal(), ScriptedInputSource(emptyList(), confirmAnswers = listOf(ConfirmAnswer.YES)))
         runBlocking { policy.confirm(requests) } shouldBe mapOf("c1" to true, "c2" to true)
     }
 
@@ -49,13 +49,13 @@ class TerminalConfirmationPolicyTest : FunSpec({
             bashRequest,
             ConfirmationRequest("c2", "write_file", "{}", RiskLevel.DESTRUCTIVE)
         )
-        val policy = TerminalConfirmationPolicy(Terminal(), ScriptedInputSource(emptyList(), listOf(false)))
+        val policy = TerminalConfirmationPolicy(Terminal(), ScriptedInputSource(emptyList(), confirmAnswers = listOf(ConfirmAnswer.NO)))
         runBlocking { policy.confirm(requests) } shouldBe mapOf("c1" to false, "c2" to false)
     }
 
     test("confirm() shows a tool's preview instead of raw argumentsJson when one is provided") {
         val recorder = TerminalRecorder()
-        val policy = TerminalConfirmationPolicy(Terminal(terminalInterface = recorder), ScriptedInputSource(emptyList(), listOf(false)))
+        val policy = TerminalConfirmationPolicy(Terminal(terminalInterface = recorder), ScriptedInputSource(emptyList(), confirmAnswers = listOf(ConfirmAnswer.NO)))
         val request = ConfirmationRequest("c1", "write_skill", """{"id":"site-x","body":"huge blob"}""", RiskLevel.DESTRUCTIVE, preview = "Write skill 'site-x' (new skill)")
 
         runBlocking { policy.confirm(listOf(request)) }
@@ -67,7 +67,7 @@ class TerminalConfirmationPolicyTest : FunSpec({
     test("confirm() notes rule user for every call it answers, yes or no") {
         val requests = listOf(bashRequest, ConfirmationRequest("c2", "write_file", "{}", RiskLevel.DESTRUCTIVE))
         val notes = DecisionNotes()
-        val policy = TerminalConfirmationPolicy(Terminal(), ScriptedInputSource(emptyList(), listOf(false)))
+        val policy = TerminalConfirmationPolicy(Terminal(), ScriptedInputSource(emptyList(), confirmAnswers = listOf(ConfirmAnswer.NO)))
 
         runBlocking { withContext(notes) { policy.confirm(requests) } }
 
@@ -88,20 +88,72 @@ class TerminalConfirmationPolicyTest : FunSpec({
         val rules = rulesAt(file, dir)
         val policy = TerminalConfirmationPolicy(Terminal(terminalInterface = recorder), input, rules)
         runBlocking { policy.confirm(listOf(alwaysRequest)) } shouldBe mapOf("c1" to true)
-        recorder.output() shouldContain "b=always"
+        recorder.output() shouldContain "[C] Always allow"
         recorder.output() shouldContain "git status"
         rulesAt(file, dir).active shouldBe listOf(gitStatus)
-        input.offers shouldBe listOf(listOf(ConfirmAnswer.YES, ConfirmAnswer.ALWAYS, ConfirmAnswer.NO))
+        input.offers shouldBe listOf(listOf(ConfirmAnswer.YES, ConfirmAnswer.SESSION, ConfirmAnswer.ALWAYS, ConfirmAnswer.NO))
     }
 
     test("a is not offered when a request has no alwaysAllow") {
         val dir = java.nio.file.Files.createTempDirectory("rules")
         val recorder = TerminalRecorder()
-        val input = ScriptedInputSource(emptyList(), listOf(true))
+        val input = ScriptedInputSource(emptyList(), confirmAnswers = listOf(ConfirmAnswer.YES))
         val policy = TerminalConfirmationPolicy(Terminal(terminalInterface = recorder), input, rulesAt(dir.resolve("p.json"), dir))
         runBlocking { policy.confirm(listOf(bashRequest)) } shouldBe mapOf("c1" to true)
-        recorder.output() shouldNotContain "b=always"
+        recorder.output() shouldNotContain "Always allow"
         input.offers shouldBe listOf(listOf(ConfirmAnswer.YES, ConfirmAnswer.NO))
+    }
+
+    fun freshRules(dir: java.nio.file.Path) = dev.sophi.core.permissions.PermissionRules(emptyList(), emptyList(), dir.resolve("p.json"), dir.resolve("t.json"), emptySet())
+    val gitOnly = dev.sophi.core.permissions.PermissionRule("bash", "git status", dev.sophi.core.permissions.Effect.ALLOW)
+
+    test("single: options A to D, in order, when rules and alwaysAllow are set") {
+        val dir = java.nio.file.Files.createTempDirectory("rules")
+        val input = ScriptedInputSource(emptyList(), confirmAnswers = listOf(ConfirmAnswer.NO))
+        val r = TerminalRecorder()
+        runBlocking { TerminalConfirmationPolicy(Terminal(terminalInterface = r), input, freshRules(dir)).confirm(listOf(alwaysRequest)) }
+        input.offers.single() shouldBe listOf(ConfirmAnswer.YES, ConfirmAnswer.SESSION, ConfirmAnswer.ALWAYS, ConfirmAnswer.NO)
+        r.output() shouldContain "Press A to D · Enter or Esc denies"
+        r.output() shouldContain "saves bash git status to .sophi/permissions.json"
+    }
+    test("single without alwaysAllow offers only Allow once and Deny") {
+        val input = ScriptedInputSource(emptyList(), confirmAnswers = listOf(ConfirmAnswer.NO))
+        val r = TerminalRecorder()
+        runBlocking { TerminalConfirmationPolicy(Terminal(terminalInterface = r), input).confirm(listOf(bashRequest)) }
+        input.offers.single() shouldBe listOf(ConfirmAnswer.YES, ConfirmAnswer.NO)
+        r.output() shouldContain "Press A or B · Enter or Esc denies"
+    }
+    test("B adds session allows and writes nothing") {
+        val dir = java.nio.file.Files.createTempDirectory("rules")
+        val rules = freshRules(dir)
+        val input = ScriptedInputSource(emptyList(), confirmAnswers = listOf(ConfirmAnswer.SESSION))
+        runBlocking { TerminalConfirmationPolicy(Terminal(terminalInterface = TerminalRecorder()), input, rules).confirm(listOf(alwaysRequest)) } shouldBe mapOf("c1" to true)
+        rules.decide("bash", listOf(dev.sophi.core.permissions.PermissionSubject("git status", true))) shouldBe dev.sophi.core.permissions.Effect.ALLOW
+        java.nio.file.Files.exists(dir.resolve("p.json")) shouldBe false
+    }
+    val batch = listOf(
+        ConfirmationRequest("c1", "bash", """{"command":"ls"}""", RiskLevel.CAUTION, alwaysAllow = listOf(gitOnly)),
+        ConfirmationRequest("c2", "apply_patch", "{}", RiskLevel.CAUTION, preview = "--- a\n+++ a\n@@ a:1 @@\n-old\n+new", alwaysAllow = listOf(gitOnly)),
+        ConfirmationRequest("c3", "write_file", "{}", RiskLevel.DESTRUCTIVE, alwaysAllow = listOf(gitOnly)),
+    )
+    test("batch has no Always and Deny is the last letter") {
+        val dir = java.nio.file.Files.createTempDirectory("rules")
+        val input = ScriptedInputSource(emptyList(), confirmAnswers = listOf(ConfirmAnswer.NO))
+        val r = TerminalRecorder()
+        runBlocking { TerminalConfirmationPolicy(Terminal(terminalInterface = r), input, freshRules(dir)).confirm(batch) }
+        input.offers.single() shouldBe listOf(ConfirmAnswer.YES, ConfirmAnswer.SESSION, ConfirmAnswer.SHOW_ALL, ConfirmAnswer.NO)
+        r.output() shouldContain "+1 -1"
+        r.output() shouldContain "[D] Deny"
+    }
+    test("Show every diff prints each preview in full and asks again") {
+        val dir = java.nio.file.Files.createTempDirectory("rules")
+        val input = ScriptedInputSource(emptyList(), confirmAnswers = listOf(ConfirmAnswer.SHOW_ALL, ConfirmAnswer.NO))
+        val r = TerminalRecorder()
+        val two = batch.take(2).map { it.copy(preview = if (it.callId == "c1") "+first" else it.preview) }
+        runBlocking { TerminalConfirmationPolicy(Terminal(terminalInterface = r), input, freshRules(dir)).confirm(two) } shouldBe mapOf("c1" to false, "c2" to false)
+        input.offers.size shouldBe 2
+        r.output() shouldContain "+first"
+        r.output() shouldContain "+new"
     }
 
     test("a failed rule write warns and still allows the call") {

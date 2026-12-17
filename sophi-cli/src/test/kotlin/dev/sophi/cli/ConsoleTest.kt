@@ -105,4 +105,12 @@ class ConsoleTest : FunSpec({
         val r = "\u001b]8;;http://x\u0007link\u001b]8;;\u001b\\ \u001b(Bok\u0007\b\u0000done"
         toolRow("bash", "{}", r, false, 0, width = 80).lines()[1] shouldBe "    → link okdone"
     }
+    test("needsYou lays out the bar, options and hint") {
+        needsYou("SoPhi needs your approval to:", listOf("bash"), listOf(Option('A', "Allow once"), Option('B', "Deny")), "Press A to B · Enter or Esc denies").lines() shouldBe
+            listOf("● SoPhi needs your approval to:", "┃", "┃ bash", "┃", "┃ [A] Allow once", "┃ [B] Deny", "┃", "  Press A to B · Enter or Esc denies")
+    }
+    test("riskTag is null for SAFE") {
+        riskTag(dev.sophi.core.tools.RiskLevel.SAFE) shouldBe null
+        riskTag(dev.sophi.core.tools.RiskLevel.CAUTION) shouldBe "[CAUTION]"
+    }
 })

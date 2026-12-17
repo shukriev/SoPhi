@@ -41,4 +41,35 @@ class ConsoleGoldenTest : FunSpec({
                 listOf("Memory · 412 facts", "Skills · 23", "MCP · 2 servers connected"), 112))
         }
     }
+
+    fun promptOutput(requests: List<dev.sophi.core.tools.ConfirmationRequest>): String {
+        val rec = com.github.ajalt.mordant.terminal.TerminalRecorder(width = 112)
+        val dir = java.nio.file.Files.createTempDirectory("golden")
+        val rules = dev.sophi.core.permissions.PermissionRules(emptyList(), emptyList(), dir.resolve("p.json"), dir.resolve("t.json"), emptySet())
+        val input = ScriptedInputSource(emptyList(), confirmAnswers = listOf(ConfirmAnswer.NO))
+        kotlinx.coroutines.runBlocking { TerminalConfirmationPolicy(com.github.ajalt.mordant.terminal.Terminal(terminalInterface = rec), input, rules).confirm(requests) }
+        return rec.output().trimEnd('\n')
+    }
+
+    test("permission-single") {
+        withDslPalette {
+            val cmd = "git push --force-with-lease origin build/maven-central"
+            val rule = dev.sophi.core.permissions.PermissionRule("bash", cmd, dev.sophi.core.permissions.Effect.ALLOW)
+            assertGolden("permission-single", promptOutput(listOf(dev.sophi.core.tools.ConfirmationRequest(
+                "c1", "bash", """{"command":"$cmd"}""", dev.sophi.core.tools.RiskLevel.CAUTION, alwaysAllow = listOf(rule)))))
+        }
+    }
+
+    test("permission-batch") {
+        withDslPalette {
+            val rule = dev.sophi.core.permissions.PermissionRule("bash", null, dev.sophi.core.permissions.Effect.ALLOW)
+            val patch = "--- LoginController.kt\n+++ LoginController.kt\n@@ LoginController.kt:31 @@\n @PostMapping(\"/login\")\n-fun login(req: LoginRequest)\n+fun login(req: LoginRequest, http: HttpServletRequest)"
+            fun req(id: String, tool: String, args: String, risk: dev.sophi.core.tools.RiskLevel, preview: String? = null) =
+                dev.sophi.core.tools.ConfirmationRequest(id, tool, args, risk, preview, listOf(rule))
+            assertGolden("permission-batch", promptOutput(listOf(
+                req("c1", "write_file", """{"path":"api/src/main/kotlin/acme/auth/LoginRateLimiter.kt"}""", dev.sophi.core.tools.RiskLevel.DESTRUCTIVE),
+                req("c2", "apply_patch", """{"path":"api/src/main/kotlin/acme/auth/LoginController.kt"}""", dev.sophi.core.tools.RiskLevel.CAUTION, patch),
+                req("c3", "write_file", """{"path":"api/src/test/kotlin/acme/auth/LoginRateLimiterTest.kt"}""", dev.sophi.core.tools.RiskLevel.DESTRUCTIVE))))
+        }
+    }
 })
