@@ -4,6 +4,7 @@ import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.assertions.throwables.shouldThrowAny
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
 import kotlinx.coroutines.runBlocking
 import java.nio.file.Path
 import kotlin.io.path.createDirectory
@@ -26,6 +27,25 @@ class FileWriteToolTest : FunSpec({
         code shouldBe "Wrote 13 bytes to src/App.kt — code changed: run the project's tests before reporting done."
         val note = runBlocking { tool.execute("""{"path":"notes.md","content":"hi"}""") }
         note shouldBe "Wrote 2 bytes to notes.md"
+    }
+
+    test("append adds to the end and keeps what was there") {
+        root.resolve("CHANGELOG.md").writeText("# Changelog\n")
+        val r = runBlocking { tool.execute("""{"path":"CHANGELOG.md","content":"retry_limit configured\n","append":true}""") }
+        root.resolve("CHANGELOG.md").readText() shouldBe "# Changelog\nretry_limit configured\n"
+        r shouldBe "Appended 23 bytes to CHANGELOG.md"
+    }
+    test("append creates a missing file") {
+        runBlocking { tool.execute("""{"path":"logs/new.md","content":"hi","append":true}""") }
+        root.resolve("logs/new.md").readText() shouldBe "hi"
+    }
+    test("replacing an existing file says how many bytes it replaced") {
+        root.resolve("hello.txt").writeText("old content!")
+        runBlocking { tool.execute("""{"path":"hello.txt","content":"new"}""") } shouldBe "Wrote 3 bytes to hello.txt (replaced 12 bytes)"
+    }
+    test("the description and schema name append") {
+        tool.description shouldContain "Replaces the whole file unless append is true."
+        tool.parametersJson shouldContain "\"append\""
     }
 
     // Seen live (playbook coding-3): edit_file called with `content` instead of `new_string`
