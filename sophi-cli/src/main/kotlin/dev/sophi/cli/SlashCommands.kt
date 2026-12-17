@@ -28,6 +28,37 @@ import dev.sophi.sdk.SophiRuntime
 import dev.sophi.skills.SkillRegistry
 import java.nio.file.Path
 
+val SLASH_HELP: List<Pair<String, String>> = listOf(
+    "/list" to "list saved sessions",
+    "/search <words>" to "find past sessions that mention every word",
+    "/export" to "write the session out as a file",
+    "/branch" to "print the active branch (entry ids + roles)",
+    "/checkout <entry-id> [--files]" to "jump to another point in the session tree; --files also restores the files",
+    "/undo" to "restore the files the last tool round changed (asks first)",
+    "/revert <entry-id>" to "restore the files changed from that entry on",
+    "/compact" to "summarize older turns to shrink context",
+    "/good" to "rate the last reply as good",
+    "/bad [reason]" to "rate the last reply as bad, optionally saying why",
+    "/schedule [list|log|pause|resume|remove <id>]" to "manage scheduled and goal tasks",
+    "/goal [--check \"<command>\"] <task>" to "explicit multi-step planning, with a preview before running",
+    "/plan <goal>" to "break a goal into steps and run them one by one",
+    "/calendar [list|get|create|delete|calendars]" to "manage calendar events (macOS)",
+    "/skill [list|<id>]" to "list installed skills, or load one into the session",
+    "/auto" to "toggle auto mode: low-risk tool calls run without asking",
+    "/permissions [trust]" to "list permission rules; trust activates the project's allow rules",
+    "/settings [key [value]]" to "open the settings menu, or show or set one setting",
+    "/model [id]" to "show the model and its window, or switch to another one",
+    "/jobs [kill <id>]" to "list background bash jobs, or stop one",
+    "/subagents [cancel <id>]" to "list background subagents, or cancel one",
+    "/mcp login|logout <server>" to "sign in to or out of an MCP server",
+    "/plans [id [action]]" to "review plans the plan-first check saved",
+    "/release [id]" to "list reads held by the read check, or release one",
+    "/feedback [list|delete <id>]" to "inspect and manage explicit feedback records",
+    "/lessons [list|archive <id>|forget <id>]" to "inspect and manage learned lessons",
+    "/memory [list|show <id>|threads|profile|why]" to "browse Jane's Theory memory (needs --memory)",
+    "/help" to "show this list",
+)
+
 class SlashHandler(
     private val sessionManager: SessionManager,
     /** /branch, /checkout and /compact run on it; null = they report themselves unavailable. */
@@ -256,13 +287,12 @@ class SlashHandler(
                 planFirst?.command(words.getOrNull(0), words.getOrNull(1)) ?: output("Plan-first is off in this session.")
                 session
             }
-            else -> {
-                output(
-                    "Unknown command: /$cmd  Available: /list /search /export /branch /checkout /undo /revert /compact /good /bad " +
-                        "/schedule /calendar /feedback /lessons /memory /skill /plan /goal /auto /permissions /settings /model /jobs /subagents /mcp /plans /release"
-                )
+            "help" -> {
+                val w = SLASH_HELP.maxOf { it.first.length } + 2
+                SLASH_HELP.forEach { (c, h) -> output(paint(Role.T, c.padEnd(w)) + paint(Role.M, h)) }
                 session
             }
+            else -> { output("Unknown command: /$cmd  Type /help for the list."); session }
         }
     }
 

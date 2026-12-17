@@ -1,0 +1,195 @@
+package dev.sophi.cli
+
+import com.github.ajalt.mordant.rendering.AnsiLevel
+import com.github.ajalt.mordant.rendering.TextColors
+import com.github.ajalt.mordant.rendering.TextStyle
+import com.github.ajalt.mordant.rendering.TextStyles
+import com.github.ajalt.mordant.terminal.TerminalInfo
+import java.util.Locale
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+
+enum class Role { T, M, F, P, OK, TOOL, CODE, RULE, NY, BAR, WARN, DEL, ADD, RM, HUNK, KEY, KEYON }
+
+/** How a role is painted. One instance per run, picked from the terminal's colour level. */
+class Palette(val level: Level) {
+    enum class Level { TRUECOLOR, ANSI256, ANSI16, NONE, DSL }
+
+    fun paint(role: Role, text: String): String = when (level) {
+        Level.DSL -> "\uE000${role.name.lowercase()}\uE001$text\uE002"
+        Level.NONE -> when (role) {
+            Role.KEY, Role.KEYON, Role.WARN -> "[${text.trim()}]"
+            Role.RULE -> text.replace('─', '-')
+            else -> text
+        }
+        else -> if (role == Role.T) text else style(role)(text)
+    }
+
+    private fun style(role: Role): TextStyle {
+        val lvl = if (level == Level.TRUECOLOR) AnsiLevel.TRUECOLOR else AnsiLevel.ANSI256
+        fun fg(hex: String) = TextColors.rgb(hex, lvl)
+        // tinted backgrounds only at truecolor
+        fun on(fgHex: String, bgHex: String, bold: Boolean = false): TextStyle {
+            val s = if (level == Level.TRUECOLOR) fg(fgHex) on TextColors.rgb(bgHex).bg else fg(fgHex)
+            return if (bold) s + TextStyles.bold else s
+        }
+        if (level == Level.ANSI16) {
+            val s: TextStyle = when (role) {
+                Role.M, Role.F, Role.RULE -> TextColors.gray
+                Role.P -> TextColors.magenta + TextStyles.bold
+                Role.OK, Role.ADD -> TextColors.green
+                Role.TOOL -> TextStyle(bold = true)
+                Role.CODE -> TextColors.cyan
+                Role.NY -> TextColors.brightMagenta + TextStyles.bold
+                Role.BAR -> TextColors.brightMagenta
+                Role.WARN -> TextColors.yellow + TextStyles.bold
+                Role.DEL, Role.RM -> TextColors.red
+                Role.HUNK -> TextColors.blue
+                Role.KEY -> TextStyle(inverse = true)
+                Role.KEYON -> TextStyle(inverse = true, bold = true)
+                Role.T -> TextStyle()
+            }
+            return s
+        }
+        return when (role) {
+            Role.M -> fg("#a49fc3")
+            Role.F -> fg("#8a85b0")
+            Role.P -> fg("#c9a0e8") + TextStyles.bold
+            Role.OK -> fg("#7ee0b5")
+            Role.TOOL -> fg("#e8d4f8")
+            Role.CODE -> on("#e8d4f8", "#2a234a")
+            Role.RULE -> fg("#443864")
+            Role.NY -> fg("#f7b8d0") + TextStyles.bold
+            Role.BAR -> fg("#f0a0c0")
+            Role.WARN -> on("#f5c26b", "#3a2f3a", bold = true)
+            Role.DEL -> fg("#ff9d9d")
+            Role.ADD -> on("#7ee0b5", "#1b243d")
+            Role.RM -> on("#ff9d9d", "#281b39")
+            Role.HUNK -> fg("#7c95ff")
+            Role.KEY -> if (level == Level.TRUECOLOR) on("#e8d4f8", "#3b3b8f", bold = true) else TextStyle(inverse = true)
+            Role.KEYON -> if (level == Level.TRUECOLOR) on("#14144a", "#c9a0e8", bold = true) else TextStyle(inverse = true, bold = true)
+            Role.T -> TextStyle()
+        }
+    }
+
+    companion object {
+        fun detect(info: TerminalInfo, env: (String) -> String? = System::getenv): Palette {
+            if (!env("NO_COLOR").isNullOrEmpty() || !info.outputInteractive) return Palette(Level.NONE)
+            return Palette(
+                when (info.ansiLevel) {
+                    AnsiLevel.TRUECOLOR -> Level.TRUECOLOR
+                    AnsiLevel.ANSI256 -> Level.ANSI256
+                    AnsiLevel.ANSI16 -> Level.ANSI16
+                    AnsiLevel.NONE -> Level.NONE
+                },
+            )
+        }
+    }
+}
+
+// ponytail: one process-wide palette, set once in SophiCli before the REPL starts; pass it through constructors if a second terminal ever exists
+@Volatile var palette: Palette = Palette(Palette.Level.NONE)
+
+fun paint(role: Role, text: String): String = palette.paint(role, text)
+
+const val YOU_PROMPT = "you ›"
+
+private const val MAX_WIDTH = 112
+private val ANSI = Regex("\u001b\\[[0-9;?]*[ -/]*[@-~]")
+private val OSC = Regex("\u001b\\][^\u0007\u001b]*(\u0007|\u001b\\\\)?")
+private val CHARSET = Regex("\u001b[()][0-9A-Za-z]")
+private val CTRL = Regex("[\u0000-\u001f\u007f]")
+private val SPACES = Regex("\\s+")
+private val DSL_MARK = Regex("[a-z]+|")
+private val ARG_KEYS = listOf("command", "path", "file_path", "pattern", "url", "query")
+
+/** Terminal columns as the console uses them: 0 or less means unknown (80), at most 112. */
+internal fun consoleWidth(raw: Int): Int = (if (raw > 0) raw else 80).coerceAtMost(MAX_WIDTH)
+
+/** Display length with ANSI codes and DSL markers removed. */
+// ponytail: counts chars, so a wide (CJK) glyph is one column and `take` can split a surrogate pair; a width library if it matters
+internal fun plainWidth(s: String): Int = s.replace(ANSI, "").replace(DSL_MARK, "").length
+
+private fun cut(s: String, n: Int): String = if (s.length <= n) s else if (n <= 1) s.take(n) else s.take(n - 1) + "…"
+
+/** One printable line: no ANSI, tabs as spaces, CR dropped, whitespace runs collapsed, trimmed. */
+private fun oneLine(s: String): String =
+    s.replace(ANSI, "").replace(OSC, "").replace(CHARSET, "").replace('\t', ' ').replace("\r", "").replace(SPACES, " ").replace(CTRL, "").trim()
+
+internal fun argSummary(argsJson: String): String {
+    val one = ::oneLine
+    val obj = try { Json.parseToJsonElement(argsJson) as? JsonObject } catch (_: Exception) { null } ?: return one(argsJson)
+    fun prim(k: String) = (obj[k] as? JsonPrimitive)?.takeIf { it !is JsonNull }?.content?.takeIf { it.isNotEmpty() }
+    val v = ARG_KEYS.firstNotNullOfOrNull { prim(it) } ?: obj.keys.firstNotNullOfOrNull { prim(it) } ?: ""
+    return one(v)
+}
+
+fun formatDuration(ms: Long): String = when {
+    ms < 0 -> "0.0s"
+    ms < 9_950 -> String.format(Locale.ROOT, "%.1fs", ms / 1000.0)
+    ms < 59_500 -> "${(ms + 500) / 1000}s"
+    else -> ((ms + 500) / 1000).let { "${it / 60}m ${it % 60}s" }
+}
+
+fun rule(width: Int): String = paint(Role.RULE, "─".repeat(minOf(width, MAX_WIDTH).coerceAtLeast(0)))
+
+/** The startup banner: title, session, what is on, a key hint and a rule. Empty [counts] drops that line. */
+fun header(version: String, model: String, session: String, counts: List<String>, width: Int): String = buildList {
+    add(paint(Role.P, "SoPhi") + " " + paint(Role.F, version) + "   " + paint(Role.M, model))
+    add(paint(Role.M, session))
+    if (counts.isNotEmpty()) add(paint(Role.F, counts.joinToString("   ")))
+    add(paint(Role.F, "/help for commands · Esc stops a turn · Ctrl+T token view"))
+    add(rule(width))
+}.joinToString("\n")
+
+fun toolRow(name: String, argsJson: String, result: String, isError: Boolean, durationMillis: Long, note: String? = null, width: Int): String {
+    val w = minOf(width, MAX_WIDTH).coerceAtLeast(0)
+    val markRole = if (isError) Role.DEL else Role.OK
+    val mark = if (isError) "✗" else "✓"
+    val right = note ?: formatDuration(durationMillis)
+    val arg = argSummary(argsJson)
+    val namePad = name.padEnd(9)
+    val argRoom = w - 2 - namePad.length - 2 - 2 - right.length
+    val head = when {
+        arg.isNotEmpty() && argRoom >= 1 -> {
+            val a = cut(arg, argRoom)
+            val gap = " ".repeat(w - 2 - namePad.length - 2 - a.length - right.length)
+            paint(markRole, mark) + " " + paint(Role.TOOL, namePad) + "  " + paint(Role.M, a) + paint(Role.F, gap + right)
+        }
+        w - 2 - 2 - right.length >= 1 -> {
+            val n = cut(name, w - 2 - 2 - right.length)
+            paint(markRole, mark) + " " + paint(Role.TOOL, n + " ".repeat(w - 2 - n.length - right.length)) + paint(Role.F, right)
+        }
+        else -> paint(markRole, cut("$mark $name  $right", w))
+    }
+    val first = result.split('\n').map(::oneLine).firstOrNull { it.isNotEmpty() }
+        ?: return head
+    val line = cut("    → $first", w)
+    val body = line.trimStart(' ')
+    return head + "\n" + line.take(line.length - body.length) + if (body.isEmpty()) "" else paint(if (isError) Role.DEL else Role.F, body)
+}
+
+fun diffLines(preview: String): List<String> = preview.lines().map { l ->
+    when {
+        l.startsWith("@@") -> paint(Role.HUNK, l)
+        l.startsWith("+") && !l.startsWith("+++") -> paint(Role.ADD, l)
+        l.startsWith("-") && !l.startsWith("---") -> paint(Role.RM, l)
+        l.startsWith(" ") -> paint(Role.F, l)
+        else -> l
+    }
+}
+
+fun thoughtLine(seconds: Double, hint: Boolean): String =
+    paint(Role.F, String.format(Locale.ROOT, "◇ Thought for %.1fs", seconds) + if (hint) " · Ctrl+O to read it" else "")
+
+fun todoLines(items: List<dev.sophi.core.tools.TodoItem>): String =
+    if (items.isEmpty()) paint(Role.F, "(todo list cleared)")
+    else items.joinToString("\n") {
+        when (it.status) {
+            "done" -> paint(Role.OK, "✓") + " " + it.text
+            "in_progress" -> paint(Role.P, "◉") + " " + it.text
+            else -> paint(Role.F, "○") + " " + it.text
+        }
+    }

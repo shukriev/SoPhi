@@ -1,59 +1,61 @@
 package dev.sophi.cli
 
-import com.github.ajalt.clikt.parameters.options.versionOption
-
-import dev.sophi.core.tools.DEFAULT_DOCKER_IMAGE
-import dev.sophi.core.tools.SandboxMode
-import com.github.ajalt.clikt.parameters.types.choice
-import com.github.ajalt.clikt.parameters.types.double
-
 import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.parameters.groups.provideDelegate
 import com.github.ajalt.clikt.parameters.options.default
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
+import com.github.ajalt.clikt.parameters.options.versionOption
+import com.github.ajalt.clikt.parameters.types.choice
+import com.github.ajalt.clikt.parameters.types.double
 import com.github.ajalt.clikt.parameters.types.int
 import com.github.ajalt.mordant.rendering.TextColors
 import com.github.ajalt.mordant.terminal.Terminal
-import dev.sophi.core.agent.AgentConfig
-import dev.sophi.core.agent.AgentDefinitionLoader
-import dev.sophi.core.agent.SubagentTool
-import dev.sophi.core.agent.statusLine
-import dev.sophi.core.session.FileSessionManager
-import dev.sophi.core.tools.AutoModeConfirmationPolicy
-import dev.sophi.core.tools.ConfirmationPolicy
-import dev.sophi.core.tools.LlmRiskClassifier
-import dev.sophi.core.tools.RiskClassifier
-import dev.sophi.core.tools.ToggleableConfirmationPolicy
-import dev.sophi.core.tools.ToolRegistry
-import dev.sophi.extensions.HookContext
-import dev.sophi.extensions.HookPoint
-import dev.sophi.hub.HubClient
-import dev.sophi.hub.HubCommand
-import dev.sophi.hub.HubEvent
-import dev.sophi.hub.toHubEvent
+import dev.sophi.ai.providers.LocalServerKind
 import dev.sophi.calendar.tools.CreateCalendarEventTool
 import dev.sophi.calendar.tools.DeleteCalendarEventTool
 import dev.sophi.calendar.tools.GetCalendarEventTool
 import dev.sophi.calendar.tools.ListCalendarEventsTool
 import dev.sophi.calendar.tools.ListCalendarsTool
 import dev.sophi.calendar.tools.UpdateCalendarEventTool
+import dev.sophi.core.agent.AgentConfig
+import dev.sophi.core.agent.AgentDefinitionLoader
+import dev.sophi.core.agent.SubagentTool
+import dev.sophi.core.agent.statusLine
+import dev.sophi.core.dryrun.PLAN_TOOL_SERVER_SEPARATOR
+import dev.sophi.core.session.FileSessionManager
+import dev.sophi.core.tools.AutoModeConfirmationPolicy
+import dev.sophi.core.tools.ConfirmationPolicy
+import dev.sophi.core.tools.DEFAULT_DOCKER_IMAGE
+import dev.sophi.core.tools.LlmRiskClassifier
+import dev.sophi.core.tools.RiskClassifier
+import dev.sophi.core.tools.SandboxMode
+import dev.sophi.core.tools.ToggleableConfirmationPolicy
+import dev.sophi.core.tools.ToolRegistry
+import dev.sophi.extensions.HookContext
+import dev.sophi.extensions.HookPoint
 import dev.sophi.extensions.PluginRegistry
+import dev.sophi.hub.HubClient
+import dev.sophi.hub.HubCommand
+import dev.sophi.hub.HubEvent
+import dev.sophi.hub.toHubEvent
 import dev.sophi.learning.LearningConfig
 import dev.sophi.learning.LearningPlugin
 import dev.sophi.mcp.McpClientManager
 import dev.sophi.mcp.config.McpConfigLoader
-import dev.sophi.skills.SkillRegistry
+import dev.sophi.memory.BrowseFilter
+import dev.sophi.memory.jane.JanesPalace
 import dev.sophi.schedule.store.TaskStore
 import dev.sophi.schedule.tools.ScheduleTaskTool
+import dev.sophi.skills.SkillRegistry
+import java.nio.file.Path
+import kotlin.io.path.createDirectories
+import kotlin.io.path.exists
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import kotlin.io.path.createDirectories
-import kotlin.io.path.exists
-import kotlin.time.Duration.Companion.seconds
-import java.nio.file.Path
 
 internal data class EmbeddingChoice(val model: String?, val baseUrl: String?, val dimensions: Int)
 
@@ -333,6 +335,7 @@ class SophiCli(
         )
         val mordantTerminal = Terminal()
         val sophiTerminal = SophiTerminal.create()
+        palette = if (sophiTerminal.isInteractive) Palette.detect(mordantTerminal.info) else Palette(Palette.Level.NONE)
         val inputSource: InputSource =
             if (sophiTerminal.isInteractive) JLineInputSource(sophiTerminal) else LegacyReadLineInputSource()
 
@@ -348,8 +351,8 @@ class SophiCli(
             // arrive at any time relative to the next readLine() prompt — printAbove keeps it
             // from landing glued onto that prompt's line.
             onWarning = { msg ->
-                if (sophiTerminal.isInteractive) sophiTerminal.printAbove(TextColors.yellow(msg).toString())
-                else mordantTerminal.println(TextColors.yellow(msg))
+                if (sophiTerminal.isInteractive) sophiTerminal.printAbove(paint(Role.M, msg))
+                else mordantTerminal.println(paint(Role.M, msg))
             }
         ) }
         val session = cli.session
@@ -376,17 +379,24 @@ class SophiCli(
             }
         }
 
-        mordantTerminal.println(TextColors.cyan("SoPhi — session ${session.id}"))
-        mordantTerminal.println(
-            "Type 'exit' or 'quit' to end. Commands: /list /search /export /branch /checkout /undo /revert /compact /good /bad " +
-                "/schedule /calendar /feedback /lessons /memory /skill /plan /goal /auto /permissions /settings /model /jobs /subagents /release\n"
+        val home = System.getProperty("user.home")
+        val cwd = System.getProperty("user.dir").let { if (it == home || it.startsWith("$home/")) "~" + it.removePrefix(home) else it }
+        val counts = startupCounts(
+            memory = { (memoryPlugin?.technique as? JanesPalace)?.browse(BrowseFilter())?.size },
+            skills = { cli.skillRegistry.all().size },
+            // ponytail: counts servers whose tools are registered at start; a late-connecting server is missed
+            mcpServers = { cli.registry.names().filter { PLAN_TOOL_SERVER_SEPARATOR in it }.map { it.substringBefore(PLAN_TOOL_SERVER_SEPARATOR) }.distinct().size },
         )
+        mordantTerminal.println(header(
+            sophiVersion(), providerLabel(resolved), session.title?.let { "Session · $it" } ?: "New session · $cwd",
+            counts, mordantTerminal.info.width,
+        ))
         // A background subagent can end at any time relative to the prompt line: printAbove, as for warnings.
         cli.runtime.subagents?.onChange = { info ->
             if (info.status != dev.sophi.core.agent.BackgroundSubagents.Status.RUNNING) {
                 val msg = "subagent ${info.id} (${info.type}) " +
                     if (info.status == dev.sophi.core.agent.BackgroundSubagents.Status.DONE) "done — subagent_result(\"${info.id}\")" else info.statusLine
-                if (sophiTerminal.isInteractive) sophiTerminal.printAbove(TextColors.cyan(msg).toString()) else mordantTerminal.println(TextColors.cyan(msg))
+                if (sophiTerminal.isInteractive) sophiTerminal.printAbove(paint(Role.M, msg)) else mordantTerminal.println(paint(Role.M, msg))
             }
         }
         // containers a killed sophi left behind; off the start path, since asking Docker can take seconds
@@ -395,34 +405,26 @@ class SophiCli(
         }
         cli.runtime.bashSandbox?.let { sb ->
             val mode = SandboxMode.valueOf(sandboxMode.uppercase())
-            if (mode == SandboxMode.DOCKER) mordantTerminal.println("Starting a container (the first run pulls the image)…")
+            if (mode == SandboxMode.DOCKER) mordantTerminal.println(paint(Role.F, "Starting a container (the first run pulls the image)…"))
             sb.set(mode, network, dockerImage)?.let { reason ->
                 sb.set(SandboxMode.OFF, network, dockerImage) // kept, so a later switch uses them
-                mordantTerminal.println(TextColors.yellow("sandbox: $reason — bash runs unsandboxed"))
+                mordantTerminal.println(paint(Role.DEL, "sandbox: $reason — bash runs unsandboxed"))
             }
-            if (sb.mode != SandboxMode.OFF) mordantTerminal.println(TextColors.cyan(sandboxStatus(sb)))
+            if (sb.mode != SandboxMode.OFF) mordantTerminal.println(paint(Role.F, sandboxStatus(sb)))
         }
         if (godMode) {
             if (autoMode) {
-                mordantTerminal.println(
-                    TextColors.yellow("--auto ignored: --god-mode is more permissive and already active")
-                )
+                mordantTerminal.println(paint(Role.M, "--auto ignored: --god-mode is more permissive and already active"))
             }
-            mordantTerminal.println(
-                TextColors.red(
-                    "God mode is on — only rule-flagged HIGH_RISK calls will prompt. " +
-                        "Everything else runs unattended. Deny rules in permissions.json still apply."
-                )
-            )
+            mordantTerminal.println(paint(Role.DEL,
+                "God mode is on — only rule-flagged HIGH_RISK calls will prompt. " +
+                    "Everything else runs unattended. Deny rules in permissions.json still apply."))
         } else if (autoMode) {
-            mordantTerminal.println(
-                TextColors.cyan("Auto mode is on — low-risk tool calls run without asking. Toggle with /auto.")
-            )
+            mordantTerminal.println(paint(Role.F, "Auto mode is on — low-risk tool calls run without asking. Toggle with /auto."))
         }
         cli.runtime.permissionRules?.untrusted?.size?.takeIf { it > 0 }?.let { n ->
-            mordantTerminal.println(TextColors.yellow(
-                "$n allow rule(s) in .sophi/permissions.json are not trusted yet — /permissions to review, /permissions trust to use them."
-            ))
+            mordantTerminal.println(paint(Role.F,
+                "$n allow rule(s) in .sophi/permissions.json are not trusted yet — /permissions to review, /permissions trust to use them."))
         }
 
         val liveRegionSink: Appendable = if (sophiTerminal.isInteractive) {
@@ -434,7 +436,7 @@ class SophiCli(
                 override fun append(c: Char): Appendable = this
             }
         }
-        val liveRegion = LiveRegion(liveRegionSink) { mordantTerminal.info.width }
+        val liveRegion = LiveRegion(liveRegionSink) { consoleWidth(sophiTerminal.width) }
         // Plugin hooks fire from AgentLoop itself, so this only has to mirror events out to a connected companion.
         val onEvent: suspend (dev.sophi.core.agent.TurnEvent) -> Unit = { event ->
             event.toHubEvent(session.id)?.let { hubClient?.publish(it) }
@@ -482,7 +484,7 @@ class SophiCli(
             planFirst = planFirstHost,
         ) { mordantTerminal.println(it) }
         if (tokenViewKey.length != 1) {
-            mordantTerminal.println(TextColors.yellow(
+            mordantTerminal.println(paint(Role.F,
                 "token view: --token-view-key must be a single character, got \"$tokenViewKey\" — using default Ctrl+T"))
         }
         val turnController = TurnController(
@@ -494,6 +496,7 @@ class SophiCli(
         ) {
             mordantTerminal.println(it)
         }
+        sophiTerminal.thinking = { turnController.lastThinking }
         val hubMessages = kotlinx.coroutines.channels.Channel<String>(kotlinx.coroutines.channels.Channel.UNLIMITED)
         if (hubClient != null) {
             launch {
@@ -512,7 +515,7 @@ class SophiCli(
             sophiTerminal.close()
             cli.runtime.close()
         }
-        mordantTerminal.println(TextColors.cyan("\nSession ${session.id} ended."))
+        mordantTerminal.println(paint(Role.F, "\nSession ${session.id} ended."))
     }
 }
 
@@ -620,3 +623,21 @@ internal suspend fun runRpc(
         cli.runtime.close()
     }
 }
+
+/** "local · qwen3-30b-a3b on LM Studio": where the model runs, its id, and the server when known. */
+internal fun providerLabel(resolved: ResolvedProvider): String {
+    val on = when (resolved.server?.kind) {
+        LocalServerKind.LM_STUDIO -> " on LM Studio"
+        LocalServerKind.LLAMA_CPP -> " on llama.cpp"
+        LocalServerKind.OLLAMA -> " on Ollama"
+        null -> resolved.baseUrl?.let { runCatching { java.net.URI(it).host }.getOrNull() }?.let { " on $it" }.orEmpty()
+    }
+    return "${if (resolved.cloud) "cloud" else "local"} · ${resolved.model}$on"
+}
+
+/** The header's counts; a source that throws or reports nothing leaves its part out rather than abort startup. */
+internal fun startupCounts(memory: () -> Int?, skills: () -> Int?, mcpServers: () -> Int?): List<String> = listOfNotNull(
+    runCatching(memory).getOrNull()?.let { "Memory · $it facts" },
+    runCatching(skills).getOrNull()?.takeIf { it > 0 }?.let { "Skills · $it" },
+    runCatching(mcpServers).getOrNull()?.takeIf { it > 0 }?.let { "MCP · $it servers connected" },
+)

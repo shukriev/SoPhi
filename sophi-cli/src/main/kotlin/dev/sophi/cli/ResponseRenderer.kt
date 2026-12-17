@@ -1,6 +1,5 @@
 package dev.sophi.cli
 
-import com.github.ajalt.mordant.rendering.TextColors
 import com.github.ajalt.mordant.rendering.TextStyles
 
 object ResponseRenderer {
@@ -11,19 +10,9 @@ object ResponseRenderer {
         var text = codeFenceRegex.replace(raw) { match ->
             match.groupValues[1].trimEnd('\n')
                 .lineSequence()
-                .joinToString("\n") { line -> TextColors.gray("│ ") + line }
+                .joinToString("\n") { line -> paint(Role.F, "│ ") + line }
         }
         text = boldRegex.replace(text) { match -> TextStyles.bold(match.groupValues[1]) }
         return text
     }
-
-    fun renderToolCall(name: String, argsJson: String, result: String): String {
-        val header = (TextColors.cyan + TextStyles.bold)("⚙ $name")
-        val argsLine = TextColors.gray("  args: $argsJson")
-        val firstResultLine = result.lineSequence().first()
-        val resultLine = TextColors.gray("  → ") + firstResultLine
-        return listOf(header, argsLine, resultLine).joinToString("\n")
-    }
-
-    fun renderReasoning(text: String): String = TextStyles.dim("💭 $text")
 }

@@ -1,5 +1,7 @@
 package dev.sophi.cli
 
+import dev.sophi.ai.providers.LocalServerKind
+import dev.sophi.ai.providers.LocalServer
 import com.github.ajalt.clikt.testing.test
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
@@ -25,5 +27,16 @@ class SophiCliTest : FunSpec({
 
     test("invokeWithoutSubcommand is enabled so the no-subcommand chat path can still run") {
         SophiCli().invokeWithoutSubcommand shouldBe true
+    }
+
+    test("providerLabel names local or cloud, the model and the server") {
+        val r = ResolvedProvider("local", "http://localhost:1234/v1", "qwen3-30b-a3b", 32768, null, emptyList(),
+            server = LocalServer(LocalServerKind.LM_STUDIO, "http://localhost:1234/v1", emptyList()))
+        providerLabel(r) shouldBe "local · qwen3-30b-a3b on LM Studio"
+    }
+
+    test("startupCounts drops a part whose source throws") {
+        startupCounts({ error("store down") }, { 23 }, { 0 }) shouldBe listOf("Skills · 23")
+        startupCounts({ 412 }, { error("x") }, { 2 }) shouldBe listOf("Memory · 412 facts", "MCP · 2 servers connected")
     }
 })

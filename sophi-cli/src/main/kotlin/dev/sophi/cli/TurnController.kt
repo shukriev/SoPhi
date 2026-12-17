@@ -1,14 +1,12 @@
 package dev.sophi.cli
 
 import dev.sophi.core.tools.currentTodos
-import dev.sophi.core.tools.renderTodos
 
 import dev.sophi.cli.streaming.StreamingTurnPresenter
 import dev.sophi.sdk.SophiRuntime
 import dev.sophi.core.agent.TurnEvent
 import dev.sophi.core.agent.TurnInbox
 import dev.sophi.core.agent.TurnStopReason
-import com.github.ajalt.mordant.rendering.TextColors
 import dev.sophi.core.session.AgentSession
 import dev.sophi.core.session.SessionIdContext
 import kotlinx.coroutines.async
@@ -46,11 +44,14 @@ class TurnController(
             turnUsd = if (meter.priced(runtime.config.model)) meter.totalUsd - usdBefore else null,
             sessionUsd = meter.totalUsd, maxUsd = meter.maxUsd,
         )
-        if (line.isNotEmpty()) output(TextColors.gray(line))
-        if (settled.branch().lastOrNull()?.metadata?.get("stopReason") == TurnStopReason.BudgetExceeded.name) output(BUDGET_HINT)
+        if (line.isNotEmpty()) output(paint(Role.F, line))
+        if (settled.branch().lastOrNull()?.metadata?.get("stopReason") == TurnStopReason.BudgetExceeded.name) output(paint(Role.F, BUDGET_HINT))
     }
 
     private var draft = ""
+
+    /** The reasoning of the last turn, for Ctrl+O; null when it had none. */
+    var lastThinking: String? = null; private set
 
     /** Text the user typed during the last turn that never reached the model; "" once read. */
     fun takeDraft(): String = draft.also { draft = "" }
@@ -62,8 +63,9 @@ class TurnController(
         // a follow-up cancelled before its loop started is put back in the inbox only then.
         var recorded: dev.sophi.core.dryrun.ChangePlan? = null
         var hinted: List<dev.sophi.core.dryrun.PlanRead> = emptyList()
+        val thinking = mutableListOf<String>()
         return coroutineScope {
-            var presenter = StreamingTurnPresenter(autoExitTokenView)
+            var presenter = StreamingTurnPresenter(autoExitTokenView, width = liveRegion::columns)
             val rounds = mutableListOf<TurnEvent.RoundUsage>()
             val usdBefore = runtime.costMeter.totalUsd
             val todosBefore = currentTodos(session)
@@ -75,7 +77,8 @@ class TurnController(
             render()
 
             fun outputReasoningIfAny() {
-                presenter.reasoningText()?.let { output(ResponseRenderer.renderReasoning(it)) }
+                presenter.flushThought()?.let(output)
+                presenter.reasoningText()?.let { thinking += it }
             }
 
             // A steer or follow-up starts a new stretch of the reply: settle what streamed so far,
@@ -84,8 +87,8 @@ class TurnController(
                 liveRegion.clear()
                 outputReasoningIfAny()
                 presenter.finalText().takeIf { it.isNotEmpty() }?.let { output(ResponseRenderer.renderText(it)) }
-                texts.forEach { output("You: $it") }
-                presenter = StreamingTurnPresenter(autoExitTokenView)
+                texts.forEach { output(paint(Role.P, YOU_PROMPT) + " " + it) }
+                presenter = StreamingTurnPresenter(autoExitTokenView, thoughtHint = false, width = liveRegion::columns)
                 render()
             }
 
@@ -117,7 +120,7 @@ class TurnController(
                                 is StreamingTurnPresenter.Rendered.ToolLine -> {
                                     liveRegion.clear()
                                     output(rendered.text)
-                                    render()
+                                    if (!presenter.confirmationPending) render()
                                 }
                                 null -> Unit
                             }
@@ -149,7 +152,7 @@ class TurnController(
                     } else {
                         output(ResponseRenderer.renderText(presenter.finalText()))
                         printUsage(rounds, usdBefore, result)
-                        currentTodos(result)?.takeIf { it != todosBefore }?.let { output(TextColors.gray(renderTodos(it))) }
+                        currentTodos(result)?.takeIf { it != todosBefore }?.let { output(todoLines(it)) }
                         result
                     }
                 }
@@ -167,10 +170,11 @@ class TurnController(
             }
         }.also { settled ->
             draft = editor.takeDraft()
+            lastThinking = thinking.joinToString("\n\n").ifEmpty { null }
             // Only now, with the key reader joined: it hands the terminal back as it stops.
             recorded?.let { planFirst?.review(it, settled) }
-            if (hinted.isNotEmpty()) output(TextColors.gray(hintedReadsLine(hinted)))
-            if (settled.branch().lastOrNull()?.metadata?.get("paused") == "true") output(TextColors.gray(PAUSED_HINT))
+            if (hinted.isNotEmpty()) output(paint(Role.F, hintedReadsLine(hinted)))
+            if (settled.branch().lastOrNull()?.metadata?.get("paused") == "true") output(paint(Role.F, PAUSED_HINT))
         }
     }
 }

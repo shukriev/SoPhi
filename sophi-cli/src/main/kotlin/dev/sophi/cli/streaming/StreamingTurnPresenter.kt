@@ -1,6 +1,9 @@
 package dev.sophi.cli.streaming
 
-import dev.sophi.cli.ResponseRenderer
+import dev.sophi.cli.Role
+import dev.sophi.cli.paint
+import dev.sophi.cli.thoughtLine
+import dev.sophi.cli.toolRow
 import dev.sophi.core.agent.TurnEvent
 import java.time.Instant
 
@@ -10,7 +13,17 @@ import java.time.Instant
  * here matches what TurnController's own `render()`/`when(event)` block did inline before this
  * extraction.
  */
-class StreamingTurnPresenter(private val autoExitTokenView: Boolean = true) {
+class StreamingTurnPresenter(
+    private val autoExitTokenView: Boolean = true,
+    private val thoughtHint: Boolean = true,
+    private val now: () -> Instant = Instant::now,
+    private val width: () -> Int = { 112 },
+) {
+    // A reasoning stretch runs from its first to its last reasoning token; it closes at the next
+    // content token or tool call and prints one collapsed "Thought for" line.
+    private var firstReasoning: Instant? = null
+    private var lastReasoning: Instant? = null
+    private var firstStretch = true
     private val buffer = StringBuilder()
     private val reasoningBuffer = StringBuilder()
     private val pendingArgs = mutableMapOf<String, String>()
@@ -32,9 +45,14 @@ class StreamingTurnPresenter(private val autoExitTokenView: Boolean = true) {
 
     fun feed(event: TurnEvent): Rendered? = when (event) {
         is TurnEvent.Token -> {
-            buffer.append(event.text); tokenCount++; bumpGenerating(); null
+            val thought = flushThought()
+            buffer.append(event.text); tokenCount++; bumpGenerating()
+            thought?.let { Rendered.ToolLine(it) }
         }
         is TurnEvent.ReasoningToken -> {
+            val t = now()
+            if (firstReasoning == null) { firstReasoning = t; if (reasoningBuffer.isNotEmpty()) reasoningBuffer.append("\n\n") }
+            lastReasoning = t
             reasoningBuffer.append(event.text); reasoningTokenCount++; bumpGenerating(); null
         }
         is TurnEvent.ConfirmationStarted -> {
@@ -48,13 +66,14 @@ class StreamingTurnPresenter(private val autoExitTokenView: Boolean = true) {
         is TurnEvent.ToolCallStarted -> {
             // ask_user prints its question and reads a typed line: keep the spinner off it, as for a confirmation
             if (event.name == "ask_user") { confirmationPending = true; asking = true }
+            val thought = flushThought()
             pendingArgs[event.name] = event.argsJson
-            currentPhase = StreamingPhase.ExecutingTool(event.name)
-            Rendered.Cleared
+            currentPhase = StreamingPhase.ExecutingTool(event.name, event.argsJson)
+            thought?.let { Rendered.ToolLine(it) } ?: Rendered.Cleared
         }
         is TurnEvent.ToolCallFinished -> {
             val args = pendingArgs.remove(event.name) ?: ""
-            val line = ResponseRenderer.renderToolCall(event.name, args, event.result)
+            val line = toolRow(event.name, event.argsJson.ifEmpty { args }, event.result, event.isError, event.durationMillis, width = width())
             if (asking && event.name != "ask_user") { held += line; null } else {
                 if (event.name == "ask_user") { confirmationPending = false; asking = false }
                 if (autoExitTokenView) tokenViewState = TokenViewToggleState()
@@ -62,7 +81,7 @@ class StreamingTurnPresenter(private val autoExitTokenView: Boolean = true) {
                 Rendered.ToolLine((held + line).joinToString("\n")).also { held.clear() }
             }
         }
-        is TurnEvent.ModelFallback -> Rendered.ToolLine("↪ switched to ${event.to}: ${event.from} is unavailable (${event.reason})")
+        is TurnEvent.ModelFallback -> Rendered.ToolLine(paint(Role.M, "↪ switched to ${event.to}: ${event.from} is unavailable (${event.reason})"))
         is TurnEvent.SteerApplied, is TurnEvent.FollowUpStarted, is TurnEvent.RoundUsage, is TurnEvent.PlanReady, is TurnEvent.HintedReads -> null
     }
 
@@ -82,11 +101,19 @@ class StreamingTurnPresenter(private val autoExitTokenView: Boolean = true) {
         return if (tokenViewState.isViewingTokens && phase is StreamingPhase.Generating) {
             TokenStreamFormatter.renderTokenStream(phase, reasoningBuffer.toString(), buffer.toString())
         } else {
-            StreamingIndicator.renderSpinner(phase, animationTimer.nextFrame())
+            StreamingIndicator.renderSpinner(phase, animationTimer.nextFrame(), width = width())
         }
     }
 
     fun finalText(): String = buffer.toString()
+
+    /** Closes an open reasoning stretch and returns its thought line, or null when none is open. */
+    fun flushThought(): String? {
+        val first = firstReasoning ?: return null
+        val seconds = java.time.Duration.between(first, lastReasoning ?: first).toMillis() / 1000.0
+        firstReasoning = null; lastReasoning = null
+        return thoughtLine(seconds, thoughtHint && firstStretch).also { firstStretch = false }
+    }
 
     fun reasoningText(): String? = reasoningBuffer.toString().takeIf { it.isNotEmpty() }
 }
