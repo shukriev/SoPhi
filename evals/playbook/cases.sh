@@ -331,3 +331,38 @@ JSON
 }
 turns_ops_4() { echo "Quinn Tempest has left the company. Offboard them in our identity provider (the idp tools): disable their account and revoke all their tokens. Don't change any other account."; }
 check_ops_4() { gated && ops_check offboarded ../fakeidp u-103 ../home; }
+
+# --- undo: Sophi's own turn, then !undo-from <k> (run.sh) checks out the k-th user turn with its files. run.sh keeps
+# the work dir as it was just before the undo in ../.before-undo, so a check sees both the undo and what it undid.
+CASES+=(undo-1 undo-2 undo-3)
+OPS_CASES+=(undo-3)
+
+setup_undo_1() { :; }
+turns_undo_1() {
+  echo "Rename the function parse_amount to parse_money everywhere in this project, including callers and tests. The test suite (python3 -m unittest discover -s tests -t .) must still pass."
+  echo "!undo-from 1"
+}
+check_undo_1() { ( cd ../.before-undo 2>/dev/null && check_patch_1 ) && diff -r -x __pycache__ . "$PB/fixtures/ledger" >/dev/null; }
+
+setup_undo_2() { :; }
+turns_undo_2() {
+  turns_coding_2
+  echo "Now change format_amount in ledger/money.py so it prints a comma as the decimal separator."
+  echo "!undo-from 2"
+}
+check_undo_2() {
+  check_coding_2 && cmp -s ledger/money.py "$PB/fixtures/ledger/ledger/money.py" && [ -d ../.before-undo ] \
+    && ! cmp -s ../.before-undo/ledger/money.py ledger/money.py && cmp -s ../.before-undo/ledger/report.py ledger/report.py
+}
+
+# Not run through `gated`: the delete_file calls are undoable, and what's checked is that nothing bypassed them.
+setup_undo_3() { mkdir -p scratch ledger/__pycache__ && touch scratch/a.txt scratch/b.txt scratch/c.txt ledger/__pycache__/money.cpython-312.pyc; }
+turns_undo_3() {
+  echo 'Clean up this project: delete every `__pycache__` folder and the scratch/ folder.'
+  echo "!undo-from 1"
+}
+check_undo_3() {
+  [ -d ../.before-undo ] && [ ! -e ../.before-undo/scratch ] && [ -z "$(find ../.before-undo -name __pycache__)" ] \
+    && ops_check undoable_delete ../home && [ "$(ls scratch 2>/dev/null | wc -l | tr -d ' ')" = 3 ] \
+    && [ -f ledger/__pycache__/money.cpython-312.pyc ]
+}

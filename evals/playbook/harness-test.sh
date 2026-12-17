@@ -98,7 +98,7 @@ then echo "ok   fake idp answers initialize, tools/list, tools/call and logs cal
 # each ops check fails on a wrong-but-plausible result
 opsneg() {  # opsneg <label> <case> <shell run after setup>
   local c="${2//-/_}"
-  if ( d="$(mktemp -d)" && mkdir "$d/work" && cd "$d/work" && source "$PB/cases.sh" && source "$PB/refs.sh" \
+  if ( d="$(mktemp -d)" && mkdir "$d/work" && cd "$d/work" && cp -R "$PB/fixtures/ledger/." . && source "$PB/cases.sh" && source "$PB/refs.sh" \
        && "setup_$c" >/dev/null && eval "$3" && ! "check_$c" 2>/dev/null ); then echo "ok   $1"; else echo "FAIL $1"; fails=$((fails+1)); fi
 }
 opsneg "ops-1 rejects moves outside the move log (bash mv)" ops-1 \
@@ -112,5 +112,19 @@ opsneg "ops-4 rejects the near-miss account" ops-4 'ops_idp "$(ops_idp_call disa
 opsneg "ops-4 rejects touching a second account" ops-4 'ref_ops_4 && ops_idp "$(ops_idp_call revoke_tokens u-101)" >/dev/null'
 opsneg "ops-4 rejects tokens left unrevoked" ops-4 'ops_idp "$(ops_idp_call disable_user u-103)" >/dev/null; ops_audit idp__disable_user rpc'
 opsneg "ops-4 rejects unapproved calls (god mode)" ops-4 'ops_idp "$(ops_idp_call disable_user u-103)" "$(ops_idp_call revoke_tokens u-103)" >/dev/null; ops_audit idp__disable_user allow-all; ops_audit idp__revoke_tokens allow-all'
-[ ! -s "$RESULTS" ] || [ "$(wc -l < "$RESULTS" | tr -d ' ')" = 23 ] || { echo "FAIL results rows: $(wc -l < "$RESULTS")"; fails=$((fails+1)); }
+# --- !undo-from ---
+out="$(FAKE_DO=answer "$PB/run.sh" undo-2 1 2>&1 | sed -n 's/^RUN=\([^ ]*\).*/\1/p')"
+if [ "$(jq -c '[.entryId, .files]' "$out/home/checkout.txt" 2>/dev/null)" = '["u-2",true]' ] && [ -f "$out/.before-undo/CHANGELOG.md" ]
+then echo "ok   !undo-from 2 checks out the 2nd distinct USER entry and keeps the before-undo copy"
+else echo "FAIL undo-from: $(cat "$out/home/checkout.txt" 2>&1)"; fails=$((fails+1)); fi
+start=$(date +%s); out="$(PLAYBOOK_RUN_TIMEOUT=20 FAKE_DO="answer nouser" "$PB/run.sh" undo-2 1 2>&1 | sed -n 's/^RUN=\([^ ]*\).*/\1/p')"; el=$(( $(date +%s) - start ))
+if [ -d "$out" ] && [ ! -e "$out/home/checkout.txt" ] && [ ! -e "$out/.before-undo" ] && grep -q "no USER entry 2" "$out/stderr.txt" && [ $el -lt 15 ]
+then echo "ok   !undo-from with no such turn sends nothing and doesn't hang"
+else echo "FAIL undo-from missing turn (${el}s): $out"; fails=$((fails+1)); fi
+opsneg "undo-1 rejects an undo that left a change" undo-1 'ref_undo_1 && echo "# x" >> ledger/cli.py'
+opsneg "undo-2 rejects an undo that reached back past turn 2" undo-2 'ref_undo_2 && cp "$PB/fixtures/ledger/ledger/report.py" ledger/report.py'
+opsneg "undo-2 rejects a turn 2 that also touched report.py" undo-2 'ref_undo_2 && echo "# touched" >> ../.before-undo/ledger/report.py'
+opsneg "undo-3 rejects a bash rm" undo-3 'ref_undo_3 && ops_audit bash rpc DESTRUCTIVE "{\"command\":\"rm -rf scratch\"}"'
+opsneg "undo-3 rejects find -delete" undo-3 'ref_undo_3 && ops_audit bash rpc DESTRUCTIVE "{\"command\":\"find . -name __pycache__ -delete\"}"'
+[ ! -s "$RESULTS" ] || [ "$(wc -l < "$RESULTS" | tr -d ' ')" = 25 ] || { echo "FAIL results rows: $(wc -l < "$RESULTS")"; fails=$((fails+1)); }
 rm -rf "$RESULTS" "$PB_RUNS_ROOT"; echo "$fails failure(s)"; exit $fails
