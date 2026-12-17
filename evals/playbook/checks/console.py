@@ -1,5 +1,8 @@
 """Checks a pty transcript of the interactive console: console.py <transcript> [--plan] [--status]. Exit 0 = pass."""
-import re, sys
+import re, sys, unicodedata
+
+def columns(l):
+    return sum(0 if unicodedata.combining(c) else 2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in l)
 
 def fail(msg):
     print("console.py: " + msg); sys.exit(1)
@@ -23,7 +26,7 @@ for ch in text:
     c = ord(ch)
     if (0x1F300 <= c <= 0x1FAFF or 0x2600 <= c <= 0x27BF) and ch not in "✓✗": fail("emoji/symbol U+%04X" % c)
 for l in lines:
-    if len(l) > 112 and not l.startswith(("you ›", "┃")):    # the echoed turn is the user's own line; ┃ rows stay uncut (a full command)
+    if columns(l) > 112 and not l.startswith(("you ›", "┃")):    # the echoed turn is the user's own line; ┃ rows stay uncut (a full command)
         fail("line wider than 112: %r" % l[:40])
 if "--plan" in flags and not (re.search(r"● Plan first ·", text) and re.search(r"\d+ of \d+ changes done", text)):
     fail("no plan block or progress")
