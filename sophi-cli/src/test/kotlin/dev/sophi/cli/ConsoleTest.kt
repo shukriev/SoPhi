@@ -1,0 +1,61 @@
+package dev.sophi.cli
+
+import io.kotest.core.spec.style.FunSpec
+import io.kotest.matchers.collections.shouldHaveSize
+import io.kotest.matchers.comparables.shouldBeLessThanOrEqualTo
+import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldEndWith
+import io.kotest.matchers.string.shouldStartWith
+
+class ConsoleTest : FunSpec({
+    test("toolRow: name column, arg, right-aligned time, then the result line") {
+        val row = toolRow("bash", """{"command":"mvn test"}""", "BUILD SUCCESS\nmore", false, 41_000, width = 60)
+        row.lines()[0] shouldStartWith "✓ bash       mvn test"
+        row.lines()[0] shouldEndWith "41s"; row.lines()[0].length shouldBe 60
+        row.lines()[1] shouldBe "    → BUILD SUCCESS"
+    }
+    test("toolRow: an error uses ✗, a blank result has no result line, note replaces the time") {
+        toolRow("x", "{}", "", true, 10, width = 40).lines() shouldHaveSize 1
+        toolRow("x", "{}", "boom", true, 10, width = 40) shouldStartWith "✗ x"
+        toolRow("move_file", "{}", "ok", false, 5, note = "undoable with /undo", width = 80).lines()[0] shouldEndWith "undoable with /undo"
+    }
+    test("toolRow never exceeds its width and never throws on a narrow terminal") {
+        listOf(1, 8, 20, 40).forEach { w ->
+            toolRow("okta__find_user", """{"query":"${"x".repeat(200)}"}""", "y".repeat(300), false, 125_000, width = w)
+                .lines().forEach { plainWidth(it) shouldBeLessThanOrEqualTo w }
+        }
+    }
+    test("the result line drops ANSI codes, CR and tabs, and skips blank leading lines") {
+        toolRow("bash", "{}", "\n  \n\u001b[31mred\u001b[0m\tdone\r\nnext", false, 0, width = 80).lines()[1] shouldBe "    → red done"
+    }
+    test("argSummary picks command, path, file_path, pattern, url, query, else the first primitive") {
+        argSummary("""{"path":"a.kt","command":"ls"}""") shouldBe "ls"
+        argSummary("""{"limit":3,"x":{"y":1}}""") shouldBe "3"
+    }
+    test("argSummary is one line and never throws on odd input") {
+        listOf("", "not json", "[1,2]", "{}", """{"command":"a\nb"}""").forEach { argSummary(it).contains('\n') shouldBe false }
+        argSummary("""{"command":"a\nb"}""") shouldBe "a b"
+    }
+    test("formatDuration") { formatDuration(400) shouldBe "0.4s"; formatDuration(12_300) shouldBe "12s"; formatDuration(252_000) shouldBe "4m 12s" }
+    test("rule is capped at 112: dashes at NONE, ─ in the DSL") {
+        rule(200) shouldBe "-".repeat(112)
+        withDslPalette { dslLines(rule(200)) shouldBe listOf("rule:" + "─".repeat(112)) }
+    }
+    test("diffLines keeps the text of every line and colours only diff lines") {
+        diffLines("@@ a @@\n+x\n-y\n ctx\nplain") shouldBe listOf("@@ a @@", "+x", "-y", " ctx", "plain")
+    }
+    test("thoughtLine adds the Ctrl+O hint only when asked") {
+        thoughtLine(3.24, hint = true) shouldBe "◇ Thought for 3.2s · Ctrl+O to read it"
+        thoughtLine(3.24, hint = false) shouldBe "◇ Thought for 3.2s"
+    }
+    test("todoLines marks done, in progress and pending; empty list says cleared") {
+        todoLines(listOf(dev.sophi.core.tools.TodoItem("a", "done"), dev.sophi.core.tools.TodoItem("b", "in_progress"), dev.sophi.core.tools.TodoItem("c", "pending"))) shouldBe "✓ a\n◉ b\n○ c"
+        todoLines(emptyList()) shouldBe "(todo list cleared)"
+    }
+    test("DSL: plainWidth ignores markers, toolRow paints roles") {
+        withDslPalette {
+            plainWidth(paint(Role.OK, "✓") + " x") shouldBe 3
+            plainWidth(toolRow("bash", "{}", "r", false, 1000, width = 50).lines()[0]) shouldBe 50
+        }
+    }
+})

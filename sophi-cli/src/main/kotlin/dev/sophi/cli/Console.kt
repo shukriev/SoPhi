@@ -5,6 +5,10 @@ import com.github.ajalt.mordant.rendering.TextColors
 import com.github.ajalt.mordant.rendering.TextStyle
 import com.github.ajalt.mordant.rendering.TextStyles
 import com.github.ajalt.mordant.terminal.TerminalInfo
+import java.util.Locale
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 
 enum class Role { T, M, F, P, OK, TOOL, CODE, RULE, NY, BAR, WARN, DEL, ADD, RM, HUNK, KEY, KEYON }
 
@@ -91,3 +95,79 @@ class Palette(val level: Level) {
 @Volatile var palette: Palette = Palette(Palette.Level.NONE)
 
 fun paint(role: Role, text: String): String = palette.paint(role, text)
+
+private const val MAX_WIDTH = 112
+private val ANSI = Regex("\u001b\\[[0-9;?]*[ -/]*[@-~]")
+private val DSL_MARK = Regex("[a-z]+|")
+private val ARG_KEYS = listOf("command", "path", "file_path", "pattern", "url", "query")
+
+/** Display length with ANSI codes and DSL markers removed. */
+internal fun plainWidth(s: String): Int = s.replace(ANSI, "").replace(DSL_MARK, "").length
+
+private fun cut(s: String, n: Int): String = if (s.length <= n) s else if (n <= 1) s.take(n) else s.take(n - 1) + "…"
+
+internal fun argSummary(argsJson: String): String {
+    val one = { s: String -> s.replace(Regex("[\\r\\n]+"), " ").trim() }
+    val obj = try { Json.parseToJsonElement(argsJson) as? JsonObject } catch (_: Exception) { null } ?: return one(argsJson)
+    fun prim(k: String) = (obj[k] as? JsonPrimitive)?.content
+    val v = ARG_KEYS.firstNotNullOfOrNull { prim(it) } ?: obj.values.firstNotNullOfOrNull { (it as? JsonPrimitive)?.content } ?: ""
+    return one(v)
+}
+
+fun formatDuration(ms: Long): String = when {
+    ms < 10_000 -> String.format(Locale.ROOT, "%.1fs", ms / 1000.0)
+    ms < 60_000 -> "${ms / 1000}s"
+    else -> "${ms / 60_000}m ${ms / 1000 % 60}s"
+}
+
+fun rule(width: Int): String = paint(Role.RULE, "─".repeat(minOf(width, MAX_WIDTH).coerceAtLeast(0)))
+
+fun toolRow(name: String, argsJson: String, result: String, isError: Boolean, durationMillis: Long, note: String? = null, width: Int): String {
+    val w = minOf(width, MAX_WIDTH)
+    val markRole = if (isError) Role.DEL else Role.OK
+    val mark = if (isError) "✗" else "✓"
+    val right = note ?: formatDuration(durationMillis)
+    val arg = argSummary(argsJson)
+    val namePad = name.padEnd(9)
+    val argRoom = w - 2 - namePad.length - 2 - 2 - right.length
+    val head = when {
+        arg.isNotEmpty() && argRoom >= 1 -> {
+            val a = cut(arg, argRoom)
+            val gap = " ".repeat(w - 2 - namePad.length - 2 - a.length - right.length)
+            paint(markRole, mark) + " " + paint(Role.TOOL, namePad) + "  " + paint(Role.M, a) + paint(Role.F, gap + right)
+        }
+        w - 2 - 2 - right.length >= 1 -> {
+            val n = cut(name, w - 2 - 2 - right.length)
+            paint(markRole, mark) + " " + paint(Role.TOOL, n + " ".repeat(w - 2 - n.length - right.length)) + paint(Role.F, right)
+        }
+        else -> paint(markRole, cut("$mark $name  $right", w))
+    }
+    val first = result.split('\n').map { it.replace(ANSI, "").replace('\t', ' ').replace("\r", "").replace(Regex(" {2,}"), " ").trim() }.firstOrNull { it.isNotEmpty() }
+        ?: return head
+    val line = cut("    → $first", w)
+    val body = line.trimStart(' ')
+    return head + "\n" + line.take(line.length - body.length) + if (body.isEmpty()) "" else paint(if (isError) Role.DEL else Role.F, body)
+}
+
+fun diffLines(preview: String): List<String> = preview.lines().map { l ->
+    when {
+        l.startsWith("@@") -> paint(Role.HUNK, l)
+        l.startsWith("+") && !l.startsWith("+++") -> paint(Role.ADD, l)
+        l.startsWith("-") && !l.startsWith("---") -> paint(Role.RM, l)
+        l.startsWith(" ") -> paint(Role.F, l)
+        else -> l
+    }
+}
+
+fun thoughtLine(seconds: Double, hint: Boolean): String =
+    paint(Role.F, String.format(Locale.ROOT, "◇ Thought for %.1fs", seconds) + if (hint) " · Ctrl+O to read it" else "")
+
+fun todoLines(items: List<dev.sophi.core.tools.TodoItem>): String =
+    if (items.isEmpty()) paint(Role.F, "(todo list cleared)")
+    else items.joinToString("\n") {
+        when (it.status) {
+            "done" -> paint(Role.OK, "✓") + " " + it.text
+            "in_progress" -> paint(Role.P, "◉") + " " + it.text
+            else -> paint(Role.F, "○") + " " + it.text
+        }
+    }
