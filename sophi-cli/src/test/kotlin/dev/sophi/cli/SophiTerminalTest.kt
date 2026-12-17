@@ -97,7 +97,7 @@ class SophiTerminalTest : FunSpec({
             confirmWith("\u001b", four, onKey) shouldBe ConfirmAnswer.NO
         }
         test("[$branch] a key outside the offered options is ignored and the prompt stays open") {
-            confirmWith("cd7Zb", listOf(ConfirmAnswer.YES, ConfirmAnswer.SESSION, ConfirmAnswer.NO), onKey) shouldBe ConfirmAnswer.SESSION
+            confirmWith("dx7Zb", listOf(ConfirmAnswer.YES, ConfirmAnswer.SESSION, ConfirmAnswer.NO), onKey) shouldBe ConfirmAnswer.SESSION
         }
     }
 
