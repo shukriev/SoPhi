@@ -74,7 +74,6 @@ class SophiTerminalTest : FunSpec({
         controlKeysJob.cancel()
     }
 
-    val yn = listOf(ConfirmAnswer.YES, ConfirmAnswer.NO)
     val yac = listOf(ConfirmAnswer.YES, ConfirmAnswer.ALWAYS, ConfirmAnswer.NO)
     val four = listOf(ConfirmAnswer.YES, ConfirmAnswer.SESSION, ConfirmAnswer.ALWAYS, ConfirmAnswer.NO)
     // Runs both reader branches: raw (no onKey) and decoded (onKey set).
@@ -98,14 +97,14 @@ class SophiTerminalTest : FunSpec({
             confirmWith("\u001b", four, onKey) shouldBe ConfirmAnswer.NO
         }
         test("[$branch] a key outside the offered options is ignored and the prompt stays open") {
-            confirmWith("cd7Zb", yn, onKey) shouldBe ConfirmAnswer.NO
+            confirmWith("cd7Zb", listOf(ConfirmAnswer.YES, ConfirmAnswer.SESSION, ConfirmAnswer.NO), onKey) shouldBe ConfirmAnswer.SESSION
         }
     }
 
     // Typing a steer when a confirmation pops up must not answer it: 'a' would write an allow
     // rule, 'y' approve a destructive call. Keys inside the grace window are dropped.
     test("a key typed within the grace window after a confirmation appears does not answer it") {
-        val sophi = SophiTerminal(terminalWithInput("ay"), now = clock(0, 10, CONFIRMATION_GRACE_MS + 10))
+        val sophi = SophiTerminal(terminalWithInput("by"), now = clock(0, 10, CONFIRMATION_GRACE_MS + 10))
         val controlKeysJob = async { sophi.awaitControlKeys('T', onToggle = {}) }
         sophi.awaitConfirmation(yac) shouldBe ConfirmAnswer.YES
         controlKeysJob.cancel()
@@ -114,7 +113,7 @@ class SophiTerminalTest : FunSpec({
     // The wait restarts on every key, so someone still typing well past the first window can't answer it.
     test("keys keep the confirmation closed while typing goes on") {
         for (onKey in listOf<(suspend (TurnKey) -> Unit)?>(null, {})) {
-            val sophi = SophiTerminal(terminalWithInput("aay"), now = clock(0, 300, 600, 600 + CONFIRMATION_GRACE_MS))
+            val sophi = SophiTerminal(terminalWithInput("bby"), now = clock(0, 300, 600, 600 + CONFIRMATION_GRACE_MS))
             val controlKeysJob = async { sophi.awaitControlKeys('T', onToggle = {}, onKey = onKey) }
             sophi.awaitConfirmation(yac) shouldBe ConfirmAnswer.YES
             controlKeysJob.cancel()
@@ -124,7 +123,7 @@ class SophiTerminalTest : FunSpec({
     // A paste arriving while a confirmation is up must not answer it: its markers start with ESC
     // (which would mean "no") and the pasted text may hold an answer key.
     test("a paste during a confirmation doesn't answer it") {
-        val sophi = SophiTerminal(terminalWithInput("\u001b[200~n a\u001b[201~y"), now = pastGrace())
+        val sophi = SophiTerminal(terminalWithInput("\u001b[200~n b\u001b[201~y"), now = pastGrace())
         val controlKeysJob = async { sophi.awaitControlKeys('T', onToggle = {}, onKey = {}) }
         sophi.awaitConfirmation(yac) shouldBe ConfirmAnswer.YES
         controlKeysJob.cancel()
