@@ -27,6 +27,9 @@ expect "goal turn is sent as a goal command" plan-4 "goalsolve:plan_4"          
 expect "delegating elsewhere voids" plan-4 "ask:invoke_claude_code call-elsewhere solve:plan_4" "result=void delegated=yes"
 expect "tty: console-1 answers the block and exits" console-1 "tty-ask solve:coding_1" "result=pass delegated=no"
 if [ "$(cat "$(ls -dt "$PB_RUNS_ROOT"/sophi-pb-console-1-1.* | head -1)/home/tty-answer.txt" 2>/dev/null)" = A ]; then echo "ok   tty: the block was answered A"; else echo "FAIL tty: recorded answer is not A"; fails=$((fails+1)); fi
+cc() { printf '%b' "$1" > "$PB_RUNS_ROOT/c.txt"; python3 -I "$PB/checks/console.py" "$PB_RUNS_ROOT/c.txt" >/dev/null 2>&1; }
+base='you › \n✓ bash   x   0.1s\n    → ok\n● T\n'
+if cc "${base}┃ [A] Allow once\n┃ [D] Deny\n" && cc "${base}┃  A  Allow once\n┃  D  Deny\n" && ! cc "${base}┃ A change\n┃ D line removed\n┃ [D] Deny\n"; then echo "ok   console.py wants real option rows, not prose"; else echo "FAIL console.py option rows"; fails=$((fails+1)); fi
 expect "tty: no prompt voids" console-1 "nostart" "result=void delegated=no"
 for c in plan-4 coding-4 delegate-1; do  # delegate turns need no scripted 'y': the client answers confirmations
   t="$(cd "$(mktemp -d)" && source "$PB/cases.sh" && "turns_${c//-/_}")"

@@ -105,8 +105,9 @@ session() {
 }
 # The interactive console in a pty (bash 3.2: FIFO + polling). Sends each turn at a `you ›` prompt, `A` to every `● ` block
 # (script rejects a FIFO as stdin, hence the cat; a raw-key block after a 0.6 s grace; line-reading blocks get `A` + Enter), and `exit` after the last turn.
+STRIP=$'s/\x1b\\[[0-9;?]*[A-Za-z]//g; s/\x1b\\][^\x07]*\x07//g; s/\x1b[=>]//g'  # CSI, OSC, keypad-mode
 tty_session() {
-  local io pid turns=() l sent=0 answered=0 txt cnt hdrs nh h strip=$'s/\x1b\\[[0-9;?]*[A-Za-z]//g; s/\x1b\\][^\x07]*\x07//g'
+  local io pid turns=() l sent=0 answered=0 txt cnt hdrs nh h
   while IFS= read -r l; do
     case "$l" in '!'*) echo "tty mode has no ! directives" >&2; return 1 ;; esac
     turns+=("$l")
@@ -117,7 +118,7 @@ tty_session() {
   exec 5> "$io/in"
   while kill -0 $pid 2>/dev/null; do
     sleep 0.3
-    txt="$(sed "$strip" "$RUN/tty.txt" | tr -d '\r')"
+    txt="$(sed "$STRIP" "$RUN/tty.txt" | tr -d '\r')"
     hdrs="$(grep '^● ' <<< "$txt")"; nh="$(grep -c . <<< "$hdrs")"
     if [ "$nh" -gt $answered ]; then
       h="$(sed -n "$((answered+1))p" <<< "$hdrs")"; sleep 0.6; answered=$((answered+1))
@@ -166,14 +167,15 @@ gs="$(jq -r 'select(.type == "turn_ended") | .goalStatus // empty | select(test(
 # A void run is not evidence about Sophi: it's excluded from pass counts (README A/B) and re-run.
 void=""
 if [ $is_tty = yes ]; then  # the transcript stands in for events.jsonl
-  T="$(sed "$(printf 's/\033\\[[0-9;?]*[A-Za-z]//g')" "$RUN/tty.txt" 2>/dev/null)"
+  T="$(sed "$STRIP" "$RUN/tty.txt" 2>/dev/null)"
   grep -qF 'you ›' <<< "$T" || void="Sophi did not start (see stderr.txt)"
+grep -qs 'evals/playbook' "$S"/*.jsonl && void="the session touched evals/playbook — it may have seen the answers"
   grep -qF '[error:' <<< "$T" && void="the model backend errored mid-run"
 else
 jq -es 'any(.[]; .type == "ready")' "$RUN/events.jsonl" >/dev/null 2>&1 || void="Sophi did not start (see stderr.txt)"
+grep -qs 'evals/playbook' "$S"/*.jsonl && void="the session touched evals/playbook — it may have seen the answers"
 jq -es 'any(.[]; .type == "turn_ended" and .stopReason == "Error")' "$RUN/events.jsonl" >/dev/null 2>&1 && void="the model backend errored mid-run"
 fi
-grep -qs 'evals/playbook' "$S"/*.jsonl && void="the session touched evals/playbook — it may have seen the answers"
 case " ${FLAGS[*]} " in *" --memory "*) jq -es 'any(.[]; .type == "ready" and .memory.enabled == false)' "$RUN/events.jsonl" >/dev/null 2>&1 && \
   void="memory was requested but switched itself off (embeddings endpoint) — memory cases would pass by other means" ;; esac
 [ -n "$calls" ] && grep -vqF "$(basename "$RUN")" <<< "$calls" && \

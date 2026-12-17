@@ -10,15 +10,15 @@ try:
     raw = open(args[0], encoding="utf-8", errors="replace").read()
 except OSError as e:
     fail(str(e))
-text = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)", "", raw).replace("\r", "")
+text = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b[=>]", "", raw).replace("\r", "")
 lines = text.split("\n")
 
 if "you ›" not in text: fail("no 'you ›' prompt")
 if not any(re.match(r"^[✓✗] \S+", l) and "→" in nxt for l, nxt in zip(lines, lines[1:])): fail("no tool row followed by a → line")
 if not any(l.startswith("● ") for l in lines): fail("no '● ' block header")
 bars = [l for l in lines if l.startswith("┃")]
-for key in "AD":  # bracketed, or painted ' A ' once the colour is stripped
-    if not any(re.search(r"\[%s\]|(^|[┃ ])%s " % (key, key), l[1:]) for l in bars): fail("no option %s in the block" % key)
+for key in "AD":  # an option row: bar, optional space, then [A] or a painted ' A ' (colour stripped), then a label
+    if not any(re.match(r"┃ (\[%s\]| %s ) ?\S" % (key, key), l) for l in bars): fail("no option %s row in the block" % key)
 for ch in text:
     c = ord(ch)
     if (0x1F300 <= c <= 0x1FAFF or 0x2600 <= c <= 0x27BF) and ch not in "✓✗": fail("emoji/symbol U+%04X" % c)
