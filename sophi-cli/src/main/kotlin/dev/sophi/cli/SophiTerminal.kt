@@ -1,21 +1,21 @@
 package dev.sophi.cli
 
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
-import java.util.concurrent.atomic.AtomicReference
+import org.jline.keymap.KeyMap
 import org.jline.reader.EOFError
 import org.jline.reader.EndOfFileException
 import org.jline.reader.LineReader
 import org.jline.reader.LineReaderBuilder
 import org.jline.reader.ParsedLine
 import org.jline.reader.Parser
-import org.jline.reader.UserInterruptException
 import org.jline.reader.Reference
+import org.jline.reader.UserInterruptException
 import org.jline.reader.Widget
-import org.jline.keymap.KeyMap
 import org.jline.reader.impl.DefaultParser
 import org.jline.reader.impl.history.DefaultHistory
 import org.jline.terminal.Terminal

@@ -9,7 +9,7 @@ import kotlin.io.path.isDirectory
 private val mockupDir = System.getProperty("console.mockup.dir") ?: System.getenv("SOPHI_CONSOLE_MOCKUP_DIR")
 
 // ponytail: regex over single-quoted literals only, no JS expressions in marked arrays; parse JS if artboards ever need them
-private val ARRAY = Regex("""/\*\s*golden:([a-z0-9-]+)\s*\*/\s*const\s+\w+\s*=\s*\[(.*?)];""", RegexOption.DOT_MATCHES_ALL)
+private val ARRAY = Regex("""/\*\s*golden:([a-z0-9-]+)\s*\*/\s*const\s+\w+\s*=\s*\[(.*?)];[ \t]*(?:\r?\n|$)""", RegexOption.DOT_MATCHES_ALL)
 private val STRING = Regex("""'((?:[^'\\]|\\.)*)'""")
 
 class MockupSyncTest : FunSpec({

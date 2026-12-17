@@ -352,24 +352,11 @@ class SlashCommandsTest : FunSpec({
         output shouldBe listOf("Unknown skill: nonexistent. Run /skill list to see available skills.")
     }
 
-    test("/help text mentions /skill") {
-        val handler = SlashHandler(sessionManager, null, config) { output.add(it) }
-        handler.handle("/help", AgentSession(id = "s1"))
-        output.any { it.contains("/skill") } shouldBe true
-    }
-
     test("/goal with no controller wired prints that goal mode is unavailable") {
         val handler = SlashHandler(sessionManager, null, config, goalController = null) { output.add(it) }
         val session = makeSession()
         handler.handle("/goal do something", session)
         output.any { it.contains("Goal mode is not available") } shouldBe true
-    }
-
-    test("/help lists /goal") {
-        val handler = SlashHandler(sessionManager, null, config) { output.add(it) }
-        val session = makeSession()
-        handler.handle("/help", session)
-        output.any { it.contains("/goal") } shouldBe true
     }
 
     test("/export writes the current session as HTML") {
@@ -386,7 +373,7 @@ class SlashCommandsTest : FunSpec({
         handler.handle("/help", AgentSession(id = "x"))
         val text = output.joinToString("\n")
         SLASH_HELP.forEach { (cmd, _) -> text shouldContain cmd }
-        listOf("/undo", "/settings", "/help").forEach { c -> SLASH_HELP.any { it.first.startsWith(c) } shouldBe true }
+        listOf("/skill", "/goal", "/undo", "/settings", "/help").forEach { c -> SLASH_HELP.any { it.first.startsWith(c) } shouldBe true }
         output.clear()
         handler.handle("/nope", AgentSession(id = "x"))
         output.single() shouldBe "Unknown command: /nope  Type /help for the list."
