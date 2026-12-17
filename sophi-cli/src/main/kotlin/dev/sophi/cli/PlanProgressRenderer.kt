@@ -39,7 +39,7 @@ class PlanProgressRenderer(
     }
 
     fun renderNow() {
-        liveRegion.update(StreamingIndicator.renderSpinner(currentPhase, animationTimer.nextFrame()))
+        liveRegion.update(StreamingIndicator.renderSpinner(currentPhase, animationTimer.nextFrame(), width = liveRegion.columns()))
     }
 
     suspend fun onTurnEvent(event: TurnEvent) {

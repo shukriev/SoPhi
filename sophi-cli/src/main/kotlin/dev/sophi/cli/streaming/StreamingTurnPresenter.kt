@@ -99,7 +99,7 @@ class StreamingTurnPresenter(
         return if (tokenViewState.isViewingTokens && phase is StreamingPhase.Generating) {
             TokenStreamFormatter.renderTokenStream(phase, reasoningBuffer.toString(), buffer.toString())
         } else {
-            StreamingIndicator.renderSpinner(phase, animationTimer.nextFrame())
+            StreamingIndicator.renderSpinner(phase, animationTimer.nextFrame(), width = width())
         }
     }
 

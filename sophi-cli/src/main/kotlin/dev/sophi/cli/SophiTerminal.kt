@@ -54,6 +54,9 @@ class SophiTerminal(
         .option(LineReader.Option.DISABLE_EVENT_EXPANSION, true)
         .build()
 
+    /** Live column count from JLine, which follows window resizes; 0 when unknown. */
+    val width: Int get() = jlineTerminal.width
+
     /** The last turn's reasoning, shown by Ctrl+O at the prompt. */
     @Volatile var thinking: () -> String? = { null }
 

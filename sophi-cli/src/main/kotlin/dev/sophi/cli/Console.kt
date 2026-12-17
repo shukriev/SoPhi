@@ -100,17 +100,23 @@ const val YOU_PROMPT = "you ›"
 
 private const val MAX_WIDTH = 112
 private val ANSI = Regex("\u001b\\[[0-9;?]*[ -/]*[@-~]")
+private val OSC = Regex("\u001b\\][^\u0007\u001b]*(\u0007|\u001b\\\\)?")
+private val CHARSET = Regex("\u001b[()][0-9A-Za-z]")
+private val CTRL = Regex("[\u0000-\u001f\u007f]")
 private val DSL_MARK = Regex("[a-z]+|")
 private val ARG_KEYS = listOf("command", "path", "file_path", "pattern", "url", "query")
 
 /** Display length with ANSI codes and DSL markers removed. */
+/** Terminal columns as the console uses them: 0 or less means unknown (80), at most 112. */
+internal fun consoleWidth(raw: Int): Int = (if (raw > 0) raw else 80).coerceAtMost(MAX_WIDTH)
+
 internal fun plainWidth(s: String): Int = s.replace(ANSI, "").replace(DSL_MARK, "").length
 
 private fun cut(s: String, n: Int): String = if (s.length <= n) s else if (n <= 1) s.take(n) else s.take(n - 1) + "…"
 
 /** One printable line: no ANSI, tabs as spaces, CR dropped, whitespace runs collapsed, trimmed. */
 private fun oneLine(s: String): String =
-    s.replace(ANSI, "").replace('\t', ' ').replace("\r", "").replace(Regex("\\s+"), " ").trim()
+    s.replace(ANSI, "").replace(OSC, "").replace(CHARSET, "").replace('\t', ' ').replace("\r", "").replace(Regex("\\s+"), " ").replace(CTRL, "").trim()
 
 internal fun argSummary(argsJson: String): String {
     val one = ::oneLine
@@ -138,7 +144,7 @@ fun header(version: String, model: String, session: String, counts: List<String>
 }.joinToString("\n")
 
 fun toolRow(name: String, argsJson: String, result: String, isError: Boolean, durationMillis: Long, note: String? = null, width: Int): String {
-    val w = minOf(width, MAX_WIDTH)
+    val w = minOf(width, MAX_WIDTH).coerceAtLeast(0)
     val markRole = if (isError) Role.DEL else Role.OK
     val mark = if (isError) "✗" else "✓"
     val right = note ?: formatDuration(durationMillis)

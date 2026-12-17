@@ -40,4 +40,16 @@ class StreamingIndicatorTest : FunSpec({
         output.shouldStartWith("✗ Generation failed (")
         output.shouldContain("3 tokens")
     }
+
+    test("a tool spinner's argument is cut so the whole visible line fits the width") {
+        val old = dev.sophi.cli.palette
+        dev.sophi.cli.palette = dev.sophi.cli.Palette(dev.sophi.cli.Palette.Level.TRUECOLOR)
+        try {
+            val t0 = java.time.Instant.EPOCH
+            val line = StreamingIndicator.renderSpinner(
+                StreamingPhase.ExecutingTool("bash", """{"command":"${"x".repeat(200)}"}""", t0), 0, t0.plusMillis(1500), width = 40)
+            dev.sophi.cli.plainWidth(line) shouldBe 40
+            line shouldContain "…"
+        } finally { dev.sophi.cli.palette = old }
+    }
 })

@@ -79,4 +79,14 @@ class LiveRegionTest : FunSpec({
 
         out.toString() shouldBe "Next"
     }
+
+    test("update() wraps by visible width, so colour codes do not split a short line") {
+        val out = StringBuilder()
+        val region = LiveRegion(out) { 12 }
+        val line = "\u001b[38;2;1;2;3mhello\u001b[39m \u001b[38;2;1;2;3mworld\u001b[39m"
+        region.update(line)
+        out.toString() shouldBe line
+        region.update("\u001b[38;2;1;2;3m" + "x".repeat(14) + "\u001b[39m")
+        out.toString().substringAfter("[0J").replace(Regex("\u001b\\[[0-9;]*m"), "") shouldBe "x".repeat(12) + "\n" + "xx"
+    }
 })

@@ -72,4 +72,20 @@ class ConsoleTest : FunSpec({
         )
         header("1", "m", "s", emptyList(), 50).lines() shouldHaveSize 4
     }
+
+    test("consoleWidth: non-positive means 80, and the width is capped at 112") {
+        consoleWidth(0) shouldBe 80
+        consoleWidth(-3) shouldBe 80
+        consoleWidth(60) shouldBe 60
+        consoleWidth(300) shouldBe 112
+    }
+
+    test("toolRow does not throw on a negative width") {
+        toolRow("bash", """{"command":"x"}""", "r", false, 10, width = -5).lines().size shouldBe 2
+    }
+
+    test("the result line drops OSC, charset selects and other control characters") {
+        val r = "\u001b]8;;http://x\u0007link\u001b]8;;\u001b\\ \u001b(Bok\u0007\b\u0000done"
+        toolRow("bash", "{}", r, false, 0, width = 80).lines()[1] shouldBe "    → link okdone"
+    }
 })

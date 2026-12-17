@@ -410,7 +410,7 @@ class SophiCli(
             if (mode == SandboxMode.DOCKER) mordantTerminal.println(paint(Role.F, "Starting a container (the first run pulls the image)…"))
             sb.set(mode, network, dockerImage)?.let { reason ->
                 sb.set(SandboxMode.OFF, network, dockerImage) // kept, so a later switch uses them
-                mordantTerminal.println(paint(Role.F, "sandbox: $reason — bash runs unsandboxed"))
+                mordantTerminal.println(paint(Role.DEL, "sandbox: $reason — bash runs unsandboxed"))
             }
             if (sb.mode != SandboxMode.OFF) mordantTerminal.println(paint(Role.F, sandboxStatus(sb)))
         }
@@ -438,7 +438,7 @@ class SophiCli(
                 override fun append(c: Char): Appendable = this
             }
         }
-        val liveRegion = LiveRegion(liveRegionSink) { mordantTerminal.info.width }
+        val liveRegion = LiveRegion(liveRegionSink) { consoleWidth(sophiTerminal.width) }
         // Plugin hooks fire from AgentLoop itself, so this only has to mirror events out to a connected companion.
         val onEvent: suspend (dev.sophi.core.agent.TurnEvent) -> Unit = { event ->
             event.toHubEvent(session.id)?.let { hubClient?.publish(it) }
