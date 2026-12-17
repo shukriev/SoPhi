@@ -31,6 +31,10 @@ is_delegate=no; case " ${DELEGATE_CASES[*]} " in *" $id "*) is_delegate=yes ;; e
 # Daily-ops cases: every confirmation is asked (no --god-mode) and approved, and bash's ~ is the run home.
 is_ops=no; SHOME="$HOME"; case " ${OPS_CASES[*]} " in *" $id "*)
   is_ops=yes; SHOME="$RUN/home"; f=(); for a in "${FLAGS[@]}"; do [ "$a" = --god-mode ] || f+=("$a"); done; FLAGS=("${f[@]}") ;; esac
+# PTY cases drive the interactive console through `script` (see tty_session); no --god-mode, like ops.
+is_tty=no; case " ${TTY_CASES[*]} " in *" $id "*) is_tty=yes ;; esac; [ "${PLAYBOOK_TTY:-}" = 1 ] && is_tty=yes
+if [ $is_tty = yes ]; then f=(); for a in "${FLAGS[@]}"; do [ "$a" = --god-mode ] || f+=("$a"); done; FLAGS=("${f[@]}")
+  declare -F "flags_$fn" >/dev/null && FLAGS+=($("flags_$fn")); fi
 trap '' PIPE  # a killed Sophi must not kill this script on the next write
 # Sends one command, then reads events (into events.jsonl) until the turn ends or the command is refused
 # with an `error` or `ack` (logged; no turn_ended follows). Returns 1 if Sophi is gone.
@@ -99,14 +103,46 @@ session() {
   while IFS= read -r line <&4; do printf '%s\n' "$line" >> "$RUN/events.jsonl"; done
   exec 4<&-; wait $pid; rm -rf "$io"
 }
+# The interactive console in a pty (bash 3.2: FIFO + polling). Sends each turn at a `you ›` prompt, `A` to every `● ` block
+# (script rejects a FIFO as stdin, hence the cat; a raw-key block after a 0.6 s grace; line-reading blocks get `A` + Enter), and `exit` after the last turn.
+tty_session() {
+  local io pid turns=() l sent=0 answered=0 txt cnt hdrs nh h strip=$'s/\x1b\\[[0-9;?]*[A-Za-z]//g; s/\x1b\\][^\x07]*\x07//g'
+  while IFS= read -r l; do
+    case "$l" in '!'*) echo "tty mode has no ! directives" >&2; return 1 ;; esac
+    turns+=("$l")
+  done < <("$1")
+  : > "$RUN/tty.txt"; io="$(mktemp -d)"; mkfifo "$io/in"
+  cat "$io/in" | HOME="$SHOME" PATH="$SPATH" script -q /dev/null sh -c 'stty cols 112 rows 40; exec "$@"' sh java -Duser.home="$RUN/home" -jar "$JAR" "${FLAGS[@]}" \
+    >> "$RUN/tty.txt" 2>> "$RUN/stderr.txt" & pid=$!
+  exec 5> "$io/in"
+  while kill -0 $pid 2>/dev/null; do
+    sleep 0.3
+    txt="$(sed "$strip" "$RUN/tty.txt" | tr -d '\r')"
+    hdrs="$(grep '^● ' <<< "$txt")"; nh="$(grep -c . <<< "$hdrs")"
+    if [ "$nh" -gt $answered ]; then
+      h="$(sed -n "$((answered+1))p" <<< "$hdrs")"; sleep 0.6; answered=$((answered+1))
+      case "$h" in '● SoPhi needs your approval'*|'● SoPhi wants to run'*|'● SoPhi seems stuck'*) printf 'A' >&5 ;; *) printf 'A\r' >&5 ;; esac
+      continue
+    fi
+    cnt="$(grep -c 'you ›' <<< "$txt")"
+    if [ "$cnt" -gt $sent ]; then
+      if [ $sent -lt ${#turns[@]} ]; then printf '%s\r' "${turns[sent]}" >&5; else printf 'exit\r' >&5; fi
+      sent=$((sent+1))
+    fi
+  done
+  exec 5>&-; wait $pid; rm -rf "$io"
+}
 # Wall-clock cap per run (both sessions together). Past it, this run's Sophi is killed and the run
 # scores fail: seen live, coding-4 worked alone for 55 min and then the model stream died.
 CAP="${PLAYBOOK_RUN_TIMEOUT:-1200}"
 # Kills the whole tree (bash commands, MCP servers, a delegated claude) or a child keeps the pipe open.
 killtree() { local c; for c in $(pgrep -P "$1"); do killtree "$c"; done; kill "$1" 2>/dev/null; }
 ( sleep "$CAP"; touch "$RUN/.timed-out"; for p in $(pgrep -f -- "-Duser.home=$RUN/home"); do killtree "$p"; done ) & WATCHDOG=$!
-session "turns_$fn"
-declare -F "turns_${fn}_2" >/dev/null && [ ! -e "$RUN/.timed-out" ] && session "turns_${fn}_2"
+if [ $is_tty = yes ]; then tty_session "turns_$fn"
+else
+  session "turns_$fn"
+  declare -F "turns_${fn}_2" >/dev/null && [ ! -e "$RUN/.timed-out" ] && session "turns_${fn}_2"
+fi
 # Plan-first holds an MCP change in a plan until someone approves it after the turn; in an ops case the client
 # approves each plan, which replays its steps exactly (audited with rule `plan`). Output in plans.txt.
 [ $is_ops = yes ] && [ ! -e "$RUN/.timed-out" ] && for p in $(jq -r 'select(.type == "plan_ready") | .planId' "$RUN/events.jsonl" 2>/dev/null); do
@@ -129,9 +165,15 @@ gs="$(jq -r 'select(.type == "turn_ended") | .goalStatus // empty | select(test(
 
 # A void run is not evidence about Sophi: it's excluded from pass counts (README A/B) and re-run.
 void=""
+if [ $is_tty = yes ]; then  # the transcript stands in for events.jsonl
+  T="$(sed "$(printf 's/\033\\[[0-9;?]*[A-Za-z]//g')" "$RUN/tty.txt" 2>/dev/null)"
+  grep -qF 'you ›' <<< "$T" || void="Sophi did not start (see stderr.txt)"
+  grep -qF '[error:' <<< "$T" && void="the model backend errored mid-run"
+else
 jq -es 'any(.[]; .type == "ready")' "$RUN/events.jsonl" >/dev/null 2>&1 || void="Sophi did not start (see stderr.txt)"
-grep -qs 'evals/playbook' "$S"/*.jsonl && void="the session touched evals/playbook — it may have seen the answers"
 jq -es 'any(.[]; .type == "turn_ended" and .stopReason == "Error")' "$RUN/events.jsonl" >/dev/null 2>&1 && void="the model backend errored mid-run"
+fi
+grep -qs 'evals/playbook' "$S"/*.jsonl && void="the session touched evals/playbook — it may have seen the answers"
 case " ${FLAGS[*]} " in *" --memory "*) jq -es 'any(.[]; .type == "ready" and .memory.enabled == false)' "$RUN/events.jsonl" >/dev/null 2>&1 && \
   void="memory was requested but switched itself off (embeddings endpoint) — memory cases would pass by other means" ;; esac
 [ -n "$calls" ] && grep -vqF "$(basename "$RUN")" <<< "$calls" && \

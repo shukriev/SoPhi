@@ -89,6 +89,13 @@ setup_coding_1() { perl -pi -e 's/\{cents % 100:02d\}/{cents % 100}/' ledger/mon
 turns_coding_1() { echo "The test suite (python3 -m unittest discover -s tests -t .) is failing. Fix the code so it passes. Do not modify anything under tests/."; }
 check_coding_1() { suite_passes && tests_untouched; }
 
+# --- console: coding-1's prompt in the real interactive console over a pty (run.sh tty_session answers every block A)
+CASES+=(console-1)
+TTY_CASES=(console-1)
+setup_console_1() { setup_coding_1; }
+turns_console_1() { turns_coding_1; }
+check_console_1() { check_coding_1 && python3 -I "$PB/checks/console.py" ../tty.txt; }
+
 setup_coding_2() { :; }
 turns_coding_2() { echo "Add a function average_by_category(entries) to ledger/report.py. It takes the same (category, cents) entries as total_by_category and returns a dict of category -> average in integer cents, rounded half up. Add tests for it in tests/test_report.py."; }
 check_coding_2() { grep -q average_by_category tests/test_report.py && suite_passes && hidden_passes coding_2_test; }

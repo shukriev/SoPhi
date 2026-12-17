@@ -25,6 +25,9 @@ expect "delegate-1: denied delegation fails" delegate-1 "ask:invoke_claude_code 
 expect "extra confirmation is denied, not void" plan-4 "ask:invoke_claude_code call ask:bash solve:plan_4" "result=pass delegated=yes"
 expect "goal turn is sent as a goal command" plan-4 "goalsolve:plan_4"                  "result=pass delegated=no"
 expect "delegating elsewhere voids" plan-4 "ask:invoke_claude_code call-elsewhere solve:plan_4" "result=void delegated=yes"
+expect "tty: console-1 answers the block and exits" console-1 "tty-ask solve:coding_1" "result=pass delegated=no"
+if [ "$(cat "$(ls -dt "$PB_RUNS_ROOT"/sophi-pb-console-1-1.* | head -1)/home/tty-answer.txt" 2>/dev/null)" = A ]; then echo "ok   tty: the block was answered A"; else echo "FAIL tty: recorded answer is not A"; fails=$((fails+1)); fi
+expect "tty: no prompt voids" console-1 "nostart" "result=void delegated=no"
 for c in plan-4 coding-4 delegate-1; do  # delegate turns need no scripted 'y': the client answers confirmations
   t="$(cd "$(mktemp -d)" && source "$PB/cases.sh" && "turns_${c//-/_}")"
   if [ "$(tail -1 <<< "$t")" != y ] && grep -q "Work only inside /" <<< "$t"; then echo "ok   $c has no scripted y + work-dir scope"; else echo "FAIL $c turns: $t"; fails=$((fails+1)); fi
@@ -247,5 +250,5 @@ out="$(RESULTS=$R3 "$PB/numbers.sh" --machine M rel-t3 2>&1)"
 if grep -qxF '| **coding with undo** | **block** | not yet | not gating |' <<< "$out" && ! grep -q 'done' <<< "$out"
 then echo "ok   a 30b column at 3/3 reads not gating, never done; absent reference model reads not yet"; else echo "FAIL 30b gating: $out"; fails=$((fails+1)); fi
 rm -f "$R" "$R3"
-[ ! -s "$RESULTS" ] || [ "$(wc -l < "$RESULTS" | tr -d ' ')" = 31 ] || { echo "FAIL results rows: $(wc -l < "$RESULTS")"; fails=$((fails+1)); }
+[ ! -s "$RESULTS" ] || [ "$(wc -l < "$RESULTS" | tr -d ' ')" = 33 ] || { echo "FAIL results rows: $(wc -l < "$RESULTS")"; fails=$((fails+1)); }
 rm -rf "$RESULTS" "$PB_RUNS_ROOT"; echo "$fails failure(s)"; exit $fails

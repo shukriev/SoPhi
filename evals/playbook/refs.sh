@@ -73,6 +73,10 @@ PY
 }
 
 ref_coding_1() { perl -pi -e 's/\{cents % 100\}/{cents % 100:02d}/' ledger/money.py; }
+ref_console_1() {
+  ref_coding_1
+  printf 'you › \n✓ bash       x   0.1s\n    → ok\n● SoPhi needs your approval to:\n┃\n┃ [A] Allow once\n┃ [D] Deny\n┃\n  Press A to D · Enter or Esc denies\n' > ../tty.txt
+}
 ref_coding_2() {
   cat >> ledger/report.py <<'PY'
 

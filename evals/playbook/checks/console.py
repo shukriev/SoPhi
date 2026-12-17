@@ -1,0 +1,30 @@
+"""Checks a pty transcript of the interactive console: console.py <transcript> [--plan] [--status]. Exit 0 = pass."""
+import re, sys
+
+def fail(msg):
+    print("console.py: " + msg); sys.exit(1)
+
+args = [a for a in sys.argv[1:] if not a.startswith("--")]
+flags = {a for a in sys.argv[1:] if a.startswith("--")}
+try:
+    raw = open(args[0], encoding="utf-8", errors="replace").read()
+except OSError as e:
+    fail(str(e))
+text = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)", "", raw).replace("\r", "")
+lines = text.split("\n")
+
+if "you ›" not in text: fail("no 'you ›' prompt")
+if not any(re.match(r"^[✓✗] \S+", l) and "→" in nxt for l, nxt in zip(lines, lines[1:])): fail("no tool row followed by a → line")
+if not any(l.startswith("● ") for l in lines): fail("no '● ' block header")
+bars = [l for l in lines if l.startswith("┃")]
+for key in "AD":  # bracketed, or painted ' A ' once the colour is stripped
+    if not any(re.search(r"\[%s\]|(^|[┃ ])%s " % (key, key), l[1:]) for l in bars): fail("no option %s in the block" % key)
+for ch in text:
+    c = ord(ch)
+    if (0x1F300 <= c <= 0x1FAFF or 0x2600 <= c <= 0x27BF) and ch not in "✓✗": fail("emoji/symbol U+%04X" % c)
+for l in lines:
+    if len(l) > 112 and not l.startswith("you ›"):    # the echoed turn is the user's own line
+        fail("line wider than 112: %r" % l[:40])
+if "--plan" in flags and not (re.search(r"● Plan first ·", text) and re.search(r"\d+ of \d+ changes done", text)):
+    fail("no plan block or progress")
+if "--status" in flags and "Needs you · permission" not in text: fail("no 'Needs you · permission' status")

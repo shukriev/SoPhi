@@ -5,7 +5,8 @@
 PB="$(cd "$(dirname "$0")" && pwd)"
 # One block per line: name|cases|regression set. Later plans append their own line.
 BLOCKS='coding with undo|undo-1 undo-2 undo-3|coding-1 coding-2 coding-3 tool-2
-harness fixes|append-1|plan-1 plan-2 plan-3'
+harness fixes|append-1|plan-1 plan-2 plan-3
+console|console-1|coding-1 plan-1 ops-4'
 REF_MODEL="${REF_MODEL:-qwen/qwen3-8b}"  # the only model that gates a block; others are published only
 machine=""; against=""; labels=()
 while [ $# -gt 0 ]; do

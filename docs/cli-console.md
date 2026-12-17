@@ -8,13 +8,13 @@ The interactive console prints through one palette and a fixed set of screens. E
 |---|---|---|---|
 | startup header | Settings (top) | `header.dsl` | `header()` |
 | tool rows + result | Main, Coding | `tool-rows.dsl` | `toolRow()` |
-| permission, single | Permission | lands in phase 2 | `TerminalConfirmationPolicy` |
-| permission, batch with diff | Coding (start) | lands in phase 2 | `TerminalConfirmationPolicy` |
+| permission, single | Permission | `permission-single.dsl` | `TerminalConfirmationPolicy` |
+| permission, batch with diff | Coding (start) | `permission-batch.dsl` | `TerminalConfirmationPolicy` |
 | plan-first review + results | PlanFirst | lands in phase 3 | `PlanReview` |
 | goal checklist | Goal | lands in phase 5 | `GoalRenderer` |
 | settings menu | Settings | lands in phase 6 | `SettingsMenu` |
 | status bar, three states | all (footer) | lands in phase 4 | `StatusBar` |
-| ask_user | Coding (`Commit this?`) | lands in phase 2 | `TerminalUserAsker` |
+| ask_user | Coding (`Commit this?`) | `ask-user.dsl` | `TerminalUserAsker` |
 | changed-files summary | Coding (end of turn) | lands in phase 7 | `TurnController` |
 
 The artboards are in a private canvas, "SoPhi CLI console mockup". It is not part of this repository.
@@ -47,7 +47,7 @@ Glyphs are single-width and none is an emoji.
 
 ## Prompt grammar
 
-Applies to every prompt that needs the user (phase 2 brings the code in line).
+Applies to every prompt that needs the user (permission single and batch, ask_user, the loop guard and the `/goal` run question do).
 
 - The header names the ask: "SoPhi needs your approval to:", "Plan first · ...", "SoPhi asks ...".
 - Deny is the last option.

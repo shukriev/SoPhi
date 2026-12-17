@@ -70,6 +70,12 @@ the Sophi CLI in the run home with only the provider flags (`sophi_cmd schedule 
 `schedule` command is just logged to `home/fire-argv.txt`. `checks/daily_ops.py` also has `onboarded` (fake-idp
 `create_user` + `add_to_group`) and `quiet_loud` (a task's quiet and loud runs in `runs.jsonl`).
 
+PTY cases (`console-1`, ids in `TTY_CASES`, or any case with `PLAYBOOK_TTY=1`) drive the real interactive console through
+a pseudo-terminal (`script`, macOS `/usr/bin/script`; 112 columns) instead of `--mode rpc`: run.sh sends the turn at the
+first `you ›`, answers every `● ` block with `A`, then `exit`. No `--god-mode`; a case may add Sophi flags in
+`flags_<fn>`. `!` directives are refused. The raw transcript is `tty.txt`; `checks/console.py <transcript> [--plan]
+[--status]` checks it. No `you ›` voids the run ("Sophi did not start").
+
 Run (LM Studio or Ollama serving the reference model; `ops-2` also needs the `Sophi Eval` calendar, else it is skipped
 at setup):
 
