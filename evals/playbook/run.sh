@@ -138,6 +138,9 @@ case " ${FLAGS[*]} " in *" --memory "*) jq -es 'any(.[]; .type == "ready" and .m
   void="invoke_claude_code was pointed OUTSIDE the run dir — check that project for changes Claude Code made"
 [ -n "$void" ] && { echo "VOID: $void"; result=void; }
 [ -e "$RUN/.timed-out" ] && { echo "TIMEOUT: run exceeded ${CAP}s, scored fail (too slow is a result, not a void)"; result=fail; }
-printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date +%F)" "$id" "$n" "${AB_LABEL:-baseline}" "$result" "$delegated" "$RUN" >> "$RESULTS"
+# Columns 8, 9: the model (value after --model) and the jar's source commit, so a table can tell runs apart.
+model=""; for ((i=0; i<${#FLAGS[@]}; i++)); do [ "${FLAGS[i]}" = --model ] && model="${FLAGS[i+1]}"; done
+commit="$(git -C "$PB" rev-parse --short HEAD 2>/dev/null)"; git -C "$PB" diff --quiet HEAD 2>/dev/null || commit="$commit+dirty"
+printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date +%F)" "$id" "$n" "${AB_LABEL:-baseline}" "$result" "$delegated" "$RUN" "$model" "$commit" >> "$RESULTS"
 echo "case=$id run=$n result=$result delegated=$delegated"
 echo "RUN=$RUN  (events.jsonl, stderr.txt, home/.sophi/sessions/*.jsonl, home/.sophi/learning/)"

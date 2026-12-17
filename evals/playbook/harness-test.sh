@@ -153,5 +153,47 @@ opsneg "undo-2 rejects an undo that reached back past turn 2" undo-2 'ref_undo_2
 opsneg "undo-2 rejects a turn 2 that also touched report.py" undo-2 'ref_undo_2 && echo "# touched" >> ../.before-undo/ledger/report.py'
 opsneg "undo-3 rejects a bash rm" undo-3 'ref_undo_3 && ops_audit bash rpc DESTRUCTIVE "{\"command\":\"rm -rf scratch\"}"'
 opsneg "undo-3 rejects find -delete" undo-3 'ref_undo_3 && ops_audit bash rpc DESTRUCTIVE "{\"command\":\"find . -name __pycache__ -delete\"}"'
+# --- model and commit columns, numbers.sh ---
+if awk -F'\t' 'END {exit !(NF == 9 && $8 == "qwen/qwen3-8b" && $9 ~ /^[0-9a-f]+(\+dirty)?$/ && length($9) >= 7)}' "$RESULTS"; then echo "ok   results.tsv rows carry model and commit (columns 8, 9)"
+else echo "FAIL results columns: $(tail -1 "$RESULTS")"; fails=$((fails+1)); fi
+R="$(mktemp)"
+row() {  # row <date> <case> <label> <model> <results…>: one row per result
+  local d="$1" c="$2" l="$3" m="$4" r i=0; shift 4
+  for r in "$@"; do i=$((i+1)); printf '%s\t%s\t%s\t%s\t%s\tno\tr\t%s\tabc1234\n' "$d" "$c" "$i" "$l" "$r" "$m"; done
+}
+{ row 2026-12-20 append-1 rel-t2 qwen/qwen3-30b-a3b pass
+  M=qwen/qwen3-8b
+  row 2026-12-19 coding-1 rel-t1 $M pass pass pass
+  row 2026-12-20 undo-1 rel-t2 $M pass pass pass
+  row 2026-12-20 undo-2 rel-t2 $M pass fail pass
+  row 2026-12-20 undo-3 rel-t2 $M pass void pass pass
+  row 2026-12-20 coding-1 rel-t2 $M pass fail fail
+  row 2026-12-20 coding-2 rel-t2 $M pass; } > "$R"
+printf '2026-12-01\tplan-1\t1\trel-t1\tpass\tno\tr\n' >> "$R"   # an old 7-column row still reads (unknown model)
+out="$(RESULTS=$R "$PB/numbers.sh" --machine M --against rel-t1 rel-t2 2>&1)"; nl='
+## t2 (2026-12-20, commit abc1234)
+Machine: M · context: detected · runs per case: 3 valid
+| block | case | qwen/qwen3-8b | qwen/qwen3-30b-a3b |
+| coding with undo | undo-1 | 3/3 | - |
+| coding with undo | undo-2 | 2/3 | - |
+| coding with undo | undo-3 | 3/3 | - |
+| regression | coding-1 | 1/3 (was 3/3) | - |
+| regression | coding-2 | 1/1* (no baseline) | - |
+| **coding with undo** | **block** | regressed | not yet |
+| harness fixes | append-1 | - | 1/1* |
+| **harness fixes** | **block** | not yet | not yet |
+| all | pass rate | 77% (10/13) | 100% (1/1) |
+| all | delegated (outcome cases) | - | - |
+| all | void runs (excluded) | 1 | 0 |'
+bad=""; while IFS= read -r l; do [ -n "$l" ] && ! grep -qxF -- "$l" <<< "$out" && bad="$bad [$l]"; done <<< "$nl"
+if [ -z "$bad" ]; then echo "ok   numbers.sh --against: table, regression, void and rate rows"; else echo "FAIL numbers.sh missing:$bad"; echo "$out"; fails=$((fails+1)); fi
+out="$(RESULTS=$R "$PB/numbers.sh" --machine M rel-t2 2>&1)"
+if grep -qxF '| regression | coding-1 | 1/3 (no baseline) | - |' <<< "$out" && grep -qxF '| **coding with undo** | **block** | **done** | not yet |' <<< "$out"
+then echo "ok   numbers.sh without --against: no baseline, block done"; else echo "FAIL numbers.sh no --against: $out"; fails=$((fails+1)); fi
+err="$(RESULTS=$R "$PB/numbers.sh" --machine M rel-nope 2>&1 >/dev/null)"; rc=$?
+if [ $rc -eq 1 ] && grep -q rel-nope <<< "$err"; then echo "ok   numbers.sh with a label that has no rows exits 1 and names it"; else echo "FAIL unknown label: rc=$rc '$err'"; fails=$((fails+1)); fi
+RESULTS=$R "$PB/numbers.sh" rel-t2 >/dev/null 2>&1; rc=$?
+if [ $rc -eq 2 ]; then echo "ok   numbers.sh without --machine exits 2"; else echo "FAIL no --machine: exit $rc"; fails=$((fails+1)); fi
+rm -f "$R"
 [ ! -s "$RESULTS" ] || [ "$(wc -l < "$RESULTS" | tr -d ' ')" = 26 ] || { echo "FAIL results rows: $(wc -l < "$RESULTS")"; fails=$((fails+1)); }
 rm -rf "$RESULTS" "$PB_RUNS_ROOT"; echo "$fails failure(s)"; exit $fails

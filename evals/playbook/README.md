@@ -1,6 +1,6 @@
 # Claude × Sophi use-case playbook
 
-Measures the local Sophi (`prism-ml/bonsai-27b` on LM Studio) on 21 fixed cases (18 designed, 3 grown from real session failures), with Claude as the critic, and keeps
+Measures the local Sophi (Qwen3-8B Q4_K_M on LM Studio) on 21 fixed cases (18 designed, 3 grown from real session failures), with Claude as the critic, and keeps
 only the harness fixes that measurably help. Spec:
 `docs/superpowers/specs/2026-09-26-claude-sophi-usecase-playbook-design.md` (local, gitignored).
 
@@ -91,3 +91,29 @@ The baseline (date, model and quant, server, commit, pass rate, each case's resu
 
 Release rule: run the full playbook before each tag, on the maintainer's Apple Silicon machine.
 A drop of more than 3 points in pass rate against `BASELINE.md` blocks the tag.
+
+A block is done when every one of its cases passes at least 2 of 3 valid runs on Qwen3-8B Q4_K_M, at the
+release's commit, and no case in its regression set dropped by more than one pass against the last published
+release. A valid run is one `run.sh` did not mark `void`. Regression sets (each re-run 3 times under the
+release's label with the block's own cases):
+
+| block | regression set |
+|---|---|
+| coding with undo | `coding-1`, `coding-2`, `coding-3`, `tool-2` |
+| runbooks | `ops-4` |
+| triggers and alerts | `ops-3`, `assistant-5` |
+| reports | `tool-3`, `ops-3` |
+| harness fixes | `plan-1`, `plan-2`, `plan-3` |
+
+`results.tsv` columns: date, case, run, label, result, delegated, run dir, 8 `model` (the `--model` value), 9
+`commit` (short HEAD of this checkout, `+dirty` with uncommitted changes). Older 7-column rows still read.
+
+A turn line `!undo-from <k>` is a directive, not a prompt: `run.sh` keeps a copy of the work dir as
+`.before-undo`, then checks out the k-th user turn of the last session with its files.
+
+Build the published section (no model; blocks are listed in `numbers.sh`) and paste it into
+`docs/local-model-numbers.md`:
+
+```
+evals/playbook/numbers.sh --machine "<machine, server>" [--against <old-label>] <label>
+```
