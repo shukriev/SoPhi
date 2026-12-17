@@ -93,13 +93,16 @@ class SophiTerminal(
     // otherwise race that loop for the same keystrokes and could starve forever.
     private val pendingConfirmation = AtomicReference<CompletableDeferred<ConfirmAnswer>?>(null)
     @Volatile private var offered: List<ConfirmAnswer> = emptyList()
+    @Volatile private var lettered = true
     @Volatile private var confirmationSince = 0L
 
-    suspend fun awaitYesNo(): Boolean = awaitConfirmation(listOf(ConfirmAnswer.YES, ConfirmAnswer.NO)) == ConfirmAnswer.YES
+    /** A (y/n) question: only y/n answer it (Enter/Esc deny); letters a/b are ignored, so a stray key never confirms. */
+    suspend fun awaitYesNo(): Boolean = awaitConfirmation(listOf(ConfirmAnswer.YES, ConfirmAnswer.NO), lettered = false) == ConfirmAnswer.YES
 
-    suspend fun awaitConfirmation(options: List<ConfirmAnswer>): ConfirmAnswer {
+    suspend fun awaitConfirmation(options: List<ConfirmAnswer>, lettered: Boolean = true): ConfirmAnswer {
         val deferred = CompletableDeferred<ConfirmAnswer>()
         offered = options
+        this.lettered = lettered
         confirmationSince = now()
         check(pendingConfirmation.compareAndSet(null, deferred)) { "a confirmation is already pending" }
         try {
@@ -233,7 +236,7 @@ class SophiTerminal(
         return when {
             c == 'y' -> ConfirmAnswer.YES.takeIf { it in offered }
             c == 'n' -> ConfirmAnswer.NO.takeIf { it in offered }
-            c in 'a'..'z' -> offered.getOrNull(c - 'a')
+            c in 'a'..'z' && lettered -> offered.getOrNull(c - 'a')
             else -> null
         }
     }

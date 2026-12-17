@@ -10,6 +10,6 @@ class TerminalLoopGuardPolicy(
     override suspend fun askToContinue(reason: String): Boolean {
         terminal.println(needsYou("SoPhi seems stuck", listOf(paint(Role.M, reason)),
             listOf(Option('A', "Keep going"), Option('B', "Stop")), "Press A or B · Enter or Esc stops"))
-        return input.awaitYesNo()
+        return input.awaitConfirmation(listOf(ConfirmAnswer.YES, ConfirmAnswer.NO)) == ConfirmAnswer.YES
     }
 }

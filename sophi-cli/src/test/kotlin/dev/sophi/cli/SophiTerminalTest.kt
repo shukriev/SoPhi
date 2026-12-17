@@ -92,6 +92,24 @@ class SophiTerminalTest : FunSpec({
             confirmWith("A", four, onKey) shouldBe ConfirmAnswer.YES
             confirmWith("n", four, onKey) shouldBe ConfirmAnswer.NO
         }
+        test("[$branch] awaitYesNo ignores a and b, then accepts y; Enter denies") {
+            suspend fun yn(keys: String) = kotlinx.coroutines.coroutineScope {
+                val sophi = SophiTerminal(terminalWithInput(keys), now = pastGrace())
+                val job = async { sophi.awaitControlKeys('T', onToggle = {}, onKey = onKey) }
+                sophi.awaitYesNo().also { job.cancel() }
+            }
+            yn("ay") shouldBe true
+            yn("bn") shouldBe false
+            yn("a\r") shouldBe false
+        }
+        test("[$branch] the loop guard still takes A as Keep going") {
+            val sophi = SophiTerminal(terminalWithInput("a"), now = pastGrace())
+            kotlinx.coroutines.coroutineScope {
+                val job = async { sophi.awaitControlKeys('T', onToggle = {}, onKey = onKey) }
+                TerminalLoopGuardPolicy(com.github.ajalt.mordant.terminal.Terminal(terminalInterface = com.github.ajalt.mordant.terminal.TerminalRecorder()), JLineInputSource(sophi)).askToContinue("x") shouldBe true
+                job.cancel()
+            }
+        }
         test("[$branch] Enter and Esc deny") {
             confirmWith("\r", four, onKey) shouldBe ConfirmAnswer.NO
             confirmWith("\u001b", four, onKey) shouldBe ConfirmAnswer.NO
