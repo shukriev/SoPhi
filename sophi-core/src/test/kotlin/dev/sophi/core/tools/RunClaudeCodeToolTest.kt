@@ -40,10 +40,21 @@ class RunClaudeCodeToolTest : FunSpec({
         fun subj(p: String) = tool.permissionSubjects("""{"project_path":"$p","task":"t"}""")?.map { it.text }
         subj("$dir") shouldBe listOf(real)
         subj("$dir/sub/../") shouldBe listOf(real)
-        subj(Path.of("").toAbsolutePath().resolve("proj").toString())!!.single().startsWith("/") shouldBe true
+        val cwd = Path.of("").toAbsolutePath()
+        subj(cwd.resolve("proj").toString()) shouldBe listOf(cwd.toRealPath().resolve("proj").invariantSeparatorsPathString)
         subj("relative/proj") shouldBe null
         tool.permissionSubjects("{bad") shouldBe null
         tool.ruleVerdict("""{"project_path":"$dir","task":"t"}""") shouldBe RuleVerdict.HIGH_RISK
+    }
+
+    test("a symlink followed by .. resolves like the OS does, and that is the directory it runs in") {
+        val dir = projectDir(); val outside = projectDir().toRealPath()
+        java.nio.file.Files.createSymbolicLink(dir.resolve("link"), outside)
+        val tool = RunClaudeCodeTool(fakeClaude(dir, "pwd -P"))
+        val args = """{"project_path":"$dir/link/..","task":"t","timeout_seconds":5}"""
+        val subject = tool.permissionSubjects(args)!!.single().text
+        subject shouldBe outside.parent.invariantSeparatorsPathString
+        subject shouldBe runBlocking { tool.execute(args) }.trim()
     }
 
     test("name is invoke_claude_code") {

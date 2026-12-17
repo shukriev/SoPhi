@@ -58,6 +58,9 @@ class RunClaudeCodeTool(
 
     override suspend fun execute(argumentsJson: String): String = withContext(Dispatchers.IO) {
         val args = json.decodeFromString(RunClaudeCodeArgs.serializer(), argumentsJson)
+        // The directory the permission subject named, not the raw string: what was approved is what runs.
+        val dir = absolutePathSubject(Path.of(args.projectPath))?.text
+            ?: return@withContext "Error: project_path must be an absolute path that exists: ${args.projectPath}"
         val command = claudeCommand + buildList {
             add("-p"); add(args.task)
             add("--permission-mode"); add(args.permissionMode)
@@ -67,7 +70,7 @@ class RunClaudeCodeTool(
             }
         }
         val process = ProcessBuilder(command)
-            .directory(File(args.projectPath))
+            .directory(File(dir))
             .redirectErrorStream(true)
             .start()
         // Nothing is ever written to its stdin: leave the pipe open and `claude -p` waits for it,
