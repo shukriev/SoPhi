@@ -66,11 +66,12 @@ class TerminalConfirmationPolicy(
 
     // edit_file/write_file have no confirmationPreview, so their rows show no +/- counts (the artboard's `new · +40` isn't produced).
     private fun batchBody(requests: List<ConfirmationRequest>): List<String> {
+        val nameWidth = requests.maxOf { it.toolName.length }
         val rows = requests.map { r ->
             val lines = r.preview?.lines().orEmpty()
             val add = lines.count { it.startsWith("+") && !it.startsWith("+++") }
             val rm = lines.count { it.startsWith("-") && !it.startsWith("---") }
-            paint(Role.TOOL, r.toolName.padEnd(9)) + "  " + paint(Role.M, argSummary(r.argumentsJson)) +
+            paint(Role.TOOL, r.toolName.padEnd(nameWidth)) + "  " + paint(Role.M, argSummary(r.argumentsJson)) +
                 (if (add + rm > 0) "  " + paint(Role.ADD, "+$add") + " " + paint(Role.RM, "-$rm") else "") +
                 (riskTag(r.riskLevel)?.let { "  $it" } ?: "")
         }

@@ -102,4 +102,13 @@ class TerminalUserAskerTest : FunSpec({
         }
         answers[1] shouldBe Answer.TimedOut
     }
+
+    test("model text cannot break the frame or reach the terminal as control codes") {
+        val (a, rec) = asker("a")
+        val hostile = UserQuestion("s", "Pick\none\u001b[2J", listOf(Choice("Post\ngres\u001b]0;x\u0007", "one\nserver")), allowFreeText = true, unattended = false, deadlineMs = null)
+        runBlocking { a.ask(hostile, null) }
+        rec.output() shouldNotContain "\u001b"
+        rec.output() shouldContain "● Pick one"
+        rec.output() shouldContain "[A] Post gres  one server"
+    }
 })

@@ -16,6 +16,7 @@ class TerminalLoopGuardPolicyTest : FunSpec({
             it shouldContain "● SoPhi seems stuck"
             it shouldContain "[A] Keep going"
             it shouldContain "[B] Stop"
+            it shouldContain "3 consecutive tool failures"
         }
     }
 

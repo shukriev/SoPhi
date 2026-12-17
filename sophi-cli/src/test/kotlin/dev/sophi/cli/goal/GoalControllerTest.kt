@@ -146,6 +146,16 @@ class GoalControllerTest : FunSpec({
         runBlocking { gc2.run(AgentSession(id = "s2"), "do the thing") }.shouldBeInstanceOf<GoalRunResult.Ran>()
     }
 
+    test("y and yes run the plan, like a") {
+        for (word in listOf("y", "yes")) {
+            val p = mockk<LLMProvider>()
+            every { p.stream(any()) } returns flowOf(StreamEvent.Content("done"))
+            p.completes("YES")
+            val (gc, _) = controller(runtime(p), ScriptedInputSource(listOf(word)))
+            runBlocking { gc.run(AgentSession(id = "s-$word"), "do the thing") }.shouldBeInstanceOf<GoalRunResult.Ran>()
+        }
+    }
+
     test("non-interactive prints the plan without asking") {
         val provider = mockk<LLMProvider>()
         every { provider.stream(any()) } returns flowOf(StreamEvent.Content("done"))

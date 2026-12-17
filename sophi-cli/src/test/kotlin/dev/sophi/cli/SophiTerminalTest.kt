@@ -110,6 +110,10 @@ class SophiTerminalTest : FunSpec({
                 job.cancel()
             }
         }
+        test("[$branch] y and n are ignored when YES or NO is not offered") {
+            confirmWith("yb", listOf(ConfirmAnswer.SESSION, ConfirmAnswer.ALWAYS), onKey) shouldBe ConfirmAnswer.ALWAYS
+            confirmWith("nb", listOf(ConfirmAnswer.YES, ConfirmAnswer.SESSION), onKey) shouldBe ConfirmAnswer.SESSION
+        }
         test("[$branch] Enter and Esc deny") {
             confirmWith("\r", four, onKey) shouldBe ConfirmAnswer.NO
             confirmWith("\u001b", four, onKey) shouldBe ConfirmAnswer.NO

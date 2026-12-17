@@ -114,7 +114,11 @@ internal fun plainWidth(s: String): Int = s.replace(ANSI, "").replace(DSL_MARK, 
 
 private fun cut(s: String, n: Int): String = if (s.length <= n) s else if (n <= 1) s.take(n) else s.take(n - 1) + "…"
 
-/** One printable line: no ANSI, tabs as spaces, CR dropped, whitespace runs collapsed, trimmed. */
+/** One printable line, nothing else changed: no ANSI/OSC/charset codes, tabs as spaces, CR and other control characters dropped. */
+private fun sanitize(s: String): String =
+    s.replace(ANSI, "").replace(OSC, "").replace(CHARSET, "").replace('\t', ' ').replace("\r", "").replace(CTRL, "")
+
+/** [sanitize] plus whitespace runs (a newline too) collapsed to one space, trimmed. */
 private fun oneLine(s: String): String =
     s.replace(ANSI, "").replace(OSC, "").replace(CHARSET, "").replace('\t', ' ').replace("\r", "").replace(SPACES, " ").replace(CTRL, "").trim()
 
@@ -139,7 +143,9 @@ internal fun approvalLines(argsJson: String): List<String> {
         ?.filter { it.second.isNotBlank() && it.second != "null" }?.sortedBy { it.first != "command" }
         ?: listOf("" to argsJson)
     return args.flatMap { (key, value) ->
-        val shown = value.take(APPROVAL_VALUE_CAP).lines().map(::oneLine).filter { it.isNotEmpty() }.toMutableList()
+        // never cut between the halves of a surrogate pair
+        val cap = if (value.length > APPROVAL_VALUE_CAP && value[APPROVAL_VALUE_CAP - 1].isHighSurrogate()) APPROVAL_VALUE_CAP - 1 else APPROVAL_VALUE_CAP
+        val shown = value.take(cap).lines().map(::oneLine).filter { it.isNotEmpty() }.toMutableList()
         if (shown.isEmpty()) return@flatMap emptyList()
         if (value.length > APPROVAL_VALUE_CAP) shown[shown.lastIndex] += "… (${value.length} chars)"
         val plain = key.isEmpty() || key == "command"
@@ -192,7 +198,8 @@ fun toolRow(name: String, argsJson: String, result: String, isError: Boolean, du
     return head + "\n" + line.take(line.length - body.length) + if (body.isEmpty()) "" else paint(if (isError) Role.DEL else Role.F, body)
 }
 
-fun diffLines(preview: String): List<String> = preview.lines().map { l ->
+fun diffLines(preview: String): List<String> = preview.lines().map { raw ->
+    val l = sanitize(raw)
     when {
         l.startsWith("@@") -> paint(Role.HUNK, l)
         l.startsWith("+") && !l.startsWith("+++") -> paint(Role.ADD, l)
@@ -220,14 +227,14 @@ data class Option(val key: Char, val label: String, val note: String? = null)
 /** The shared "a person must decide" block: heading, bar-framed body, lettered options, a hint. */
 fun needsYou(title: String, body: List<String>, options: List<Option>, hint: String, selected: Int? = null): String = buildList {
     val bar = paint(Role.BAR, "┃")
-    add(paint(Role.BAR, "●") + " " + paint(Role.NY, title))
+    add(paint(Role.BAR, "●") + " " + paint(Role.NY, oneLine(title)))
     add(bar)
     body.forEach { add("$bar $it") }
     if (body.isNotEmpty() && options.isNotEmpty()) add(bar)
     options.forEachIndexed { i, o ->
-        add("$bar " + paint(if (i == selected) Role.KEYON else Role.KEY, " ${o.key} ") + " " + o.label + (o.note?.let { "  " + paint(Role.F, it) } ?: ""))
+        add("$bar " + paint(if (i == selected) Role.KEYON else Role.KEY, " ${o.key} ") + " " + oneLine(o.label) + (o.note?.let { "  " + paint(Role.F, oneLine(it)) } ?: ""))
     }
-    if (hint.isNotEmpty()) { add(bar); add("  " + paint(Role.F, hint)) }
+    if (hint.isNotEmpty()) { if (body.isNotEmpty() || options.isNotEmpty()) add(bar); add("  " + paint(Role.F, hint)) }
 }.joinToString("\n")
 
 internal fun riskTag(level: dev.sophi.core.tools.RiskLevel): String? = when (level) {

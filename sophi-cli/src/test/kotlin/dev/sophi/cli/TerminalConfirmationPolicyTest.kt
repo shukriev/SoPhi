@@ -209,4 +209,38 @@ class TerminalConfirmationPolicyTest : FunSpec({
         shown(alwaysRequest.copy(alwaysAllow = listOf(any)), rules = freshRules(dir)) shouldContain "allows okta.deactivate_user (any call) until sophi exits"
         shown(alwaysRequest, alwaysRequest.copy(callId = "c2", alwaysAllow = listOf(any)), rules = freshRules(dir)) shouldContain "allows bash git status, okta.deactivate_user (any call) until sophi exits"
     }
+    test("batch rows align the argument column to the longest tool name") {
+        val out = shown(
+            ConfirmationRequest("c1", "bash", """{"command":"ls"}""", RiskLevel.CAUTION),
+            ConfirmationRequest("c2", "apply_patch", """{"path":"a.kt"}""", RiskLevel.CAUTION),
+            ConfirmationRequest("c3", "write_file", """{"path":"b.kt"}""", RiskLevel.DESTRUCTIVE),
+        )
+        out shouldContain "┃ bash         ls"
+        out shouldContain "┃ apply_patch  a.kt"
+        out shouldContain "┃ write_file   b.kt"
+    }
+    test("batch B adds the session allows of every request and writes nothing") {
+        val dir = java.nio.file.Files.createTempDirectory("rules")
+        val rules = freshRules(dir)
+        val ls = dev.sophi.core.permissions.PermissionRule("bash", "ls", dev.sophi.core.permissions.Effect.ALLOW)
+        val a = dev.sophi.core.permissions.PermissionRule("write_file", "a.txt", dev.sophi.core.permissions.Effect.ALLOW)
+        val two = listOf(
+            ConfirmationRequest("c1", "bash", """{"command":"ls"}""", RiskLevel.CAUTION, alwaysAllow = listOf(ls)),
+            ConfirmationRequest("c2", "write_file", """{"path":"a.txt"}""", RiskLevel.DESTRUCTIVE, alwaysAllow = listOf(a)),
+        )
+        val input = ScriptedInputSource(emptyList(), confirmAnswers = listOf(ConfirmAnswer.SESSION))
+        runBlocking { TerminalConfirmationPolicy(Terminal(terminalInterface = TerminalRecorder()), input, rules).confirm(two) } shouldBe mapOf("c1" to true, "c2" to true)
+        rules.active shouldBe listOf(ls, a)
+        java.nio.file.Files.exists(dir.resolve("p.json")) shouldBe false
+        java.nio.file.Files.exists(dir.resolve("t.json")) shouldBe false
+    }
+    test("a batch preview without a hunk header shows its first 12 lines") {
+        val preview = (1..15).joinToString("\n") { "+line$it" }
+        val out = shown(
+            ConfirmationRequest("c1", "write_file", """{"path":"a.txt"}""", RiskLevel.CAUTION, preview = preview),
+            ConfirmationRequest("c2", "bash", """{"command":"ls"}""", RiskLevel.CAUTION),
+        )
+        out shouldContain "+line12"
+        out shouldNotContain "+line13"
+    }
 })
