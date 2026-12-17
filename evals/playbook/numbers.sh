@@ -6,6 +6,7 @@ PB="$(cd "$(dirname "$0")" && pwd)"
 # One block per line: name|cases|regression set. Later plans append their own line.
 BLOCKS='coding with undo|undo-1 undo-2 undo-3|coding-1 coding-2 coding-3 tool-2
 harness fixes|append-1|plan-1 plan-2 plan-3'
+REF_MODEL="${REF_MODEL:-qwen/qwen3-8b}"  # the only model that gates a block; others are published only
 machine=""; against=""; labels=()
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -17,9 +18,9 @@ done
 [ -n "$machine" ] && [ ${#labels[@]} -gt 0 ] || { echo "usage: numbers.sh --machine \"<text>\" [--against <label>] <label>…" >&2; exit 2; }
 source "$PB/cases.sh" || exit 2
 outcome=(); for c in "${DELEGATE_CASES[@]}"; do case " ${DELEGATION_REQUIRED[*]} " in *" $c "*) ;; *) outcome+=("$c") ;; esac; done
-python3 -I - "${RESULTS:-$PB/runs/results.tsv}" "$machine" "$against" "${outcome[*]}" "$BLOCKS" "${labels[@]}" <<'PY'
+python3 -I - "${RESULTS:-$PB/runs/results.tsv}" "$machine" "$against" "${outcome[*]}" "$BLOCKS" "$REF_MODEL" "${labels[@]}" <<'PY'
 import sys
-path, machine, against, outcome, blocks, *labels = sys.argv[1:]
+path, machine, against, outcome, blocks, ref, *labels = sys.argv[1:]
 outcome = outcome.split()
 rows = []
 try:
@@ -39,8 +40,9 @@ for r in sel:
     m = r[7] or "unknown"
     if m not in models:
         models.append(m)
-if "qwen/qwen3-8b" in models:
-    models.remove("qwen/qwen3-8b"); models.insert(0, "qwen/qwen3-8b")
+if ref in models:
+    models.remove(ref)
+models.insert(0, ref)  # always first, even with no rows: its block cell then reads "not yet"
 
 def count(rs, case, m):  # (passes, valid)
     v = [r for r in rs if r[1] == case and (r[7] or "unknown") == m and r[4] != "void"]
@@ -77,7 +79,7 @@ for line in blocks.splitlines():
     st = []
     for m in models:
         cs = [count(sel, c, m) for c in cases]
-        st.append("regressed" if dropped[m] else "**done**" if all(v >= 3 and p >= 2 for p, v in cs) else "not yet")
+        st.append("not gating" if m != ref else "regressed" if dropped[m] else "**done**" if all(v >= 3 and p >= 2 for p, v in cs) else "not yet")
     print(f"| **{name}** | **block** | " + " | ".join(st) + " |")
 def tot(rs, m, cs=None):
     v = [r for r in rs if (r[7] or "unknown") == m and r[4] != "void" and (cs is None or r[1] in cs)]

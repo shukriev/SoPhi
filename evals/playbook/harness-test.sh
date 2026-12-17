@@ -179,21 +179,26 @@ Machine: M · context: detected · runs per case: 3 valid
 | coding with undo | undo-3 | 3/3 | - |
 | regression | coding-1 | 1/3 (was 3/3) | - |
 | regression | coding-2 | 1/1* (no baseline) | - |
-| **coding with undo** | **block** | regressed | not yet |
+| **coding with undo** | **block** | regressed | not gating |
 | harness fixes | append-1 | - | 1/1* |
-| **harness fixes** | **block** | not yet | not yet |
+| **harness fixes** | **block** | not yet | not gating |
 | all | pass rate | 77% (10/13) | 100% (1/1) |
 | all | delegated (outcome cases) | - | - |
 | all | void runs (excluded) | 1 | 0 |'
 bad=""; while IFS= read -r l; do [ -n "$l" ] && ! grep -qxF -- "$l" <<< "$out" && bad="$bad [$l]"; done <<< "$nl"
 if [ -z "$bad" ]; then echo "ok   numbers.sh --against: table, regression, void and rate rows"; else echo "FAIL numbers.sh missing:$bad"; echo "$out"; fails=$((fails+1)); fi
 out="$(RESULTS=$R "$PB/numbers.sh" --machine M rel-t2 2>&1)"
-if grep -qxF '| regression | coding-1 | 1/3 (no baseline) | - |' <<< "$out" && grep -qxF '| **coding with undo** | **block** | **done** | not yet |' <<< "$out"
+if grep -qxF '| regression | coding-1 | 1/3 (no baseline) | - |' <<< "$out" && grep -qxF '| **coding with undo** | **block** | **done** | not gating |' <<< "$out"
 then echo "ok   numbers.sh without --against: no baseline, block done"; else echo "FAIL numbers.sh no --against: $out"; fails=$((fails+1)); fi
 err="$(RESULTS=$R "$PB/numbers.sh" --machine M rel-nope 2>&1 >/dev/null)"; rc=$?
 if [ $rc -eq 1 ] && grep -q rel-nope <<< "$err"; then echo "ok   numbers.sh with a label that has no rows exits 1 and names it"; else echo "FAIL unknown label: rc=$rc '$err'"; fails=$((fails+1)); fi
 RESULTS=$R "$PB/numbers.sh" rel-t2 >/dev/null 2>&1; rc=$?
 if [ $rc -eq 2 ]; then echo "ok   numbers.sh without --machine exits 2"; else echo "FAIL no --machine: exit $rc"; fails=$((fails+1)); fi
-rm -f "$R"
+# only the reference model can read done: a 30b column at 3/3 is "not gating", and a reference model with no rows is "not yet"
+R3="$(mktemp)"; { row 2026-12-21 undo-1 rel-t3 qwen/qwen3-30b-a3b pass pass pass; row 2026-12-21 undo-2 rel-t3 qwen/qwen3-30b-a3b pass pass pass; row 2026-12-21 undo-3 rel-t3 qwen/qwen3-30b-a3b pass pass pass; } > "$R3"
+out="$(RESULTS=$R3 "$PB/numbers.sh" --machine M rel-t3 2>&1)"
+if grep -qxF '| **coding with undo** | **block** | not yet | not gating |' <<< "$out" && ! grep -q 'done' <<< "$out"
+then echo "ok   a 30b column at 3/3 reads not gating, never done; absent reference model reads not yet"; else echo "FAIL 30b gating: $out"; fails=$((fails+1)); fi
+rm -f "$R" "$R3"
 [ ! -s "$RESULTS" ] || [ "$(wc -l < "$RESULTS" | tr -d ' ')" = 26 ] || { echo "FAIL results rows: $(wc -l < "$RESULTS")"; fails=$((fails+1)); }
 rm -rf "$RESULTS" "$PB_RUNS_ROOT"; echo "$fails failure(s)"; exit $fails

@@ -111,6 +111,9 @@ release's label with the block's own cases):
 A turn line `!undo-from <k>` is a directive, not a prompt: `run.sh` keeps a copy of the work dir as
 `.before-undo`, then checks out the k-th user turn of the last session with its files.
 
+Only the reference model's column (`REF_MODEL`, default `qwen/qwen3-8b`) can read `done`, `regressed` or `not yet`
+in a block row. Every other model's column reads `not gating`.
+
 Build the published section (no model; blocks are listed in `numbers.sh`) and paste it into
 `docs/local-model-numbers.md`:
 
