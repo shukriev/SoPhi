@@ -96,6 +96,8 @@ class Palette(val level: Level) {
 
 fun paint(role: Role, text: String): String = palette.paint(role, text)
 
+const val YOU_PROMPT = "you ›"
+
 private const val MAX_WIDTH = 112
 private val ANSI = Regex("\u001b\\[[0-9;?]*[ -/]*[@-~]")
 private val DSL_MARK = Regex("[a-z]+|")

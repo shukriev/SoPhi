@@ -1,5 +1,9 @@
 package dev.sophi.cli.streaming
 
+import dev.sophi.cli.Role
+import dev.sophi.cli.argSummary
+import dev.sophi.cli.paint
+import java.time.Instant
 import java.util.Locale
 
 object StreamingIndicator {
@@ -9,19 +13,19 @@ object StreamingIndicator {
 
     fun getAnimationFrames(): List<String> = animationFrames
 
-    fun renderSpinner(phase: StreamingPhase, frameIndex: Int = 0): String {
+    fun renderSpinner(phase: StreamingPhase, frameIndex: Int = 0, now: Instant = Instant.now()): String {
         val frame = animationFrames[frameIndex % animationFrames.size]
-        val elapsed = String.format(Locale.ROOT, "%.1f", phase.elapsedSeconds())
+        val elapsed = String.format(Locale.ROOT, "%.1f", phase.elapsedSeconds(now))
         return when (phase) {
             is StreamingPhase.Generating ->
-                "$frame Generating... (${phase.tokenCount + phase.reasoningTokenCount} tokens, ${elapsed}s)"
+                frame + " " + paint(Role.M, "Thinking · ${phase.tokenCount + phase.reasoningTokenCount} tokens · ${elapsed}s")
             is StreamingPhase.ExecutingTool ->
-                "🔧 Calling ${phase.toolName}... (${elapsed}s)"
+                frame + " " + paint(Role.TOOL, phase.toolName) + "  " + paint(Role.M, argSummary(phase.argsJson)) + "   " + paint(Role.F, "${elapsed}s")
         }
     }
 
     fun renderError(phase: StreamingPhase, tokenCount: Int): String {
         val elapsed = String.format(Locale.ROOT, "%.1f", phase.elapsedSeconds())
-        return "❌ Generation failed ($tokenCount tokens received, ${elapsed}s)"
+        return paint(Role.DEL, "✗ Generation failed ($tokenCount tokens received, ${elapsed}s)")
     }
 }

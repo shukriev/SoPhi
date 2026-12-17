@@ -1,5 +1,7 @@
 package dev.sophi.cli.streaming
 
+import dev.sophi.cli.Role
+import dev.sophi.cli.paint
 import java.util.Locale
 
 object TokenStreamFormatter {
@@ -17,14 +19,14 @@ object TokenStreamFormatter {
         return when (phase) {
             is StreamingPhase.Generating -> buildString {
                 if (reasoningText.isNotEmpty()) {
-                    append(com.github.ajalt.mordant.rendering.TextStyles.dim(reasoningText))
+                    append(paint(Role.F, reasoningText))
                     append("\n")
                 }
                 append(contentText)
                 append("\n")
                 append(formatTokenCount(phase))
             }
-            is StreamingPhase.ExecutingTool -> "🔧 Calling ${phase.toolName}... ${formatTokenCount(phase)}"
+            is StreamingPhase.ExecutingTool -> "${phase.toolName}… ${formatTokenCount(phase)}"
         }
     }
 }

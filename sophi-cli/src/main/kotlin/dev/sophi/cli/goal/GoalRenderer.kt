@@ -29,7 +29,9 @@ class GoalRenderer(
 ) {
     var currentPlan: Plan = approvedPlan; private set
     var lastStepOutput: String = ""; private set
-    private var presenter = StreamingTurnPresenter(autoExitTokenView)
+    private var presenter = newPresenter()
+
+    private fun newPresenter() = StreamingTurnPresenter(autoExitTokenView, thoughtHint = false, width = liveRegion::columns)
 
     fun toggleTokenView() {
         presenter.toggleTokenView()
@@ -57,14 +59,14 @@ class GoalRenderer(
             // Never arrives on the /goal path — GoalController supplies the approved initialPlan.
             is PlanProgressEvent.PlanReady -> Unit
             is PlanProgressEvent.StepStarted -> {
-                presenter = StreamingTurnPresenter(autoExitTokenView)
+                presenter = newPresenter()
                 val index = currentPlan.steps.indexOfFirst { it.id == event.step.id } + 1
                 output("\n▸ step $index/${currentPlan.steps.size} [${event.step.id}] ${event.step.instruction}")
                 render()
             }
             // Attempt 1 is already announced by StepStarted; only an escalation re-run is news.
             is PlanProgressEvent.StepAttempt -> if (event.attempt > 1) {
-                presenter = StreamingTurnPresenter(autoExitTokenView)
+                presenter = newPresenter()
                 output("  ↑ retrying [${event.step.id}] with ${event.model}")
                 render()
             }
@@ -74,7 +76,7 @@ class GoalRenderer(
                 output("  ⤷ [${event.stepId}] expanded into sub-plan ${event.childPlanId} (${event.trigger})")
             is PlanProgressEvent.StepFinished -> {
                 liveRegion.clear()
-                presenter.reasoningText()?.let { output(ResponseRenderer.renderReasoning(it)) }
+                presenter.flushThought()?.let(output)
                 val text = presenter.finalText()
                 lastStepOutput = text
                 val done = event.step.status == StepStatus.Done

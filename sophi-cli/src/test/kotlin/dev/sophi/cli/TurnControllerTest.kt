@@ -25,6 +25,7 @@ import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.booleans.shouldBeTrue
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldStartWith
 import io.mockk.clearMocks
 import io.mockk.every
 import io.mockk.mockk
@@ -91,7 +92,18 @@ class TurnControllerTest : FunSpec({
 
         controller.runTurn(AgentSession(id = "s1"), "hi")
 
-        rendered shouldBe listOf(ResponseRenderer.renderReasoning("thinking..."), ResponseRenderer.renderText("done"))
+        rendered.size shouldBe 2
+        rendered[0] shouldStartWith "◇ Thought for "
+        rendered[1] shouldBe ResponseRenderer.renderText("done")
+    }
+
+    test("runTurn() keeps the turn's reasoning in lastThinking") {
+        every { provider.stream(any()) } returns flowOf(StreamEvent.Reasoning("why"), StreamEvent.Content("ok"))
+        val controller = TurnController(runtimeFor(), ScriptedInputSource(emptyList()), LiveRegion(StringBuilder()) { 80 }) { }
+
+        controller.runTurn(AgentSession(id = "s1"), "hi")
+
+        controller.lastThinking shouldBe "why"
     }
 
     test("runTurn() renders a tool-call block, then the final response") {
@@ -118,7 +130,7 @@ class TurnControllerTest : FunSpec({
         controller.runTurn(AgentSession(id = "s1"), "ping")
 
         rendered shouldBe listOf(
-            ResponseRenderer.renderToolCall("ping", "{}", "pong"),
+            toolRow("ping", "{}", "pong", false, 0, width = 80),
             ResponseRenderer.renderText("done")
         )
     }
@@ -140,7 +152,7 @@ class TurnControllerTest : FunSpec({
         val settled = controller.runTurn(AgentSession(id = "s1"), "go")
 
         settled.branch().last().metadata["paused"] shouldBe "true"
-        rendered.last() shouldBe com.github.ajalt.mordant.rendering.TextColors.gray(PAUSED_HINT)
+        rendered.last() shouldBe PAUSED_HINT
     }
 
     test("a normal turn prints no keep-going hint") {
@@ -162,7 +174,7 @@ class TurnControllerTest : FunSpec({
         val rendered = mutableListOf<String>()
         val controller = TurnController(runtimeFor(registry = toolRegistry), ScriptedInputSource(emptyList()), LiveRegion(StringBuilder()) { 80 }) { rendered.add(it) }
         controller.runTurn(AgentSession(id = "s1"), "plan")
-        rendered.last() shouldBe com.github.ajalt.mordant.rendering.TextColors.gray("[>] a")
+        rendered.last() shouldBe "◉ a"
     }
 
     // The CLI no longer dispatches AFTER_TURN itself — SophiRuntime.streamTurn does — so this
@@ -251,7 +263,7 @@ class TurnControllerTest : FunSpec({
 
         (appendCount.get() > 0).shouldBeTrue()
         rendered shouldBe listOf(
-            ResponseRenderer.renderToolCall("danger", "{}", "ran"),
+            toolRow("danger", "{}", "ran", false, 0, width = 80),
             ResponseRenderer.renderText("done")
         )
     }
@@ -301,8 +313,8 @@ class TurnControllerTest : FunSpec({
 
         requests.last().messages.last() shouldBe Message(MessageRole.USER, "use X")
         rendered shouldBe listOf(
-            ResponseRenderer.renderToolCall("wait", "{}", "ok"),
-            "You: use X",
+            toolRow("wait", "{}", "ok", false, 0, width = 80),
+            "you › use X",
             ResponseRenderer.renderText("done")
         )
     }
@@ -326,7 +338,7 @@ class TurnControllerTest : FunSpec({
 
         rendered shouldBe listOf(
             ResponseRenderer.renderText("first"),
-            "You: more",
+            "you › more",
             ResponseRenderer.renderText("second")
         )
     }

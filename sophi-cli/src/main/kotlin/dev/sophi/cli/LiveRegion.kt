@@ -6,6 +6,8 @@ class LiveRegion(
 ) {
     private var lastLineCount = 0
 
+    fun columns(): Int = width()
+
     fun update(text: String) {
         val lines = wrap(text, width())
         repositionForRewrite()

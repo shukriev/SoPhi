@@ -1,6 +1,5 @@
 package dev.sophi.cli
 
-import com.github.ajalt.mordant.rendering.TextColors
 import dev.sophi.cli.streaming.AnimationTimer
 import dev.sophi.cli.streaming.StreamingIndicator
 import dev.sophi.cli.streaming.StreamingPhase
@@ -22,7 +21,8 @@ class PlanProgressRenderer(
     private val liveRegion: LiveRegion,
     private val output: (String) -> Unit
 ) {
-    private val reasoningBuffer = StringBuilder()
+    private var firstReasoning: Instant? = null
+    private var lastReasoning: Instant? = null
     private var tokenCount = 0
     private var reasoningTokenCount = 0
     private var currentPhase: StreamingPhase = StreamingPhase.Generating()
@@ -49,7 +49,7 @@ class PlanProgressRenderer(
                 bumpGeneratingPhase()
             }
             is TurnEvent.ReasoningToken -> {
-                reasoningBuffer.append(event.text)
+                val t = Instant.now(); if (firstReasoning == null) firstReasoning = t; lastReasoning = t
                 reasoningTokenCount++
                 bumpGeneratingPhase()
             }
@@ -63,13 +63,13 @@ class PlanProgressRenderer(
             }
             is TurnEvent.ToolCallStarted -> {
                 pendingArgs[event.name] = event.argsJson
-                currentPhase = StreamingPhase.ExecutingTool(event.name)
+                currentPhase = StreamingPhase.ExecutingTool(event.name, event.argsJson)
                 // ask_user prints its question and reads a typed line: keep the spinner off it
                 if (event.name == "ask_user") { confirmationPending = true; askHeld = mutableListOf(); liveRegion.clear() }
             }
             is TurnEvent.ToolCallFinished -> {
                 val args = pendingArgs.remove(event.name) ?: ""
-                val line = ResponseRenderer.renderToolCall(event.name, args, event.result)
+                val line = toolRow(event.name, event.argsJson.ifEmpty { args }, event.result, event.isError, event.durationMillis, width = liveRegion.columns())
                 // a parallel tool's line waits until the question is answered, so it doesn't print into the typed reply
                 if (confirmationPending && askHeld != null && event.name != "ask_user") { askHeld!! += line; return }
                 if (event.name == "ask_user") { confirmationPending = false }
@@ -90,30 +90,31 @@ class PlanProgressRenderer(
             is PlanProgressEvent.PlanReady -> Unit
             is PlanProgressEvent.StepStarted -> {
                 resetTurnState()
-                output(TextColors.cyan("▶ [${event.step.id}] ${event.step.instruction}"))
+                output(paint(Role.P, "▶ [${event.step.id}] ${event.step.instruction}"))
             }
             // Attempt 1 is already covered by StepStarted; only a re-run is news here.
             is PlanProgressEvent.StepAttempt -> if (event.attempt > 1) {
                 resetTurnState()
-                output(TextColors.gray("  ↑ [${event.step.id}] retrying with ${event.model}"))
+                output(paint(Role.M, "  ↑ [${event.step.id}] retrying with ${event.model}"))
             }
             is PlanProgressEvent.Escalating ->
-                output(TextColors.gray("  ~ [${event.stepId}] confidence %.2f below threshold — escalating to %s"
+                output(paint(Role.M, "  ~ [${event.stepId}] confidence %.2f below threshold — escalating to %s"
                     .format(event.confidence, event.toModel)))
             is PlanProgressEvent.StepFinished -> {
-                if (reasoningBuffer.isNotEmpty()) output(ResponseRenderer.renderReasoning(reasoningBuffer.toString()))
+                firstReasoning?.let { output(thoughtLine(java.time.Duration.between(it, lastReasoning ?: it).toMillis() / 1000.0, hint = false)) }
                 val confidence = event.step.confidence?.let { " ($it)" } ?: ""
-                output(TextColors.gray("  [${event.step.id}] ${event.step.status}$confidence"))
+                output(paint(Role.F, "  [${event.step.id}] ${event.step.status}$confidence"))
             }
             is PlanProgressEvent.Replanned ->
-                output(TextColors.yellow("↻ replanning [${event.stepId}]: ${event.reason}"))
+                output(paint(Role.M, "↻ replanning [${event.stepId}]: ${event.reason}"))
             is PlanProgressEvent.Decomposed ->
-                output(TextColors.magenta("⤷ [${event.stepId}] expanded into sub-plan ${event.childPlanId}"))
+                output(paint(Role.M, "⤷ [${event.stepId}] expanded into sub-plan ${event.childPlanId}"))
         }
     }
 
     private fun resetTurnState() {
-        reasoningBuffer.clear()
+        firstReasoning = null
+        lastReasoning = null
         tokenCount = 0
         reasoningTokenCount = 0
         currentPhase = StreamingPhase.Generating()

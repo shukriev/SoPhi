@@ -1,6 +1,8 @@
 package dev.sophi.cli.streaming
 
+import dev.sophi.cli.toolRow
 import dev.sophi.core.agent.TurnEvent
+import java.time.Instant
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
@@ -16,6 +18,32 @@ class StreamingTurnPresenterTest : FunSpec({
         after.shouldBeInstanceOf<StreamingTurnPresenter.Rendered.ToolLine>()
         after.text shouldContain "bash"
         after.text shouldContain "ask_user"
+    }
+
+    test("a reasoning stretch closes at the first token or tool call and prints one thought line") {
+        var t = Instant.EPOCH
+        val p = StreamingTurnPresenter(now = { t })
+        p.feed(TurnEvent.ReasoningToken("a")); t = t.plusMillis(2400); p.feed(TurnEvent.ReasoningToken("b"))
+        t = t.plusMillis(9000) // waiting before the tool call is not counted
+        (p.feed(TurnEvent.ToolCallStarted("grep", """{"pattern":"x"}""")) as StreamingTurnPresenter.Rendered.ToolLine).text shouldBe
+            "◇ Thought for 2.4s · Ctrl+O to read it"
+        p.feed(TurnEvent.ReasoningToken("c"))
+        (p.feed(TurnEvent.Token("hi")) as StreamingTurnPresenter.Rendered.ToolLine).text shouldBe "◇ Thought for 0.0s"
+        p.reasoningText() shouldBe "abc"
+        p.flushThought() shouldBe null
+    }
+
+    test("a stretch still open at the end is flushed by flushThought") {
+        val p = StreamingTurnPresenter(now = { Instant.EPOCH })
+        p.feed(TurnEvent.ReasoningToken("a"))
+        p.flushThought() shouldBe "◇ Thought for 0.0s · Ctrl+O to read it"
+    }
+
+    test("ToolCallFinished renders a toolRow with its duration") {
+        val p = StreamingTurnPresenter()
+        p.feed(TurnEvent.ToolCallStarted("bash", """{"command":"ls"}"""))
+        (p.feed(TurnEvent.ToolCallFinished("bash", "a.kt", false, 100, """{"command":"ls"}""")) as StreamingTurnPresenter.Rendered.ToolLine).text shouldBe
+            toolRow("bash", """{"command":"ls"}""", "a.kt", false, 100, width = 112)
     }
 
     test("a switch to a fallback model prints one line saying why") {

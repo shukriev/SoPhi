@@ -11,11 +11,12 @@ sealed class StreamingPhase(open val startTime: Instant = Instant.now()) {
 
     data class ExecutingTool(
         val toolName: String,
+        val argsJson: String = "",
         override val startTime: Instant = Instant.now()
     ) : StreamingPhase(startTime)
 }
 
-fun StreamingPhase.elapsedSeconds(): Double {
-    val elapsed = java.time.Duration.between(startTime, Instant.now())
+fun StreamingPhase.elapsedSeconds(now: Instant = Instant.now()): Double {
+    val elapsed = java.time.Duration.between(startTime, now)
     return elapsed.toMillis() / 1000.0
 }

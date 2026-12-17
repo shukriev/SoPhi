@@ -1,6 +1,5 @@
 package dev.sophi.cli
 
-import com.github.ajalt.mordant.rendering.TextColors
 import dev.sophi.core.agent.TurnEvent
 import dev.sophi.core.agent.plan.DecompositionTrigger
 import dev.sophi.core.agent.plan.Plan
@@ -10,6 +9,7 @@ import dev.sophi.core.agent.plan.StepStatus
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldStartWith
 import kotlinx.coroutines.runBlocking
 
 class PlanProgressRendererTest : FunSpec({
@@ -39,7 +39,7 @@ class PlanProgressRendererTest : FunSpec({
 
         runBlocking { renderer(output).onProgress(PlanProgressEvent.StepStarted("plan_1", step, 1)) }
 
-        output shouldBe listOf(TextColors.cyan("▶ [s1] ship the release"))
+        output shouldBe listOf("▶ [s1] ship the release")
     }
 
     test("StepFinished echoes the step's status and confidence") {
@@ -48,7 +48,7 @@ class PlanProgressRendererTest : FunSpec({
 
         runBlocking { renderer(output).onProgress(PlanProgressEvent.StepFinished("plan_1", step, 1, "output")) }
 
-        output shouldBe listOf(TextColors.gray("  [s1] Done (0.9)"))
+        output shouldBe listOf("  [s1] Done (0.9)")
     }
 
     test("reasoning tokens buffered during a step are echoed ahead of the StepFinished status line") {
@@ -61,10 +61,9 @@ class PlanProgressRendererTest : FunSpec({
             r.onProgress(PlanProgressEvent.StepFinished("plan_1", step, 1, "output"))
         }
 
-        output shouldBe listOf(
-            ResponseRenderer.renderReasoning("thinking about it"),
-            TextColors.gray("  [s1] Done")
-        )
+        output.size shouldBe 2
+        output[0] shouldStartWith "◇ Thought for "
+        output[1] shouldBe "  [s1] Done"
     }
 
     test("a new StepStarted resets the reasoning buffer so it isn't echoed again for the next step") {
@@ -80,8 +79,8 @@ class PlanProgressRendererTest : FunSpec({
         }
 
         output shouldBe listOf(
-            TextColors.cyan("▶ [s2] b"),
-            TextColors.gray("  [s2] Done")
+            "▶ [s2] b",
+            "  [s2] Done"
         )
     }
 
@@ -94,7 +93,7 @@ class PlanProgressRendererTest : FunSpec({
             r.onTurnEvent(TurnEvent.ToolCallFinished("some_tool", "42"))
         }
 
-        output shouldBe listOf(ResponseRenderer.renderToolCall("some_tool", "{}", "42"))
+        output shouldBe listOf(toolRow("some_tool", "{}", "42", false, 0, width = 80))
     }
 
     test("a replan is echoed with the anchor step id and reason") {
@@ -106,7 +105,7 @@ class PlanProgressRendererTest : FunSpec({
                 ))
         }
 
-        output shouldBe listOf(TextColors.yellow("↻ replanning [s1]: step s1 failed"))
+        output shouldBe listOf("↻ replanning [s1]: step s1 failed")
     }
 
     test("a decomposition is echoed with the step id and the child plan id") {
@@ -118,7 +117,7 @@ class PlanProgressRendererTest : FunSpec({
             )
         }
 
-        output shouldBe listOf(TextColors.magenta("⤷ [s1] expanded into sub-plan plan_2"))
+        output shouldBe listOf("⤷ [s1] expanded into sub-plan plan_2")
     }
 
     test("renderNow() writes a spinner reflecting accumulated tokens to the live region") {

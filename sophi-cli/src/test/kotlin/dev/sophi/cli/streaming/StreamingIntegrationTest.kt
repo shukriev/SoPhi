@@ -9,7 +9,7 @@ class StreamingIntegrationTest : FunSpec({
         val phase = StreamingPhase.Generating(tokenCount = 4, startTime = java.time.Instant.now())
 
         val spinner = StreamingIndicator.renderSpinner(phase, frameIndex = 0)
-        spinner.shouldContain("Generating")
+        spinner.shouldContain("Thinking")
         spinner.shouldContain("4 tokens")
 
         var toggleState = TokenViewToggleState()
@@ -45,7 +45,6 @@ class StreamingIntegrationTest : FunSpec({
         Thread.sleep(25)
         val indicator = StreamingIndicator.renderSpinner(toolPhase, frameIndex = 2)
 
-        indicator.shouldContain("🔧")
         indicator.shouldContain("read_file")
         indicator.shouldContain("s")
     }
@@ -56,7 +55,7 @@ class StreamingIntegrationTest : FunSpec({
         Thread.sleep(10)
         val error = StreamingIndicator.renderError(phase, 5)
 
-        error.shouldContain("❌")
+        error.shouldContain("✗")
         error.shouldContain("Generation failed")
         error.shouldContain("5 tokens")
     }

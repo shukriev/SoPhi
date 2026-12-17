@@ -1,7 +1,7 @@
 package dev.sophi.cli
 
 class JLineInputSource(private val sophiTerminal: SophiTerminal) : InputSource {
-    override suspend fun readLine(prefill: String): String? = sophiTerminal.readLine("You: ", prefill)
+    override suspend fun readLine(prefill: String): String? = sophiTerminal.readLine(paint(Role.P, YOU_PROMPT) + " ", prefill)
     override suspend fun awaitEsc() = sophiTerminal.awaitEsc()
     override suspend fun awaitControlKeys(toggleKey: Char, onToggle: suspend () -> Unit, onKey: (suspend (TurnKey) -> Unit)?) =
         sophiTerminal.awaitControlKeys(toggleKey, onToggle, onKey)
