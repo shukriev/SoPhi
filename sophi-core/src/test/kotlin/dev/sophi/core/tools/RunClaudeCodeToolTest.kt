@@ -57,6 +57,14 @@ class RunClaudeCodeToolTest : FunSpec({
         subject shouldBe runBlocking { tool.execute(args) }.trim()
     }
 
+    test("a bad project_path is a tool error that names the real cause") {
+        val dir = projectDir(); val tool = RunClaudeCodeTool(fakeClaude(dir, "echo ran"))
+        fun run(p: String) = runBlocking { tool.execute("""{"project_path":"$p","task":"t"}""") }
+        run("relative/proj") shouldContain "must be an absolute path"
+        run("$dir/missing/tail") shouldContain "is not an existing directory"
+        run("$dir/a\\u0000b") shouldContain "invalid characters"
+    }
+
     test("name is invoke_claude_code") {
         RunClaudeCodeTool().name shouldBe "invoke_claude_code"
     }

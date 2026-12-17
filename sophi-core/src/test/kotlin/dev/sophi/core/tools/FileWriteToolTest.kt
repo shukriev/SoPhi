@@ -35,6 +35,11 @@ class FileWriteToolTest : FunSpec({
         root.resolve("CHANGELOG.md").readText() shouldBe "# Changelog\nretry_limit configured\n"
         r shouldBe "Appended 23 bytes to CHANGELOG.md"
     }
+    test("append to a source file carries the same test hint as an overwrite") {
+        root.resolve("App.kt").writeText("fun a() {}\n")
+        val r = runBlocking { tool.execute("""{"path":"App.kt","content":"fun b() {}\n","append":true}""") }
+        r shouldBe "Appended 11 bytes to App.kt — code changed: run the project's tests before reporting done."
+    }
     test("append creates a missing file") {
         runBlocking { tool.execute("""{"path":"logs/new.md","content":"hi","append":true}""") }
         root.resolve("logs/new.md").readText() shouldBe "hi"
