@@ -34,4 +34,9 @@ class SophiCliTest : FunSpec({
             server = LocalServer(LocalServerKind.LM_STUDIO, "http://localhost:1234/v1", emptyList()))
         providerLabel(r) shouldBe "local · qwen3-30b-a3b on LM Studio"
     }
+
+    test("startupCounts drops a part whose source throws") {
+        startupCounts({ error("store down") }, { 23 }, { 0 }) shouldBe listOf("Skills · 23")
+        startupCounts({ 412 }, { error("x") }, { 2 }) shouldBe listOf("Memory · 412 facts", "MCP · 2 servers connected")
+    }
 })

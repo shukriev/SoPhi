@@ -383,12 +383,11 @@ class SophiCli(
 
         val home = System.getProperty("user.home")
         val cwd = System.getProperty("user.dir").let { if (it == home || it.startsWith("$home/")) "~" + it.removePrefix(home) else it }
-        val counts = listOfNotNull(
-            (memoryPlugin?.technique as? JanesPalace)?.browse(BrowseFilter())?.size?.let { "Memory · $it facts" },
-            cli.skillRegistry.all().size.takeIf { it > 0 }?.let { "Skills · $it" },
+        val counts = startupCounts(
+            memory = { (memoryPlugin?.technique as? JanesPalace)?.browse(BrowseFilter())?.size },
+            skills = { cli.skillRegistry.all().size },
             // ponytail: counts servers whose tools are registered at start; a late-connecting server is missed
-            cli.registry.names().filter { PLAN_TOOL_SERVER_SEPARATOR in it }.map { it.substringBefore(PLAN_TOOL_SERVER_SEPARATOR) }
-                .distinct().size.takeIf { it > 0 }?.let { "MCP · $it servers connected" },
+            mcpServers = { cli.registry.names().filter { PLAN_TOOL_SERVER_SEPARATOR in it }.map { it.substringBefore(PLAN_TOOL_SERVER_SEPARATOR) }.distinct().size },
         )
         mordantTerminal.println(header(
             sophiVersion(), providerLabel(resolved), session.title?.let { "Session · $it" } ?: "New session · $cwd",
@@ -637,3 +636,10 @@ internal fun providerLabel(resolved: ResolvedProvider): String {
     }
     return "${if (resolved.cloud) "cloud" else "local"} · ${resolved.model}$on"
 }
+
+/** The header's counts; a source that throws or reports nothing leaves its part out rather than abort startup. */
+internal fun startupCounts(memory: () -> Int?, skills: () -> Int?, mcpServers: () -> Int?): List<String> = listOfNotNull(
+    runCatching(memory).getOrNull()?.let { "Memory · $it facts" },
+    runCatching(skills).getOrNull()?.takeIf { it > 0 }?.let { "Skills · $it" },
+    runCatching(mcpServers).getOrNull()?.takeIf { it > 0 }?.let { "MCP · $it servers connected" },
+)
