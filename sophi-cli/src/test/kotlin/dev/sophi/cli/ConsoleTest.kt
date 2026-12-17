@@ -47,6 +47,7 @@ class ConsoleTest : FunSpec({
     }
     test("formatDuration rounds up to 10s and never goes negative") {
         formatDuration(9_960) shouldBe "10s"; formatDuration(-100) shouldBe "0.0s"
+        formatDuration(59_600) shouldBe "1m 0s"; formatDuration(59_400) shouldBe "59s"
     }
     test("DSL: roles for diff, todo and thought lines; width 0 and a long error result stay bounded") {
         withDslPalette {

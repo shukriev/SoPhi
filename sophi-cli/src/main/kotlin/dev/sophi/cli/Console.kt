@@ -129,8 +129,8 @@ internal fun argSummary(argsJson: String): String {
 fun formatDuration(ms: Long): String = when {
     ms < 0 -> "0.0s"
     ms < 9_950 -> String.format(Locale.ROOT, "%.1fs", ms / 1000.0)
-    ms < 60_000 -> "${(ms + 500) / 1000}s"
-    else -> "${ms / 60_000}m ${ms / 1000 % 60}s"
+    ms < 59_500 -> "${(ms + 500) / 1000}s"
+    else -> ((ms + 500) / 1000).let { "${it / 60}m ${it % 60}s" }
 }
 
 fun rule(width: Int): String = paint(Role.RULE, "─".repeat(minOf(width, MAX_WIDTH).coerceAtLeast(0)))
