@@ -27,11 +27,11 @@ class TerminalConfirmationPolicy(
         val offerAlways = rules != null && requests.all { it.alwaysAllow != null }
         val toWrite = if (offerAlways) requests.flatMap { it.alwaysAllow.orEmpty() } else emptyList()
         toWrite.forEach {
-            terminal.println(TextColors.yellow("  a writes to .sophi/permissions.json: ${it.tool} ${it.pattern ?: "(any call)"}"))
+            terminal.println(TextColors.yellow("  b writes to .sophi/permissions.json: ${it.tool} ${it.pattern ?: "(any call)"}"))
         }
         val question = if (single) "Allow?" else "Allow all?"
-        terminal.print(TextColors.yellow("$question [y/N${if (offerAlways) "/a=always" else ""}] "))
-        val answer = input.awaitConfirmation(offerAlways)
+        terminal.print(TextColors.yellow("$question [y/N${if (offerAlways) "/b=always" else ""}] "))
+        val answer = input.awaitConfirmation(if (offerAlways) listOf(ConfirmAnswer.YES, ConfirmAnswer.ALWAYS, ConfirmAnswer.NO) else listOf(ConfirmAnswer.YES, ConfirmAnswer.NO))
         if (answer == ConfirmAnswer.ALWAYS) {
             try {
                 rules!!.addProjectAllows(toWrite)

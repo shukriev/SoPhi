@@ -74,18 +74,32 @@ class SophiTerminalTest : FunSpec({
         controlKeysJob.cancel()
     }
 
-    test("awaitConfirmation(true) resolves ALWAYS on 'a'") {
-        val sophi = SophiTerminal(terminalWithInput("a"), now = pastGrace())
-        val controlKeysJob = async { sophi.awaitControlKeys('T', onToggle = {}) }
-        sophi.awaitConfirmation(true) shouldBe ConfirmAnswer.ALWAYS
-        controlKeysJob.cancel()
-    }
+    val yn = listOf(ConfirmAnswer.YES, ConfirmAnswer.NO)
+    val yac = listOf(ConfirmAnswer.YES, ConfirmAnswer.ALWAYS, ConfirmAnswer.NO)
+    val four = listOf(ConfirmAnswer.YES, ConfirmAnswer.SESSION, ConfirmAnswer.ALWAYS, ConfirmAnswer.NO)
+    // Runs both reader branches: raw (no onKey) and decoded (onKey set).
+    suspend fun confirmWith(keys: String, options: List<ConfirmAnswer>, onKey: (suspend (TurnKey) -> Unit)? = null): ConfirmAnswer =
+        kotlinx.coroutines.coroutineScope {
+            val sophi = SophiTerminal(terminalWithInput(keys), now = pastGrace())
+            val job = async { sophi.awaitControlKeys('T', onToggle = {}, onKey = onKey) }
+            sophi.awaitConfirmation(options).also { job.cancel() }
+        }
 
-    test("'a' is ignored when always is not offered") {
-        val sophi = SophiTerminal(terminalWithInput("ay"), now = pastGrace())
-        val controlKeysJob = async { sophi.awaitControlKeys('T', onToggle = {}) }
-        sophi.awaitConfirmation(false) shouldBe ConfirmAnswer.YES
-        controlKeysJob.cancel()
+    val noop: suspend (TurnKey) -> Unit = {}
+    for ((branch, onKey) in listOf("raw" to null, "decoded" to noop)) {
+        test("[$branch] letters map by position: c is the third option") { confirmWith("c", four, onKey) shouldBe ConfirmAnswer.ALWAYS }
+        test("[$branch] y and n are aliases; the old a now means Allow once") {
+            confirmWith("y", four, onKey) shouldBe ConfirmAnswer.YES
+            confirmWith("A", four, onKey) shouldBe ConfirmAnswer.YES
+            confirmWith("n", four, onKey) shouldBe ConfirmAnswer.NO
+        }
+        test("[$branch] Enter and Esc deny") {
+            confirmWith("\r", four, onKey) shouldBe ConfirmAnswer.NO
+            confirmWith("\u001b", four, onKey) shouldBe ConfirmAnswer.NO
+        }
+        test("[$branch] a key outside the offered options is ignored and the prompt stays open") {
+            confirmWith("cd7Zb", yn, onKey) shouldBe ConfirmAnswer.NO
+        }
     }
 
     // Typing a steer when a confirmation pops up must not answer it: 'a' would write an allow
@@ -93,7 +107,7 @@ class SophiTerminalTest : FunSpec({
     test("a key typed within the grace window after a confirmation appears does not answer it") {
         val sophi = SophiTerminal(terminalWithInput("ay"), now = clock(0, 10, CONFIRMATION_GRACE_MS + 10))
         val controlKeysJob = async { sophi.awaitControlKeys('T', onToggle = {}) }
-        sophi.awaitConfirmation(true) shouldBe ConfirmAnswer.YES
+        sophi.awaitConfirmation(yac) shouldBe ConfirmAnswer.YES
         controlKeysJob.cancel()
     }
 
@@ -102,7 +116,7 @@ class SophiTerminalTest : FunSpec({
         for (onKey in listOf<(suspend (TurnKey) -> Unit)?>(null, {})) {
             val sophi = SophiTerminal(terminalWithInput("aay"), now = clock(0, 300, 600, 600 + CONFIRMATION_GRACE_MS))
             val controlKeysJob = async { sophi.awaitControlKeys('T', onToggle = {}, onKey = onKey) }
-            sophi.awaitConfirmation(true) shouldBe ConfirmAnswer.YES
+            sophi.awaitConfirmation(yac) shouldBe ConfirmAnswer.YES
             controlKeysJob.cancel()
         }
     }
@@ -112,7 +126,7 @@ class SophiTerminalTest : FunSpec({
     test("a paste during a confirmation doesn't answer it") {
         val sophi = SophiTerminal(terminalWithInput("\u001b[200~n a\u001b[201~y"), now = pastGrace())
         val controlKeysJob = async { sophi.awaitControlKeys('T', onToggle = {}, onKey = {}) }
-        sophi.awaitConfirmation(true) shouldBe ConfirmAnswer.YES
+        sophi.awaitConfirmation(yac) shouldBe ConfirmAnswer.YES
         controlKeysJob.cancel()
     }
 

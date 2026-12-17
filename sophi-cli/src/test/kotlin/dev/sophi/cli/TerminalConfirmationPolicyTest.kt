@@ -88,10 +88,10 @@ class TerminalConfirmationPolicyTest : FunSpec({
         val rules = rulesAt(file, dir)
         val policy = TerminalConfirmationPolicy(Terminal(terminalInterface = recorder), input, rules)
         runBlocking { policy.confirm(listOf(alwaysRequest)) } shouldBe mapOf("c1" to true)
-        recorder.output() shouldContain "a=always"
+        recorder.output() shouldContain "b=always"
         recorder.output() shouldContain "git status"
         rulesAt(file, dir).active shouldBe listOf(gitStatus)
-        input.offers shouldBe listOf(true)
+        input.offers shouldBe listOf(listOf(ConfirmAnswer.YES, ConfirmAnswer.ALWAYS, ConfirmAnswer.NO))
     }
 
     test("a is not offered when a request has no alwaysAllow") {
@@ -100,8 +100,8 @@ class TerminalConfirmationPolicyTest : FunSpec({
         val input = ScriptedInputSource(emptyList(), listOf(true))
         val policy = TerminalConfirmationPolicy(Terminal(terminalInterface = recorder), input, rulesAt(dir.resolve("p.json"), dir))
         runBlocking { policy.confirm(listOf(bashRequest)) } shouldBe mapOf("c1" to true)
-        recorder.output() shouldNotContain "a=always"
-        input.offers shouldBe listOf(false)
+        recorder.output() shouldNotContain "b=always"
+        input.offers shouldBe listOf(listOf(ConfirmAnswer.YES, ConfirmAnswer.NO))
     }
 
     test("a failed rule write warns and still allows the call") {
