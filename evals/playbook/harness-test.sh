@@ -188,8 +188,25 @@ Machine: M · context: detected · runs per case: 3 valid
 bad=""; while IFS= read -r l; do [ -n "$l" ] && ! grep -qxF -- "$l" <<< "$out" && bad="$bad [$l]"; done <<< "$nl"
 if [ -z "$bad" ]; then echo "ok   numbers.sh --against: table, regression, void and rate rows"; else echo "FAIL numbers.sh missing:$bad"; echo "$out"; fails=$((fails+1)); fi
 out="$(RESULTS=$R "$PB/numbers.sh" --machine M rel-t2 2>&1)"
-if grep -qxF '| regression | coding-1 | 1/3 (no baseline) | - |' <<< "$out" && grep -qxF '| **coding with undo** | **block** | **done** | not gating |' <<< "$out"
-then echo "ok   numbers.sh without --against: no baseline, block done"; else echo "FAIL numbers.sh no --against: $out"; fails=$((fails+1)); fi
+if grep -qxF '| regression | coding-1 | 1/3 (no baseline) | - |' <<< "$out" && grep -qxF '| **coding with undo** | **block** | not yet | not gating |' <<< "$out"
+then echo "ok   numbers.sh: regression cases coding-3, tool-2 never run, coding-2 1/1 -> block not yet"; else echo "FAIL numbers.sh under-run regression: $out"; fails=$((fails+1)); fi
+# gate fixtures: every case 3/3 at abc1234 under rel-g, then the mutation passed on stdin
+RG="$(mktemp)"; M=qwen/qwen3-8b
+gate() {  # gate <sed expr applied to the whole file> <extra rows>
+  { for c in undo-1 undo-2 undo-3 coding-1 coding-2 coding-3 tool-2; do row 2026-12-22 $c rel-g $M pass pass pass; done; printf '%s' "$2"; } | sed "$1" > "$RG"
+  RESULTS=$RG "$PB/numbers.sh" --machine M rel-g 2>&1; }
+gcheck() {  # gcheck <name> <expected block cell> <expected text or ''> <sed> <extra rows>
+  local out; out="$(gate "$4" "$5")"
+  if grep -qxF "| **coding with undo** | **block** | $2 |" <<< "$out" && { [ -z "$3" ] || grep -qF "$3" <<< "$out"; }
+  then echo "ok   numbers.sh gate: $1"; else echo "FAIL numbers.sh gate $1: $out"; fails=$((fails+1)); fi
+}
+gcheck "full 3/3 everywhere reads done" '**done**' '' p ''
+gcheck "3 of 7 valid reads not yet (re-runs do not pile up)" 'not yet' '' p "$(row 2026-12-22 undo-1 rel-g $M fail fail fail fail)
+"
+gcheck "mixed commits read not yet and the heading says so" 'not yet' 'mixed commits' p "$(row 2026-12-23 undo-1 rel-g $M pass | sed 's/abc1234/def5678/')
+"
+gcheck "+dirty commit reads not yet and the heading says so" 'not yet' 'dirty tree' 's/abc1234/abc1234+dirty/' ''
+rm -f "$RG"
 err="$(RESULTS=$R "$PB/numbers.sh" --machine M rel-nope 2>&1 >/dev/null)"; rc=$?
 if [ $rc -eq 1 ] && grep -q rel-nope <<< "$err"; then echo "ok   numbers.sh with a label that has no rows exits 1 and names it"; else echo "FAIL unknown label: rc=$rc '$err'"; fails=$((fails+1)); fi
 RESULTS=$R "$PB/numbers.sh" rel-t2 >/dev/null 2>&1; rc=$?

@@ -44,6 +44,10 @@ private fun fakeExecutable(dir: Path, name: String, body: String): List<String> 
 private val TEST_PROVIDER = ResolvedProvider("local", "http://127.0.0.1:1/v1", "m", 8192, null, emptyList())
 
 class ProposalImplementCommandTest : FunSpec({
+    test("a relative --worktrees-parent is made absolute for invoke_claude_code") {
+        absoluteWorktreesParent("wt").isAbsolute shouldBe true
+    }
+
     test("errors and does nothing when the kill switch is off") {
         val home = tempdir().toPath()
         val store = ProposalStore(home.resolve("proposals.jsonl"))

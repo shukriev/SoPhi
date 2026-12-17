@@ -51,8 +51,13 @@ def count(rs, case, m):  # (passes, valid)
 def cell(p, v):
     return "-" if v == 0 else f"{p}/{v}" + ("*" if v < 3 else "")
 
+# The gate counts only the reference model's rows at the commit of its newest row; several commits or +dirty = not yet.
+refrows = [r for r in sel if (r[7] or "unknown") == ref]
+gcommit = refrows[-1][8] if refrows else sel[-1][8]
+gate = [r for r in refrows if r[8] == gcommit]
+why = "mixed commits" if len(gate) != len(refrows) else "dirty tree" if gcommit.endswith("+dirty") else ""
 d = max(r[0] for r in sel)
-print(f"## {labels[-1].removeprefix('rel-')} ({d}, commit {sel[-1][8]})\n")
+print(f"## {labels[-1].removeprefix('rel-')} ({d}, commit {gcommit}{', ' + why + ': not yet' if why else ''})\n")
 print(f"Machine: {machine} · context: detected · runs per case: 3 valid\n")
 print("| block | case | " + " | ".join(models) + " |")
 print("|---|---|" + "---|" * len(models))
@@ -78,8 +83,9 @@ for line in blocks.splitlines():
         print(f"| regression | {c} | " + " | ".join(out) + " |")
     st = []
     for m in models:
-        cs = [count(sel, c, m) for c in cases]
-        st.append("not gating" if m != ref else "regressed" if dropped[m] else "**done**" if all(v >= 3 and p >= 2 for p, v in cs) else "not yet")
+        ok = lambda c: (lambda p, v: v >= 3 and 3 * p >= 2 * v)(*count(gate, c, m))  # 2 of 3 valid, at least 3 valid
+        runs3 = all(count(gate, c, m)[1] >= 3 for c in reg)  # a missing baseline never blocks; a missing run does
+        st.append("not gating" if m != ref else "regressed" if dropped[m] else "**done**" if not why and runs3 and all(ok(c) for c in cases) else "not yet")
     print(f"| **{name}** | **block** | " + " | ".join(st) + " |")
 def tot(rs, m, cs=None):
     v = [r for r in rs if (r[7] or "unknown") == m and r[4] != "void" and (cs is None or r[1] in cs)]

@@ -384,7 +384,7 @@ class PlanRunner(
         val verdict = (response as? LLMResponse.Text)?.content?.substringAfterLast("</think>") ?: return JudgeVerdict(false, "")
         return JudgeVerdict(
             verdict.trim().trimStart('*', '`', '"', '\'').uppercase().startsWith("YES"),
-            verdict.trim().take(160)
+            verdict.trim().replace(Regex("\\s+"), " ").take(160)
         )
     }
 }

@@ -796,6 +796,11 @@ class PlanRunnerTest : FunSpec({
         reason.substringAfter("judge said: \"").removeSuffix("\"").length shouldBe 160
     }
 
+    test("a multi-line judge answer is collapsed to one line in the replan reason") {
+        val (reason, _) = replanReasonRun(listOf("<think>hm</think>\nNO.\n\nThe CHANGELOG\tline is  missing", "YES"), StopCondition.LlmJudged)
+        reason shouldContain "judge said: \"NO. The CHANGELOG line is missing\""
+    }
+
     test("a ShellCheck all-done replan has no empty judge said") {
         val (reason, _) = replanReasonRun(emptyList(), StopCondition.ShellCheck("false"), maxReplans = 1)
         reason shouldBe "stop condition not met after all steps completed"

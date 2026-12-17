@@ -7,7 +7,7 @@ only the harness fixes that measurably help. Spec:
 ## One-time setup
 
 - `sophi-cli` jar built: `mvn -q -pl sophi-cli -am package -DskipTests`
-- LM Studio at `$LMSTUDIO_URL` (default `http://192.168.0.108:1234/v1`; export it when the address changes) serving `prism-ml/bonsai-27b` and `text-embedding-nomic-embed-text-v1.5` (any working embedding model will do: every run starts with an empty memory store) (override with `SOPHI_FLAGS`)
+- LM Studio at `$LMSTUDIO_URL` (default `http://192.168.0.108:1234/v1`; export it when the address changes) serving `qwen/qwen3-8b` (Q4_K_M) and `text-embedding-nomic-embed-text-v1.5` (any working embedding model will do: every run starts with an empty memory store) (override with `SOPHI_FLAGS`)
 - `npx` and a Chromium browser for `browser-1` (Brave by default; set `PLAYBOOK_BROWSER`)
 - a Calendar.app calendar named `Sophi Eval`, used for nothing else: every `assistant-1` setup deletes all its events (the first run asks for automation permission)
 - `BRAVE_SEARCH_API_KEY` exported (else `assistant-4` is skipped)
@@ -112,7 +112,12 @@ A turn line `!undo-from <k>` is a directive, not a prompt: `run.sh` keeps a copy
 `.before-undo`, then checks out the k-th user turn of the last session with its files.
 
 Only the reference model's column (`REF_MODEL`, default `qwen/qwen3-8b`) can read `done`, `regressed` or `not yet`
-in a block row. Every other model's column reads `not gating`.
+in a block row. Every other model's column reads `not gating`. For Ollama runs (`--model qwen3:8b`) set
+`REF_MODEL=qwen3:8b` when running `numbers.sh`, or that column is `not gating`.
+
+The gate counts only the reference model's rows at the commit of its newest row under the label: several commits or a
+`+dirty` commit reads `not yet`, a regression case needs 3 valid runs, and each case needs 2 of 3 passes. The commit is
+this checkout's HEAD, so rebuild the jar (`mvn -q -pl sophi-cli -am package -DskipTests`) before a release run.
 
 Build the published section (no model; blocks are listed in `numbers.sh`) and paste it into
 `docs/local-model-numbers.md`:
