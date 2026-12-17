@@ -22,6 +22,16 @@ class GoalRendererTest : FunSpec({
         autoExitTokenView = true
     )
 
+    test("a thought line flushed at ask_user's start does not redraw the spinner over the question") {
+        val output = mutableListOf<String>()
+        val screen = StringBuilder()
+        val r = GoalRenderer(AgentSession(id = "s"), plan(), LiveRegion(screen) { 80 }, { output.add(it) }, autoExitTokenView = true)
+        r.handleTurnEvent(TurnEvent.ReasoningToken("hmm"))
+        r.handleTurnEvent(TurnEvent.ToolCallStarted("ask_user", "{}"))
+        output.single() shouldContain "Thought for"
+        screen.toString() shouldBe ""
+    }
+
     test("StepStarted prints a step header") {
         val output = mutableListOf<String>()
         val r = renderer(AgentSession(id = "s"), output)

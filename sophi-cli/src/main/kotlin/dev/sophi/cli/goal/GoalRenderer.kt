@@ -48,7 +48,7 @@ class GoalRenderer(
             is StreamingTurnPresenter.Rendered.ToolLine -> {
                 liveRegion.clear()
                 output(rendered.text)
-                render()
+                if (!presenter.confirmationPending) render()
             }
             null -> Unit
         }
