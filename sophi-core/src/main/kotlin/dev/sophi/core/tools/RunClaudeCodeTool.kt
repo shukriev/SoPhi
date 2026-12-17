@@ -1,5 +1,7 @@
 package dev.sophi.core.tools
 
+import dev.sophi.core.permissions.PermissionSubject
+import dev.sophi.core.permissions.absolutePathSubject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
@@ -7,6 +9,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 
 @Serializable
@@ -47,6 +50,11 @@ class RunClaudeCodeTool(
     override fun ruleVerdict(argumentsJson: String): RuleVerdict = RuleVerdict.HIGH_RISK
 
     private val json = Json { ignoreUnknownKeys = true }
+
+    /** The absolute real project path, so a rule can scope to one project. Null (ask, no "always") if it can't be told. */
+    override fun permissionSubjects(argumentsJson: String): List<PermissionSubject>? = runCatching {
+        absolutePathSubject(Path.of(json.decodeFromString(RunClaudeCodeArgs.serializer(), argumentsJson).projectPath))
+    }.getOrNull()?.let { listOf(it) }
 
     override suspend fun execute(argumentsJson: String): String = withContext(Dispatchers.IO) {
         val args = json.decodeFromString(RunClaudeCodeArgs.serializer(), argumentsJson)

@@ -5,6 +5,7 @@ import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import kotlinx.coroutines.runBlocking
 import java.nio.file.Path
+import kotlin.io.path.invariantSeparatorsPathString
 import kotlin.io.path.createTempDirectory
 import kotlin.io.path.writeText
 
@@ -31,6 +32,18 @@ class RunClaudeCodeToolTest : FunSpec({
             tool.execute("""{"project_path":"$dir","task":"t","timeout_seconds":5}""")
         }
         result.trim() shouldBe "stdin-closed"
+    }
+
+    test("its permission subject is the absolute real project path") {
+        val dir = projectDir(); val real = dir.toRealPath().invariantSeparatorsPathString
+        val tool = RunClaudeCodeTool()
+        fun subj(p: String) = tool.permissionSubjects("""{"project_path":"$p","task":"t"}""")?.map { it.text }
+        subj("$dir") shouldBe listOf(real)
+        subj("$dir/sub/../") shouldBe listOf(real)
+        subj(Path.of("").toAbsolutePath().resolve("proj").toString())!!.single().startsWith("/") shouldBe true
+        subj("relative/proj") shouldBe null
+        tool.permissionSubjects("{bad") shouldBe null
+        tool.ruleVerdict("""{"project_path":"$dir","task":"t"}""") shouldBe RuleVerdict.HIGH_RISK
     }
 
     test("name is invoke_claude_code") {

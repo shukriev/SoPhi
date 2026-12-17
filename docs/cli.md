@@ -117,6 +117,7 @@ The order is deny, then ask, then allow, then the usual risk tiers and confirmat
 - `bash`: each part of the command, after splitting on `&&`, `||`, `;`, `|`, newlines, `$( )`, backticks and subshells. A call is allowed only if every part is.
 - `read_file`, `write_file`, `edit_file`, `apply_patch`, `grep`, `glob`, `move_file`, `delete_file`: the path, relative to the project root when inside it (`./.env` and `src/../.env` both give `.env`), otherwise the absolute path.
 - `fetch_url`: the URL.
+- `invoke_claude_code`: the absolute real path of `project_path` (symlinks resolved), so "always" allows exactly that project.
 - Other tools have no subject, so only a rule without `pattern` applies.
 
 A project file can come from a cloned repo, so its `allow` rules do nothing until you trust them: `/permissions` lists them, `/permissions trust` activates the current ones (kept in `~/.sophi/permissions-trust.json`). Project `deny` and `ask` rules always apply. When a prompt can offer it, answering `a` (always) appends a project `allow` rule for exactly that command or path to `.sophi/permissions.json`, shows it first, and trusts it. A command with `*` in it is written escaped, so it only matches itself. A malformed rules file stops startup with an error naming the file, because ignoring it would drop deny rules silently.
