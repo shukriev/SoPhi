@@ -74,7 +74,7 @@ PTY cases (`console-1`, ids in `TTY_CASES`, or any case with `PLAYBOOK_TTY=1`) d
 a pseudo-terminal (`script`, macOS `/usr/bin/script`; 112 columns) instead of `--mode rpc`: run.sh sends the turn at the
 first `you ›`, answers every `● ` block with `A`, then `exit`. No `--god-mode`; a case may add Sophi flags in
 `flags_<fn>`. `!` directives are refused. The raw transcript is `tty.txt`; `checks/console.py <transcript> [--plan]
-[--status]` checks it. No `you ›` voids the run ("Sophi did not start").
+[--status]` checks it. No `you ›` voids the run ("Sophi did not start"). A PTY run has no `events.jsonl`, so the `--memory` switched-off void and the `/goal` Exhausted/Declined fail check do not fire in it.
 
 Run (LM Studio or Ollama serving the reference model; `ops-2` also needs the `Sophi Eval` calendar, else it is skipped
 at setup):

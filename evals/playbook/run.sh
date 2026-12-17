@@ -105,7 +105,10 @@ session() {
 }
 # The interactive console in a pty (bash 3.2: FIFO + polling). Sends each turn at a `you ›` prompt, `A` to every `● ` block
 # (script rejects a FIFO as stdin, hence the cat; a raw-key block after a 0.6 s grace; line-reading blocks get `A` + Enter), and `exit` after the last turn.
-STRIP=$'s/\x1b\\[[0-9;?]*[A-Za-z]//g; s/\x1b\\][^\x07]*\x07//g; s/\x1b[=>]//g'  # CSI, OSC, keypad-mode
+# CSI, OSC (ended by BEL or ST), keypad-mode; then per line keep only the text after the last CR (a spinner repaint
+# `\r ESC[0J` precedes a block with no newline). Same semantics as checks/console.py.
+STRIP=$'s/\x1b\\[[0-9;?]*[A-Za-z]//g; s/\x1b\\][^\x07\x1b]*(\x07|\x1b\\\\)//g; s/\x1b[=>]//g'
+strip_tty() { sed -E "$STRIP" "$1" | sed $'s/\r$//; s/.*\r//'; }
 tty_session() {
   local io pid turns=() l sent=0 answered=0 txt cnt hdrs nh h
   while IFS= read -r l; do
@@ -118,7 +121,7 @@ tty_session() {
   exec 5> "$io/in"
   while kill -0 $pid 2>/dev/null; do
     sleep 0.3
-    txt="$(sed "$STRIP" "$RUN/tty.txt" | tr -d '\r')"
+    txt="$(strip_tty "$RUN/tty.txt")"
     hdrs="$(grep '^● ' <<< "$txt")"; nh="$(grep -c . <<< "$hdrs")"
     if [ "$nh" -gt $answered ]; then
       h="$(sed -n "$((answered+1))p" <<< "$hdrs")"; sleep 0.6; answered=$((answered+1))
@@ -167,7 +170,7 @@ gs="$(jq -r 'select(.type == "turn_ended") | .goalStatus // empty | select(test(
 # A void run is not evidence about Sophi: it's excluded from pass counts (README A/B) and re-run.
 void=""
 if [ $is_tty = yes ]; then  # the transcript stands in for events.jsonl
-  T="$(sed "$STRIP" "$RUN/tty.txt" 2>/dev/null)"
+  T="$(strip_tty "$RUN/tty.txt" 2>/dev/null)"
   grep -qF 'you ›' <<< "$T" || void="Sophi did not start (see stderr.txt)"
 grep -qs 'evals/playbook' "$S"/*.jsonl && void="the session touched evals/playbook — it may have seen the answers"
   grep -qF '[error:' <<< "$T" && void="the model backend errored mid-run"
