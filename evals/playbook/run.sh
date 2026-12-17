@@ -76,7 +76,7 @@ undo_from() {
 sophi_cmd() {
   local p=() i
   for ((i=0; i<${#FLAGS[@]}; i++)); do
-    case "${FLAGS[i]}" in --provider|--base-url|--model|--max-tokens|--llm-timeout-seconds) p+=("${FLAGS[i]}" "${FLAGS[i+1]}") ;; esac
+    case "${FLAGS[i]}" in --provider|--base-url|--model|--max-tokens|--llm-timeout-seconds) p+=("${FLAGS[i]}" "${FLAGS[i+1]}") ;; --model=*) p+=("${FLAGS[i]}") ;; esac
   done
   HOME="$SHOME" PATH="$SPATH" java -Duser.home="$RUN/home" -jar "$JAR" "$@" "${p[@]}" < /dev/null
 }
@@ -139,8 +139,8 @@ case " ${FLAGS[*]} " in *" --memory "*) jq -es 'any(.[]; .type == "ready" and .m
 [ -n "$void" ] && { echo "VOID: $void"; result=void; }
 [ -e "$RUN/.timed-out" ] && { echo "TIMEOUT: run exceeded ${CAP}s, scored fail (too slow is a result, not a void)"; result=fail; }
 # Columns 8, 9: the model (value after --model) and this checkout's HEAD commit (rebuild the jar first), so a table can tell runs apart.
-model=""; for ((i=0; i<${#FLAGS[@]}; i++)); do [ "${FLAGS[i]}" = --model ] && model="${FLAGS[i+1]}"; done
-commit="$(git -C "$PB" rev-parse --short HEAD 2>/dev/null)"; git -C "$PB" diff --quiet HEAD 2>/dev/null || commit="$commit+dirty"
+model=""; for ((i=0; i<${#FLAGS[@]}; i++)); do case "${FLAGS[i]}" in --model) model="${FLAGS[i+1]}" ;; --model=*) model="${FLAGS[i]#--model=}" ;; esac; done
+commit="$(git -C "$PB" rev-parse --short HEAD 2>/dev/null)"; [ -z "$(git -C "$PB" status --porcelain 2>/dev/null)" ] || commit="$commit+dirty"  # untracked files count too
 printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date +%F)" "$id" "$n" "${AB_LABEL:-baseline}" "$result" "$delegated" "$RUN" "$model" "$commit" >> "$RESULTS"
 echo "case=$id run=$n result=$result delegated=$delegated"
 echo "RUN=$RUN  (events.jsonl, stderr.txt, home/.sophi/sessions/*.jsonl, home/.sophi/learning/)"

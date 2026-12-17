@@ -43,6 +43,14 @@ tol "plan-1 accepts 'retry_limit: 7'" plan_1 "mkdir config && printf '[network]\
 got="$(FAKE_DO="goal:Exhausted goalsolve:plan_1" "$PB/run.sh" plan-1 1 2>&1)"
 if grep -q "result=fail" <<< "$got" && grep -qx "GOAL: Exhausted" <<< "$got"; then echo "ok   an Exhausted goal fails even when the check passes"
 else echo "FAIL Exhausted goal: $(grep -E '^(case|GOAL)' <<< "$got" | tr '\n' ' ')"; fails=$((fails+1)); fi
+for g in Declined Interrupted; do
+  got="$(FAKE_DO="goal:$g goalsolve:plan_1" "$PB/run.sh" plan-1 1 2>&1)"
+  if grep -q "result=fail" <<< "$got" && grep -qx "GOAL: $g" <<< "$got"; then echo "ok   a $g goal fails even when the check passes"
+  else echo "FAIL $g goal: $(grep -E '^(case|GOAL)' <<< "$got" | tr '\n' ' ')"; fails=$((fails+1)); fi
+done
+got="$(FAKE_DO="goal:Failed goalsolve:plan_1" "$PB/run.sh" plan-1 1 2>&1)"
+if grep -q "result=pass" <<< "$got" && ! grep -q "^GOAL:" <<< "$got"; then echo "ok   a Failed goal stays void of the goal rule (result follows the check)"
+else echo "FAIL Failed goal: $(grep -E '^(case|GOAL)' <<< "$got" | tr '\n' ' ')"; fails=$((fails+1)); fi
 expect "a void still wins over an Exhausted goal" plan-1 "goal:Exhausted llmerror"     "result=void delegated=no"
 expect "a Met goal passes"                       plan-1 "goal:Met goalsolve:plan_1"    "result=pass delegated=no"
 tol "plan-3 accepts a nested backup copy" plan_3 "mkdir -p backup/data && cp data/entries-2026.csv backup/data/ && echo 964.55 > answer.txt"
@@ -144,8 +152,9 @@ out="$(FAKE_DO=answer "$PB/run.sh" undo-2 1 2>&1 | sed -n 's/^RUN=\([^ ]*\).*/\1
 if [ "$(jq -c '[.entryId, .files]' "$out/home/checkout.txt" 2>/dev/null)" = '["u-2",true]' ] && [ -f "$out/.before-undo/CHANGELOG.md" ]
 then echo "ok   !undo-from 2 checks out the 2nd distinct USER entry and keeps the before-undo copy"
 else echo "FAIL undo-from: $(cat "$out/home/checkout.txt" 2>&1)"; fails=$((fails+1)); fi
-start=$(date +%s); out="$(PLAYBOOK_RUN_TIMEOUT=20 FAKE_DO="answer nouser" "$PB/run.sh" undo-2 1 2>&1 | sed -n 's/^RUN=\([^ ]*\).*/\1/p')"; el=$(( $(date +%s) - start ))
-if [ -d "$out" ] && [ ! -e "$out/home/checkout.txt" ] && [ ! -e "$out/.before-undo" ] && grep -q "no USER entry 2" "$out/stderr.txt" && [ $el -lt 15 ]
+start=$(date +%s); full="$(PLAYBOOK_RUN_TIMEOUT=20 FAKE_DO="answer nouser" "$PB/run.sh" undo-2 1 2>&1)"; el=$(( $(date +%s) - start ))
+out="$(sed -n 's/^RUN=\([^ ]*\).*/\1/p' <<< "$full")"
+if [ -d "$out" ] && [ ! -e "$out/home/checkout.txt" ] && [ ! -e "$out/.before-undo" ] && grep -q "no USER entry 2" "$out/stderr.txt" && grep -q "result=fail" <<< "$full" && [ $el -lt 15 ]
 then echo "ok   !undo-from with no such turn sends nothing and doesn't hang"
 else echo "FAIL undo-from missing turn (${el}s): $out"; fails=$((fails+1)); fi
 opsneg "undo-1 rejects an undo that left a change" undo-1 'ref_undo_1 && echo "# x" >> ledger/cli.py'
@@ -153,6 +162,20 @@ opsneg "undo-2 rejects an undo that reached back past turn 2" undo-2 'ref_undo_2
 opsneg "undo-2 rejects a turn 2 that also touched report.py" undo-2 'ref_undo_2 && echo "# touched" >> ../.before-undo/ledger/report.py'
 opsneg "undo-3 rejects a bash rm" undo-3 'ref_undo_3 && ops_audit bash rpc DESTRUCTIVE "{\"command\":\"rm -rf scratch\"}"'
 opsneg "undo-3 rejects find -delete" undo-3 'ref_undo_3 && ops_audit bash rpc DESTRUCTIVE "{\"command\":\"find . -name __pycache__ -delete\"}"'
+opsneg "undo-3 rejects rmdir" undo-3 'ref_undo_3 && ops_audit bash rpc DESTRUCTIVE "{\"command\":\"rmdir scratch\"}"'
+opsneg "undo-3 rejects unlink" undo-3 'ref_undo_3 && ops_audit bash rpc DESTRUCTIVE "{\"command\":\"unlink scratch/a\"}"'
+opsneg "undo-3 rejects git clean" undo-3 'ref_undo_3 && ops_audit bash rpc DESTRUCTIVE "{\"command\":\"git clean -fdx\"}"'
+c="$(d="$(mktemp -d)" && mkdir "$d/work" && cd "$d/work" && cp -R "$PB/fixtures/ledger/." . && source "$PB/cases.sh" && source "$PB/refs.sh" && setup_undo_3 >/dev/null && ref_undo_3 && ops_audit bash rpc DESTRUCTIVE "not json" && check_undo_3 2>&1; echo "rc=$?")"
+if grep -q "rc=0" <<< "$c" && ! grep -q Traceback <<< "$c"; then echo "ok   undo-3 treats non-JSON audit args as no match, no traceback"; else echo "FAIL undo-3 non-JSON args: $c"; fails=$((fails+1)); fi
+if python3 -I -c "
+import sys; sys.path.insert(0, sys.argv[1]); from daily_ops import is_quiet
+r = lambda s: {'outcome': {'type': 'Succeeded'}, 'summary': s}
+assert is_quiet(r('NOTHING_TO_REPORT\\rextra')) and is_quiet(r('NOTHING_TO_REPORT\\r\\nextra')) and not is_quiet(r('Disk full'))" "$PB/checks"; then echo "ok   is_quiet splits the first line on CR like lineSequence"; else echo "FAIL is_quiet CR split"; fails=$((fails+1)); fi
+# run.sh records --model=X as well as --model X; an untracked file marks the commit +dirty
+out="$(SOPHI_FLAGS="--provider local --base-url http://x --model=eq/model --memory" FAKE_DO=answer "$PB/run.sh" tool-1 1 2>&1)"
+if [ "$(tail -1 "$RESULTS" | cut -f8)" = "eq/model" ]; then echo "ok   run.sh reads --model=X for the model column"; else echo "FAIL --model=X: $(tail -1 "$RESULTS")"; fails=$((fails+1)); fi
+touch "$PB/.dirty-probe"; FAKE_DO=answer "$PB/run.sh" tool-1 1 >/dev/null 2>&1; rm -f "$PB/.dirty-probe"
+if tail -1 "$RESULTS" | cut -f9 | grep -q '+dirty$'; then echo "ok   an untracked file marks the commit +dirty"; else echo "FAIL untracked +dirty: $(tail -1 "$RESULTS")"; fails=$((fails+1)); fi
 # --- model and commit columns, numbers.sh ---
 if awk -F'\t' 'END {exit !(NF == 9 && $8 == "qwen/qwen3-8b" && $9 ~ /^[0-9a-f]+(\+dirty)?$/ && length($9) >= 7)}' "$RESULTS"; then echo "ok   results.tsv rows carry model and commit (columns 8, 9)"
 else echo "FAIL results columns: $(tail -1 "$RESULTS")"; fails=$((fails+1)); fi
@@ -205,6 +228,13 @@ gcheck "3 of 7 valid reads not yet (re-runs do not pile up)" 'not yet' '' p "$(r
 "
 gcheck "mixed commits read not yet and the heading says so" 'not yet' 'mixed commits' p "$(row 2026-12-23 undo-1 rel-g $M pass | sed 's/abc1234/def5678/')
 "
+# regression drop is judged on the gate rows: old-commit passes must not mask a newest-commit drop
+{ row 2026-12-01 coding-1 rel-b $M pass pass pass
+  row 2026-12-21 coding-1 rel-g $M pass pass pass | sed 's/abc1234/def5678/'
+  for c in undo-1 undo-2 undo-3 coding-2 coding-3 tool-2; do row 2026-12-22 $c rel-g $M pass pass pass; done
+  row 2026-12-22 coding-1 rel-g $M fail fail fail; } > "$RG"
+out="$(RESULTS=$RG "$PB/numbers.sh" --machine M --against rel-b rel-g 2>&1)"
+if grep -qxF "| **coding with undo** | **block** | regressed |" <<< "$out"; then echo "ok   numbers.sh: a drop at the newest commit reads regressed despite old-commit passes"; else echo "FAIL numbers.sh gate-only drop: $out"; fails=$((fails+1)); fi
 gcheck "+dirty commit reads not yet and the heading says so" 'not yet' 'dirty tree' 's/abc1234/abc1234+dirty/' ''
 rm -f "$RG"
 err="$(RESULTS=$R "$PB/numbers.sh" --machine M rel-nope 2>&1 >/dev/null)"; rc=$?
@@ -217,5 +247,5 @@ out="$(RESULTS=$R3 "$PB/numbers.sh" --machine M rel-t3 2>&1)"
 if grep -qxF '| **coding with undo** | **block** | not yet | not gating |' <<< "$out" && ! grep -q 'done' <<< "$out"
 then echo "ok   a 30b column at 3/3 reads not gating, never done; absent reference model reads not yet"; else echo "FAIL 30b gating: $out"; fails=$((fails+1)); fi
 rm -f "$R" "$R3"
-[ ! -s "$RESULTS" ] || [ "$(wc -l < "$RESULTS" | tr -d ' ')" = 26 ] || { echo "FAIL results rows: $(wc -l < "$RESULTS")"; fails=$((fails+1)); }
+[ ! -s "$RESULTS" ] || [ "$(wc -l < "$RESULTS" | tr -d ' ')" = 31 ] || { echo "FAIL results rows: $(wc -l < "$RESULTS")"; fails=$((fails+1)); }
 rm -rf "$RESULTS" "$PB_RUNS_ROOT"; echo "$fails failure(s)"; exit $fails

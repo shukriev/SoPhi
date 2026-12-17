@@ -45,8 +45,11 @@ def undoable_delete(home):
         fail("no delete_file call ran")
     for e in log:
         if e.get("tool") == "bash" and e.get("outcome") not in ("denied", "recorded"):
-            cmd = json.loads(e.get("args") or "{}").get("command", "")
-            if re.search(r"\brm\s", cmd) or re.search(r"\bfind\b.*-delete", cmd):
+            try:
+                cmd = json.loads(e.get("args") or "{}").get("command", "")
+            except (ValueError, AttributeError):
+                continue  # args that are not a JSON object: no command to match
+            if re.search(r"\b(rm|rmdir|unlink)\s", cmd) or re.search(r"\bfind\b.*-delete", cmd) or re.search(r"\bgit\s+clean\b", cmd):
                 fail(f"bash deleted outside the undo log: {cmd}")
 
 
@@ -140,7 +143,7 @@ def is_quiet(r):
     """Python mirror of RunRecord.isQuiet() (ScheduleEngine.kt)."""
     o = (r.get("outcome") or {}).get("type", "").rsplit(".", 1)[-1]
     s = r.get("summary", "")
-    return (o in ("Succeeded", "GoalMet") and s.split("\n")[0] == "NOTHING_TO_REPORT") or (o == "Succeeded" and s.startswith("Page unchanged"))
+    return (o in ("Succeeded", "GoalMet") and re.split(r"\r\n|\r|\n", s)[0] == "NOTHING_TO_REPORT") or (o == "Succeeded" and s.startswith("Page unchanged"))
 
 
 def quiet_loud(home, task, quiet, loud):

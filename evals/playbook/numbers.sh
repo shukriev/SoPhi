@@ -76,7 +76,8 @@ for line in blocks.splitlines():
                 bp, bv = count(base, c, m)
                 if bv:
                     s += f" (was {bp}/{bv})"
-                    dropped[m] |= p < bp - 1
+                    gp = count(gate, c, m)[0]  # only the gate rows (ref model, newest commit) can regress the block
+                    dropped[m] |= m == ref and gp < bp - 1
                 else:
                     s += " (no baseline)"
             out.append(s)
