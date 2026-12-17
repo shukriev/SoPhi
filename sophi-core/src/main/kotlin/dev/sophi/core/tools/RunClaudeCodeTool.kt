@@ -1,5 +1,7 @@
 package dev.sophi.core.tools
 
+import dev.sophi.core.permissions.PermissionSubject
+import dev.sophi.core.permissions.absolutePathSubject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
@@ -7,6 +9,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 
 @Serializable
@@ -48,8 +51,20 @@ class RunClaudeCodeTool(
 
     private val json = Json { ignoreUnknownKeys = true }
 
+    /** The absolute real project path, so a rule can scope to one project. Null (ask, no "always") if it can't be told. */
+    override fun permissionSubjects(argumentsJson: String): List<PermissionSubject>? = runCatching {
+        absolutePathSubject(Path.of(json.decodeFromString(RunClaudeCodeArgs.serializer(), argumentsJson).projectPath))
+    }.getOrNull()?.let { listOf(it) }
+
     override suspend fun execute(argumentsJson: String): String = withContext(Dispatchers.IO) {
         val args = json.decodeFromString(RunClaudeCodeArgs.serializer(), argumentsJson)
+        // The directory the permission subject named, not the raw string: what was approved is what runs.
+        val path = try { Path.of(args.projectPath) } catch (_: java.nio.file.InvalidPathException) {
+            return@withContext "Error: project_path contains invalid characters (NUL?)"
+        }
+        val dir = absolutePathSubject(path)?.text
+            ?: return@withContext "Error: project_path must be an absolute path: ${args.projectPath}"
+        if (!File(dir).isDirectory) return@withContext "Error: project_path is not an existing directory: ${args.projectPath}"
         val command = claudeCommand + buildList {
             add("-p"); add(args.task)
             add("--permission-mode"); add(args.permissionMode)
@@ -59,7 +74,7 @@ class RunClaudeCodeTool(
             }
         }
         val process = ProcessBuilder(command)
-            .directory(File(args.projectPath))
+            .directory(File(dir))
             .redirectErrorStream(true)
             .start()
         // Nothing is ever written to its stdin: leave the pipe open and `claude -p` waits for it,

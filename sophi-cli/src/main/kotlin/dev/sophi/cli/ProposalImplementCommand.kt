@@ -20,6 +20,9 @@ import dev.sophi.schedule.store.ProposalStore
 import kotlinx.coroutines.runBlocking
 import java.nio.file.Path
 
+/** invoke_claude_code rejects a relative project_path, so a relative --worktrees-parent is resolved here. */
+internal fun absoluteWorktreesParent(s: String): Path = Path.of(s).toAbsolutePath()
+
 private val defaultWorktreesParent: Path = Path.of(System.getProperty("user.home"), ".sophi", "selfmod", "worktrees")
 private val defaultAuditLogPath: Path = Path.of(System.getProperty("user.home"), ".sophi", "schedule", "shadow-pr-audit.jsonl")
 private val defaultRepoRoot: Path = Path.of(System.getProperty("user.dir"))
@@ -174,7 +177,7 @@ class ProposalImplementCommand : CliktCommand(name = "implement", help = "Implem
         val store = ProposalStore(Path.of(System.getProperty("user.home"), ".sophi", "schedule", "proposals.jsonl"))
         ProposalImplement(
             proposalId = id, store = store, enabled = enabled, repoRoot = repoRoot,
-            worktreesParent = Path.of(worktreesParentStr), claudeCodeTool = RunClaudeCodeTool(),
+            worktreesParent = absoluteWorktreesParent(worktreesParentStr), claudeCodeTool = RunClaudeCodeTool(),
             evalsDirOverride = repoRoot.resolve(evalsDirStr), configVersionId = configVersion,
             versioningHome = Path.of(versioningHomeStr), provider = { provider.resolveAndWarn() },
             apiKeyOption = provider.apiKey, budgetMinutes = budgetMinutes,
@@ -198,5 +201,5 @@ class ProposalCleanupCommand : CliktCommand(name = "cleanup", help = "Remove a s
     private val id: String by argument()
     private val worktreesParentStr: String by option("--worktrees-parent").default(defaultWorktreesParent.toString())
 
-    override fun run() = ProposalCleanup(Path.of(worktreesParentStr), id, defaultRepoRoot) { echo(it) }.run()
+    override fun run() = ProposalCleanup(absoluteWorktreesParent(worktreesParentStr), id, defaultRepoRoot) { echo(it) }.run()
 }

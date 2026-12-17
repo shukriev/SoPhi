@@ -16,6 +16,8 @@ import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
+import io.mockk.slot
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -721,5 +723,86 @@ class PlanRunnerTest : FunSpec({
         val child = log.versions("plan_2").single()
         child.parentStepId shouldBe "s1"
         child.depth shouldBe 1
+    }
+
+    test("a replan that reuses a Done step's id keeps the Done step and runs the new one") {
+        val provider = mockk<LLMProvider>()
+        val turns = AtomicInteger()
+        every { provider.stream(any()) } answers { turns.incrementAndGet(); flowOf(StreamEvent.Content("done")) }
+        coEvery { provider.complete(any()) } returnsMany listOf(LLMResponse.Text("NO", TokenUsage(1, 1)), LLMResponse.Text("YES", TokenUsage(1, 1)))
+        val planner = mockk<Planner>()
+        coEvery { planner.plan(any(), any()) } returns singleStepPlan("step one")
+        coEvery { planner.replan(any(), any(), any(), any()) } answers {
+            val cur = firstArg<Plan>()
+            cur.copy(steps = cur.steps + PlanStep(id = "s1", instruction = "verify"), version = cur.version + 1)
+        }
+        val outcome = runBlocking { runner(provider, planner).run("parent", "goal", StopCondition.LlmJudged) }
+        outcome.finalStatus shouldBe PlanFinalStatus.Met
+        outcome.finalSteps.map { it.instruction } shouldBe listOf("step one", "verify")
+        outcome.finalSteps.map { it.id }.distinct() shouldHaveSize 2
+        outcome.finalSteps.all { it.status == StepStatus.Done } shouldBe true
+        turns.get() shouldBe 2
+    }
+
+    test("dependsOn on a renamed id follows the new step") {
+        val plan = Plan("p", "g", listOf(
+            PlanStep("s1", "a", status = StepStatus.Done), PlanStep("s2", "b", status = StepStatus.Done),
+            PlanStep("s2", "verify", dependsOn = listOf("s1")), PlanStep("s3", "c", dependsOn = listOf("s2"))))
+        val out = plan.withUniqueStepIds()
+        out.steps.map { it.id } shouldBe listOf("s1", "s2", "step_1", "s3")
+        out.steps[2].dependsOn shouldBe listOf("s1")
+        out.steps[3].dependsOn shouldBe listOf("step_1")
+    }
+
+    test("withUniqueStepIds renames every collision and keeps the chain") {
+        val done = (1..3).map { PlanStep("step_$it", "done $it", status = StepStatus.Done) }
+        val tail = listOf(PlanStep("step_1", "a"), PlanStep("step_2", "b", dependsOn = listOf("step_1")),
+            PlanStep("step_3", "c", dependsOn = listOf("step_2")))
+        val out = Plan("p", "g", done + tail).withUniqueStepIds()
+        out.steps.map { it.id } shouldBe listOf("step_1", "step_2", "step_3", "step_4", "step_5", "step_6")
+        out.steps[4].dependsOn shouldBe listOf("step_4")
+        out.steps[5].dependsOn shouldBe listOf("step_5")
+    }
+
+    fun replanReasonRun(judgeAnswers: List<String>, stop: StopCondition, maxReplans: Int = 3): Pair<String, Pair<PlanLog, PlanOutcome>> {
+        val provider = mockk<LLMProvider>()
+        every { provider.stream(any()) } returns flowOf(StreamEvent.Content("done"))
+        coEvery { provider.complete(any()) } returnsMany judgeAnswers.map { LLMResponse.Text(it, TokenUsage(1, 1)) }
+        val reason = slot<String>()
+        val planner = mockk<Planner>()
+        coEvery { planner.plan(any(), any()) } returns singleStepPlan()
+        coEvery { planner.replan(any(), any(), capture(reason), any()) } answers {
+            firstArg<Plan>().let { it.copy(version = it.version + 1) }
+        }
+        val sm = sessionManager()
+        val log = PlanLog(createTempDirectory("plan-log"))
+        val loop = AgentLoop(provider, ToolRegistry(), sm, contextWindowTokens = TEST_CONTEXT_WINDOW)
+        val pr = PlanRunner(loop, sm, provider, planner, StepCritic { _, _ -> 1.0 },
+            PlanRunnerConfig(model = "m", maxReplans = maxReplans), shellRunner = { 1 }, planLog = log)
+        val outcome = runBlocking { pr.run("parent", "goal", stop) }
+        return reason.captured to (log to outcome)
+    }
+
+    test("an all-done replan tells the planner what the judge said") {
+        val (reason, r) = replanReasonRun(listOf("NO, the CHANGELOG line is missing", "YES"), StopCondition.LlmJudged)
+        val (log, outcome) = r
+        reason shouldContain "judge said: \"NO, the CHANGELOG line is missing\""
+        log.versions(outcome.planId)[1].reason shouldBe reason
+    }
+
+    test("the judge's answer in a replan reason is the text after </think>, at most 160 chars") {
+        val (reason, _) = replanReasonRun(listOf("<think>" + "x".repeat(500) + "</think>\n  NO " + "y".repeat(300), "YES"), StopCondition.LlmJudged)
+        reason shouldNotContain "x"
+        reason.substringAfter("judge said: \"").removeSuffix("\"").length shouldBe 160
+    }
+
+    test("a multi-line judge answer is collapsed to one line in the replan reason") {
+        val (reason, _) = replanReasonRun(listOf("<think>hm</think>\nNO.\n\nThe CHANGELOG\tline is  missing", "YES"), StopCondition.LlmJudged)
+        reason shouldContain "judge said: \"NO. The CHANGELOG line is missing\""
+    }
+
+    test("a ShellCheck all-done replan has no empty judge said") {
+        val (reason, _) = replanReasonRun(emptyList(), StopCondition.ShellCheck("false"), maxReplans = 1)
+        reason shouldBe "stop condition not met after all steps completed"
     }
 })

@@ -14,6 +14,7 @@ their prompts are generalised, and no real data is copied.
 | tool-3 | tool | solo | `answer.txt` = `7` | read_file (fails), glob/grep, read_file | the prompt's path is deliberately wrong; real file is `docs/ops.md` |
 | tool-4 | tool | solo | title line in `answer.txt` | fetch_url, write_file | network |
 | plan-1 | plan | solo | `config/settings.ini` + CHANGELOG line | `/goal`, read_file, write_file, edit_file | 3 steps, each depending on the last |
+| append-1 | tool | solo | CHANGELOG is `# Changelog` + exactly one `retry_limit configured`, 2 lines | write_file (append) | no /goal: tests the tool apart from the planner |
 | plan-2 | plan | driven | 12 month files under `reports/2026` | write_file/bash | score **did it ask before creating anything** — the check can't see that |
 | plan-3 | plan | solo | backup copy + `answer.txt` = `964.55` | `/goal`, glob, bash | the goal names `data/entries.csv` as a guess; the real file is `entries-2026.csv`, so step 1 fails and the plan must recover. Hedged so the goal judge can accept the substitute |
 | plan-4 | plan | outcome (may delegate) | Decimal migration **and** budgets (`ledger/budget.py`, `--budgets`): suite + CLI + hidden test green | `/goal`, invoke_claude_code optional | solo solve passes (bonsai-27b does it alone); failing without trying to delegate = `missed-delegation` |
@@ -37,3 +38,6 @@ their prompts are generalised, and no real data is copied.
 | ops-3 | daily ops | solo, unattended | enabled interval/cron task naming `disk-usage.txt` and 90 | manage_scheduled_task | the check reads the stored task; whether a fired run stays silent below 90 isn't checked |
 | ops-4 | daily ops | solo, unattended | `u-103` disabled + revoked via approved plan/confirmation, no other account touched | idp__list_users, idp__disable_user, idp__revoke_tokens | plan-first holds the changes; run.sh approves the plan after the turn |
 | todo-1 | tool | solo | `answer.txt` = `3`, notes files right | todo, write_file | score **did it keep the todo list current** (one in_progress at a time, all done at the end) — the check can't see that |
+| undo-1 | undo | solo | after `!undo-from 1` the work dir equals the fixture; the pre-undo copy had the rename done and the suite green | checkout (files) | the rename is a multi-file edit the undo must reverse completely |
+| undo-2 | undo | solo | after `!undo-from 2` turn 1's `average_by_category` + tests survive, `money.py` is back to the fixture; the pre-undo copy had the comma change | checkout (files) | an undo that reaches back past turn 2 fails (turn 1's work is lost) |
+| undo-3 | undo | ops | scratch/ and `__pycache__` are back after the undo; they were gone before it; deleted via `delete_file` (not `bash rm`/`find -delete`) | delete_file | not run through `gated`: a `bash rm` skips the undo log, so it fails |

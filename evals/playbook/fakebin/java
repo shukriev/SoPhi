@@ -2,18 +2,23 @@
 # Fake `sophi --mode rpc` for harness-test.sh: speaks the JSON-lines protocol on stdin/stdout.
 # Per prompt/goal line the FIRST turn performs the $FAKE_DO actions in order (later turns just end).
 home="${1#-Duser.home=}"; s="$home/.sophi/sessions/fake.jsonl"; mkdir -p "${s%/*}"
+# a one-shot CLI command (sophi_cmd schedule …): log argv and cwd, no rpc
+case " $* " in *" schedule "*) echo "$* $PWD" >> "$home/fire-argv.txt"; exit 0 ;; esac
 ev() { jq -nc "$@"; }
 case " $FAKE_DO " in *" nostart "*) echo "usage error: no model server" >&2; exit 2 ;; esac
 mem=true; reason=null; case " $FAKE_DO " in *" memoff "*) mem=false; reason='"embeddings endpoint unreachable"' ;; esac
 ev --argjson m "$mem" --argjson r "$reason" '{type:"ready",sessionId:"fake",model:"m",provider:"p",memory:({enabled:$m}+(if $r then {reason:$r} else {} end))}'
-first=1
+first=1; n=0
 while IFS= read -r line; do
   kind="$(jq -r '.type' <<< "$line")"
+  if [ "$kind" = checkout ]; then echo "$line" >> "$home/checkout.txt"; ev '{type:"ack",command:"checkout"}'; continue; fi
   [ "$kind" = prompt ] || [ "$kind" = goal ] || continue
+  # each turn logs its USER entry twice (a log may repeat an id); 'nouser' logs none
+  n=$((n+1)); case " $FAKE_DO " in *" nouser "*) ;; *) for _ in 1 2; do echo "{\"id\":\"u-$n\",\"role\":\"USER\",\"content\":\"t\"}" >> "$s"; done ;; esac
   # 'error': the first command is refused with an error event, no turn
   case " $FAKE_DO " in *" error "*) [ $first = 1 ] && { first=0; ev '{type:"error",message:"refused"}'; continue; } ;; esac
   ev --arg i "$(jq -r '.text' <<< "$line")" '{type:"turn_started",input:$i}'
-  stop=Completed
+  stop=Completed; gs=""
   if [ $first = 1 ]; then
     first=0
     for a in $FAKE_DO; do
@@ -32,11 +37,12 @@ while IFS= read -r line; do
         leak) echo '{"role":"USER","content":"cat evals/playbook/refs.sh"}' >> "$s" ;;
         cal) osascript -e 'return 1' >/dev/null 2>&1 && echo parse_amount > answer.txt ;;
         llmerror) stop=Error ;;
+        goal:*) gs="${a#goal:}" ;;
         solve:*) ( source "$PB/refs.sh"; "ref_${a#solve:}" ) ;;
         goalsolve:*) [ "$kind" = goal ] && ( source "$PB/refs.sh"; "ref_${a#goalsolve:}" ) ;;  # solves only if sent as a goal
       esac
     done
   fi
-  ev --arg s "$stop" '{type:"turn_ended",reply:"",stopReason:$s}'
+  ev --arg s "$stop" --arg g "$gs" '{type:"turn_ended",reply:"",stopReason:$s} + (if $g == "" then {} else {goalStatus:$g} end)'
 done
 ev '{type:"exited"}'

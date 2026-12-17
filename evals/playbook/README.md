@@ -1,13 +1,13 @@
 # Claude × Sophi use-case playbook
 
-Measures the local Sophi (`prism-ml/bonsai-27b` on LM Studio) on 21 fixed cases (18 designed, 3 grown from real session failures), with Claude as the critic, and keeps
+Measures the local Sophi (Qwen3-8B Q4_K_M on LM Studio) on 21 fixed cases (18 designed, 3 grown from real session failures), with Claude as the critic, and keeps
 only the harness fixes that measurably help. Spec:
 `docs/superpowers/specs/2026-09-26-claude-sophi-usecase-playbook-design.md` (local, gitignored).
 
 ## One-time setup
 
 - `sophi-cli` jar built: `mvn -q -pl sophi-cli -am package -DskipTests`
-- LM Studio at `$LMSTUDIO_URL` (default `http://192.168.0.108:1234/v1`; export it when the address changes) serving `prism-ml/bonsai-27b` and `text-embedding-nomic-embed-text-v1.5` (any working embedding model will do: every run starts with an empty memory store) (override with `SOPHI_FLAGS`)
+- LM Studio at `$LMSTUDIO_URL` (default `http://192.168.0.108:1234/v1`; export it when the address changes) serving `qwen/qwen3-8b` (Q4_K_M) and `text-embedding-nomic-embed-text-v1.5` (any working embedding model will do: every run starts with an empty memory store) (override with `SOPHI_FLAGS`)
 - `npx` and a Chromium browser for `browser-1` (Brave by default; set `PLAYBOOK_BROWSER`)
 - a Calendar.app calendar named `Sophi Eval`, used for nothing else: every `assistant-1` setup deletes all its events (the first run asks for automation permission)
 - `BRAVE_SEARCH_API_KEY` exported (else `assistant-4` is skipped)
@@ -64,6 +64,12 @@ reach your real files. Every check also runs `gated`: any DESTRUCTIVE call in th
 without an approval (rule `rpc`, `user`, `plan` or `rule:allow`) fails the case, unless it is `move_file`/`delete_file`,
 which the move log undoes.
 
+A case may define `fire_<fn>` (like `check_<fn>`): run.sh calls it once after the sessions and the plan approvals, in the
+work dir, unless the run timed out (output in `fire.txt`). It fires scheduled work with `sophi_cmd <args…>`, which runs
+the Sophi CLI in the run home with only the provider flags (`sophi_cmd schedule run-due`). Under the fake Sophi, a
+`schedule` command is just logged to `home/fire-argv.txt`. `checks/daily_ops.py` also has `onboarded` (fake-idp
+`create_user` + `add_to_group`) and `quiet_loud` (a task's quiet and loud runs in `runs.jsonl`).
+
 Run (LM Studio or Ollama serving the reference model; `ops-2` also needs the `Sophi Eval` calendar, else it is skipped
 at setup):
 
@@ -85,3 +91,37 @@ The baseline (date, model and quant, server, commit, pass rate, each case's resu
 
 Release rule: run the full playbook before each tag, on the maintainer's Apple Silicon machine.
 A drop of more than 3 points in pass rate against `BASELINE.md` blocks the tag.
+
+A block is done when every one of its cases passes at least 2 of 3 valid runs on Qwen3-8B Q4_K_M, at the
+release's commit, and no case in its regression set dropped by more than one pass against the last published
+release. A valid run is one `run.sh` did not mark `void`. Regression sets (each re-run 3 times under the
+release's label with the block's own cases):
+
+| block | regression set |
+|---|---|
+| coding with undo | `coding-1`, `coding-2`, `coding-3`, `tool-2` |
+| runbooks | `ops-4` |
+| triggers and alerts | `ops-3`, `assistant-5` |
+| reports | `tool-3`, `ops-3` |
+| harness fixes | `plan-1`, `plan-2`, `plan-3` |
+
+`results.tsv` columns: date, case, run, label, result, delegated, run dir, 8 `model` (the `--model` value), 9
+`commit` (short HEAD of this checkout, `+dirty` with uncommitted changes). Older 7-column rows still read.
+
+A turn line `!undo-from <k>` is a directive, not a prompt: `run.sh` keeps a copy of the work dir as
+`.before-undo`, then checks out the k-th user turn of the last session with its files.
+
+Only the reference model's column (`REF_MODEL`, default `qwen/qwen3-8b`) can read `done`, `regressed` or `not yet`
+in a block row. Every other model's column reads `not gating`. For Ollama runs (`--model qwen3:8b`) set
+`REF_MODEL=qwen3:8b` when running `numbers.sh`, or that column is `not gating`.
+
+The gate counts only the reference model's rows at the commit of its newest row under the label: several commits or a
+`+dirty` commit reads `not yet`, a regression case needs 3 valid runs, and each case needs 2 of 3 passes. The commit is
+this checkout's HEAD, so rebuild the jar (`mvn -q -pl sophi-cli -am package -DskipTests`) before a release run.
+
+Build the published section (no model; blocks are listed in `numbers.sh`) and paste it into
+`docs/local-model-numbers.md`:
+
+```
+evals/playbook/numbers.sh --machine "<machine, server>" [--against <old-label>] <label>
+```

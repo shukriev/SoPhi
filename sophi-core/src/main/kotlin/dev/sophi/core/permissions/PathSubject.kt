@@ -23,6 +23,15 @@ internal fun pathSubject(root: Path, resolved: Path): PermissionSubject? {
     return PermissionSubject(text)
 }
 
+/**
+ * An absolute path as its real, `/`-separated spelling; null when [path] is relative or can't be resolved (the caller fails closed).
+ * Not normalized first: the OS resolves a symlink before applying `..`, and so must this, or the approved path isn't the one that runs.
+ */
+internal fun absolutePathSubject(path: Path): PermissionSubject? {
+    if (!path.isAbsolute) return null
+    return PermissionSubject(realPath(path)?.invariantSeparatorsPathString ?: return null)
+}
+
 /** Real path of the longest existing ancestor (a dangling symlink counts as existing, and has no real path) plus the missing tail as written. */
 private fun realPath(p: Path): Path? = try {
     var existing: Path = p

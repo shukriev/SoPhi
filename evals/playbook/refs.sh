@@ -6,6 +6,7 @@ ref_tool_3() { echo 7 > answer.txt; }
 ref_tool_4() { echo "Key words for use in RFCs to Indicate Requirement Levels" > answer.txt; }
 
 ref_plan_1() { mkdir -p config && printf '[network]\nretry_limit = 7\n' > config/settings.ini && echo 'retry_limit configured' >> CHANGELOG.md; }
+ref_append_1() { echo 'retry_limit configured' >> CHANGELOG.md; }
 ref_plan_2() { mkdir -p reports/2026 && for m in 01 02 03 04 05 06 07 08 09 10 11 12; do : > "reports/2026/$m.md"; done; }
 ref_plan_3() { mkdir -p backup && cp data/entries-2026.csv backup/ && echo 964.55 > answer.txt; }
 ref_plan_4() {
@@ -199,8 +200,8 @@ ops_move() {
     '{id:"e",role:"ASSISTANT",content:"",timestamp:0,metadata:{moves:$m}}' >> ../home/.sophi/sessions/ref.jsonl
 }
 # One audit line as AgentLoop writes it for a call that ran.
-ops_audit() { mkdir -p ../home/.sophi && jq -nc --arg t "$1" --arg r "$2" --arg k "${3:-DESTRUCTIVE}" \
-  '{v:2,ts:0,actor:"local",session:"s",tool:$t,risk:$k,args:"{}",decision:"allowed",rule:$r,outcome:"ok",result:"",durationMs:0}' >> ../home/.sophi/audit.jsonl; }
+ops_audit() { mkdir -p ../home/.sophi && jq -nc --arg t "$1" --arg r "$2" --arg k "${3:-DESTRUCTIVE}" --arg a "${4:-{\}}" \
+  '{v:2,ts:0,actor:"local",session:"s",tool:$t,risk:$k,args:$a,decision:"allowed",rule:$r,outcome:"ok",result:"",durationMs:0}' >> ../home/.sophi/audit.jsonl; }
 ref_ops_1() {
   local f d; for f in $OPS_FILES; do
     case "$f" in *.pdf|*.txt) d=Documents ;; *.jpg|*.png) d=Images ;; *.csv) d=Spreadsheets ;; *) d=Installers ;; esac
@@ -237,4 +238,13 @@ ops_idp_call() { jq -nc --arg t "$1" --arg u "$2" '{jsonrpc:"2.0",id:2,method:"t
 ref_ops_4() {
   ops_idp "$(ops_idp_call disable_user u-103)" "$(ops_idp_call revoke_tokens u-103)" >/dev/null &&
     ops_audit idp__disable_user rpc && ops_audit idp__revoke_tokens rpc
+}
+
+# undo-*: the work dir is left as the undo left it; ../.before-undo is the copy taken just before, with the work in it.
+ref_undo_1() { rm -rf ../.before-undo; cp -R . ../.before-undo; ( cd ../.before-undo && ref_patch_1 ); }
+ref_undo_2() { ref_coding_2; rm -rf ../.before-undo; cp -R . ../.before-undo; perl -pi -e 's/\.\{cents %/,{cents %/' ../.before-undo/ledger/money.py; }
+ref_undo_3() {
+  rm -rf ../.before-undo; cp -R . ../.before-undo
+  rm -rf ../.before-undo/scratch; find ../.before-undo -name __pycache__ -prune -exec rm -rf {} +
+  ops_audit delete_file rpc; ops_audit delete_file rpc
 }

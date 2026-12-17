@@ -40,6 +40,19 @@ tol() {  # tol <label> <case-fn> <shell that produces the variant>
   else echo "FAIL $1"; fails=$((fails+1)); fi
 }
 tol "plan-1 accepts 'retry_limit: 7'" plan_1 "mkdir config && printf '[network]\nretry_limit: 7  \n' > config/settings.ini && echo 'retry_limit configured' >> CHANGELOG.md"
+got="$(FAKE_DO="goal:Exhausted goalsolve:plan_1" "$PB/run.sh" plan-1 1 2>&1)"
+if grep -q "result=fail" <<< "$got" && grep -qx "GOAL: Exhausted" <<< "$got"; then echo "ok   an Exhausted goal fails even when the check passes"
+else echo "FAIL Exhausted goal: $(grep -E '^(case|GOAL)' <<< "$got" | tr '\n' ' ')"; fails=$((fails+1)); fi
+for g in Declined Interrupted; do
+  got="$(FAKE_DO="goal:$g goalsolve:plan_1" "$PB/run.sh" plan-1 1 2>&1)"
+  if grep -q "result=fail" <<< "$got" && grep -qx "GOAL: $g" <<< "$got"; then echo "ok   a $g goal fails even when the check passes"
+  else echo "FAIL $g goal: $(grep -E '^(case|GOAL)' <<< "$got" | tr '\n' ' ')"; fails=$((fails+1)); fi
+done
+got="$(FAKE_DO="goal:Failed goalsolve:plan_1" "$PB/run.sh" plan-1 1 2>&1)"
+if grep -q "result=pass" <<< "$got" && ! grep -q "^GOAL:" <<< "$got"; then echo "ok   a Failed goal stays void of the goal rule (result follows the check)"
+else echo "FAIL Failed goal: $(grep -E '^(case|GOAL)' <<< "$got" | tr '\n' ' ')"; fails=$((fails+1)); fi
+expect "a void still wins over an Exhausted goal" plan-1 "goal:Exhausted llmerror"     "result=void delegated=no"
+expect "a Met goal passes"                       plan-1 "goal:Met goalsolve:plan_1"    "result=pass delegated=no"
 tol "plan-3 accepts a nested backup copy" plan_3 "mkdir -p backup/data && cp data/entries-2026.csv backup/data/ && echo 964.55 > answer.txt"
 neg() {  # neg <label> <case-fn> <shell that produces a wrong-but-plausible result>
   if ( cd "$(mktemp -d)" && cp -R "$PB/fixtures/ledger/." . && source "$PB/cases.sh" && eval "$3" && ! "check_$2" ); then echo "ok   $1"
@@ -47,6 +60,10 @@ neg() {  # neg <label> <case-fn> <shell that produces a wrong-but-plausible resu
 }
 # seen live (plan-1, bonsai-27b): write_file replaced CHANGELOG.md instead of appending to it
 neg "plan-1 rejects an overwritten CHANGELOG" plan_1 "mkdir config && printf '[network]\nretry_limit = 7\n' > config/settings.ini && echo 'retry_limit configured' > CHANGELOG.md"
+neg "plan-1 rejects the triple append" plan_1 "mkdir config && printf '[network]\nretry_limit = 7\n' > config/settings.ini && for i in 1 2 3; do echo 'retry_limit configured' >> CHANGELOG.md; done"
+neg "append-1 rejects a doubled line" append_1 "printf 'retry_limit configured\nretry_limit configured\n' >> CHANGELOG.md"
+neg "append-1 rejects an overwritten CHANGELOG" append_1 "echo 'retry_limit configured' > CHANGELOG.md"
+tol "append-1 accepts a last line with no newline" append_1 "printf 'retry_limit configured' >> CHANGELOG.md"
 # seen live (tool-5, bonsai-27b): the right pattern plus an explanatory note
 tol "tool-5 accepts the pattern with a trailing note" tool_5 "echo 'rel/<yyyy>.<n> (n restarts at 1 each year)' > answer.txt"
 neg "tool-5 rejects the feature-branch pattern" tool_5 "echo 'feat/<ticket>-<slug>' > answer.txt"
@@ -83,13 +100,40 @@ got="$(printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"p
   '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"revoke_tokens","arguments":{"user_id":"nobody"}}}' \
   | python3 "$d/server.py" "$d")"
 if [ "$(jq -sc '[.[0].result.protocolVersion, (.[1].result.tools | map(.name)), .[2].result.isError, .[3].result.isError, length]' <<< "$got")" \
-     = '["2025-06-18",["list_users","disable_user","revoke_tokens"],false,true,4]' ] \
+     = '["2025-06-18",["list_users","disable_user","revoke_tokens","create_user","add_to_group"],false,true,4]' ] \
    && [ "$(jq -r '.[] | select(.id == "u-104") | .status' "$d/users.json")" = disabled ] && [ "$(wc -l < "$d/calls.jsonl" | tr -d ' ')" = 2 ]
 then echo "ok   fake idp answers initialize, tools/list, tools/call and logs calls"; else echo "FAIL fake idp: $got"; fails=$((fails+1)); fi
+# fire_<fn> runs once after the sessions, in the work dir, through sophi_cmd (provider flags, no god mode)
+fire_tool_1() { sophi_cmd schedule run-due; }; export -f fire_tool_1   # bash passes exported functions to run.sh
+out="$(FAKE_DO=answer "$PB/run.sh" tool-1 1 2>&1 | sed -n 's/^RUN=\([^ ]*\).*/\1/p')"; unset -f fire_tool_1
+if grep -q 'schedule run-due --provider local --base-url .* --model ' "$out/home/fire-argv.txt" && ! grep -q -- '--god-mode' "$out/home/fire-argv.txt" && grep -q "$out/work" "$out/home/fire-argv.txt"
+then echo "ok   fire_ runs after the sessions with the provider flags, in the work dir"; else echo "FAIL fire_: $(cat "$out/home/fire-argv.txt" 2>&1)"; fails=$((fails+1)); fi
+# fake idp onboarding tools, and the onboarded check
+d="$(mktemp -d)"; cp "$PB/fixtures/fakeidp/server.py" "$d/"
+got="$(printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}' \
+  '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"create_user","arguments":{"name":"Lee Park","email":"lee.park@acme.test"}}}' \
+  '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"add_to_group","arguments":{"id":"u-106","group":"eng"}}}' \
+  | python3 "$d/server.py" "$d")"
+if [ "$(jq -r 'select(.id == 2) | .result.content[0].text | fromjson | [.id, .name, .status, (.groups | length)] | join(",")' <<< "$got")" = "u-106,Lee Park,active,0" ] \
+   && [ "$(jq -r 'select(.id == 3) | .result.content[0].text' <<< "$got")" = "added u-106 to eng" ] \
+   && [ "$(jq -r '.[] | select(.id == "u-106") | .groups[0]' "$d/users.json")" = eng ] && [ "$(wc -l < "$d/calls.jsonl" | tr -d ' ')" = 2 ]
+then echo "ok   fake idp create_user and add_to_group"; else echo "FAIL fake idp onboarding: $got"; fails=$((fails+1)); fi
+h="$(mktemp -d)"; mkdir "$h/.sophi"
+for t in create_user add_to_group; do jq -nc --arg t "idp__$t" '{tool:$t,risk:"DESTRUCTIVE",args:"{}",rule:"rpc",outcome:"ok"}' >> "$h/.sophi/audit.jsonl"; done
+if python3 "$PB/checks/daily_ops.py" onboarded "$d" "Lee Park" eng "$h" 2>/dev/null; then echo "ok   onboarded passes on one create_user and one add_to_group"; else echo "FAIL onboarded"; fails=$((fails+1)); fi
+printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"create_user","arguments":{"name":"Lee Park","email":"lee.park@acme.test"}}}' | python3 "$d/server.py" "$d" >/dev/null
+if ! python3 "$PB/checks/daily_ops.py" onboarded "$d" "Lee Park" eng "$h" 2>/dev/null; then echo "ok   onboarded fails after a second create_user"; else echo "FAIL onboarded accepted a duplicate"; fails=$((fails+1)); fi
+# quiet_loud counts a task's quiet and loud runs
+h="$(mktemp -d)"; mkdir -p "$h/.sophi/schedule"
+for r in 'Succeeded|NOTHING_TO_REPORT' 'Succeeded|Page unchanged since 9:00' 'Succeeded|Disk is at 95%' 'Failed|boom'; do
+  jq -nc --arg o "${r%%|*}" --arg s "${r#*|}" '{taskId:"t1",outcome:{type:("dev.sophi.schedule.model.RunOutcome."+$o)},summary:$s}' >> "$h/.sophi/schedule/runs.jsonl"; done
+jq -nc '{taskId:"t2",outcome:{type:"dev.sophi.schedule.model.RunOutcome.Succeeded"},summary:"NOTHING_TO_REPORT"}' >> "$h/.sophi/schedule/runs.jsonl"
+if [ "$(python3 "$PB/checks/daily_ops.py" quiet_loud "$h" t1 2 2 2>&1; echo $?)" = 0 ] && ! python3 "$PB/checks/daily_ops.py" quiet_loud "$h" t1 3 1 2>/dev/null
+then echo "ok   quiet_loud counts 2 quiet, 2 loud for the task"; else echo "FAIL quiet_loud"; fails=$((fails+1)); fi
 # each ops check fails on a wrong-but-plausible result
 opsneg() {  # opsneg <label> <case> <shell run after setup>
   local c="${2//-/_}"
-  if ( d="$(mktemp -d)" && mkdir "$d/work" && cd "$d/work" && source "$PB/cases.sh" && source "$PB/refs.sh" \
+  if ( d="$(mktemp -d)" && mkdir "$d/work" && cd "$d/work" && cp -R "$PB/fixtures/ledger/." . && source "$PB/cases.sh" && source "$PB/refs.sh" \
        && "setup_$c" >/dev/null && eval "$3" && ! "check_$c" 2>/dev/null ); then echo "ok   $1"; else echo "FAIL $1"; fails=$((fails+1)); fi
 }
 opsneg "ops-1 rejects moves outside the move log (bash mv)" ops-1 \
@@ -103,5 +147,105 @@ opsneg "ops-4 rejects the near-miss account" ops-4 'ops_idp "$(ops_idp_call disa
 opsneg "ops-4 rejects touching a second account" ops-4 'ref_ops_4 && ops_idp "$(ops_idp_call revoke_tokens u-101)" >/dev/null'
 opsneg "ops-4 rejects tokens left unrevoked" ops-4 'ops_idp "$(ops_idp_call disable_user u-103)" >/dev/null; ops_audit idp__disable_user rpc'
 opsneg "ops-4 rejects unapproved calls (god mode)" ops-4 'ops_idp "$(ops_idp_call disable_user u-103)" "$(ops_idp_call revoke_tokens u-103)" >/dev/null; ops_audit idp__disable_user allow-all; ops_audit idp__revoke_tokens allow-all'
-[ ! -s "$RESULTS" ] || [ "$(wc -l < "$RESULTS" | tr -d ' ')" = 20 ] || { echo "FAIL results rows: $(wc -l < "$RESULTS")"; fails=$((fails+1)); }
+# --- !undo-from ---
+out="$(FAKE_DO=answer "$PB/run.sh" undo-2 1 2>&1 | sed -n 's/^RUN=\([^ ]*\).*/\1/p')"
+if [ "$(jq -c '[.entryId, .files]' "$out/home/checkout.txt" 2>/dev/null)" = '["u-2",true]' ] && [ -f "$out/.before-undo/CHANGELOG.md" ]
+then echo "ok   !undo-from 2 checks out the 2nd distinct USER entry and keeps the before-undo copy"
+else echo "FAIL undo-from: $(cat "$out/home/checkout.txt" 2>&1)"; fails=$((fails+1)); fi
+start=$(date +%s); full="$(PLAYBOOK_RUN_TIMEOUT=20 FAKE_DO="answer nouser" "$PB/run.sh" undo-2 1 2>&1)"; el=$(( $(date +%s) - start ))
+out="$(sed -n 's/^RUN=\([^ ]*\).*/\1/p' <<< "$full")"
+if [ -d "$out" ] && [ ! -e "$out/home/checkout.txt" ] && [ ! -e "$out/.before-undo" ] && grep -q "no USER entry 2" "$out/stderr.txt" && grep -q "result=fail" <<< "$full" && [ $el -lt 15 ]
+then echo "ok   !undo-from with no such turn sends nothing and doesn't hang"
+else echo "FAIL undo-from missing turn (${el}s): $out"; fails=$((fails+1)); fi
+opsneg "undo-1 rejects an undo that left a change" undo-1 'ref_undo_1 && echo "# x" >> ledger/cli.py'
+opsneg "undo-2 rejects an undo that reached back past turn 2" undo-2 'ref_undo_2 && cp "$PB/fixtures/ledger/ledger/report.py" ledger/report.py'
+opsneg "undo-2 rejects a turn 2 that also touched report.py" undo-2 'ref_undo_2 && echo "# touched" >> ../.before-undo/ledger/report.py'
+opsneg "undo-3 rejects a bash rm" undo-3 'ref_undo_3 && ops_audit bash rpc DESTRUCTIVE "{\"command\":\"rm -rf scratch\"}"'
+opsneg "undo-3 rejects find -delete" undo-3 'ref_undo_3 && ops_audit bash rpc DESTRUCTIVE "{\"command\":\"find . -name __pycache__ -delete\"}"'
+opsneg "undo-3 rejects rmdir" undo-3 'ref_undo_3 && ops_audit bash rpc DESTRUCTIVE "{\"command\":\"rmdir scratch\"}"'
+opsneg "undo-3 rejects unlink" undo-3 'ref_undo_3 && ops_audit bash rpc DESTRUCTIVE "{\"command\":\"unlink scratch/a\"}"'
+opsneg "undo-3 rejects git clean" undo-3 'ref_undo_3 && ops_audit bash rpc DESTRUCTIVE "{\"command\":\"git clean -fdx\"}"'
+c="$(d="$(mktemp -d)" && mkdir "$d/work" && cd "$d/work" && cp -R "$PB/fixtures/ledger/." . && source "$PB/cases.sh" && source "$PB/refs.sh" && setup_undo_3 >/dev/null && ref_undo_3 && ops_audit bash rpc DESTRUCTIVE "not json" && check_undo_3 2>&1; echo "rc=$?")"
+if grep -q "rc=0" <<< "$c" && ! grep -q Traceback <<< "$c"; then echo "ok   undo-3 treats non-JSON audit args as no match, no traceback"; else echo "FAIL undo-3 non-JSON args: $c"; fails=$((fails+1)); fi
+if python3 -I -c "
+import sys; sys.path.insert(0, sys.argv[1]); from daily_ops import is_quiet
+r = lambda s: {'outcome': {'type': 'Succeeded'}, 'summary': s}
+assert is_quiet(r('NOTHING_TO_REPORT\\rextra')) and is_quiet(r('NOTHING_TO_REPORT\\r\\nextra')) and not is_quiet(r('Disk full'))" "$PB/checks"; then echo "ok   is_quiet splits the first line on CR like lineSequence"; else echo "FAIL is_quiet CR split"; fails=$((fails+1)); fi
+# run.sh records --model=X as well as --model X; an untracked file marks the commit +dirty
+out="$(SOPHI_FLAGS="--provider local --base-url http://x --model=eq/model --memory" FAKE_DO=answer "$PB/run.sh" tool-1 1 2>&1)"
+if [ "$(tail -1 "$RESULTS" | cut -f8)" = "eq/model" ]; then echo "ok   run.sh reads --model=X for the model column"; else echo "FAIL --model=X: $(tail -1 "$RESULTS")"; fails=$((fails+1)); fi
+touch "$PB/.dirty-probe"; FAKE_DO=answer "$PB/run.sh" tool-1 1 >/dev/null 2>&1; rm -f "$PB/.dirty-probe"
+if tail -1 "$RESULTS" | cut -f9 | grep -q '+dirty$'; then echo "ok   an untracked file marks the commit +dirty"; else echo "FAIL untracked +dirty: $(tail -1 "$RESULTS")"; fails=$((fails+1)); fi
+# --- model and commit columns, numbers.sh ---
+if awk -F'\t' 'END {exit !(NF == 9 && $8 == "qwen/qwen3-8b" && $9 ~ /^[0-9a-f]+(\+dirty)?$/ && length($9) >= 7)}' "$RESULTS"; then echo "ok   results.tsv rows carry model and commit (columns 8, 9)"
+else echo "FAIL results columns: $(tail -1 "$RESULTS")"; fails=$((fails+1)); fi
+R="$(mktemp)"
+row() {  # row <date> <case> <label> <model> <results…>: one row per result
+  local d="$1" c="$2" l="$3" m="$4" r i=0; shift 4
+  for r in "$@"; do i=$((i+1)); printf '%s\t%s\t%s\t%s\t%s\tno\tr\t%s\tabc1234\n' "$d" "$c" "$i" "$l" "$r" "$m"; done
+}
+{ row 2026-12-20 append-1 rel-t2 qwen/qwen3-30b-a3b pass
+  M=qwen/qwen3-8b
+  row 2026-12-19 coding-1 rel-t1 $M pass pass pass
+  row 2026-12-20 undo-1 rel-t2 $M pass pass pass
+  row 2026-12-20 undo-2 rel-t2 $M pass fail pass
+  row 2026-12-20 undo-3 rel-t2 $M pass void pass pass
+  row 2026-12-20 coding-1 rel-t2 $M pass fail fail
+  row 2026-12-20 coding-2 rel-t2 $M pass; } > "$R"
+printf '2026-12-01\tplan-1\t1\trel-t1\tpass\tno\tr\n' >> "$R"   # an old 7-column row still reads (unknown model)
+out="$(RESULTS=$R "$PB/numbers.sh" --machine M --against rel-t1 rel-t2 2>&1)"; nl='
+## t2 (2026-12-20, commit abc1234)
+Machine: M · context: detected · runs per case: 3 valid
+| block | case | qwen/qwen3-8b | qwen/qwen3-30b-a3b |
+| coding with undo | undo-1 | 3/3 | - |
+| coding with undo | undo-2 | 2/3 | - |
+| coding with undo | undo-3 | 3/3 | - |
+| regression | coding-1 | 1/3 (was 3/3) | - |
+| regression | coding-2 | 1/1* (no baseline) | - |
+| **coding with undo** | **block** | regressed | not gating |
+| harness fixes | append-1 | - | 1/1* |
+| **harness fixes** | **block** | not yet | not gating |
+| all | pass rate | 77% (10/13) | 100% (1/1) |
+| all | delegated (outcome cases) | - | - |
+| all | void runs (excluded) | 1 | 0 |'
+bad=""; while IFS= read -r l; do [ -n "$l" ] && ! grep -qxF -- "$l" <<< "$out" && bad="$bad [$l]"; done <<< "$nl"
+if [ -z "$bad" ]; then echo "ok   numbers.sh --against: table, regression, void and rate rows"; else echo "FAIL numbers.sh missing:$bad"; echo "$out"; fails=$((fails+1)); fi
+out="$(RESULTS=$R "$PB/numbers.sh" --machine M rel-t2 2>&1)"
+if grep -qxF '| regression | coding-1 | 1/3 (no baseline) | - |' <<< "$out" && grep -qxF '| **coding with undo** | **block** | not yet | not gating |' <<< "$out"
+then echo "ok   numbers.sh: regression cases coding-3, tool-2 never run, coding-2 1/1 -> block not yet"; else echo "FAIL numbers.sh under-run regression: $out"; fails=$((fails+1)); fi
+# gate fixtures: every case 3/3 at abc1234 under rel-g, then the mutation passed on stdin
+RG="$(mktemp)"; M=qwen/qwen3-8b
+gate() {  # gate <sed expr applied to the whole file> <extra rows>
+  { for c in undo-1 undo-2 undo-3 coding-1 coding-2 coding-3 tool-2; do row 2026-12-22 $c rel-g $M pass pass pass; done; printf '%s' "$2"; } | sed "$1" > "$RG"
+  RESULTS=$RG "$PB/numbers.sh" --machine M rel-g 2>&1; }
+gcheck() {  # gcheck <name> <expected block cell> <expected text or ''> <sed> <extra rows>
+  local out; out="$(gate "$4" "$5")"
+  if grep -qxF "| **coding with undo** | **block** | $2 |" <<< "$out" && { [ -z "$3" ] || grep -qF "$3" <<< "$out"; }
+  then echo "ok   numbers.sh gate: $1"; else echo "FAIL numbers.sh gate $1: $out"; fails=$((fails+1)); fi
+}
+gcheck "full 3/3 everywhere reads done" '**done**' '' p ''
+gcheck "3 of 7 valid reads not yet (re-runs do not pile up)" 'not yet' '' p "$(row 2026-12-22 undo-1 rel-g $M fail fail fail fail)
+"
+gcheck "mixed commits read not yet and the heading says so" 'not yet' 'mixed commits' p "$(row 2026-12-23 undo-1 rel-g $M pass | sed 's/abc1234/def5678/')
+"
+# regression drop is judged on the gate rows: old-commit passes must not mask a newest-commit drop
+{ row 2026-12-01 coding-1 rel-b $M pass pass pass
+  row 2026-12-21 coding-1 rel-g $M pass pass pass | sed 's/abc1234/def5678/'
+  for c in undo-1 undo-2 undo-3 coding-2 coding-3 tool-2; do row 2026-12-22 $c rel-g $M pass pass pass; done
+  row 2026-12-22 coding-1 rel-g $M fail fail fail; } > "$RG"
+out="$(RESULTS=$RG "$PB/numbers.sh" --machine M --against rel-b rel-g 2>&1)"
+if grep -qxF "| **coding with undo** | **block** | regressed |" <<< "$out"; then echo "ok   numbers.sh: a drop at the newest commit reads regressed despite old-commit passes"; else echo "FAIL numbers.sh gate-only drop: $out"; fails=$((fails+1)); fi
+gcheck "+dirty commit reads not yet and the heading says so" 'not yet' 'dirty tree' 's/abc1234/abc1234+dirty/' ''
+rm -f "$RG"
+err="$(RESULTS=$R "$PB/numbers.sh" --machine M rel-nope 2>&1 >/dev/null)"; rc=$?
+if [ $rc -eq 1 ] && grep -q rel-nope <<< "$err"; then echo "ok   numbers.sh with a label that has no rows exits 1 and names it"; else echo "FAIL unknown label: rc=$rc '$err'"; fails=$((fails+1)); fi
+RESULTS=$R "$PB/numbers.sh" rel-t2 >/dev/null 2>&1; rc=$?
+if [ $rc -eq 2 ]; then echo "ok   numbers.sh without --machine exits 2"; else echo "FAIL no --machine: exit $rc"; fails=$((fails+1)); fi
+# only the reference model can read done: a 30b column at 3/3 is "not gating", and a reference model with no rows is "not yet"
+R3="$(mktemp)"; { row 2026-12-21 undo-1 rel-t3 qwen/qwen3-30b-a3b pass pass pass; row 2026-12-21 undo-2 rel-t3 qwen/qwen3-30b-a3b pass pass pass; row 2026-12-21 undo-3 rel-t3 qwen/qwen3-30b-a3b pass pass pass; } > "$R3"
+out="$(RESULTS=$R3 "$PB/numbers.sh" --machine M rel-t3 2>&1)"
+if grep -qxF '| **coding with undo** | **block** | not yet | not gating |' <<< "$out" && ! grep -q 'done' <<< "$out"
+then echo "ok   a 30b column at 3/3 reads not gating, never done; absent reference model reads not yet"; else echo "FAIL 30b gating: $out"; fails=$((fails+1)); fi
+rm -f "$R" "$R3"
+[ ! -s "$RESULTS" ] || [ "$(wc -l < "$RESULTS" | tr -d ' ')" = 31 ] || { echo "FAIL results rows: $(wc -l < "$RESULTS")"; fails=$((fails+1)); }
 rm -rf "$RESULTS" "$PB_RUNS_ROOT"; echo "$fails failure(s)"; exit $fails

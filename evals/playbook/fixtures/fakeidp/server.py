@@ -19,6 +19,10 @@ TOOLS = [
      "inputSchema": {"type": "object", "properties": {}}},
     {"name": "disable_user", "description": "Disable a user account so it can no longer sign in.", "inputSchema": UID},
     {"name": "revoke_tokens", "description": "Revoke every active API and session token of a user.", "inputSchema": UID},
+    {"name": "create_user", "description": "Create an active user account; answers the new user as JSON.",
+     "inputSchema": {"type": "object", "properties": {"name": {"type": "string"}, "email": {"type": "string"}}, "required": ["name", "email"]}},
+    {"name": "add_to_group", "description": "Add a user to a group, e.g. eng.",
+     "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}, "group": {"type": "string"}}, "required": ["id", "group"]}},
 ]
 
 state = sys.argv[1]
@@ -43,6 +47,18 @@ def call(name, args):
     users = load()
     if name == "list_users":
         return json.dumps(users), False
+    if name == "create_user":
+        user = {"id": f"u-{106 + len([u for u in users if int(u['id'][2:]) >= 106])}", "name": args.get("name"),
+                "email": args.get("email"), "status": "active", "tokens": 0, "groups": []}
+        save(users + [user])
+        return json.dumps(user), False
+    if name == "add_to_group":
+        user = next((u for u in users if u["id"] == args.get("id")), None)
+        if user is None:
+            return f"No user with id {args.get('id')!r}", True
+        user.setdefault("groups", []).append(args.get("group"))
+        save(users)
+        return f"added {user['id']} to {args.get('group')}", False
     if name not in ("disable_user", "revoke_tokens"):
         return f"Unknown tool {name}", True
     user = next((u for u in users if u["id"] == args.get("user_id")), None)

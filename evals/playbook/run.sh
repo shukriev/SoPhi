@@ -33,7 +33,7 @@ is_ops=no; SHOME="$HOME"; case " ${OPS_CASES[*]} " in *" $id "*)
   is_ops=yes; SHOME="$RUN/home"; f=(); for a in "${FLAGS[@]}"; do [ "$a" = --god-mode ] || f+=("$a"); done; FLAGS=("${f[@]}") ;; esac
 trap '' PIPE  # a killed Sophi must not kill this script on the next write
 # Sends one command, then reads events (into events.jsonl) until the turn ends or the command is refused
-# with an `error` (logged; no turn_ended follows). Returns 1 if Sophi is gone.
+# with an `error` or `ack` (logged; no turn_ended follows). Returns 1 if Sophi is gone.
 # Confirmations: an ops case approves all; else only invoke_claude_code in a delegate case is approved, anything else denied.
 await_turn() {
   local ev ty c t ok msg
@@ -41,7 +41,7 @@ await_turn() {
     printf '%s\n' "$ev" >> "$RUN/events.jsonl"
     ty="$(jq -r '.type' <<< "$ev")"
     case "$ty" in
-      turn_ended|error) return 0 ;;
+      turn_ended|error|ack) return 0 ;;
       exited) return 1 ;;
       confirmation_requested)
         while IFS=$'\t' read -r c t; do
@@ -61,6 +61,25 @@ turn_cmd() {
   if [[ $rest =~ $q ]] || [[ $rest =~ $u ]]; then chk="${BASH_REMATCH[1]}"; rest="${BASH_REMATCH[2]}"; fi
   jq -nc --arg t "$rest" --arg c "$chk" '{type:"goal",text:$t} + (if $c == "" then {} else {check:$c} end)'
 }
+# '!undo-from <k>': keep a copy of the work dir, then check out the k-th USER entry (by distinct id: a log may repeat
+# one) of the last ready session with its files. No such entry: logged, nothing sent, the run goes on to its check.
+undo_from() {
+  local k="$1" sid id
+  sid="$(jq -r 'select(.type == "ready") | .sessionId' "$RUN/events.jsonl" | tail -1)"
+  id="$(jq -r 'select(.role == "USER") | .id' "$RUN/home/.sophi/sessions/$sid.jsonl" 2>/dev/null | awk '!seen[$0]++' | sed -n "${k}p")"
+  [ -n "$id" ] || { echo "run.sh: !undo-from $k: no USER entry $k in session $sid" >> "$RUN/stderr.txt"; return 0; }
+  rm -rf "$RUN/.before-undo"; cp -R "$RUN/work" "$RUN/.before-undo"
+  jq -nc --arg e "$id" '{type:"checkout",entryId:$e,files:true}' >&3 && await_turn
+}
+# One-shot Sophi CLI command (not rpc) in the run's home, with the case's provider flags only (no god mode, no memory):
+# a fire_<fn> phase uses it, e.g. `sophi_cmd schedule run-due`. Cwd is the caller's.
+sophi_cmd() {
+  local p=() i
+  for ((i=0; i<${#FLAGS[@]}; i++)); do
+    case "${FLAGS[i]}" in --provider|--base-url|--model|--max-tokens|--llm-timeout-seconds) p+=("${FLAGS[i]}" "${FLAGS[i+1]}") ;; --model=*) p+=("${FLAGS[i]}") ;; esac
+  done
+  HOME="$SHOME" PATH="$SPATH" java -Duser.home="$RUN/home" -jar "$JAR" "$@" "${p[@]}" < /dev/null
+}
 # One Sophi process over a pair of FIFOs (bash 3.2 on macOS has no coproc). Reading events while a turn
 # runs is what keeps the client from deadlocking on a full pipe.
 session() {
@@ -70,7 +89,11 @@ session() {
   exec 3> "$io/in" 4< "$io/out"
   while IFS= read -r line; do
     [ -n "$line" ] || continue
-    turn_cmd "$line" >&3 && await_turn || break
+    case "$line" in
+      '!undo-from '*) undo_from "${line#!undo-from }" || break ;;
+      '!'*) echo "run.sh: unknown directive: $line" >> "$RUN/stderr.txt" ;;
+      *) turn_cmd "$line" >&3 && await_turn || break ;;
+    esac
   done < <("$1")
   exec 3>&-                                                  # stdin EOF: Sophi finishes and exits
   while IFS= read -r line <&4; do printf '%s\n' "$line" >> "$RUN/events.jsonl"; done
@@ -89,6 +112,8 @@ declare -F "turns_${fn}_2" >/dev/null && [ ! -e "$RUN/.timed-out" ] && session "
 [ $is_ops = yes ] && [ ! -e "$RUN/.timed-out" ] && for p in $(jq -r 'select(.type == "plan_ready") | .planId' "$RUN/events.jsonl" 2>/dev/null); do
   HOME="$SHOME" PATH="$SPATH" java -Duser.home="$RUN/home" -jar "$JAR" plans approve "$p" >> "$RUN/plans.txt" 2>&1 < /dev/null
 done
+# A case's fire_<fn> (Triggers/Runbooks/Reports) fires its scheduled work once now, in the work dir.
+declare -F "fire_$fn" >/dev/null && [ ! -e "$RUN/.timed-out" ] && "fire_$fn" >> "$RUN/fire.txt" 2>&1
 pkill -P $WATCHDOG 2>/dev/null; kill $WATCHDOG 2>/dev/null
 
 if "check_$fn" >/dev/null 2>&1; then result=pass; else result=fail; fi
@@ -98,6 +123,9 @@ calls="$(cat "$S"/*.jsonl 2>/dev/null | grep -F '\"name\":\"invoke_claude_code\"
 denials=$(cat "$S"/*.jsonl 2>/dev/null | grep -cF "Tool 'invoke_claude_code' execution denied")
 delegated=no; [ "$(grep -c . <<< "$calls")" -gt "$denials" ] && delegated=yes
 case " ${DELEGATION_REQUIRED[*]} " in *" $id "*) [ $delegated = no ] && result=fail ;; esac
+# A /goal that ended Exhausted, Declined or Interrupted did not finish the task: fail even if the check passes.
+gs="$(jq -r 'select(.type == "turn_ended") | .goalStatus // empty | select(test("^(Exhausted|Declined|Interrupted)$"))' "$RUN/events.jsonl" 2>/dev/null | head -1)"
+[ -n "$gs" ] && { echo "GOAL: $gs"; result=fail; }
 
 # A void run is not evidence about Sophi: it's excluded from pass counts (README A/B) and re-run.
 void=""
@@ -110,6 +138,9 @@ case " ${FLAGS[*]} " in *" --memory "*) jq -es 'any(.[]; .type == "ready" and .m
   void="invoke_claude_code was pointed OUTSIDE the run dir — check that project for changes Claude Code made"
 [ -n "$void" ] && { echo "VOID: $void"; result=void; }
 [ -e "$RUN/.timed-out" ] && { echo "TIMEOUT: run exceeded ${CAP}s, scored fail (too slow is a result, not a void)"; result=fail; }
-printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date +%F)" "$id" "$n" "${AB_LABEL:-baseline}" "$result" "$delegated" "$RUN" >> "$RESULTS"
+# Columns 8, 9: the model (value after --model) and this checkout's HEAD commit (rebuild the jar first), so a table can tell runs apart.
+model=""; for ((i=0; i<${#FLAGS[@]}; i++)); do case "${FLAGS[i]}" in --model) model="${FLAGS[i+1]}" ;; --model=*) model="${FLAGS[i]#--model=}" ;; esac; done
+commit="$(git -C "$PB" rev-parse --short HEAD 2>/dev/null)"; [ -z "$(git -C "$PB" status --porcelain 2>/dev/null)" ] || commit="$commit+dirty"  # untracked files count too
+printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date +%F)" "$id" "$n" "${AB_LABEL:-baseline}" "$result" "$delegated" "$RUN" "$model" "$commit" >> "$RESULTS"
 echo "case=$id run=$n result=$result delegated=$delegated"
 echo "RUN=$RUN  (events.jsonl, stderr.txt, home/.sophi/sessions/*.jsonl, home/.sophi/learning/)"

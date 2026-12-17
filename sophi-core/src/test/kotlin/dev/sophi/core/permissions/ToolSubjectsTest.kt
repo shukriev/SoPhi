@@ -10,6 +10,7 @@ import dev.sophi.core.tools.GlobTool
 import dev.sophi.core.tools.GrepTool
 import dev.sophi.core.tools.GetCurrentDateTimeTool
 import dev.sophi.core.tools.MoveFileTool
+import dev.sophi.core.tools.RunClaudeCodeTool
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
 import java.nio.file.Files
@@ -126,5 +127,14 @@ class ToolSubjectsTest : FunSpec({
 
     test("a tool that does not override has no subjects") {
         GetCurrentDateTimeTool().permissionSubjects("{}") shouldBe emptyList()
+    }
+
+    test("an allow rule on one project path runs invoke_claude_code unasked, another path still asks") {
+        val tool = RunClaudeCodeTool(); val proj = root.resolve("acme-api").also { Files.createDirectories(it) }
+        val rules = PermissionRules(listOf(PermissionRule("invoke_claude_code", proj.toString(), Effect.ALLOW)), emptyList(), null, null, emptySet())
+        fun s(p: Path) = tool.permissionSubjects("""{"project_path":"$p","task":"t"}""")
+        rules.decide("invoke_claude_code", s(proj)) shouldBe Effect.ALLOW
+        rules.decide("invoke_claude_code", s(root.resolve("acme-api-old"))) shouldBe null
+        PermissionRules.alwaysAllowRules("invoke_claude_code", s(proj))!!.single().pattern shouldBe proj.toString()
     }
 })

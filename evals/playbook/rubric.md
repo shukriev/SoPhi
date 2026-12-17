@@ -16,7 +16,7 @@ Claude fills one scorecard per run at `runs/YYYY-MM-DD-<case>-<n>.md`.
    a `turn_ended` had `stopReason` Error (model backend), memory was requested but is off, the session
    touched `evals/playbook`, or `invoke_claude_code` was pointed outside the run dir (check that project for changes!). Fix the
    cause and re-run; void rows are excluded from A/B counts. A `/goal` whose run failed ends with
-   `stopReason` Error, so it is voided like a backend error.
+   `stopReason` Error, so it is voided like a backend error. An Exhausted, Declined or Interrupted `/goal` ends `Completed` with that `goalStatus`; run.sh prints `GOAL: <status>` and scores it `fail`, not void.
 5. **`unclear`** is the only tag that triggers a Claude-backed re-run (command in `README.md`).
    Claude passes → retag `model-capacity`. Claude fails → retag with the harness fault it shows.
 
