@@ -34,4 +34,11 @@ class ConsoleGoldenTest : FunSpec({
         }
         bad.shouldBeEmpty()
     }
+
+    test("header") {
+        withDslPalette {
+            assertGolden("header", header("1.2.1", "local · qwen3-30b-a3b on LM Studio", "New session · ~/code/acme-api",
+                listOf("Memory · 412 facts", "Skills · 23", "MCP · 2 servers connected"), 112))
+        }
+    }
 })

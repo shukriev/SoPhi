@@ -13,6 +13,9 @@ import org.jline.reader.LineReaderBuilder
 import org.jline.reader.ParsedLine
 import org.jline.reader.Parser
 import org.jline.reader.UserInterruptException
+import org.jline.reader.Reference
+import org.jline.reader.Widget
+import org.jline.keymap.KeyMap
 import org.jline.reader.impl.DefaultParser
 import org.jline.reader.impl.history.DefaultHistory
 import org.jline.terminal.Terminal
@@ -50,6 +53,14 @@ class SophiTerminal(
         // disable that built-in stripping to get the raw, unmodified multi-line buffer back.
         .option(LineReader.Option.DISABLE_EVENT_EXPANSION, true)
         .build()
+
+    /** The last turn's reasoning, shown by Ctrl+O at the prompt. */
+    @Volatile var thinking: () -> String? = { null }
+
+    init {
+        reader.widgets["sophi-show-thinking"] = Widget { printAbove(thinking() ?: paint(Role.F, "No thinking in the last turn.")); true }
+        reader.keyMaps[LineReader.MAIN]!!.bind(Reference("sophi-show-thinking"), KeyMap.ctrl('O'))
+    }
 
     fun readLine(prompt: String, prefill: String = ""): String? =
         try {

@@ -172,12 +172,10 @@ class SlashCommandsTest : FunSpec({
         output shouldBe listOf("No compactor configured.")
     }
 
-    test("unknown command shows available commands") {
+    test("unknown command points at /help") {
         val handler = SlashHandler(sessionManager, null, config) { output.add(it) }
         handler.handle("/banana", AgentSession(id = "s1"))
-        output shouldHaveSize 1
-        output[0].contains("Unknown command") shouldBe true
-        output[0].contains("/list") shouldBe true
+        output shouldBe listOf("Unknown command: /banana  Type /help for the list.")
     }
 
     test("/schedule (no args) lists tasks with their enabled/paused state") {
@@ -354,10 +352,10 @@ class SlashCommandsTest : FunSpec({
         output shouldBe listOf("Unknown skill: nonexistent. Run /skill list to see available skills.")
     }
 
-    test("unknown command help text mentions /skill") {
+    test("/help text mentions /skill") {
         val handler = SlashHandler(sessionManager, null, config) { output.add(it) }
-        handler.handle("/banana", AgentSession(id = "s1"))
-        output[0].contains("/skill") shouldBe true
+        handler.handle("/help", AgentSession(id = "s1"))
+        output.any { it.contains("/skill") } shouldBe true
     }
 
     test("/goal with no controller wired prints that goal mode is unavailable") {
@@ -367,11 +365,11 @@ class SlashCommandsTest : FunSpec({
         output.any { it.contains("Goal mode is not available") } shouldBe true
     }
 
-    test("unknown-command help text lists /goal") {
+    test("/help lists /goal") {
         val handler = SlashHandler(sessionManager, null, config) { output.add(it) }
         val session = makeSession()
-        handler.handle("/bogus", session)
-        output.single() shouldContain "/goal"
+        handler.handle("/help", session)
+        output.any { it.contains("/goal") } shouldBe true
     }
 
     test("/export writes the current session as HTML") {
@@ -381,5 +379,16 @@ class SlashCommandsTest : FunSpec({
         SlashHandler(mgr, null, config) { output.add(it) }.handle("/export $out", session)
         output.single() shouldContain "Wrote $out"
         java.nio.file.Files.readString(out) shouldContain "hello export"
+    }
+
+    test("/help prints one line per command; an unknown command points at it") {
+        val handler = SlashHandler(sessionManager, null, config) { output.add(it) }
+        handler.handle("/help", AgentSession(id = "x"))
+        val text = output.joinToString("\n")
+        SLASH_HELP.forEach { (cmd, _) -> text shouldContain cmd }
+        listOf("/undo", "/settings", "/help").forEach { c -> SLASH_HELP.any { it.first.startsWith(c) } shouldBe true }
+        output.clear()
+        handler.handle("/nope", AgentSession(id = "x"))
+        output.single() shouldBe "Unknown command: /nope  Type /help for the list."
     }
 })

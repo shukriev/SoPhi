@@ -63,4 +63,13 @@ class ConsoleTest : FunSpec({
             plainWidth(toolRow("bash", "{}", "r", false, 1000, width = 50).lines()[0]) shouldBe 50
         }
     }
+
+    test("header: title, session, counts, hint, rule; empty counts drop their line") {
+        val h = header("1.2.1", "local · qwen3-30b-a3b on LM Studio", "New session · ~/code/acme-api", listOf("Memory · 412 facts", "Skills · 23"), 112)
+        h.lines() shouldBe listOf(
+            "SoPhi 1.2.1   local · qwen3-30b-a3b on LM Studio", "New session · ~/code/acme-api", "Memory · 412 facts   Skills · 23",
+            "/help for commands · Esc stops a turn · Ctrl+T token view", rule(112),
+        )
+        header("1", "m", "s", emptyList(), 50).lines() shouldHaveSize 4
+    }
 })

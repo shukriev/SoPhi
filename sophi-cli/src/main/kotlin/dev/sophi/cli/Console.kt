@@ -128,6 +128,15 @@ fun formatDuration(ms: Long): String = when {
 
 fun rule(width: Int): String = paint(Role.RULE, "─".repeat(minOf(width, MAX_WIDTH).coerceAtLeast(0)))
 
+/** The startup banner: title, session, what is on, a key hint and a rule. Empty [counts] drops that line. */
+fun header(version: String, model: String, session: String, counts: List<String>, width: Int): String = buildList {
+    add(paint(Role.P, "SoPhi") + " " + paint(Role.F, version) + "   " + paint(Role.M, model))
+    add(paint(Role.M, session))
+    if (counts.isNotEmpty()) add(paint(Role.F, counts.joinToString("   ")))
+    add(paint(Role.F, "/help for commands · Esc stops a turn · Ctrl+T token view"))
+    add(rule(width))
+}.joinToString("\n")
+
 fun toolRow(name: String, argsJson: String, result: String, isError: Boolean, durationMillis: Long, note: String? = null, width: Int): String {
     val w = minOf(width, MAX_WIDTH)
     val markRole = if (isError) Role.DEL else Role.OK

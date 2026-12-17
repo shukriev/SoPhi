@@ -127,4 +127,12 @@ class SophiTerminalTest : FunSpec({
 
         output.toString() shouldContain "memory: encoder returned output that didn't match the expected schema"
     }
+
+    test("Ctrl+O prints the last thinking above the prompt") {
+        val out = ByteArrayOutputStream()
+        val sophi = SophiTerminal(DumbTerminal(ByteArrayInputStream("\u000Fhi\n".toByteArray()), out))
+        sophi.thinking = { "because" }
+        sophi.readLine("> ") shouldBe "hi"
+        out.toString() shouldContain "because"
+    }
 })
