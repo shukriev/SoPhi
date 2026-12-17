@@ -10,7 +10,7 @@ bar:┃|t: |rm:-fun login(req: LoginRequest)
 bar:┃|t: |add:+fun login(req: LoginRequest, http: HttpServletRequest)
 bar:┃
 bar:┃|t: |key: A |t: Allow all
-bar:┃|t: |key: B |t: Allow these for this session  |f:allows bash (any call) until sophi exits
+bar:┃|t: |key: B |t: Allow these for this session  |f:allows write_file api/src/main/kotlin/acme/auth/LoginRateLimiter.kt, apply_patch api/src/main/kotlin/acme/auth/LoginController.kt, write_file api/src/test/kotlin/acme/auth/LoginRateLimiterTest.kt until sophi exits
 bar:┃|t: |key: C |t: Show every diff
 bar:┃|t: |key: D |t: Deny
 bar:┃

@@ -35,6 +35,8 @@ if cc "${base}┃ [A] Allow once\n┃ [D] Deny\n$wide\n" && ! cc "${base}┃ [A]
 eval "$(grep -E '^(STRIP=|strip_tty\(\))' "$PB/run.sh")"   # the driver's own strip, tested on an OSC ended by ST, then a BEL later
 printf 'a\033]0;t\033\\b\033[2K\rspin\r\033[0J● H\r\nx\007y\n' > "$PB_RUNS_ROOT/s.txt"
 if [ "$(strip_tty "$PB_RUNS_ROOT/s.txt" | tr '\n' '|')" = "● H|x"$'\007'"y|" ]; then echo "ok   driver strip: OSC ended by ST, last CR wins"; else echo "FAIL driver strip: $(strip_tty "$PB_RUNS_ROOT/s.txt" | od -c | head -3)"; fails=$((fails+1)); fi
+printf '● H\r\r\nyou ›\r\n' > "$PB_RUNS_ROOT/s2.txt"
+if [ "$(strip_tty "$PB_RUNS_ROOT/s2.txt" | head -1)" = "● H" ]; then echo "ok   driver strip: a line ending CR CR LF keeps its text"; else echo "FAIL driver strip: CR CR LF line lost"; fails=$((fails+1)); fi
 expect "tty: no prompt voids" console-1 "nostart" "result=void delegated=no"
 for c in plan-4 coding-4 delegate-1; do  # delegate turns need no scripted 'y': the client answers confirmations
   t="$(cd "$(mktemp -d)" && source "$PB/cases.sh" && "turns_${c//-/_}")"

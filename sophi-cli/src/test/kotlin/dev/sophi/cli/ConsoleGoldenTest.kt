@@ -62,10 +62,10 @@ class ConsoleGoldenTest : FunSpec({
 
     test("permission-batch") {
         withDslPalette {
-            val rule = dev.sophi.core.permissions.PermissionRule("bash", null, dev.sophi.core.permissions.Effect.ALLOW)
             val patch = "--- LoginController.kt\n+++ LoginController.kt\n@@ LoginController.kt:31 @@\n @PostMapping(\"/login\")\n-fun login(req: LoginRequest)\n+fun login(req: LoginRequest, http: HttpServletRequest)"
             fun req(id: String, tool: String, args: String, risk: dev.sophi.core.tools.RiskLevel, preview: String? = null) =
-                dev.sophi.core.tools.ConfirmationRequest(id, tool, args, risk, preview, listOf(rule))
+                dev.sophi.core.tools.ConfirmationRequest(id, tool, args, risk, preview, // what alwaysAllowRules gives a path-subject tool: one exact rule per path
+                    listOf(dev.sophi.core.permissions.PermissionRule(tool, Regex(""""path":"([^"]+)"""").find(args)!!.groupValues[1], dev.sophi.core.permissions.Effect.ALLOW)))
             assertGolden("permission-batch", promptOutput(listOf(
                 req("c1", "write_file", """{"path":"api/src/main/kotlin/acme/auth/LoginRateLimiter.kt"}""", dev.sophi.core.tools.RiskLevel.DESTRUCTIVE),
                 req("c2", "apply_patch", """{"path":"api/src/main/kotlin/acme/auth/LoginController.kt"}""", dev.sophi.core.tools.RiskLevel.CAUTION, patch),
