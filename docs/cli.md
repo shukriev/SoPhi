@@ -85,7 +85,7 @@ In-session slash commands:
 exit / quit  end the session
 ```
 
-**Console.** Tool calls print as one compact row each, with the result on the line below. While the model thinks you see a spinner, then a `◇ Thought for 3s` line; Ctrl+O shows the last thought in full. Colours come from one palette; `NO_COLOR` turns them off. The screens are listed in [cli-console.md](cli-console.md).
+**Console.** Tool calls print as one compact row each, with the result on the line below. While the model thinks you see a spinner, then a `◇ Thought for 3.2s` line; Ctrl+O shows the last thought in full. Colours come from one palette; `NO_COLOR` turns them off. The screens are listed in [cli-console.md](cli-console.md).
 
 **Audit log.** The CLI appends every tool call, approved or denied, to `~/.sophi/audit.jsonl`, one JSON line each: `ts`, `actor`, `tenant`, `session`, `tool`, `risk`, `args`, `decision`, `rule` (what decided: `user`, `grant`, `policy`...), `outcome` (`ok`, `error`, `denied` or `cancelled`), `result` and `durationMs`. Secrets in args and results are redacted. Scheduled tasks are audited too, and so are calls from external MCP clients to `sophi mcp-serve` (actor `mcp:<client name>`, or `mcp-client` when it gives none; `rule` `safe` or `deny-all`). In the SDK, `RuntimeBuilder.auditLog()` turns it on, or `audit(sink)` takes your own `AuditSink`.
 
