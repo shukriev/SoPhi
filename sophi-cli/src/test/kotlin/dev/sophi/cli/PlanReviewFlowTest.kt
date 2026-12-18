@@ -79,6 +79,17 @@ class PlanReviewFlowTest : FunSpec({
         after.tip!!.content shouldContain "1 ok"
     }
 
+    test("an approved replay prints aligned result rows and the summary; an error shows its message") {
+        val change = Change()
+        val rt = runtime(change)
+        val out = mutableListOf<String>()
+        runBlocking { rt.streamTurn(rt.sessionManager.load(rt.newSession()), "offboard jane") {} }
+        runBlocking { PlanFirstHost(rt, ScriptedInputSource(listOf("a")), out::add).review(rt.plans().single()) }
+        val text = out.joinToString("\n")
+        text shouldContain "✓ okta  deactivate_user  done"
+        text.lines().last() shouldBe "1 of 1 changes done · each one is in the audit log"
+    }
+
     test("a plan that changed state elsewhere is reported, not thrown") {
         val change = Change()
         val rt = runtime(change)

@@ -61,9 +61,9 @@ class PlansCommandTest : FunSpec({
         val (rt, okta, _) = setup()
         val text = run(rt, "approve plan_c")
         okta.calls shouldBe listOf("""{"id":"00u9"}""")
-        text shouldContain "✓ 1 okta deactivate_user"
+        text shouldContain "✓ okta  deactivate_user  done"
         // what's approved is shown before it runs
-        (text.indexOf("1 okta deactivate_user id=00u9") in 0 until text.indexOf("✓ 1")) shouldBe true
+        (text.indexOf("1  okta  deactivate_user  id=00u9") in 0 until text.indexOf("✓ okta")) shouldBe true
         rt.plan("plan_c")!!.status shouldBe PlanStatus.DONE
     }
 
@@ -75,7 +75,7 @@ class PlansCommandTest : FunSpec({
 
     test("show renders the plan and cancel stops it") {
         val (rt, _, _) = setup()
-        run(rt, "show plan_c") shouldContain "1 okta deactivate_user id=00u9"
+        run(rt, "show plan_c") shouldContain "1  okta  deactivate_user  id=00u9"
         run(rt, "cancel plan_c") shouldContain "Cancelled"
         rt.plan("plan_c")!!.status shouldBe PlanStatus.CANCELLED
         run(rt, "approve plan_c") shouldContain "cancelled"
@@ -90,6 +90,6 @@ class PlansCommandTest : FunSpec({
         val (rt, _, _) = setup()
         val out = mutableListOf<String>()
         runBlocking { PlanFirstHost(rt, NoEscInput, out::add).command("show", "plan_c") }
-        out.joinToString("\n") shouldContain "offboard jane: 1 change in 1 system"
+        out.joinToString("\n") shouldContain "1 change in 1 system waits for you"
     }
 })

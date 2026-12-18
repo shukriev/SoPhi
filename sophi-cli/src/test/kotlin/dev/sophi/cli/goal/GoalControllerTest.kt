@@ -125,7 +125,7 @@ class GoalControllerTest : FunSpec({
         runBlocking { gc.run(AgentSession(id = "s1"), "offboard jane") }
 
         okta.calls shouldBe 0
-        output.any { it.startsWith("Allow okta deactivate_user") } shouldBe true
+        output.any { it.contains("Plan first") && it.contains("deactivate_user") } shouldBe true
         runtime.plans().single().status shouldBe dev.sophi.core.dryrun.PlanStatus.CANCELLED
     }
 
