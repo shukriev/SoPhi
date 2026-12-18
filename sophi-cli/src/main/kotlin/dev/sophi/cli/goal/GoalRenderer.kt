@@ -5,6 +5,7 @@ import dev.sophi.cli.Role
 import dev.sophi.cli.formatDuration
 import dev.sophi.cli.modelLine
 import dev.sophi.cli.paint
+import dev.sophi.cli.plainWidth
 import dev.sophi.cli.ResponseRenderer
 import dev.sophi.cli.streaming.StreamingTurnPresenter
 import dev.sophi.core.agent.TurnEvent
@@ -55,7 +56,20 @@ class GoalRenderer(
     /** Redraws the live checklist so the spinner and clocks move; a pending question owns the screen, so it waits. */
     @Synchronized fun tick() { if (!presenter.confirmationPending) render() }
 
-    private fun cut(s: String, n: Int) = if (s.length <= n) s else if (n <= 1) s.take(n.coerceAtLeast(0)) else s.take(n - 1) + "…"
+    private fun cut(s: String, n: Int) = if (s.length <= n) s else if (n <= 0) "" else s.take(n - 1) + "…"
+
+    /** Cuts to [n] visible columns; colour codes and DSL role marks count as zero and a cut ANSI line is reset. */
+    private fun cutVisible(line: String, n: Int): String {
+        if (plainWidth(line) <= n) return line
+        val sb = StringBuilder(); var seen = 0; var i = 0
+        while (i < line.length) {
+            val m = MARK.matchAt(line, i)
+            if (m != null) { sb.append(m.value); i += m.value.length; continue }
+            if (seen == n) { i++; continue }
+            sb.append(line[i]); seen++; i++
+        }
+        return if (sb.contains('\u001b')) sb.append("\u001b[0m").toString() else sb.toString()
+    }
 
     /** [final] is the scrollback copy: no hint, and a step still running was interrupted. */
     internal fun checklist(spinner: String?, final: Boolean = false): String {
@@ -98,7 +112,9 @@ class GoalRenderer(
                 val pad = if (withDur) " ".repeat((room - text.length).coerceAtLeast(0) + 2) + paint(Role.F, dur!!) else ""
                 lines += prefix.replace("X", mark) + text + pad
                 if (running && !final) {
-                    spinner?.takeIf { it.isNotBlank() }?.let { lines += " ".repeat(INDENT) + it }
+                    // A token-view frame has several lines; keep as many as leave room for the rest of the chrome.
+                    val maxSpin = (height() - 2 - 3 - 1 - 2 - (if (retryNote != null) 1 else 0)).coerceAtLeast(1)
+                    spinner?.takeIf { it.isNotBlank() }?.lines()?.take(maxSpin)?.forEach { lines += " ".repeat(INDENT) + it }
                     retryNote?.let { lines += " ".repeat(INDENT) + paint(Role.M, cut(it, w - INDENT)) }
                 }
             }
@@ -137,7 +153,7 @@ class GoalRenderer(
         if (blocks.isNotEmpty()) for (i in lo..hi) out += blocks[i].lines
         if (below > 0) out += more(below)
         out += tail
-        return out.joinToString("\n")
+        return out.joinToString("\n") { cutVisible(it, w) }
     }
 
     /** Esc is about to cancel the run: the step in flight is shown as stopped, not failed, and the cancellation's own events change nothing. */
@@ -225,5 +241,8 @@ class GoalRenderer(
         }
     }
 
-    private companion object { const val INDENT = 8 }
+    private companion object {
+        const val INDENT = 8
+        val MARK = Regex("\u001b\\[[0-9;?]*[ -/]*[@-~]|\uE000[a-z]*\uE001|\uE002")
+    }
 }

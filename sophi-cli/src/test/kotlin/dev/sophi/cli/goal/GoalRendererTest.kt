@@ -85,7 +85,7 @@ class GoalRendererTest : FunSpec({
     }
 
     test("no line is wider than the terminal, even at 20 columns") {
-        for (cols in listOf(20, 30, 40)) {
+        for (cols in 1..40) {
             val (r, _, t) = fixture(cols = cols)
             runBlocking {
                 r.handle(PlanProgressEvent.StepStarted("plan_1", six.steps[0], 1)); t[0] += 41_000
@@ -113,6 +113,20 @@ class GoalRendererTest : FunSpec({
             lines.any { it.trim() == "⠹ bash 1.0s" } shouldBe true
             lines.last().trim() shouldBe "Esc stops the goal"
             if (at == 15) lines.any { it.trim().endsWith("more") } shouldBe true
+        }
+    }
+
+    test("a multi-line token-view frame is indented and counted in the height cap") {
+        val frame = "tok one\ntok two\ntok three"
+        for (h in listOf(24, 10)) {
+            val out = mutableListOf<String>()
+            val r = GoalRenderer(AgentSession(id = "s"), six, LiveRegion(StringBuilder()) { 80 }, { out.add(it) },
+                autoExitTokenView = true, now = { 0L }, height = { h })
+            runBlocking { r.handle(PlanProgressEvent.StepStarted("plan_1", six.steps[2], 1)) }
+            val lines = r.checklist(frame).lines()
+            (lines.size <= h - 2) shouldBe true
+            lines.any { it == "        tok one" } shouldBe true
+            if (h == 24) lines.count { it.startsWith("        tok ") } shouldBe 3
         }
     }
 
