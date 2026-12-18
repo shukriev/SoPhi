@@ -67,15 +67,22 @@ class CliSettingsTest : FunSpec({
     }
 
     test("subagent-worktrees is an on/off setting for the next start, off by default") {
-        CLI_SETTINGS.single { it.key == "subagent-worktrees" } shouldBe Setting("subagent-worktrees", SettingKind.Bool, live = false)
+        CLI_SETTINGS.single { it.key == "subagent-worktrees" } shouldBe Setting("subagent-worktrees", SettingKind.Bool, live = false, group = "TOOLS")
         SophiCli(Path.of("/nonexistent/settings.json")).registeredOptions().single { "--subagent-worktrees" in it.names }
             .secondaryNames shouldBe setOf("--no-subagent-worktrees")
     }
 
     test("status-bar is a live on/off setting with --no-status-bar") {
-        CLI_SETTINGS.single { it.key == "status-bar" } shouldBe Setting("status-bar", SettingKind.Bool, live = true)
+        CLI_SETTINGS.single { it.key == "status-bar" } shouldBe Setting("status-bar", SettingKind.Bool, live = true, group = "DISPLAY")
         SophiCli(Path.of("/nonexistent/settings.json")).registeredOptions().single { "--status-bar" in it.names }
             .secondaryNames shouldBe setOf("--no-status-bar")
+    }
+
+    test("labels default from the key; every setting has a known group and the list is grouped") {
+        defaultLabel("auto-exit-token-view") shouldBe "Auto exit token view"
+        CLI_SETTINGS.all { it.group in SETTING_GROUPS } shouldBe true
+        CLI_SETTINGS.map { it.group } shouldBe CLI_SETTINGS.map { it.group }.sortedBy { SETTING_GROUPS.indexOf(it) }
+        CLI_SETTINGS.single { it.key == "max-cost-usd" }.label shouldBe "Max cost per session"
     }
 
     test("god mode is never a saved setting") {
@@ -168,7 +175,7 @@ class CliSettingsTest : FunSpec({
     }
 
     test("result-page-chars is a number setting, read at the next start") {
-        CLI_SETTINGS.single { it.key == "result-page-chars" } shouldBe Setting("result-page-chars", SettingKind.Int, live = false)
+        CLI_SETTINGS.single { it.key == "result-page-chars" } shouldBe Setting("result-page-chars", SettingKind.Int, live = false, group = "TOOLS", label = "Result page size")
     }
 
     test("code-mode is an on/off setting, read at the next start") {

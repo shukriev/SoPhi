@@ -42,11 +42,35 @@ class SettingsMenuTest : FunSpec({
 
     test("Down moves the cursor, render marks it and shows its help") {
         val f = Fixture()
-        f.menu.render().lines().first { it.startsWith(">") } shouldContain "sandbox"
+        f.menu.render().lines().first { it.startsWith("  › ") } shouldContain "Sandbox"
         f.keys(TurnKey.Down)
         val text = f.menu.render()
-        text.lines().first { it.startsWith(">") } shouldContain "network"
+        text.lines().first { it.startsWith("  › ") } shouldContain "Network"
         text shouldContain "Let sandboxed bash use the network"
+    }
+
+    test("the menu is grouped: title with the file, group headers, label value key columns, help with origin, footer") {
+        val f = SettingsController(CliSettingsStore(Path.of("/x/settings.json")) {}, emptyList(), mapOf("max-tokens" to "4096"), emptyMap(), null, null)
+        val menu = SettingsMenu(f)
+        val lines = menu.render().lines()
+        lines[0] shouldBe "Settings  " + f.store.file
+        lines[1] shouldBe ""
+        lines[2] shouldBe "  MODEL"
+        lines[3] shouldContain "  › Model"
+        lines.indexOf("  SAFETY") shouldBe lines.indexOfFirst { it.startsWith("    Sandbox") } - 1
+        lines.last() shouldBe "↑↓ move · Enter change · d reset · Esc close · changes apply from the next turn"
+        lines.single { "[default]" in it } shouldBe "  model · [default]"
+        lines.filter { it.startsWith("    ") && "Provider" in it }.single().let { it.indexOf("Provider") shouldBe 4; it shouldContain "provider" }
+        lines.none { it.length > 112 } shouldBe true
+    }
+
+    test("the menu never throws or overflows at 20 to 40 columns") {
+        val ctl = SettingsController(CliSettingsStore(tempdir().toPath().resolve("settings.json")) {}, emptyList(), emptyMap(), emptyMap(), null, null)
+        for (w in 20..40) runBlocking {
+            val menu = SettingsMenu(ctl, { w })
+            menu.render().lines().forEach { plainWidth(it) shouldBe plainWidth(it).coerceAtMost(w) }
+            menu.onKey(TurnKey.Enter); menu.render().lines().forEach { (plainWidth(it) <= w) shouldBe true }
+        }
     }
 
     test("Enter on a Bool flips it, applies it live and saves it") {
@@ -54,7 +78,7 @@ class SettingsMenuTest : FunSpec({
         runBlocking { f.keys(TurnKey.Down, TurnKey.Enter) }
         f.sandbox.network shouldBe false
         f.store.saved() shouldBe mapOf("network" to "false")
-        f.menu.render() shouldContain "network"
+        f.menu.render() shouldContain "Network"
     }
 
     test("Enter on a Choice cycles to the next value") {
@@ -74,7 +98,7 @@ class SettingsMenuTest : FunSpec({
             f.keys(TurnKey.Backspace, TurnKey.Backspace, TurnKey.Backspace, TurnKey.Backspace, TurnKey.Text('4'), TurnKey.Text('2'), TurnKey.Enter)
         }
         f.store.saved() shouldBe mapOf("max-tokens" to "42")
-        f.menu.render().lines().first { it.startsWith(">") } shouldContain "(next start)"
+        f.menu.render() shouldContain "[saved]"
     }
 
     test("a bad Int shows the error and saves nothing") {

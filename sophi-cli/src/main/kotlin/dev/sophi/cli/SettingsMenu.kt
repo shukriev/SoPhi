@@ -120,14 +120,17 @@ class SettingsController(
         (s.key == "sandbox" && value == "docker") ||
             (s.key in setOf("network", "docker-image") && bashSandbox?.mode == SandboxMode.DOCKER)
 
+    /** The value as shown: booleans on/off. */
+    fun shown(s: Setting): String = current(s).let { if (s.kind == SettingKind.Bool) if (it == "true") "on" else if (it == "false") "off" else it else it }
+
     fun row(s: Setting): String {
-        val value = current(s).let { if (s.kind == SettingKind.Bool) if (it == "true") "on" else if (it == "false") "off" else it else it }
+        val value = shown(s)
         return "${s.key.padEnd(24)}${value.ifEmpty { "(unset)" }.padEnd(30)} [${origin(s)}]" + if (pendingRestart(s)) " (next start)" else ""
     }
 }
 
 /** The `/settings` screen as a state machine: keys in, text out. [redraw] shows a status before a slow commit. */
-class SettingsMenu(private val ctl: SettingsController, private val redraw: (String) -> Unit = {}) {
+class SettingsMenu(private val ctl: SettingsController, private val width: () -> Int = { 112 }, private val redraw: (String) -> Unit = {}) {
     private val settings = ctl.settings
     private var cursor = 0
     private var editing: StringBuilder? = null
@@ -171,18 +174,47 @@ class SettingsMenu(private val ctl: SettingsController, private val redraw: (Str
         message = ctl.commit(s, value)?.let { "✗ $it" }
     }
 
+    /** Home as `~`. */
+    private fun tilde(v: String): String {
+        val home = System.getProperty("user.home").orEmpty()
+        return if (home.isNotEmpty() && (v == home || v.startsWith(home + "/"))) "~" + v.removePrefix(home) else v
+    }
+
     fun render(): String = buildString {
-        appendLine("Settings  (↑↓ move · Enter change · d reset · Esc close)")
+        val w = width().coerceIn(20, 112)
+        appendLine(paint(Role.P, "Settings") + "  " + paint(Role.F, cut(tilde(ctl.store.file.toString()), (w - 10).coerceAtLeast(1))))
+        appendLine()
         val first = (cursor - VISIBLE_ROWS / 2).coerceIn(0, (settings.size - VISIBLE_ROWS).coerceAtLeast(0))
+        var group: String? = null
         settings.subList(first, (first + VISIBLE_ROWS).coerceAtMost(settings.size)).forEachIndexed { i, s ->
+            if (s.group != group) { group = s.group; appendLine(paint(Role.F, cut("  ${s.group}", w))) }
             val here = first + i == cursor
             val edit = editing
-            append(if (here) "> " else "  ")
-            appendLine(if (here && edit != null) "${s.key.padEnd(24)}${edit}_" else ctl.row(s))
+            val inner = w - 4
+            val prefix = "  " + (if (here) paint(Role.P, "›") else " ") + " "
+            if (here && edit != null) {
+                appendLine(prefix + paint(Role.CODE, cut("${s.label}  $edit" + "_", inner)))
+            } else {
+                val lw = minOf(24, inner)
+                val vw = minOf(22, inner - lw)
+                val label = cut(s.label, lw).padEnd(lw)
+                val value = cut(tilde(ctl.shown(s).ifEmpty { "(unset)" }), vw).padEnd(vw)
+                val key = cut(s.key, inner - lw - vw)
+                appendLine(prefix + (if (here) paint(Role.CODE, label + value) else label + value) + paint(Role.F, key))
+            }
         }
         val s = settings[cursor]
-        append("  ").append(ctl.help(s).ifEmpty { s.key }).append(if (s.live) "" else "  (applies next start)")
-        message?.let { append("\n  ").append(it) }
+        appendLine()
+        val base = "${ctl.help(s).ifEmpty { s.key }} · [${ctl.origin(s)}]"
+        val tail = if (s.live) "" else " (applies next start)"
+        append("  ")
+        if (2 + base.length + tail.length <= w) append(base).append(paint(Role.F, tail))
+        else append(cut(base + tail, w - 2))
+        message?.let { m ->
+            append("\n  ")
+            append(cut(m, w - 2).let { if (m.startsWith("✗")) paint(Role.DEL, it) else it })
+        }
+        append("\n").append(paint(Role.F, cut("↑↓ move · Enter change · d reset · Esc close · changes apply from the next turn", w)))
     }
 }
 

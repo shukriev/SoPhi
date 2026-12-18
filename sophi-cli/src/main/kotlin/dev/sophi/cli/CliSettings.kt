@@ -31,52 +31,58 @@ sealed interface SettingKind {
 }
 
 /** One `sophi` start flag (its long name without `--`); [live] ones change the running session, the rest apply next start. */
-data class Setting(val key: String, val kind: SettingKind, val live: Boolean = false)
+data class Setting(val key: String, val kind: SettingKind, val live: Boolean = false, val group: String, val label: String = defaultLabel(key))
 
-private fun live(key: String, kind: SettingKind) = Setting(key, kind, live = true)
-private fun next(key: String, kind: SettingKind) = Setting(key, kind)
+/** `auto-exit-token-view` → `Auto exit token view`. */
+internal fun defaultLabel(key: String): String = key.replace('-', ' ').replaceFirstChar { it.uppercase() }
 
-/** Every `sophi` start flag, in menu order: the ones that change the running session first. */
+/** The menu's sections, in order. */
+val SETTING_GROUPS = listOf("MODEL", "SAFETY", "TOOLS", "MEMORY", "DISPLAY", "CONNECTIONS")
+
+private fun live(key: String, kind: SettingKind, group: String, label: String = defaultLabel(key)) = Setting(key, kind, live = true, group = group, label = label)
+private fun next(key: String, kind: SettingKind, group: String, label: String = defaultLabel(key)) = Setting(key, kind, group = group, label = label)
+
+/** Every `sophi` start flag, in menu order: by group, the ones that change the running session first within it. */
 val CLI_SETTINGS: List<Setting> = listOf(
-    live("sandbox", SettingKind.Choice(listOf("off", "seatbelt", "docker"))),
-    live("network", SettingKind.Bool),
-    live("docker-image", SettingKind.Text),
-    live("auto", SettingKind.Bool),
-    live("model", SettingKind.Text),
-    live("max-cost-usd", SettingKind.Decimal),
-    live("status-bar", SettingKind.Bool),
-    next("provider", SettingKind.Choice(listOf("local", "openai-compat", "claude"))),
-    next("base-url", SettingKind.Text),
-    next("fallback-models", SettingKind.Text),
-    next("context-window-tokens", SettingKind.Int),
-    next("max-tokens", SettingKind.Int),
-    next("llm-timeout-seconds", SettingKind.Int),
-    next("llm-max-retries", SettingKind.Int),
-    next("system", SettingKind.Text),
-    next("guardian", SettingKind.Bool),
-    next("guardian-model", SettingKind.Text),
-    next("read-check", SettingKind.Choice(listOf("off", "shadow", "hold"))),
-    next("goal-escalation-model", SettingKind.Text),
-    next("plan-first", SettingKind.Choice(listOf("outside", "every", "off"))),
-    next("trust-read-only-hints", SettingKind.Bool),
-    next("other-agent-skills", SettingKind.Bool),
-    next("subagent-worktrees", SettingKind.Bool),
-    next("code-mode", SettingKind.Bool),
-    next("result-page-chars", SettingKind.Int),
-    next("memory", SettingKind.Bool),
-    next("embedding-model", SettingKind.Text),
-    next("embedding-base-url", SettingKind.Text),
-    next("embedding-dimensions", SettingKind.Int),
-    next("token-view-key", SettingKind.Text),
-    next("auto-exit-token-view", SettingKind.Bool),
-    next("mcp-config", SettingKind.Text),
-    next("sessions-dir", SettingKind.Text),
-    next("agents-dir", SettingKind.Text),
-    next("schedule-dir", SettingKind.Text),
-    next("plans-dir", SettingKind.Text),
-    next("hub-port", SettingKind.Int),
-    next("no-remote", SettingKind.Bool),
-    next("catalog-refresh", SettingKind.Bool),
+    live("model", SettingKind.Text, "MODEL"),
+    next("provider", SettingKind.Choice(listOf("local", "openai-compat", "claude")), "MODEL"),
+    next("base-url", SettingKind.Text, "MODEL", "Base URL"),
+    next("fallback-models", SettingKind.Text, "MODEL"),
+    next("context-window-tokens", SettingKind.Int, "MODEL", "Context window"),
+    next("max-tokens", SettingKind.Int, "MODEL"),
+    next("llm-timeout-seconds", SettingKind.Int, "MODEL", "LLM timeout (s)"),
+    next("llm-max-retries", SettingKind.Int, "MODEL", "LLM retries"),
+    next("system", SettingKind.Text, "MODEL"),
+    next("goal-escalation-model", SettingKind.Text, "MODEL", "Goal escalation"),
+    next("catalog-refresh", SettingKind.Bool, "MODEL"),
+    live("sandbox", SettingKind.Choice(listOf("off", "seatbelt", "docker")), "SAFETY"),
+    live("network", SettingKind.Bool, "SAFETY"),
+    live("docker-image", SettingKind.Text, "SAFETY"),
+    live("auto", SettingKind.Bool, "SAFETY"),
+    live("max-cost-usd", SettingKind.Decimal, "SAFETY", "Max cost per session"),
+    next("guardian", SettingKind.Bool, "SAFETY"),
+    next("guardian-model", SettingKind.Text, "SAFETY"),
+    next("read-check", SettingKind.Choice(listOf("off", "shadow", "hold")), "SAFETY"),
+    next("plan-first", SettingKind.Choice(listOf("outside", "every", "off")), "SAFETY"),
+    next("trust-read-only-hints", SettingKind.Bool, "SAFETY"),
+    next("other-agent-skills", SettingKind.Bool, "TOOLS"),
+    next("subagent-worktrees", SettingKind.Bool, "TOOLS"),
+    next("code-mode", SettingKind.Bool, "TOOLS"),
+    next("result-page-chars", SettingKind.Int, "TOOLS", "Result page size"),
+    next("agents-dir", SettingKind.Text, "TOOLS"),
+    next("schedule-dir", SettingKind.Text, "TOOLS"),
+    next("plans-dir", SettingKind.Text, "TOOLS"),
+    next("memory", SettingKind.Bool, "MEMORY"),
+    next("embedding-model", SettingKind.Text, "MEMORY"),
+    next("embedding-base-url", SettingKind.Text, "MEMORY", "Embedding base URL"),
+    next("embedding-dimensions", SettingKind.Int, "MEMORY"),
+    next("sessions-dir", SettingKind.Text, "MEMORY"),
+    live("status-bar", SettingKind.Bool, "DISPLAY"),
+    next("token-view-key", SettingKind.Text, "DISPLAY"),
+    next("auto-exit-token-view", SettingKind.Bool, "DISPLAY"),
+    next("mcp-config", SettingKind.Text, "CONNECTIONS", "MCP config"),
+    next("hub-port", SettingKind.Int, "CONNECTIONS"),
+    next("no-remote", SettingKind.Bool, "CONNECTIONS"),
 )
 
 /**
