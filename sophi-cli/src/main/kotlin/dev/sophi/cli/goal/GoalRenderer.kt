@@ -73,6 +73,12 @@ class GoalRenderer(
 
     /** [final] is the scrollback copy: no hint, and a step still running was interrupted. */
     internal fun checklist(spinner: String?, final: Boolean = false): String {
+        val full = build(spinner, final, foldReplans = false)
+        // Replan rows are the only unbounded part left after windowing; fold them when they push past the terminal.
+        return if (full.lines().size > height() - 2 && replans.size > 1) build(spinner, final, foldReplans = true) else full
+    }
+
+    private fun build(spinner: String?, final: Boolean, foldReplans: Boolean): String {
         val w = minOf(liveRegion.columns(), 112).coerceAtLeast(1)
         val steps = currentPlan.steps
         fun isDone(s: dev.sophi.core.agent.plan.PlanStep) = s.id in finishedMs && s.id !in failed || s.status == StepStatus.Done
@@ -89,8 +95,11 @@ class GoalRenderer(
         class Block(val lines: List<String>, val steps: Int, val running: Boolean)
         val fold = steps.size > height() - 8
         val digits = steps.size.toString().length
-        val replansLeft = replans.toMutableList()
-        fun replanRow(r: Replan) = "  " + paint(Role.M, cut("↻     Replanned after step ${r.index}: ${r.reason}", w - 2))
+        val shownReplans = if (foldReplans) replans.takeLast(1) else replans
+        val replansLeft = shownReplans.toMutableList()
+        // The folded count sits right above the one replan still shown, so the window never separates them.
+        val countRow = "  " + paint(Role.M, cut("↻  ${replans.size - 1} replans", w - 2))
+        fun replanRow(r: Replan) = (if (foldReplans) countRow + "\n" else "") + "  " + paint(Role.M, cut("↻     Replanned after step ${r.index}: ${r.reason}", w - 2))
         val blocks = mutableListOf<Block>()
         if (fold && doneCount > 0) blocks += Block(listOf("  " + paint(Role.OK, "✓") + "  " + "$doneCount step${if (doneCount == 1) "" else "s"} done"), 0, false)
         steps.forEachIndexed { i, step ->
@@ -118,10 +127,10 @@ class GoalRenderer(
                     retryNote?.let { lines += " ".repeat(INDENT) + paint(Role.M, cut(it, w - INDENT)) }
                 }
             }
-            replansLeft.filter { it.stepId == step.id && !(fold && isDone(step)) }.forEach { lines += replanRow(it); replansLeft.remove(it) }
+            replansLeft.filter { it.stepId == step.id && !(fold && isDone(step)) }.forEach { lines += replanRow(it).lines(); replansLeft.remove(it) }
             if (lines.isNotEmpty()) blocks += Block(lines, if (fold && isDone(step)) 0 else 1, running && !final)
         }
-        if (replansLeft.isNotEmpty()) blocks += Block(replansLeft.map(::replanRow), 0, false)
+        if (replansLeft.isNotEmpty()) blocks += Block(replansLeft.flatMap { replanRow(it).lines() }, 0, false)
 
         // Never taller than the terminal, or the live region's cursor-up clamps and redraws leak into scrollback.
         // The blank separators are the first thing to go when even the running step with its notes does not fit.

@@ -130,6 +130,20 @@ class GoalRendererTest : FunSpec({
         }
     }
 
+    test("many replans fold into one count row and the cap holds") {
+        val (r, _, _) = fixture(height = 10)
+        runBlocking {
+            r.handle(PlanProgressEvent.StepStarted("plan_1", six.steps[0], 1))
+            repeat(10) { r.handle(PlanProgressEvent.Replanned(six, "s1", "reason $it")) }
+        }
+        val lines = r.checklist("⠹ bash 1.0s").lines()
+        (lines.size <= 8) shouldBe true
+        lines.any { it.contains("reason 9") } shouldBe true
+        lines.any { it.contains("reason 0") } shouldBe false
+        lines.any { it.trim() == "↻  9 replans" } shouldBe true
+        lines.any { it.startsWith("  ◉  1  ") } shouldBe true
+    }
+
     test("the final checklist has no hint and shows an interrupted step as stopped") {
         val (r, _, t) = fixture()
         runBlocking { r.handle(PlanProgressEvent.StepStarted("plan_1", six.steps[0], 1)); t[0] += 5_000 }
