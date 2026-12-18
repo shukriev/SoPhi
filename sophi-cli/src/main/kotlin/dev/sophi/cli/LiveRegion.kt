@@ -2,11 +2,14 @@ package dev.sophi.cli
 
 class LiveRegion(
     private val out: Appendable,
+    private val height: () -> Int = { 40 },
     private val width: () -> Int
 ) {
     private var lastLineCount = 0
 
     fun columns(): Int = width()
+
+    fun rows(): Int = height()
 
     fun update(text: String) {
         val lines = wrap(text, width())

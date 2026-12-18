@@ -16,6 +16,7 @@ import dev.sophi.sdk.runGoal
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.selects.select
 
 /** /goal in the REPL: shows the plan, asks, renders the run and lets ESC stop it. The run itself is [runGoal]. */
@@ -57,7 +58,8 @@ class GoalController(
                 if (interactive) "Type A to run · anything else cancels" else ""))
             val yes = !interactive || input.readLine()?.trim()?.lowercase() in setOf("a", "y", "yes")
             if (!yes) { output("Cancelled."); return false }
-            renderer = GoalRenderer(session, plan, liveRegion, output, autoExitTokenView, statusBar)
+            renderer = GoalRenderer(session, plan, liveRegion, output, autoExitTokenView,
+                model = runtime.config.model, height = { liveRegion.rows() }, statusBar = statusBar)
             approved.complete(Unit)
             return true
         }
@@ -78,12 +80,19 @@ class GoalController(
                 approved.await()
                 input.awaitControlKeys(tokenViewKey, onToggle = { renderer.toggleTokenView() })
             }
+            // Redraws the checklist so its spinner and clocks move between events.
+            val ticker = async {
+                approved.await()
+                while (true) { delay(100); renderer.tick() }
+            }
             select {
-                runDeferred.onAwait { r -> escDeferred.cancel(); r }
+                runDeferred.onAwait { r -> escDeferred.cancel(); ticker.cancel(); r }
                 // runGoal records the interruption before its cancellation finishes; coroutineScope waits for it.
-                escDeferred.onAwait { runDeferred.cancel(); null }
+                escDeferred.onAwait { runDeferred.cancel(); ticker.cancel(); null }
             }
         }
+        // The live region goes; the final checklist stays in scrollback once.
+        if (approved.isCompleted) { liveRegion.clear(); output(renderer.checklist(null)) }
 
         when {
             result == null -> Unit

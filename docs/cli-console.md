@@ -11,7 +11,7 @@ The interactive console prints through one palette and a fixed set of screens. E
 | permission, single | Permission | `permission-single.dsl` | `TerminalConfirmationPolicy` |
 | permission, batch with diff | Coding (start) | `permission-batch.dsl` | `TerminalConfirmationPolicy` |
 | plan-first review + results | PlanFirst | `plan-first.dsl` | `PlanReview` (playbook `console-2`) |
-| goal checklist | Goal | lands in phase 5 | `GoalRenderer` |
+| goal checklist | Goal | `goal-progress.dsl` | `GoalRenderer.checklist` |
 | settings menu | Settings | lands in phase 6 | `SettingsMenu` |
 | status bar, three states | all (footer) | `status-bar.dsl` | `StatusBar` |
 | ask_user | Coding (`Commit this?`) | `ask-user.dsl` | `TerminalUserAsker` |

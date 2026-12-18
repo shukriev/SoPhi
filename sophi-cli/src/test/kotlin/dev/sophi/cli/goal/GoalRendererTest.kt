@@ -32,34 +32,80 @@ class GoalRendererTest : FunSpec({
         screen.toString() shouldBe ""
     }
 
-    test("StepStarted prints a step header") {
-        val output = mutableListOf<String>()
-        val r = renderer(AgentSession(id = "s"), output)
-        runBlocking { r.handle(PlanProgressEvent.StepStarted("plan_1", plan().steps[0], 1)) }
-        output.any { it.contains("step 1/1") && it.contains("do it") } shouldBe true
+    val six = Plan(id = "plan_1", goalPrompt = "goal", steps = (1..6).map { PlanStep(id = "s$it", instruction = "instruction $it") })
+    fun fixture(height: Int = 40, cols: Int = 80): Triple<GoalRenderer, MutableList<String>, LongArray> {
+        val t = longArrayOf(0L)
+        val out = mutableListOf<String>()
+        val r = GoalRenderer(AgentSession(id = "s"), six, LiveRegion(StringBuilder()) { cols }, { out.add(it) },
+            autoExitTokenView = true, model = "qwen3-30b-a3b", now = { t[0] }, height = { height })
+        return Triple(r, out, t)
     }
+    fun done(i: Int) = six.steps[i - 1].copy(status = StepStatus.Done)
 
-    test("a first StepAttempt is silent — StepStarted already announced the step") {
-        val output = mutableListOf<String>()
-        val r = renderer(AgentSession(id = "s"), output)
-        runBlocking { r.handle(PlanProgressEvent.StepAttempt("plan_1", plan().steps[0], 1, "m", "child1", attempt = 1)) }
-        output.isEmpty() shouldBe true
-    }
-
-    test("a second StepAttempt prints a retry line naming the escalation model") {
-        val output = mutableListOf<String>()
-        val r = renderer(AgentSession(id = "s"), output)
+    test("checklist: header, bar, one row per step with its mark, and the hint") {
+        val (r, _, t) = fixture()
         runBlocking {
-            r.handle(PlanProgressEvent.StepAttempt("plan_1", plan().steps[0], 1, "strong-model", "child1", attempt = 2))
+            r.handle(PlanProgressEvent.StepStarted("plan_1", six.steps[0], 1)); t[0] += 400
+            r.handle(PlanProgressEvent.StepFinished("plan_1", done(1), 1, "ok"))
+            r.handle(PlanProgressEvent.StepStarted("plan_1", six.steps[1], 1)); t[0] += 41_000
         }
-        output.any { it.contains("retrying") && it.contains("strong-model") } shouldBe true
+        val lines = r.checklist(spinner = "⠹ bash  ls   1.0s").lines()
+        lines[0] shouldBe "Plan · 1 of 6   41s · qwen3-30b-a3b"
+        lines[1] shouldBe "  " + "▰".repeat(12) + "▱".repeat(64)
+        lines.any { it.startsWith("  ✓  1  ") && it.endsWith("0.4s") } shouldBe true
+        lines.any { it.startsWith("  ◉  2  ") && it.endsWith("running · 41s") } shouldBe true
+        lines.any { it.startsWith("  ○  3  ") } shouldBe true
+        lines.any { it.trim() == "⠹ bash  ls   1.0s" } shouldBe true
+        lines.last().trim() shouldBe "Esc stops the goal"
     }
 
-    test("Escalating prints the confidence and the model being escalated to") {
-        val output = mutableListOf<String>()
-        val r = renderer(AgentSession(id = "s"), output)
-        runBlocking { r.handle(PlanProgressEvent.Escalating("plan_1", "s1", 0.2, "strong-model")) }
-        output.single() shouldContain "escalating to strong-model"
+    test("a retry note sits under the running step; a replan adds a ↻ row") {
+        val (r, _, _) = fixture()
+        runBlocking {
+            r.handle(PlanProgressEvent.StepStarted("plan_1", six.steps[0], 1))
+            r.handle(PlanProgressEvent.Escalating("plan_1", "s1", 0.42, "m"))
+        }
+        r.checklist(null).lines().any { it.trim() == "↑ Retrying with m: confidence 0.42 was below the threshold" } shouldBe true
+        runBlocking { r.handle(PlanProgressEvent.Replanned(six, "s2", "lag")) }
+        r.checklist(null).lines().any { it == "  ↻     Replanned after step 2: lag" } shouldBe true
+    }
+
+    test("more steps than height - 8 fold the finished ones") {
+        val (r, _, _) = fixture(height = 10)
+        runBlocking {
+            for (i in 1..4) {
+                r.handle(PlanProgressEvent.StepStarted("plan_1", six.steps[i - 1], 1))
+                r.handle(PlanProgressEvent.StepFinished("plan_1", done(i), 1, "ok"))
+            }
+        }
+        val lines = r.checklist(null).lines()
+        lines.any { it == "  ✓  4 steps done" } shouldBe true
+        lines.any { it.startsWith("  ✓  1  ") } shouldBe false
+        lines.any { it.startsWith("  ○  5  ") } shouldBe true
+    }
+
+    test("no line is wider than the terminal, even at 20 columns") {
+        for (cols in listOf(20, 30, 40)) {
+            val (r, _, t) = fixture(cols = cols)
+            runBlocking {
+                r.handle(PlanProgressEvent.StepStarted("plan_1", six.steps[0], 1)); t[0] += 41_000
+                r.handle(PlanProgressEvent.Escalating("plan_1", "s1", 0.42, "a-rather-long-model-name"))
+                r.handle(PlanProgressEvent.Replanned(six, "s1", "a very long reason that overflows"))
+            }
+            r.checklist("⠹ bash 1.0s").lines().forEach { (it.length <= cols) shouldBe true }
+        }
+    }
+
+    test("step output still goes to scrollback; no ▸ step lines any more") {
+        val (r, out, _) = fixture()
+        runBlocking {
+            r.handle(PlanProgressEvent.StepStarted("plan_1", six.steps[0], 1))
+            r.handleTurnEvent(TurnEvent.Token("the text"))
+            r.handle(PlanProgressEvent.StepFinished("plan_1", done(1), 1, "ok"))
+        }
+        out.any { it.contains("step 1 · instruction 1") } shouldBe true
+        out.any { it.contains("the text") } shouldBe true
+        out.any { it.contains("step 1/") || it.contains("▸") } shouldBe false
     }
 
     test("Decomposed reports the sub-plan a step expanded into") {
@@ -88,13 +134,12 @@ class GoalRendererTest : FunSpec({
         entry.content shouldContain "all done"
     }
 
-    test("Replanned swaps in the new plan and re-renders its pending steps") {
+    test("Replanned swaps in the new plan") {
         val output = mutableListOf<String>()
         val r = renderer(AgentSession(id = "s"), output)
         val newPlan = plan().copy(steps = listOf(PlanStep(id = "s1b", instruction = "retry")), version = 2)
         runBlocking { r.handle(PlanProgressEvent.Replanned(newPlan, "s1", "step s1 failed")) }
         r.currentPlan shouldBe newPlan
-        output.any { it.contains("replanning") && it.contains("v2") } shouldBe true
-        output.any { it.contains("[s1b] retry") } shouldBe true
+        r.checklist(null) shouldContain "Replanned after step 1: step s1 failed"
     }
 })

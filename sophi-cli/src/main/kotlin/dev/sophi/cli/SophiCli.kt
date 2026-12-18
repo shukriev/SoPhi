@@ -449,7 +449,7 @@ class SophiCli(
                 override fun append(c: Char): Appendable = this
             }
         }
-        val liveRegion = LiveRegion(liveRegionSink) { consoleWidth(sophiTerminal.width) }
+        val liveRegion = LiveRegion(liveRegionSink, height = { mordantTerminal.info.height }) { consoleWidth(sophiTerminal.width) }
         // Plugin hooks fire from AgentLoop itself, so this only has to mirror events out to a connected companion.
         val onEvent: suspend (dev.sophi.core.agent.TurnEvent) -> Unit = { event ->
             event.toHubEvent(session.id)?.let { hubClient?.publish(it) }
