@@ -94,7 +94,7 @@ val EXCLUDED_FROM_SETTINGS = setOf("session", "api-key", "brave-api-key", "god-m
 /** `~/.sophi/settings.json`: a flat object from setting key to string value. Keys it doesn't know are kept. */
 class CliSettingsStore(val file: Path = DEFAULT_SETTINGS_FILE, private val onWarning: (String) -> Unit) {
     /** The last parse, kept while the file's time and size are unchanged: the menu reads it for every row. */
-    private class Parsed(val stamp: Pair<Long, Long>, val values: Map<String, String>, val broken: Boolean)
+    private class Parsed(val stamp: Pair<Long, Long>, val values: Map<String, String>, val broken: Boolean, val raw: JsonObject = JsonObject(emptyMap()))
     private var parsed: Parsed? = null
 
     fun saved(): Map<String, String> = parse().values
@@ -104,8 +104,8 @@ class CliSettingsStore(val file: Path = DEFAULT_SETTINGS_FILE, private val onWar
         val stamp = Files.getLastModifiedTime(file).toMillis() to Files.size(file)
         parsed?.takeIf { it.stamp == stamp }?.let { return it }
         return runCatching {
-            Parsed(stamp, Json.parseToJsonElement(file.readText()).jsonObject
-                .mapNotNull { (k, v) -> (v as? JsonPrimitive)?.takeUnless { it is JsonNull }?.let { k to it.content } }.toMap(), broken = false)
+            val raw = Json.parseToJsonElement(file.readText()).jsonObject
+            Parsed(stamp, raw.mapNotNull { (k, v) -> (v as? JsonPrimitive)?.takeUnless { it is JsonNull }?.let { k to it.content } }.toMap(), broken = false, raw = raw)
         }.getOrElse {
             onWarning("settings: $file isn't valid JSON (${it.message?.lineSequence()?.first()}) — using defaults")
             Parsed(stamp, emptyMap(), broken = true)
@@ -136,8 +136,13 @@ class CliSettingsStore(val file: Path = DEFAULT_SETTINGS_FILE, private val onWar
     fun validate(setting: Setting, value: String): String? = when (val kind = setting.kind) {
         SettingKind.Bool -> if (value.lowercase() in BOOLS) null else "${setting.key} is on or off"
         is SettingKind.Choice -> if (value in kind.values) null else "${setting.key} is one of ${kind.values.joinToString("|")}"
-        SettingKind.Int -> if ((value.toIntOrNull() ?: -1) >= 0) null else "${setting.key} is a whole number"
-        SettingKind.Decimal -> if ((value.toDoubleOrNull() ?: -1.0) >= 0) null else "${setting.key} is a number, 0 or more"
+        SettingKind.Int -> when {
+            value.toIntOrNull() == null -> if (value.isNotEmpty() && value.all { it.isDigit() }) "${setting.key} is too large" else "${setting.key} is a whole number"
+            value.toInt() < 0 -> "${setting.key} is a whole number"
+            setting.key == "hub-port" && value.toInt() !in 1..65535 -> "hub-port is 1 to 65535"
+            else -> null
+        }
+        SettingKind.Decimal -> if (value.toDoubleOrNull()?.let { it.isFinite() && it >= 0 } == true) null else "${setting.key} is a number, 0 or more"
         SettingKind.Text -> null
     }
 
@@ -146,13 +151,14 @@ class CliSettingsStore(val file: Path = DEFAULT_SETTINGS_FILE, private val onWar
         if (setting.kind == SettingKind.Bool) (value.lowercase() in TRUE).toString() else value
 
     /** Null when saved, otherwise [cannotSave]'s reason. */
-    fun save(key: String, value: String): String? = cannotSave() ?: null.also { write(saved() + (key to value)) }
-    fun reset(key: String): String? = cannotSave() ?: null.also { write(saved() - key) }
+    fun save(key: String, value: String): String? = cannotSave() ?: null.also { write(JsonObject(parse().raw + (key to JsonPrimitive(value)))) }
+    fun reset(key: String): String? = cannotSave() ?: null.also { write(JsonObject(parse().raw - key)) }
 
-    private fun write(values: Map<String, String>) {
+    /** Writes [values] whole: keys this store doesn't edit keep their JSON, whatever its type. */
+    private fun write(values: JsonObject) {
         Files.createDirectories(file.parent)
         val tmp = Files.createTempFile(file.parent, "settings", ".json")
-        tmp.writeText(Json { prettyPrint = true }.encodeToString(JsonObject.serializer(), JsonObject(values.mapValues { JsonPrimitive(it.value) })))
+        tmp.writeText(Json { prettyPrint = true }.encodeToString(JsonObject.serializer(), values))
         Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
     }
 

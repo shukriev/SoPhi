@@ -10,10 +10,12 @@ import dev.sophi.core.tools.ToggleableConfirmationPolicy
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import io.mockk.mockk
 import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
 import java.nio.file.Path
@@ -313,5 +315,100 @@ class SettingsMenuTest : FunSpec({
         out.first() shouldContain "model: a (32000 tokens)"
         f.switched shouldBe listOf("b")
         out.last() shouldContain "model: b (16000 tokens)"
+    }
+
+    fun bare(json: String? = null, thisRun: Map<String, String> = emptyMap()): SettingsController {
+        val file = tempdir().toPath().resolve("settings.json")
+        json?.let { file.toFile().writeText(it) }
+        return SettingsController(CliSettingsStore(file) {}, emptyList(), thisRun, emptyMap(), null, null)
+    }
+
+    test("the menu fits the terminal height: at 16 rows at most 15 lines for every cursor position, and 3..24 never throws") {
+        for (h in 3..24) {
+            val menu = SettingsMenu(bare(), { 80 }, { h })
+            runBlocking {
+                repeat(CLI_SETTINGS.size) {
+                    val lines = menu.render().lines()
+                    lines.count { it.startsWith("  › ") } shouldBe 1
+                    (lines.size <= maxOf(h - 1, 5)) shouldBe true
+                    if (h == 16) (lines.size <= 15) shouldBe true
+                    menu.onKey(TurnKey.Down)
+                }
+            }
+        }
+    }
+
+    test("a newline typed or pasted while editing is dropped") {
+        val ctl = bare()
+        val menu = SettingsMenu(ctl)
+        runBlocking {
+            repeat(CLI_SETTINGS.indexOfFirst { it.key == "base-url" }) { menu.onKey(TurnKey.Down) }
+            menu.onKey(TurnKey.Enter)
+            listOf('a', '\n', '\r', 'b').forEach { menu.onKey(TurnKey.Text(it)) }
+            menu.onKey(TurnKey.Enter)
+        }
+        ctl.store.saved()["base-url"] shouldBe "ab"
+        runBlocking { ctl.commit(CLI_SETTINGS.single { it.key == "base-url" }, "  http://x \n") } shouldBe null
+        ctl.store.saved()["base-url"] shouldBe "http://x"
+    }
+
+    test("a saved value that fails validation is shown as ignored, with the reason in the help line") {
+        val ctl = bare("""{"context-window-tokens":"abc"}""")
+        val menu = SettingsMenu(ctl)
+        runBlocking { repeat(CLI_SETTINGS.indexOfFirst { it.key == "context-window-tokens" }) { menu.onKey(TurnKey.Down) } }
+        val lines = menu.render().lines()
+        lines.first { it.startsWith("  › ") } shouldContain "abc (ignored)"
+        lines.first { "[saved, ignored: " in it } shouldContain "context-window-tokens is a whole number"
+    }
+
+    test("Enter on an empty number resets it like an empty text") {
+        val ctl = bare("""{"max-tokens":"5","max-cost-usd":"2"}""")
+        val tokens = CLI_SETTINGS.single { it.key == "max-tokens" }
+        runBlocking { ctl.commit(tokens, "") } shouldBe null
+        ctl.store.saved() shouldBe mapOf("max-cost-usd" to "2")
+        runBlocking { ctl.commit(tokens, "99999999999") } shouldBe "max-tokens is too large"
+        runBlocking { ctl.commit(CLI_SETTINGS.single { it.key == "hub-port" }, "70000") } shouldNotBe null
+    }
+
+    test("only the cursor row gets the marker, at every width, below 4 columns too") {
+        for (w in 1..4) {
+            val rows = SettingsMenu(bare(), { w }).render().lines().filter { it.contains("›") || it.isNotBlank() }
+            rows.count { it.contains("›") } shouldBe (if (w >= 3) 1 else 0)
+        }
+        SettingsMenu(bare(), { 4 }).render().lines().filter { it.startsWith(" ") && !it.startsWith("  ›") && it.isNotBlank() }.none { "›" in it } shouldBe true
+    }
+
+    test("d on network in Docker mode says a container starts, like Enter does") {
+        val root = tempdir().toPath()
+        val sb = BashSandbox(root)
+        val store = CliSettingsStore(tempdir().toPath().resolve("settings.json")) {}
+        val ctl = SettingsController(store, emptyList(), emptyMap(), emptyMap(), sb, null)
+        val shown = mutableListOf<String>()
+        val menu = SettingsMenu(ctl) { shown += it }
+        // Docker may be missing: only the message before the reset is under test
+        runBlocking {
+            repeat(CLI_SETTINGS.indexOfFirst { it.key == "network" }) { menu.onKey(TurnKey.Down) }
+            sb.set(SandboxMode.DOCKER)
+            menu.onKey(TurnKey.Text('d'))
+        }
+        shown.firstOrNull().orEmpty() shouldContain "Starting a container"
+    }
+
+    test("the menu redraws on its own when the terminal is resized") {
+        val width = java.util.concurrent.atomic.AtomicInteger(60)
+        val out = StringBuffer()
+        val region = LiveRegion(out, { 30 }) { width.get() }
+        val input = ScriptedInputSource(emptyList())
+        runBlocking {
+            val job = launch(kotlinx.coroutines.Dispatchers.Default) { runSettingsMenu(SettingsMenu(bare(), { region.columns() }, { region.rows() }), input, region) }
+            kotlinx.coroutines.withTimeout(5000) {
+                while ("Settings" !in out) kotlinx.coroutines.delay(20)
+                val before = out.split("Settings").size
+                width.set(40)
+                while (out.split("Settings").size == before) kotlinx.coroutines.delay(20)
+            }
+            input.signalEsc()
+            job.join()
+        }
     }
 })
