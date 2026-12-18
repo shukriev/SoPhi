@@ -142,17 +142,13 @@ class ConsoleGoldenTest : FunSpec({
 
     test("settings") {
         withDslPalette {
-            val realHome = System.getProperty("user.home")
             val home = java.nio.file.Files.createTempDirectory("g")
-            System.setProperty("user.home", home.toString()) // the title shows the file as ~/.sophi/settings.json
-            try {
             val store = CliSettingsStore(home.resolve(".sophi/settings.json")) {}
             val ctl = SettingsController(store, emptyList(), mapOf("context-window-tokens" to "32768", "goal-escalation-model" to "qwen3-30b-a3b"), emptyMap(), null, null)
-            val menu = SettingsMenu(ctl)
+            val menu = SettingsMenu(ctl, home = home.toString())
             val idx = ctl.settings.indexOfFirst { it.key == "context-window-tokens" }
             kotlinx.coroutines.runBlocking { repeat(idx) { menu.onKey(TurnKey.Down) } }
             assertGolden("settings", menu.render())
-            } finally { System.setProperty("user.home", realHome) }
         }
     }
 })

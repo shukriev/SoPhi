@@ -64,13 +64,42 @@ class SettingsMenuTest : FunSpec({
         lines.none { it.length > 112 } shouldBe true
     }
 
-    test("the menu never throws or overflows at 20 to 40 columns") {
-        val ctl = SettingsController(CliSettingsStore(tempdir().toPath().resolve("settings.json")) {}, emptyList(), emptyMap(), emptyMap(), null, null)
-        for (w in 20..40) runBlocking {
+    test("the menu never throws or overflows at 1 to 40 columns, browsing or editing") {
+        val ctl = SettingsController(CliSettingsStore(Path.of("/x/settings.json")) {}, emptyList(), emptyMap(), emptyMap(), null, null)
+        for (w in 1..40) runBlocking {
             val menu = SettingsMenu(ctl, { w })
-            menu.render().lines().forEach { plainWidth(it) shouldBe plainWidth(it).coerceAtMost(w) }
-            menu.onKey(TurnKey.Enter); menu.render().lines().forEach { (plainWidth(it) <= w) shouldBe true }
+            menu.render().lines().forEach { (plainWidth(it) <= w) shouldBe true }
+            repeat(4) { menu.onKey(TurnKey.Down) } // context-window-tokens-ish: an editable row
+            menu.onKey(TurnKey.Enter)
+            "abcdefghijklmnopqrstuvwxyz0123456789".forEach { menu.onKey(TurnKey.Text(it)) }
+            menu.render().lines().forEach { (plainWidth(it) <= w) shouldBe true }
         }
+    }
+
+    test("editing keeps the cursor and the newest characters visible at 24 columns") {
+        val ctl = SettingsController(CliSettingsStore(Path.of("/x/settings.json")) {}, emptyList(), emptyMap(), emptyMap(), null, null)
+        val menu = SettingsMenu(ctl, { 24 })
+        runBlocking {
+            menu.onKey(TurnKey.Enter) // model: text
+            ('a'..'z').forEach { menu.onKey(TurnKey.Text(it)) }
+            "0123456789ABCD".forEach { menu.onKey(TurnKey.Text(it)) }
+        }
+        val row = menu.render().lines().first { it.startsWith("  › ") }
+        row.endsWith("_") shouldBe true
+        row shouldContain "…"
+        row shouldContain "ABCD_"
+        (row.length <= 24) shouldBe true
+    }
+
+    test("value and key columns line up across rows, the cursor row included") {
+        val ctl = SettingsController(CliSettingsStore(Path.of("/x/settings.json")) {}, emptyList(), mapOf("max-tokens" to "4096"), emptyMap(), null, null)
+        val menu = SettingsMenu(ctl)
+        runBlocking { menu.onKey(TurnKey.Down); menu.onKey(TurnKey.Down) }
+        val rows = menu.render().lines().filter { it.startsWith("    ") || it.startsWith("  › ") }
+            .filter { r -> CLI_SETTINGS.any { r.endsWith(it.key) } }
+        (rows.size > 5) shouldBe true
+        rows.map { r -> r.indexOf("(unset)").takeIf { it >= 0 } ?: r.indexOf("4096") }.filter { it >= 0 }.distinct() shouldBe listOf(28)
+        rows.map { r -> CLI_SETTINGS.filter { r.endsWith(it.key) }.maxBy { it.key.length }.let { r.length - it.key.length } }.distinct() shouldBe listOf(50)
     }
 
     test("Enter on a Bool flips it, applies it live and saves it") {

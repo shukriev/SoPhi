@@ -130,7 +130,7 @@ class SettingsController(
 }
 
 /** The `/settings` screen as a state machine: keys in, text out. [redraw] shows a status before a slow commit. */
-class SettingsMenu(private val ctl: SettingsController, private val width: () -> Int = { 112 }, private val redraw: (String) -> Unit = {}) {
+class SettingsMenu(private val ctl: SettingsController, private val width: () -> Int = { 112 }, private val home: String = System.getProperty("user.home").orEmpty(), private val redraw: (String) -> Unit = {}) {
     private val settings = ctl.settings
     private var cursor = 0
     private var editing: StringBuilder? = null
@@ -176,13 +176,26 @@ class SettingsMenu(private val ctl: SettingsController, private val width: () ->
 
     /** Home as `~`. */
     private fun tilde(v: String): String {
-        val home = System.getProperty("user.home").orEmpty()
         return if (home.isNotEmpty() && (v == home || v.startsWith(home + "/"))) "~" + v.removePrefix(home) else v
     }
 
+    /** What the edit row shows in [room] columns: the label gives way first, then the typed value's head, so the end and `_` stay visible. */
+    private fun editText(label: String, edit: CharSequence, room: Int): String {
+        val typed = "${edit}_"
+        val labelRoom = room - 2 - typed.length
+        return when {
+            labelRoom >= label.length -> "$label  $typed"
+            labelRoom >= 3 -> cut(label, labelRoom) + "  " + typed
+            room <= 1 -> typed.takeLast(room)
+            else -> "…" + typed.takeLast(room - 1)
+        }
+    }
+
     fun render(): String = buildString {
-        val w = width().coerceIn(20, 112)
-        appendLine(paint(Role.P, "Settings") + "  " + paint(Role.F, cut(tilde(ctl.store.file.toString()), (w - 10).coerceAtLeast(1))))
+        val w = minOf(width(), 112).coerceAtLeast(0)
+        val indent = " ".repeat(minOf(2, w))
+        val avail = (w - 2).coerceAtLeast(0)
+        appendLine(paint(Role.P, cut("Settings", w)) + (if (w >= 11) "  " + paint(Role.F, cut(tilde(ctl.store.file.toString()), w - 10)) else ""))
         appendLine()
         val first = (cursor - VISIBLE_ROWS / 2).coerceIn(0, (settings.size - VISIBLE_ROWS).coerceAtLeast(0))
         var group: String? = null
@@ -190,10 +203,10 @@ class SettingsMenu(private val ctl: SettingsController, private val width: () ->
             if (s.group != group) { group = s.group; appendLine(paint(Role.F, cut("  ${s.group}", w))) }
             val here = first + i == cursor
             val edit = editing
-            val inner = w - 4
-            val prefix = "  " + (if (here) paint(Role.P, "›") else " ") + " "
+            val inner = (w - 4).coerceAtLeast(0)
+            val prefix = if (w < 4) "  › ".take(w) else "  " + (if (here) paint(Role.P, "›") else " ") + " "
             if (here && edit != null) {
-                appendLine(prefix + paint(Role.CODE, cut("${s.label}  $edit" + "_", inner)))
+                appendLine(prefix + paint(Role.CODE, editText(s.label, edit, inner)))
             } else {
                 val lw = minOf(24, inner)
                 val vw = minOf(22, inner - lw)
@@ -207,12 +220,12 @@ class SettingsMenu(private val ctl: SettingsController, private val width: () ->
         appendLine()
         val base = "${ctl.help(s).ifEmpty { s.key }} · [${ctl.origin(s)}]"
         val tail = if (s.live) "" else " (applies next start)"
-        append("  ")
+        append(indent)
         if (2 + base.length + tail.length <= w) append(base).append(paint(Role.F, tail))
-        else append(cut(base + tail, w - 2))
+        else append(cut(base + tail, avail))
         message?.let { m ->
-            append("\n  ")
-            append(cut(m, w - 2).let { if (m.startsWith("✗")) paint(Role.DEL, it) else it })
+            append("\n").append(indent)
+            append(cut(m, avail).let { if (m.startsWith("✗")) paint(Role.DEL, it) else it })
         }
         append("\n").append(paint(Role.F, cut("↑↓ move · Enter change · d reset · Esc close · changes apply from the next turn", w)))
     }
