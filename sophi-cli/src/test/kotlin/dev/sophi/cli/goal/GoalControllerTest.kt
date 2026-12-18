@@ -61,7 +61,8 @@ class GoalControllerTest : FunSpec({
         input: ScriptedInputSource = ScriptedInputSource(listOf("y")),
         interactive: Boolean = true,
         output: MutableList<String> = mutableListOf(),
-        screen: StringBuilder = StringBuilder()
+        screen: StringBuilder = StringBuilder(),
+        statusBar: dev.sophi.cli.StatusBar? = null,
     ): Pair<GoalController, MutableList<String>> {
         val gc = GoalController(
             runtime, PlanLog(tempdir().toPath()),
@@ -69,6 +70,7 @@ class GoalControllerTest : FunSpec({
             liveRegion = LiveRegion(screen) { 80 },
             interactive = interactive, tokenViewKey = 'T', autoExitTokenView = true,
             planFirst = runtime.planFirst?.let { dev.sophi.cli.PlanFirstHost(runtime, input) { output.add(it) } },
+            statusBar = statusBar,
         ) { output.add(it) }
         return gc to output
     }
@@ -128,6 +130,15 @@ class GoalControllerTest : FunSpec({
         okta.calls shouldBe 0
         output.any { it.contains("Plan first") && it.contains("deactivate_user") } shouldBe true
         runtime.plans().single().status shouldBe dev.sophi.core.dryrun.PlanStatus.CANCELLED
+    }
+
+    test("the run question puts Needs you on the bar while it waits, not Idle") {
+        val provider = mockk<LLMProvider>()
+        provider.completes("YES")
+        val bar = dev.sophi.cli.RecordingStatusBar()
+        val (gc, _) = controller(runtime(provider), ScriptedInputSource(listOf("")), statusBar = bar)
+        runBlocking { gc.run(AgentSession(id = "s1"), "do the thing") }
+        bar.activities shouldBe listOf(dev.sophi.cli.Activity.NeedsYou("plan"), dev.sophi.cli.Activity.Running(null))
     }
 
     test("the run question offers A Run and B Cancel; a runs, blank cancels") {

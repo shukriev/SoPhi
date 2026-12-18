@@ -43,7 +43,7 @@ Roles are the `Role` enum in `Console.kt`. Colours are tuned for a dark backgrou
 | `key` | `#e8d4f8` bold on `#3b3b8f` | reverse | reverse | in brackets |
 | `keyon` | `#14144a` bold on `#c9a0e8` | reverse bold | reverse bold | in brackets |
 
-Glyphs are single-width and none is an emoji.
+Glyphs are single-width and none is an emoji. The set is `✓ ✗ → ● ┃ ◇ ◉ ○ ↻ ↑ ⤷ ↪ ▰ ▱ › ─`, the `·` separator, the `…` that marks every cut, and the braille spinner; `ConsoleGoldenTest` fails on any other.
 
 ## Prompt grammar
 

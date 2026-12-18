@@ -4,6 +4,7 @@ import dev.sophi.cli.InputSource
 import dev.sophi.cli.LiveRegion
 import dev.sophi.cli.Option
 import dev.sophi.cli.Role
+import dev.sophi.cli.asking
 import dev.sophi.cli.needsYou
 import dev.sophi.cli.paint
 import dev.sophi.core.agent.TurnEvent
@@ -56,7 +57,7 @@ class GoalController(
             output(needsYou("Plan ${plan.id} · ${plan.steps.size} steps", steps + stop,
                 if (interactive) listOf(Option('A', "Run"), Option('B', "Cancel")) else emptyList(),
                 if (interactive) "Type A to run · anything else cancels" else ""))
-            val yes = !interactive || input.readLine()?.trim()?.lowercase() in setOf("a", "y", "yes")
+            val yes = !interactive || statusBar.asking("plan") { input.readLine() }?.trim()?.lowercase() in setOf("a", "y", "yes")
             if (!yes) { output("Cancelled."); return false }
             renderer = GoalRenderer(session, plan, liveRegion, output, autoExitTokenView,
                 model = runtime.config.model, height = { liveRegion.rows() }, statusBar = statusBar)
