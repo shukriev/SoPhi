@@ -26,10 +26,39 @@ class ConsoleGoldenTest : FunSpec({
         }
     }
 
-    test("no golden contains an emoji") {
+    test("goal-progress") {
+        withDslPalette {
+            val titles = listOf("Read the release workflow", "Bump the japicmp baseline to 1.2.0", "Run the SDK compatibility check",
+                "Push the tag v1.2.1", "Poll repo1.maven.org for the 1.2.1 pom", "Report what was published")
+            val plan = dev.sophi.core.agent.plan.Plan(id = "plan_1", goalPrompt = "release",
+                steps = titles.mapIndexed { i, t -> dev.sophi.core.agent.plan.PlanStep(id = "s${i + 1}", instruction = t) })
+            var t = 0L
+            val r = dev.sophi.cli.goal.GoalRenderer(dev.sophi.core.session.AgentSession(id = "s"), plan, LiveRegion(StringBuilder()) { 112 }, {},
+                autoExitTokenView = true, model = "qwen3-30b-a3b", now = { t }, height = { 40 })
+            fun done(i: Int) = plan.steps[i - 1].copy(status = dev.sophi.core.agent.plan.StepStatus.Done)
+            kotlinx.coroutines.runBlocking {
+                for ((i, ms) in listOf(1 to 400L, 2 to 12_000L)) {
+                    r.handle(dev.sophi.core.agent.plan.PlanProgressEvent.StepStarted("plan_1", plan.steps[i - 1], 1)); t += ms
+                    r.handle(dev.sophi.core.agent.plan.PlanProgressEvent.StepFinished("plan_1", done(i), 1, "ok"))
+                }
+                r.handle(dev.sophi.core.agent.plan.PlanProgressEvent.StepStarted("plan_1", plan.steps[2], 1))
+                r.handle(dev.sophi.core.agent.plan.PlanProgressEvent.Escalating("plan_1", "s3", 0.42, "qwen3-30b-a3b"))
+                r.handle(dev.sophi.core.agent.plan.PlanProgressEvent.Replanned(plan, "s4", "Central search lags behind downloads"))
+            }
+            val t0 = Instant.EPOCH
+            t += 41_000
+            val spinner = dev.sophi.cli.streaming.StreamingIndicator.renderSpinner(
+                dev.sophi.cli.streaming.StreamingPhase.ExecutingTool("bash", """{"command":"mvn verify -B -pl sophi-sdk -am -DskipTests"}""", t0),
+                2, t0.plusMillis(12_300), width = 112 - 8)
+            assertGolden("goal-progress", r.checklist(spinner))
+        }
+    }
+
+    test("every non-ASCII glyph in a golden is on the allowed list (docs/cli-console.md), and none is an emoji") {
+        val allowed = "✓✗→●┃◇◉○↻↑⤷↪▰▱›─…·".codePoints().toArray().toSet()
         val bad = File("src/test/resources/console").listFiles { f -> f.extension == "dsl" }.orEmpty().flatMap { f ->
             f.readText().codePoints().toArray()
-                .filter { (it in 0x1F300..0x1FAFF || it in 0x2600..0x27BF) && it != 0x2713 && it != 0x2717 }
+                .filter { it > 127 && it !in allowed && it !in 0xE000..0xE002 && it !in 0x2800..0x28FF } // DSL markers, braille spinner
                 .map { "${f.name}: U+%04X".format(it) }
         }
         bad.shouldBeEmpty()

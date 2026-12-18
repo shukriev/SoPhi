@@ -77,22 +77,50 @@ open class StatusBar(
 
     private var winch: Terminal.SignalHandler? = null
 
+    private var cont: Terminal.SignalHandler? = null
+
+    @Volatile
+    private var resized = false
+
+    @Volatile
+    private var resetRow = false
+
     private fun attach() {
         if (status != null || terminal.type == Terminal.TYPE_DUMB || terminal.type == Terminal.TYPE_DUMB_COLOR) return
         status = Status.getStatus(terminal)
-        // A resize outside readLine (mid-turn, in /settings) otherwise clears the row and never redraws it; JLine runs this on its signal thread.
-        winch = terminal.handle(Terminal.Signal.WINCH) { synchronized(this) { status?.let { it.resize(); show(state) } } }
+        // A resize outside readLine (mid-turn, in /settings) would otherwise clear the row and never redraw it. JLine runs this on its
+        // signal thread, where a draw could interleave with the main thread's bytes: so only mark; the next writer (show, LiveRegion, refresh) redraws.
+        winch = terminal.handle(Terminal.Signal.WINCH) { resized = true }
+        // Ctrl-Z then fg: the shell may have reset the scroll region and the row; the next draw re-pins it. Inside readLine JLine's own CONT handler takes over.
+        cont = terminal.handle(Terminal.Signal.CONT) { resetRow = true } // marked only, like WINCH: the next writer redraws
     }
 
     @Synchronized
     open fun show(state: BarState) {
         this.state = state
         val s = status?.takeIf { enabled } ?: return
+        if (resized) { resized = false; s.resize() }
+        if (resetRow) { resetRow = false; s.hide() } // not Status.reset(): that sends a bare, off-by-one scroll region and homes the cursor
         s.update(listOf(AttributedString.fromAnsi(barLine(state, consoleWidth(terminal.width)))))
     }
 
     @Synchronized
     open fun update(change: (BarState) -> BarState) = show(change(state).copy(mode = modeNow()))
+
+    /** For a writer about to put its own bytes on the terminal: draws the bar at the new width if a resize is waiting. */
+    open fun redrawIfResized() { if (resized || resetRow) show(state) }
+
+    /**
+     * Redraws at the current width now; for the one caller that already holds the reader's monitor (see [SophiTerminal.afterResize]).
+     * ponytail: JLine's own resize+redisplay inside readLine still draws the old-width text on the signal thread for an instant
+     * before this redraw overwrites it (JLine-internal locks, no public hook); a bare println wait with no key poll, if one is
+     * ever added, would also need to call [redrawIfResized].
+     */
+    @Synchronized
+    open fun resume() { if (status != null && enabled) { resetRow = true; show(state) } }
+
+    @Synchronized
+    open fun refresh() { if (status != null && enabled) { resized = true; show(state) } }
 
     @Synchronized
     open fun close() {
@@ -101,5 +129,7 @@ open class StatusBar(
         status = null
         winch?.let { terminal.handle(Terminal.Signal.WINCH, it) }
         winch = null
+        cont?.let { terminal.handle(Terminal.Signal.CONT, it) }
+        cont = null
     }
 }

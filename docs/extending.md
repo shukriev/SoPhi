@@ -55,10 +55,10 @@ When a task wants to change something in another system (an MCP tool that isn't 
 ┃ 2  github  remove_org_member  org=acme user=jdoe
 ┃ 3  slack   deactivate_user    user=U04…
 ┃
-┃  A  Approve all
-┃  B  View arguments
-┃  C  Drop steps…
-┃  D  Cancel
+┃ [A] Approve all
+┃ [B] View arguments
+┃ [C] Drop steps…
+┃ [D] Cancel
 ┃
   t 18:00 runs it later · s saves it for later
 you › A

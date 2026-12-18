@@ -72,7 +72,15 @@ class PlanReviewTest : FunSpec({
         out.joinToString("\n") shouldContain "Which steps? For example: c 2,3"
         review(lines = listOf("s")) shouldBe PlanChoice.Save
         review(lines = listOf("zzz", "s"), out = out)
-        out.count { it == PLAN_HINT } shouldBe 1
+        out.count { it == PLAN_KEYS } shouldBe 1
+    }
+
+    test("a secret longer than the cut is masked before it is cut") {
+        val secret = "sk-" + "a1b2".repeat(15) // 63 chars
+        val p = plan(okta.copy(args = """{"id":"00u9f","token":"$secret"}"""))
+        val shown = renderPlan(p, { it.replace(secret, "[REDACTED:secret]") })
+        shown shouldContain "token=[REDACTED:secret]"
+        shown shouldNotContain "sk-a1b2"
     }
 
     test("a one-step plan: A approves, B saves, C cancels, end of input saves") {

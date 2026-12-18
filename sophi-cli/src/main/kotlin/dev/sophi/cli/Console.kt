@@ -112,7 +112,7 @@ internal fun consoleWidth(raw: Int): Int = (if (raw > 0) raw else 80).coerceAtMo
 // ponytail: counts chars, so a wide (CJK) glyph is one column and `take` can split a surrogate pair; a width library if it matters
 internal fun plainWidth(s: String): Int = s.replace(ANSI, "").replace(DSL_MARK, "").length
 
-private fun cut(s: String, n: Int): String = if (s.length <= n) s else if (n <= 1) s.take(n) else s.take(n - 1) + "…"
+internal fun cut(s: String, n: Int): String = if (s.length <= n) s else if (n <= 1) s.take(n) else s.take(n - 1) + "…"
 
 /** One printable line, nothing else changed: no ANSI/OSC/charset codes, tabs as spaces, CR and other control characters dropped. */
 private fun sanitize(s: String): String =

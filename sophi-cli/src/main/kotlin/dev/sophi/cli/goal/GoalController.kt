@@ -4,6 +4,7 @@ import dev.sophi.cli.InputSource
 import dev.sophi.cli.LiveRegion
 import dev.sophi.cli.Option
 import dev.sophi.cli.Role
+import dev.sophi.cli.asking
 import dev.sophi.cli.needsYou
 import dev.sophi.cli.paint
 import dev.sophi.core.agent.TurnEvent
@@ -16,6 +17,7 @@ import dev.sophi.sdk.runGoal
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.selects.select
 
 /** /goal in the REPL: shows the plan, asks, renders the run and lets ESC stop it. The run itself is [runGoal]. */
@@ -55,9 +57,11 @@ class GoalController(
             output(needsYou("Plan ${plan.id} · ${plan.steps.size} steps", steps + stop,
                 if (interactive) listOf(Option('A', "Run"), Option('B', "Cancel")) else emptyList(),
                 if (interactive) "Type A to run · anything else cancels" else ""))
-            val yes = !interactive || input.readLine()?.trim()?.lowercase() in setOf("a", "y", "yes")
+            val yes = !interactive || statusBar.asking("plan", restore = true) { input.readLine() }?.trim()?.lowercase() in setOf("a", "y", "yes")
             if (!yes) { output("Cancelled."); return false }
-            renderer = GoalRenderer(session, plan, liveRegion, output, autoExitTokenView, statusBar)
+            renderer = GoalRenderer(session, plan, liveRegion, output, autoExitTokenView,
+                model = runtime.config.model, height = { liveRegion.rows() }, statusBar = statusBar,
+                interactive = interactive, mask = runtime::maskSecrets)
             approved.complete(Unit)
             return true
         }
@@ -66,7 +70,7 @@ class GoalController(
         // token stream of whichever step is in flight. PlanRunner fires the boundary first, so the
         // renderer has already reset its presenter before the first token of a step arrives.
         // ESC listens only once the plan is approved, so it never competes with the y/N prompt.
-        val result: GoalResult? = coroutineScope {
+        val result: GoalResult? = try { coroutineScope {
             val runDeferred = async {
                 runtime.runGoal(
                     session, args.task, args.check, planLog, escalationModel, ::approve,
@@ -78,11 +82,19 @@ class GoalController(
                 approved.await()
                 input.awaitControlKeys(tokenViewKey, onToggle = { renderer.toggleTokenView() })
             }
-            select {
-                runDeferred.onAwait { r -> escDeferred.cancel(); r }
-                // runGoal records the interruption before its cancellation finishes; coroutineScope waits for it.
-                escDeferred.onAwait { runDeferred.cancel(); null }
+            // Redraws the checklist so its spinner and clocks move between events.
+            val ticker = async {
+                approved.await()
+                while (true) { delay(100); renderer.tick() }
             }
+            select {
+                runDeferred.onAwait { r -> escDeferred.cancel(); ticker.cancel(); r }
+                // runGoal records the interruption before its cancellation finishes; coroutineScope waits for it.
+                escDeferred.onAwait { renderer.interrupt(); runDeferred.cancel(); ticker.cancel(); null }
+            }
+        } } finally {
+            // The live region goes even when the run throws; the final checklist stays in scrollback once, piped runs too (it is their only outcome summary).
+            if (approved.isCompleted) { liveRegion.clear(); output(renderer.checklist(null, final = true)) }
         }
 
         when {
@@ -93,6 +105,7 @@ class GoalController(
                 return GoalRunResult.Declined(session)
             }
             result.error is dev.sophi.ai.api.BudgetExceededException -> output(dev.sophi.cli.BUDGET_HINT)
+            result.status == GoalStatus.Failed -> output("goal: failed — ${result.error?.message ?: "see the checklist above"}")
         }
         // After the goal's own summary, so the replay note is the session's newest entry.
         result?.changePlan?.let { planFirst?.review(it, session) }

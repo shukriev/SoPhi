@@ -144,7 +144,8 @@ tty_session() {
 CAP="${PLAYBOOK_RUN_TIMEOUT:-1200}"
 # Kills the whole tree (bash commands, MCP servers, a delegated claude) or a child keeps the pipe open.
 killtree() { local c; for c in $(pgrep -P "$1"); do killtree "$c"; done; kill "$1" 2>/dev/null; }
-( sleep "$CAP"; touch "$RUN/.timed-out"; for p in $(pgrep -f -- "-Duser.home=$RUN/home"); do killtree "$p"; done ) & WATCHDOG=$!
+# `&&`, not `;`: when the run ends, pkill takes the sleep and the subshell must stop there, not go on to flag a finished run timed out (it did, under load).
+( sleep "$CAP" && { touch "$RUN/.timed-out"; for p in $(pgrep -f -- "-Duser.home=$RUN/home"); do killtree "$p"; done; } ) & WATCHDOG=$!
 if [ $is_tty = yes ]; then tty_session "turns_$fn"
 else
   session "turns_$fn"

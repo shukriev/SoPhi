@@ -10,7 +10,7 @@ import org.jline.keymap.KeyMap
 import org.jline.reader.EOFError
 import org.jline.reader.EndOfFileException
 import org.jline.reader.LineReader
-import org.jline.reader.LineReaderBuilder
+import org.jline.reader.impl.LineReaderImpl
 import org.jline.reader.ParsedLine
 import org.jline.reader.Parser
 import org.jline.reader.Reference
@@ -42,17 +42,31 @@ class SophiTerminal(
     internal val jlineTerminal: Terminal,
     private val now: () -> Long = System::currentTimeMillis
 ) {
-    private val reader: LineReader = LineReaderBuilder.builder()
-        .terminal(jlineTerminal)
-        .history(DefaultHistory())
-        .parser(ContinuationParser())
-        .variable(LineReader.SECONDARY_PROMPT_PATTERN, "... ")
+    /** Called after JLine has handled a resize inside [readLine]; the status bar redraws at the new width here. */
+    @Volatile var afterResize: () -> Unit = {}
+
+    /** Called on every idle tick while [awaitControlKeys] waits for a key. */
+    /** Called after JLine has handled a resume (Ctrl-Z, fg) inside [readLine]. */
+    @Volatile var afterResume: () -> Unit = {}
+
+    @Volatile var onIdle: () -> Unit = {}
+
+    // What LineReaderBuilder would build, as a subclass: handleSignal is where JLine resizes the pinned row and redraws its old text.
+    // ponytail: JLine's own resize+redisplay still run on the signal thread, under its monitor, while readLine's thread redisplays under its `lock`; two JLine-internal locks we can't unify, so we only fix the stale text afterwards.
+    private val reader: LineReader = object : LineReaderImpl(jlineTerminal, jlineTerminal.name, mutableMapOf<String, Any>(LineReader.SECONDARY_PROMPT_PATTERN to "... ")) {
+        override fun handleSignal(signal: Terminal.Signal) = synchronized(this) {
+            super.handleSignal(signal)
+            if (signal == Terminal.Signal.WINCH) afterResize() else if (signal == Terminal.Signal.CONT) afterResume()
+        }
+    }.also {
+        it.history = DefaultHistory()
+        it.parser = ContinuationParser()
         // JLine's default "event expansion" (LineReaderImpl.finish()) treats `\` as an escape
         // char and silently drops a trailing `\` + newline rather than preserving it. We handle
         // backslash-continuation ourselves (see ContinuationParser + the split/join below), so
         // disable that built-in stripping to get the raw, unmodified multi-line buffer back.
-        .option(LineReader.Option.DISABLE_EVENT_EXPANSION, true)
-        .build()
+        it.option(LineReader.Option.DISABLE_EVENT_EXPANSION, true)
+    }
 
     /** Live column count from JLine, which follows window resizes; 0 when unknown. */
     val width: Int get() = jlineTerminal.width
@@ -166,6 +180,7 @@ class SophiTerminal(
             val decoder = onKey?.let { TurnKeyDecoder() }
             while (currentCoroutineContext().isActive) {
                 val ch = read(100)
+                if (ch == -2) onIdle() // before any branch: a pending confirmation or answer must not skip it
                 val confirmation = pendingConfirmation.get()
                 val answer = pendingAnswer.get()
                 if (decoder != null) {

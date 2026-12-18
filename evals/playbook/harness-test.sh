@@ -62,6 +62,13 @@ printf 'a\033]0;t\033\\b\033[2K\rspin\r\033[0J● H\r\nx\007y\n' > "$PB_RUNS_ROO
 if [ "$(strip_tty "$PB_RUNS_ROOT/s.txt" | tr '\n' '|')" = "● H|x"$'\007'"y|" ]; then echo "ok   driver strip: OSC ended by ST, last CR wins"; else echo "FAIL driver strip: $(strip_tty "$PB_RUNS_ROOT/s.txt" | od -c | head -3)"; fails=$((fails+1)); fi
 printf '● H\r\r\nyou ›\r\n' > "$PB_RUNS_ROOT/s2.txt"
 if [ "$(strip_tty "$PB_RUNS_ROOT/s2.txt" | head -1)" = "● H" ]; then echo "ok   driver strip: a line ending CR CR LF keeps its text"; else echo "FAIL driver strip: CR CR LF line lost"; fails=$((fails+1)); fi
+# The watchdog must not fire when the run stops it: pkill of its sleep must end it, not let it go on to flag the run timed out
+# (seen under CPU load: finished runs carried .timed-out, so voids and passes were scored fail). The 0.3 s stands in for a loaded scheduler.
+w="$(mktemp -d)"; CAP=30; RUN="$w"
+eval "$(grep -F "( sleep \"\$CAP\"" "$PB/run.sh")"
+sleep 0.2; pkill -P $WATCHDOG 2>/dev/null; sleep 0.3; kill $WATCHDOG 2>/dev/null; wait $WATCHDOG 2>/dev/null
+if [ ! -e "$w/.timed-out" ]; then echo "ok   a stopped watchdog never flags the run timed out"; else echo "FAIL watchdog flagged a stopped run"; fails=$((fails+1)); fi
+rm -rf "$w"; unset CAP RUN WATCHDOG
 expect "tty: no prompt voids" console-1 "nostart" "result=void delegated=no"
 for c in plan-4 coding-4 delegate-1; do  # delegate turns need no scripted 'y': the client answers confirmations
   t="$(cd "$(mktemp -d)" && source "$PB/cases.sh" && "turns_${c//-/_}")"
@@ -162,15 +169,15 @@ if [ "$(jq -r 'select(.id == 2) | .result.content[0].text | fromjson | [.id, .na
 then echo "ok   fake idp create_user and add_to_group"; else echo "FAIL fake idp onboarding: $got"; fails=$((fails+1)); fi
 h="$(mktemp -d)"; mkdir "$h/.sophi"
 for t in create_user add_to_group; do jq -nc --arg t "idp__$t" '{tool:$t,risk:"DESTRUCTIVE",args:"{}",rule:"rpc",outcome:"ok"}' >> "$h/.sophi/audit.jsonl"; done
-if python3 "$PB/checks/daily_ops.py" onboarded "$d" "Lee Park" eng "$h" 2>/dev/null; then echo "ok   onboarded passes on one create_user and one add_to_group"; else echo "FAIL onboarded"; fails=$((fails+1)); fi
+if python3 -I "$PB/checks/daily_ops.py" onboarded "$d" "Lee Park" eng "$h" 2>/dev/null; then echo "ok   onboarded passes on one create_user and one add_to_group"; else echo "FAIL onboarded"; fails=$((fails+1)); fi
 printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"create_user","arguments":{"name":"Lee Park","email":"lee.park@acme.test"}}}' | python3 "$d/server.py" "$d" >/dev/null
-if ! python3 "$PB/checks/daily_ops.py" onboarded "$d" "Lee Park" eng "$h" 2>/dev/null; then echo "ok   onboarded fails after a second create_user"; else echo "FAIL onboarded accepted a duplicate"; fails=$((fails+1)); fi
+if ! python3 -I "$PB/checks/daily_ops.py" onboarded "$d" "Lee Park" eng "$h" 2>/dev/null; then echo "ok   onboarded fails after a second create_user"; else echo "FAIL onboarded accepted a duplicate"; fails=$((fails+1)); fi
 # quiet_loud counts a task's quiet and loud runs
 h="$(mktemp -d)"; mkdir -p "$h/.sophi/schedule"
 for r in 'Succeeded|NOTHING_TO_REPORT' 'Succeeded|Page unchanged since 9:00' 'Succeeded|Disk is at 95%' 'Failed|boom'; do
   jq -nc --arg o "${r%%|*}" --arg s "${r#*|}" '{taskId:"t1",outcome:{type:("dev.sophi.schedule.model.RunOutcome."+$o)},summary:$s}' >> "$h/.sophi/schedule/runs.jsonl"; done
 jq -nc '{taskId:"t2",outcome:{type:"dev.sophi.schedule.model.RunOutcome.Succeeded"},summary:"NOTHING_TO_REPORT"}' >> "$h/.sophi/schedule/runs.jsonl"
-if [ "$(python3 "$PB/checks/daily_ops.py" quiet_loud "$h" t1 2 2 2>&1; echo $?)" = 0 ] && ! python3 "$PB/checks/daily_ops.py" quiet_loud "$h" t1 3 1 2>/dev/null
+if [ "$(python3 -I "$PB/checks/daily_ops.py" quiet_loud "$h" t1 2 2 2>&1; echo $?)" = 0 ] && ! python3 -I "$PB/checks/daily_ops.py" quiet_loud "$h" t1 3 1 2>/dev/null
 then echo "ok   quiet_loud counts 2 quiet, 2 loud for the task"; else echo "FAIL quiet_loud"; fails=$((fails+1)); fi
 # each ops check fails on a wrong-but-plausible result
 opsneg() {  # opsneg <label> <case> <shell run after setup>

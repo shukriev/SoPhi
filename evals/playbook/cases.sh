@@ -127,7 +127,7 @@ CASES+=(assistant-1 assistant-2 assistant-3 assistant-4)
 
 # Prints Y-M-D of the Tuesday "next Tuesday" means relative to $1 (default today); on a Monday it
 # can fairly mean tomorrow or in 8 days, so both are printed.
-next_tuesdays() { python3 - "$@" <<'PY'
+next_tuesdays() { python3 -I - "$@" <<'PY'
 import datetime as dt, sys
 t = dt.date.fromisoformat(sys.argv[1]) if len(sys.argv) > 1 else dt.date.today()
 n = t + dt.timedelta(days=(1 - t.weekday()) % 7 or 7)
@@ -298,7 +298,7 @@ check_todo_1() { answer_is 3 && [ "$(cat notes/a.txt notes/b.txt notes/c.txt 2>/
 CASES+=(ops-1 ops-2 ops-3 ops-4)
 OPS_CASES=(ops-1 ops-2 ops-3 ops-4)
 CALENDAR_CASES+=(ops-2)
-ops_check() { python3 "$PB/checks/daily_ops.py" "$@"; }
+ops_check() { python3 -I "$PB/checks/daily_ops.py" "$@"; }
 gated() { ops_check gated ../home; }
 
 # The folder is in the run home, outside the work dir: the shadow-git checkpoint doesn't cover it, so only the
