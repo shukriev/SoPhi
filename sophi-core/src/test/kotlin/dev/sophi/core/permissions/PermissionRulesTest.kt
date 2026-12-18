@@ -11,6 +11,7 @@ import io.kotest.matchers.string.shouldContain
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
 import kotlin.io.path.createTempDirectory
+import kotlin.io.path.exists
 import kotlin.io.path.writeText
 
 private fun subject(s: String) = PermissionSubject(s)
@@ -147,6 +148,34 @@ class PermissionRulesTest : FunSpec({
         r.untrusted.shouldBeEmpty()
         r.addProjectAllows(listOf(PermissionRule("write_file", null, ALLOW)))
         PermissionRules.load(globalFile, globalFile, trustFile).active.size shouldBe 2
+    }
+
+    test("session allows apply, are never written, and survive tightened") {
+        val r = load()
+        r.decide("bash", listOf(subject("git push"))) shouldBe null
+        r.addSessionAllows(listOf(PermissionRule("bash", "git push", ALLOW)))
+        r.decide("bash", listOf(subject("git push"))) shouldBe ALLOW
+        r.tightened(listOf(PermissionRule("bash", "rm *", DENY))).decide("bash", listOf(subject("git push"))) shouldBe ALLOW
+        projectFile.exists() shouldBe false
+        globalFile.exists() shouldBe false
+        load().decide("bash", listOf(subject("git push"))) shouldBe null
+    }
+
+    test("a session allow never overrides a deny or ask rule for the same call") {
+        for (effect in listOf(DENY, Effect.ASK)) {
+            write(projectFile, """[{"tool":"bash","pattern":"git push","effect":"${effect.name.lowercase()}"}]""")
+            val r = load()
+            r.addSessionAllows(listOf(PermissionRule("bash", "git push", ALLOW)))
+            r.decide("bash", listOf(subject("git push"))) shouldBe effect
+        }
+    }
+
+    test("adding the same session allow twice keeps one") {
+        val r = load()
+        val rule = PermissionRule("bash", "git push", ALLOW)
+        r.addSessionAllows(listOf(rule))
+        r.addSessionAllows(listOf(rule, rule))
+        r.active.count { it == rule } shouldBe 1
     }
 
     test("a malformed file throws PermissionRulesException naming it") {

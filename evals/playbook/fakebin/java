@@ -4,6 +4,25 @@
 home="${1#-Duser.home=}"; s="$home/.sophi/sessions/fake.jsonl"; mkdir -p "${s%/*}"
 # a one-shot CLI command (sophi_cmd schedule …): log argv and cwd, no rpc
 case " $* " in *" schedule "*) echo "$* $PWD" >> "$home/fire-argv.txt"; exit 0 ;; esac
+# No --mode and no subcommand word: a fake interactive console (a pty run), driven by $FAKE_DO.
+case " $* " in *" --mode "*|*" plans "*|*" run "*|*" runbooks "*) ;; *)
+  case " $FAKE_DO " in *" nostart "*) echo "usage error: no model server" >&2; exit 2 ;; esac
+  printf 'SoPhi dev\nyou › '; IFS= read -r line
+  for a in $FAKE_DO; do case "$a" in
+    tty-ask) printf '\r\033[0J⠋ x\r\033[0J'; printf '● SoPhi needs your approval to:\n┃\n┃ [A] Allow once\n┃ [D] Deny\n┃\n  Press A to D · Enter or Esc denies\n'
+      IFS= read -rn1 k; printf '%s' "$k" > "$home/tty-answer.txt"; echo ;;
+    tty-planask) printf '● Plan the migration?\n┃\n┃ [A] Yes\n┃ [B] No\n┃\n  Type a letter · Esc skips\n'
+      IFS= read -r k; printf '%s' "$k" > "$home/tty-planask-answer.txt" ;;
+    tty-goal) printf '● Plan p1 · 2 steps\n┃\n┃ 1  x\n┃\n┃ [A] Run\n┃ [B] Cancel\n┃\n  Type A to run · anything else cancels\nyou › '
+      IFS= read -r k; printf '%s' "$k" > "$home/tty-goal-answer.txt"
+      # a driver that took this block's prompt for a turn prompt has already sent its next line: record it
+      sleep 1.5; IFS= read -r -t 1 k && printf '%s' "$k" > "$home/tty-goal-early.txt"; echo ;;
+    solve:*) ( source "$PB/refs.sh"; "ref_${a#solve:}" ) ;;
+  esac; done
+  printf '✓ bash       x   0.1s\n    → ok\nyou › '
+  while IFS= read -r line; do [ "$line" = exit ] && exit 0; done
+  exit 0 ;;
+esac
 ev() { jq -nc "$@"; }
 case " $FAKE_DO " in *" nostart "*) echo "usage error: no model server" >&2; exit 2 ;; esac
 mem=true; reason=null; case " $FAKE_DO " in *" memoff "*) mem=false; reason='"embeddings endpoint unreachable"' ;; esac

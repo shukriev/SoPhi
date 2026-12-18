@@ -114,7 +114,14 @@ internal fun plainWidth(s: String): Int = s.replace(ANSI, "").replace(DSL_MARK, 
 
 private fun cut(s: String, n: Int): String = if (s.length <= n) s else if (n <= 1) s.take(n) else s.take(n - 1) + "…"
 
-/** One printable line: no ANSI, tabs as spaces, CR dropped, whitespace runs collapsed, trimmed. */
+/** One printable line, nothing else changed: no ANSI/OSC/charset codes, tabs as spaces, CR and other control characters dropped. */
+private fun sanitize(s: String): String =
+    s.replace(ANSI, "").replace(OSC, "").replace(CHARSET, "").replace('\t', ' ').replace("\r", "").replace(CTRL, "")
+
+/** Model-supplied text on one row: a newline becomes a space, control codes go, spacing is kept (a rule pattern shown must equal the saved one). */
+internal fun modelLine(s: String): String = sanitize(s.replace("\r\n", " ").replace('\n', ' '))
+
+/** [sanitize] plus whitespace runs (a newline too) collapsed to one space, trimmed. */
 private fun oneLine(s: String): String =
     s.replace(ANSI, "").replace(OSC, "").replace(CHARSET, "").replace('\t', ' ').replace("\r", "").replace(SPACES, " ").replace(CTRL, "").trim()
 
@@ -124,6 +131,29 @@ internal fun argSummary(argsJson: String): String {
     fun prim(k: String) = (obj[k] as? JsonPrimitive)?.takeIf { it !is JsonNull }?.content?.takeIf { it.isNotEmpty() }
     val v = ARG_KEYS.firstNotNullOfOrNull { prim(it) } ?: obj.keys.firstNotNullOfOrNull { prim(it) } ?: ""
     return one(v)
+}
+
+private const val APPROVAL_VALUE_CAP = 400
+
+/**
+ * Every argument of a call, for an approval body that has no preview: `command` first, one sanitised row per line (a
+ * newline never collapses into a space), then each other non-empty argument as `key: value`. A value over
+ * [APPROVAL_VALUE_CAP] chars is cut with `…` and its full length.
+ */
+internal fun approvalLines(argsJson: String): List<String> {
+    val obj = try { Json.parseToJsonElement(argsJson) as? JsonObject } catch (_: Exception) { null }
+    val args = obj?.entries?.map { (k, v) -> k to ((v as? JsonPrimitive)?.takeIf { it !is JsonNull }?.content ?: v.takeIf { it !is JsonNull }.toString()) }
+        ?.filter { it.second.isNotBlank() && it.second != "null" }?.sortedBy { it.first != "command" }
+        ?: listOf("" to argsJson)
+    return args.flatMap { (key, value) ->
+        // never cut between the halves of a surrogate pair
+        val cap = if (value.length > APPROVAL_VALUE_CAP && value[APPROVAL_VALUE_CAP - 1].isHighSurrogate()) APPROVAL_VALUE_CAP - 1 else APPROVAL_VALUE_CAP
+        val shown = value.take(cap).lines().map(::oneLine).filter { it.isNotEmpty() }.toMutableList()
+        if (shown.isEmpty()) return@flatMap emptyList()
+        if (value.length > APPROVAL_VALUE_CAP) shown[shown.lastIndex] += "… (${value.length} chars)"
+        val plain = key.isEmpty() || key == "command"
+        shown.mapIndexed { i, l -> if (plain) l else if (i == 0) "$key: $l" else "  $l" }
+    }
 }
 
 fun formatDuration(ms: Long): String = when {
@@ -171,7 +201,8 @@ fun toolRow(name: String, argsJson: String, result: String, isError: Boolean, du
     return head + "\n" + line.take(line.length - body.length) + if (body.isEmpty()) "" else paint(if (isError) Role.DEL else Role.F, body)
 }
 
-fun diffLines(preview: String): List<String> = preview.lines().map { l ->
+fun diffLines(preview: String): List<String> = preview.lines().map { raw ->
+    val l = sanitize(raw)
     when {
         l.startsWith("@@") -> paint(Role.HUNK, l)
         l.startsWith("+") && !l.startsWith("+++") -> paint(Role.ADD, l)
@@ -193,3 +224,24 @@ fun todoLines(items: List<dev.sophi.core.tools.TodoItem>): String =
             else -> paint(Role.F, "○") + " " + it.text
         }
     }
+
+data class Option(val key: Char, val label: String, val note: String? = null)
+
+/** The shared "a person must decide" block: heading, bar-framed body, lettered options, a hint. */
+fun needsYou(title: String, body: List<String>, options: List<Option>, hint: String, selected: Int? = null): String = buildList {
+    val bar = paint(Role.BAR, "┃")
+    add(paint(Role.BAR, "●") + " " + paint(Role.NY, oneLine(title)))
+    add(bar)
+    body.forEach { add("$bar $it") }
+    if (body.isNotEmpty() && options.isNotEmpty()) add(bar)
+    options.forEachIndexed { i, o ->
+        add("$bar " + paint(if (i == selected) Role.KEYON else Role.KEY, " ${o.key} ") + " " + oneLine(o.label) + (o.note?.let { "  " + paint(Role.F, modelLine(it)) } ?: ""))
+    }
+    if (hint.isNotEmpty()) { if (body.isNotEmpty() || options.isNotEmpty()) add(bar); add("  " + paint(Role.F, hint)) }
+}.joinToString("\n")
+
+internal fun riskTag(level: dev.sophi.core.tools.RiskLevel): String? = when (level) {
+    dev.sophi.core.tools.RiskLevel.SAFE -> null
+    dev.sophi.core.tools.RiskLevel.CAUTION -> paint(Role.WARN, " CAUTION ")
+    dev.sophi.core.tools.RiskLevel.DESTRUCTIVE -> paint(Role.WARN, " DESTRUCTIVE ")
+}

@@ -8,11 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- "Allow for this session" in permission prompts: it lasts until `sophi` exits and is never written to disk. A batch prompt offers "Show every diff".
 - Calendar events carry attendees (name and email) read from the macOS calendar; `get_calendar_event` shows them.
 - Memories record where they came from (`Origin`: chat, ambient, meeting, confirmed, shared) and the session they came from, without keeping a copy of the user's words.
 - Voice tools release builds `whisper-stream` for macOS, Linux and Windows, with a short list of candidate languages instead of one guess.
 
 ### Changed
+- Every prompt that needs you (permission, batch, ask_user, stuck loop, `/goal` run) is a lettered block: answer with the letter, `y`/`n` still work, Enter and Esc deny.
 - The interactive console uses one palette, compact tool rows and a collapsed thinking line (Ctrl+O shows it); `/help` lists commands.
 - System 1 tier: context-file summaries, risk, outside-read and skill-security judgments get specs, so `sophi system1 render`/`parse` cover them.
 

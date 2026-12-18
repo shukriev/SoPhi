@@ -74,35 +74,70 @@ class SophiTerminalTest : FunSpec({
         controlKeysJob.cancel()
     }
 
-    test("awaitConfirmation(true) resolves ALWAYS on 'a'") {
-        val sophi = SophiTerminal(terminalWithInput("a"), now = pastGrace())
-        val controlKeysJob = async { sophi.awaitControlKeys('T', onToggle = {}) }
-        sophi.awaitConfirmation(true) shouldBe ConfirmAnswer.ALWAYS
-        controlKeysJob.cancel()
-    }
+    val yac = listOf(ConfirmAnswer.YES, ConfirmAnswer.ALWAYS, ConfirmAnswer.NO)
+    val four = listOf(ConfirmAnswer.YES, ConfirmAnswer.SESSION, ConfirmAnswer.ALWAYS, ConfirmAnswer.NO)
+    // Runs both reader branches: raw (no onKey) and decoded (onKey set).
+    suspend fun confirmWith(keys: String, options: List<ConfirmAnswer>, onKey: (suspend (TurnKey) -> Unit)? = null): ConfirmAnswer =
+        kotlinx.coroutines.coroutineScope {
+            val sophi = SophiTerminal(terminalWithInput(keys), now = pastGrace())
+            val job = async { sophi.awaitControlKeys('T', onToggle = {}, onKey = onKey) }
+            sophi.awaitConfirmation(options).also { job.cancel() }
+        }
 
-    test("'a' is ignored when always is not offered") {
-        val sophi = SophiTerminal(terminalWithInput("ay"), now = pastGrace())
-        val controlKeysJob = async { sophi.awaitControlKeys('T', onToggle = {}) }
-        sophi.awaitConfirmation(false) shouldBe ConfirmAnswer.YES
-        controlKeysJob.cancel()
+    val noop: suspend (TurnKey) -> Unit = {}
+    for ((branch, onKey) in listOf("raw" to null, "decoded" to noop)) {
+        test("[$branch] letters map by position: c is the third option") { confirmWith("c", four, onKey) shouldBe ConfirmAnswer.ALWAYS }
+        test("[$branch] y and n are aliases; the old a now means Allow once") {
+            confirmWith("y", four, onKey) shouldBe ConfirmAnswer.YES
+            confirmWith("A", four, onKey) shouldBe ConfirmAnswer.YES
+            confirmWith("n", four, onKey) shouldBe ConfirmAnswer.NO
+        }
+        test("[$branch] awaitYesNo ignores a and b, then accepts y; Enter denies") {
+            suspend fun yn(keys: String) = kotlinx.coroutines.coroutineScope {
+                val sophi = SophiTerminal(terminalWithInput(keys), now = pastGrace())
+                val job = async { sophi.awaitControlKeys('T', onToggle = {}, onKey = onKey) }
+                sophi.awaitYesNo().also { job.cancel() }
+            }
+            yn("ay") shouldBe true
+            yn("bn") shouldBe false
+            yn("a\r") shouldBe false
+        }
+        test("[$branch] the loop guard still takes A as Keep going") {
+            val sophi = SophiTerminal(terminalWithInput("a"), now = pastGrace())
+            kotlinx.coroutines.coroutineScope {
+                val job = async { sophi.awaitControlKeys('T', onToggle = {}, onKey = onKey) }
+                TerminalLoopGuardPolicy(com.github.ajalt.mordant.terminal.Terminal(terminalInterface = com.github.ajalt.mordant.terminal.TerminalRecorder()), JLineInputSource(sophi)).askToContinue("x") shouldBe true
+                job.cancel()
+            }
+        }
+        test("[$branch] y and n are ignored when YES or NO is not offered") {
+            confirmWith("yb", listOf(ConfirmAnswer.SESSION, ConfirmAnswer.ALWAYS), onKey) shouldBe ConfirmAnswer.ALWAYS
+            confirmWith("nb", listOf(ConfirmAnswer.YES, ConfirmAnswer.SESSION), onKey) shouldBe ConfirmAnswer.SESSION
+        }
+        test("[$branch] Enter and Esc deny") {
+            confirmWith("\r", four, onKey) shouldBe ConfirmAnswer.NO
+            confirmWith("\u001b", four, onKey) shouldBe ConfirmAnswer.NO
+        }
+        test("[$branch] a key outside the offered options is ignored and the prompt stays open") {
+            confirmWith("dx7Zb", listOf(ConfirmAnswer.YES, ConfirmAnswer.SESSION, ConfirmAnswer.NO), onKey) shouldBe ConfirmAnswer.SESSION
+        }
     }
 
     // Typing a steer when a confirmation pops up must not answer it: 'a' would write an allow
     // rule, 'y' approve a destructive call. Keys inside the grace window are dropped.
     test("a key typed within the grace window after a confirmation appears does not answer it") {
-        val sophi = SophiTerminal(terminalWithInput("ay"), now = clock(0, 10, CONFIRMATION_GRACE_MS + 10))
+        val sophi = SophiTerminal(terminalWithInput("by"), now = clock(0, 10, CONFIRMATION_GRACE_MS + 10))
         val controlKeysJob = async { sophi.awaitControlKeys('T', onToggle = {}) }
-        sophi.awaitConfirmation(true) shouldBe ConfirmAnswer.YES
+        sophi.awaitConfirmation(yac) shouldBe ConfirmAnswer.YES
         controlKeysJob.cancel()
     }
 
     // The wait restarts on every key, so someone still typing well past the first window can't answer it.
     test("keys keep the confirmation closed while typing goes on") {
         for (onKey in listOf<(suspend (TurnKey) -> Unit)?>(null, {})) {
-            val sophi = SophiTerminal(terminalWithInput("aay"), now = clock(0, 300, 600, 600 + CONFIRMATION_GRACE_MS))
+            val sophi = SophiTerminal(terminalWithInput("bby"), now = clock(0, 300, 600, 600 + CONFIRMATION_GRACE_MS))
             val controlKeysJob = async { sophi.awaitControlKeys('T', onToggle = {}, onKey = onKey) }
-            sophi.awaitConfirmation(true) shouldBe ConfirmAnswer.YES
+            sophi.awaitConfirmation(yac) shouldBe ConfirmAnswer.YES
             controlKeysJob.cancel()
         }
     }
@@ -110,9 +145,9 @@ class SophiTerminalTest : FunSpec({
     // A paste arriving while a confirmation is up must not answer it: its markers start with ESC
     // (which would mean "no") and the pasted text may hold an answer key.
     test("a paste during a confirmation doesn't answer it") {
-        val sophi = SophiTerminal(terminalWithInput("\u001b[200~n a\u001b[201~y"), now = pastGrace())
+        val sophi = SophiTerminal(terminalWithInput("\u001b[200~n b\u001b[201~y"), now = pastGrace())
         val controlKeysJob = async { sophi.awaitControlKeys('T', onToggle = {}, onKey = {}) }
-        sophi.awaitConfirmation(true) shouldBe ConfirmAnswer.YES
+        sophi.awaitConfirmation(yac) shouldBe ConfirmAnswer.YES
         controlKeysJob.cancel()
     }
 

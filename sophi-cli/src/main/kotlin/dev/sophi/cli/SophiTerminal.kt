@@ -92,14 +92,17 @@ class SophiTerminal(
     // pending confirmation registers here instead of opening its own stdin read, which would
     // otherwise race that loop for the same keystrokes and could starve forever.
     private val pendingConfirmation = AtomicReference<CompletableDeferred<ConfirmAnswer>?>(null)
-    @Volatile private var alwaysOffered = false
+    @Volatile private var offered: List<ConfirmAnswer> = emptyList()
+    @Volatile private var lettered = true
     @Volatile private var confirmationSince = 0L
 
-    suspend fun awaitYesNo(): Boolean = awaitConfirmation(false) == ConfirmAnswer.YES
+    /** A (y/n) question: only y/n answer it (Enter/Esc deny); letters a/b are ignored, so a stray key never confirms. */
+    suspend fun awaitYesNo(): Boolean = awaitConfirmation(listOf(ConfirmAnswer.YES, ConfirmAnswer.NO), lettered = false) == ConfirmAnswer.YES
 
-    suspend fun awaitConfirmation(offerAlways: Boolean): ConfirmAnswer {
+    suspend fun awaitConfirmation(options: List<ConfirmAnswer>, lettered: Boolean = true): ConfirmAnswer {
         val deferred = CompletableDeferred<ConfirmAnswer>()
-        alwaysOffered = offerAlways
+        offered = options
+        this.lettered = lettered
         confirmationSince = now()
         check(pendingConfirmation.compareAndSet(null, deferred)) { "a confirmation is already pending" }
         try {
@@ -204,11 +207,7 @@ class SophiTerminal(
                         val t = now()
                         if (t - confirmationSince < CONFIRMATION_GRACE_MS) { confirmationSince = t; continue }
                     }
-                    when (ch) {
-                        'y'.code, 'Y'.code -> confirmation.complete(ConfirmAnswer.YES)
-                        'a'.code, 'A'.code -> if (alwaysOffered) confirmation.complete(ConfirmAnswer.ALWAYS)
-                        'n'.code, 'N'.code, 13, 10, 27 -> confirmation.complete(ConfirmAnswer.NO)
-                    }
+                    answerFor(ch.takeIf { it >= 0 }?.toChar(), enterOrEsc = ch == 13 || ch == 10 || ch == 27)?.let(confirmation::complete)
                     continue
                 }
                 when (ch) {
@@ -225,12 +224,20 @@ class SophiTerminal(
     }
 
     private fun answer(confirmation: CompletableDeferred<ConfirmAnswer>, action: KeyAction) {
-        val ch = ((action as? KeyAction.Key)?.key as? TurnKey.Text)?.ch?.lowercaseChar()
-        when {
-            ch == 'y' -> confirmation.complete(ConfirmAnswer.YES)
-            ch == 'a' -> if (alwaysOffered) confirmation.complete(ConfirmAnswer.ALWAYS)
-            ch == 'n' || action == KeyAction.Interrupt || action == KeyAction.Key(TurnKey.Enter) ->
-                confirmation.complete(ConfirmAnswer.NO)
+        val ch = ((action as? KeyAction.Key)?.key as? TurnKey.Text)?.ch
+        val enterOrEsc = action == KeyAction.Interrupt || action == KeyAction.Key(TurnKey.Enter)
+        answerFor(ch, enterOrEsc)?.let(confirmation::complete)
+    }
+
+    /** The answer a key gives, or null to keep the prompt open: letters map by position, y/n alias YES/NO, Enter/Esc deny. */
+    private fun answerFor(ch: Char?, enterOrEsc: Boolean): ConfirmAnswer? {
+        if (enterOrEsc) return ConfirmAnswer.NO
+        val c = ch?.lowercaseChar() ?: return null
+        return when {
+            c == 'y' -> ConfirmAnswer.YES.takeIf { it in offered }
+            c == 'n' -> ConfirmAnswer.NO.takeIf { it in offered }
+            c in 'a'..'z' && lettered -> offered.getOrNull(c - 'a')
+            else -> null
         }
     }
 

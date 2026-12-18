@@ -519,7 +519,7 @@ class SophiCli(
     }
 }
 
-private class LegacyReadLineInputSource : InputSource {
+internal class LegacyReadLineInputSource : InputSource {
     override suspend fun readLine(prefill: String): String? = kotlin.io.readLine()
     override suspend fun awaitEsc() {
         kotlinx.coroutines.delay(Long.MAX_VALUE)
@@ -532,11 +532,11 @@ private class LegacyReadLineInputSource : InputSource {
     override suspend fun awaitYesNo(): Boolean =
         kotlin.io.readlnOrNull()?.trim()?.equals("y", ignoreCase = true) == true
 
-    override suspend fun awaitConfirmation(offerAlways: Boolean): ConfirmAnswer {
-        val line = kotlin.io.readlnOrNull()?.trim()
+    override suspend fun awaitConfirmation(options: List<ConfirmAnswer>): ConfirmAnswer {
+        val line = kotlin.io.readlnOrNull()?.trim()?.lowercase()
         return when {
-            line.equals("y", ignoreCase = true) -> ConfirmAnswer.YES
-            offerAlways && line.equals("a", ignoreCase = true) -> ConfirmAnswer.ALWAYS
+            line == "y" && ConfirmAnswer.YES in options -> ConfirmAnswer.YES
+            line?.length == 1 && line[0] in 'a'..'z' -> options.getOrNull(line[0] - 'a') ?: ConfirmAnswer.NO
             else -> ConfirmAnswer.NO
         }
     }

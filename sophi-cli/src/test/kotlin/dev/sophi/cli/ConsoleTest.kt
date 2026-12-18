@@ -105,4 +105,40 @@ class ConsoleTest : FunSpec({
         val r = "\u001b]8;;http://x\u0007link\u001b]8;;\u001b\\ \u001b(Bok\u0007\b\u0000done"
         toolRow("bash", "{}", r, false, 0, width = 80).lines()[1] shouldBe "    → link okdone"
     }
+    test("needsYou lays out the bar, options and hint") {
+        needsYou("SoPhi needs your approval to:", listOf("bash"), listOf(Option('A', "Allow once"), Option('B', "Deny")), "Press A to B · Enter or Esc denies").lines() shouldBe
+            listOf("● SoPhi needs your approval to:", "┃", "┃ bash", "┃", "┃ [A] Allow once", "┃ [B] Deny", "┃", "  Press A to B · Enter or Esc denies")
+    }
+    test("needsYou with an empty body prints a single bar before the options") {
+        needsYou("Commit this?", emptyList(), listOf(Option('A', "Yes")), "hint").lines() shouldBe
+            listOf("● Commit this?", "┃", "┃ [A] Yes", "┃", "  hint")
+    }
+    test("riskTag is null for SAFE") {
+        riskTag(dev.sophi.core.tools.RiskLevel.SAFE) shouldBe null
+        riskTag(dev.sophi.core.tools.RiskLevel.CAUTION) shouldBe "[CAUTION]"
+    }
+    test("riskTag marks DESTRUCTIVE") {
+        riskTag(dev.sophi.core.tools.RiskLevel.DESTRUCTIVE) shouldBe "[DESTRUCTIVE]"
+    }
+    test("needsYou with no body and no options prints the hint under one bar, never two bars in a row") {
+        needsYou("Type a reply", emptyList(), emptyList(), "Type a reply · Esc skips").lines() shouldBe
+            listOf("● Type a reply", "┃", "  Type a reply · Esc skips")
+    }
+    test("needsYou keeps model text on its own row: a newline in a title, label or note becomes a space, control codes go") {
+        val out = needsYou("Which\ndatabase?\u001b[2J", emptyList(),
+            listOf(Option('A', "Post\ngres\u001b]0;x\u0007", "one\nserver\u001b[31m")), "hint").lines()
+        out shouldBe listOf("● Which database?", "┃", "┃ [A] Post gres  one server", "┃", "  hint")
+    }
+    test("an option note keeps its spacing, so a shown rule pattern equals the saved one") {
+        needsYou("T", emptyList(), listOf(Option('A', "Allow", "allows bash echo  hi\u001b[2J\nx until sophi exits")), "").lines()[2] shouldBe
+            "┃ [A] Allow  allows bash echo  hi x until sophi exits"
+    }
+    test("diffLines drops control sequences from a preview line and keeps its indentation") {
+        diffLines("+    val x = 1\u001b[2J\u0007\u001b]0;t\u0007").single() shouldBe "+    val x = 1"
+    }
+    test("approvalLines never cuts a surrogate pair at the 400-char limit") {
+        val value = "x".repeat(399) + "\uD83D\uDE00" + "tail"
+        val shown = approvalLines("""{"command":"$value"}""").single()
+        shown shouldBe "x".repeat(399) + "… (${value.length} chars)"
+    }
 })

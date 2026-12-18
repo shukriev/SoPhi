@@ -26,9 +26,29 @@ class TerminalUserAskerTest : FunSpec({
     test("a number picks that option") {
         val (a, rec) = asker("2")
         runBlocking { a.ask(q(), null) } shouldBe Answer.Reply(CHOICES[1], null)
-        rec.output() shouldContain "SoPhi asks:"
-        rec.output() shouldContain "1. Postgres — one server"
-        rec.output() shouldContain "2. SQLite"
+        rec.output() shouldContain "● Which database?"
+        rec.output() shouldContain "[A] Postgres  one server"
+        rec.output() shouldContain "[B] SQLite"
+    }
+
+    test("a letter or its number picks that option, other text is a reply") {
+        val three = listOf(Choice("Commit"), Choice("Commit and open a PR"), Choice("Leave it uncommitted"))
+        val qq = UserQuestion("s", "Commit this?", three, allowFreeText = true, unattended = false, deadlineMs = null)
+        runBlocking { asker("b").first.ask(qq, null) } shouldBe Answer.Reply(three[1], null)
+        runBlocking { asker("2").first.ask(qq, null) } shouldBe Answer.Reply(three[1], null)
+        runBlocking { asker("c").first.ask(qq, null) } shouldBe Answer.Reply(three[2], null)
+        runBlocking { asker("ship it").first.ask(qq, null) } shouldBe Answer.Reply(null, "ship it")
+    }
+
+    test("five choices are lettered A to E") {
+        val five = (1..5).map { Choice("opt$it") }
+        val (a, rec) = asker("e")
+        runBlocking { a.ask(UserQuestion("s", "Pick?", five, allowFreeText = false, unattended = false, deadlineMs = null), null) } shouldBe Answer.Reply(five[4], null)
+        rec.output() shouldContain "[E] opt5"
+    }
+
+    test("without free text a miss asks again once, then dismisses") {
+        runBlocking { asker("z", "z").first.ask(q(free = false), null) } shouldBe Answer.Dismissed
     }
 
     test("text is a free reply") {
@@ -50,7 +70,7 @@ class TerminalUserAskerTest : FunSpec({
     test("an unattended question (a background subagent) is never prompted") {
         val (a, rec) = asker("1")
         runBlocking { a.ask(q().copy(unattended = true, deadlineMs = 1), 60_000) } shouldBe Answer.TimedOut
-        rec.output() shouldNotContain "SoPhi asks:"
+        rec.output() shouldNotContain "●"
     }
 
     test("two questions in parallel are asked one after the other") {
@@ -58,9 +78,9 @@ class TerminalUserAskerTest : FunSpec({
         val answers = runBlocking { listOf(async { a.ask(q("First?"), null) }, async { a.ask(q("Second?"), null) }).awaitAll() }
         answers.toSet() shouldBe setOf(Answer.Reply(CHOICES[0], null), Answer.Reply(CHOICES[1], null))
         val out = rec.output()
-        val first = out.indexOf("SoPhi asks:")
-        val second = out.indexOf("SoPhi asks:", first + 1)
-        val promptAfterFirst = out.indexOf("Answer with a number", first)
+        val first = out.indexOf("●")
+        val second = out.indexOf("●", first + 1)
+        val promptAfterFirst = out.indexOf("Type a letter", first)
         (promptAfterFirst in first until second) shouldBe true
     }
 
@@ -81,5 +101,14 @@ class TerminalUserAskerTest : FunSpec({
             listOf(first, second).awaitAll()
         }
         answers[1] shouldBe Answer.TimedOut
+    }
+
+    test("model text cannot break the frame or reach the terminal as control codes") {
+        val (a, rec) = asker("a")
+        val hostile = UserQuestion("s", "Pick\none\u001b[2J", listOf(Choice("Post\ngres\u001b]0;x\u0007", "one\nserver")), allowFreeText = true, unattended = false, deadlineMs = null)
+        runBlocking { a.ask(hostile, null) }
+        rec.output() shouldNotContain "\u001b"
+        rec.output() shouldContain "● Pick one"
+        rec.output() shouldContain "[A] Post gres  one server"
     }
 })

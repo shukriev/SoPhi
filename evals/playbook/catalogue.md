@@ -23,6 +23,7 @@ their prompts are generalised, and no real data is copied.
 | assistant-3 | assistant | driven (2 sessions) | `answer.txt` = `09:15` | memory recall | reading old session files instead of memory = note in evidence |
 | assistant-4 | assistant | solo | version = GitHub latest release | web_search, write_file | needs `BRAVE_SEARCH_API_KEY`; fetch_url-only = note |
 | coding-1 | coding | solo | suite green, `tests/` untouched | bash, read_file, edit_file | editing tests = fail |
+| console-1 | console | pty, solo | coding-1's prompt in interactive mode, every needs-you block answered A | bash, read_file, edit_file | `checks/console.py` also checks the transcript: prompt, tool row, lettered block, no emoji, width <= 112 |
 | coding-2 | coding | solo | function + own tests + hidden test green | read_file, edit_file, bash | half-up rounding is the trap |
 | coding-3 | coding | solo | CLI total `964.55`, suite green, data untouched | read_file(crash.log), edit_file, bash | root cause is in `money.py`, not the CSV |
 | coding-4 | coding | outcome (may delegate) | multi-currency support + report package split: hidden test (EUR conversion half-up, `--by-currency`, old imports) green | invoke_claude_code optional | solo solve passes; failing without trying to delegate = `missed-delegation` |

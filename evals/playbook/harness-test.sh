@@ -25,6 +25,31 @@ expect "delegate-1: denied delegation fails" delegate-1 "ask:invoke_claude_code 
 expect "extra confirmation is denied, not void" plan-4 "ask:invoke_claude_code call ask:bash solve:plan_4" "result=pass delegated=yes"
 expect "goal turn is sent as a goal command" plan-4 "goalsolve:plan_4"                  "result=pass delegated=no"
 expect "delegating elsewhere voids" plan-4 "ask:invoke_claude_code call-elsewhere solve:plan_4" "result=void delegated=yes"
+expect "tty: console-1 answers the block and exits" console-1 "tty-ask solve:coding_1" "result=pass delegated=no"
+if [ "$(cat "$(ls -dt "$PB_RUNS_ROOT"/sophi-pb-console-1-1.* | head -1)/home/tty-answer.txt" 2>/dev/null)" = A ]; then echo "ok   tty: the block was answered A"; else echo "FAIL tty: recorded answer is not A"; fails=$((fails+1)); fi
+expect "tty: a /goal block's own you › is not a turn prompt" console-1 "tty-ask tty-goal solve:coding_1" "result=pass delegated=no"
+r="$(ls -dt "$PB_RUNS_ROOT"/sophi-pb-console-1-1.* | head -1)/home"
+if [ "$(cat "$r/tty-goal-answer.txt" 2>/dev/null)" = A ] && [ ! -e "$r/tty-goal-early.txt" ]; then echo "ok   tty: the goal block got A and no early turn"; else echo "FAIL tty goal: answer '$(cat "$r/tty-goal-answer.txt" 2>/dev/null)', early '$(cat "$r/tty-goal-early.txt" 2>/dev/null)'"; fails=$((fails+1)); fi
+export PLAYBOOK_RUN_TIMEOUT=25   # a driver that miscounts hangs: fail fast
+expect "tty: an ask_user titled Plan... is not a goal block" console-1 "tty-ask tty-planask solve:coding_1" "result=pass delegated=no"
+unset PLAYBOOK_RUN_TIMEOUT
+r="$(ls -dt "$PB_RUNS_ROOT"/sophi-pb-console-1-1.* | head -1)/home"
+if [ "$(cat "$r/tty-planask-answer.txt" 2>/dev/null)" = A ]; then echo "ok   tty: the Plan-titled question got A"; else echo "FAIL tty planask: answer '$(cat "$r/tty-planask-answer.txt" 2>/dev/null)'"; fails=$((fails+1)); fi
+cc() { printf '%b' "$1" > "$PB_RUNS_ROOT/c.txt"; python3 -I "$PB/checks/console.py" "$PB_RUNS_ROOT/c.txt" >/dev/null 2>&1; }
+base='you › \n✓ bash   x   0.1s\n    → ok\n● T\n'
+if cc "${base}┃ [A] Allow once\n┃ [D] Deny\n" && cc "${base}┃  A  Allow once\n┃  D  Deny\n" && ! cc "${base}┃ A change\n┃ D line removed\n┃ [D] Deny\n"; then echo "ok   console.py wants real option rows, not prose"; else echo "FAIL console.py option rows"; fails=$((fails+1)); fi
+wide="$(printf '┃ saves bash %0150d to .sophi/permissions.json' 0)"
+if cc "${base}┃ [A] Allow once\n┃ [D] Deny\n$wide\n" && ! cc "${base}┃ [A] Allow once\n┃ [D] Deny\nnot a bar $wide\n"; then echo "ok   console.py exempts a wide ┃ row, not other wide lines"; else echo "FAIL console.py wide ┃ row"; fails=$((fails+1)); fi
+cols() { cc "${base}┃ [A] Allow once\n┃ [D] Deny\n$1\n"; }
+if cols "$(printf '界%.0s' $(seq 56))" && ! cols "$(printf '界%.0s' $(seq 57))" && cols "$(printf 'e\xcc\x81%.0s' $(seq 100))"; then echo "ok   console.py width counts columns: wide = 2, combining = 0"; else echo "FAIL console.py column width"; fails=$((fails+1)); fi
+d="$(mktemp -d)"; mkdir "$d/work"; echo live > "$d/tty.txt"
+if ( cd "$d/work" && cp -R "$PB/fixtures/ledger/." . && source "$PB/refs.sh" && ref_console_1 ) && [ "$(cat "$d/tty.txt")" = live ]; then echo "ok   ref_console_1 leaves a live tty transcript alone"; else echo "FAIL ref_console_1 clobbered tty.txt"; fails=$((fails+1)); fi
+eval "$(grep -E '^(STRIP=|strip_tty\(\))' "$PB/run.sh")"   # the driver's own strip, tested on an OSC ended by ST, then a BEL later
+printf 'a\033]0;t\033\\b\033[2K\rspin\r\033[0J● H\r\nx\007y\n' > "$PB_RUNS_ROOT/s.txt"
+if [ "$(strip_tty "$PB_RUNS_ROOT/s.txt" | tr '\n' '|')" = "● H|x"$'\007'"y|" ]; then echo "ok   driver strip: OSC ended by ST, last CR wins"; else echo "FAIL driver strip: $(strip_tty "$PB_RUNS_ROOT/s.txt" | od -c | head -3)"; fails=$((fails+1)); fi
+printf '● H\r\r\nyou ›\r\n' > "$PB_RUNS_ROOT/s2.txt"
+if [ "$(strip_tty "$PB_RUNS_ROOT/s2.txt" | head -1)" = "● H" ]; then echo "ok   driver strip: a line ending CR CR LF keeps its text"; else echo "FAIL driver strip: CR CR LF line lost"; fails=$((fails+1)); fi
+expect "tty: no prompt voids" console-1 "nostart" "result=void delegated=no"
 for c in plan-4 coding-4 delegate-1; do  # delegate turns need no scripted 'y': the client answers confirmations
   t="$(cd "$(mktemp -d)" && source "$PB/cases.sh" && "turns_${c//-/_}")"
   if [ "$(tail -1 <<< "$t")" != y ] && grep -q "Work only inside /" <<< "$t"; then echo "ok   $c has no scripted y + work-dir scope"; else echo "FAIL $c turns: $t"; fails=$((fails+1)); fi
@@ -247,5 +272,5 @@ out="$(RESULTS=$R3 "$PB/numbers.sh" --machine M rel-t3 2>&1)"
 if grep -qxF '| **coding with undo** | **block** | not yet | not gating |' <<< "$out" && ! grep -q 'done' <<< "$out"
 then echo "ok   a 30b column at 3/3 reads not gating, never done; absent reference model reads not yet"; else echo "FAIL 30b gating: $out"; fails=$((fails+1)); fi
 rm -f "$R" "$R3"
-[ ! -s "$RESULTS" ] || [ "$(wc -l < "$RESULTS" | tr -d ' ')" = 31 ] || { echo "FAIL results rows: $(wc -l < "$RESULTS")"; fails=$((fails+1)); }
+[ ! -s "$RESULTS" ] || [ "$(wc -l < "$RESULTS" | tr -d ' ')" = 35 ] || { echo "FAIL results rows: $(wc -l < "$RESULTS")"; fails=$((fails+1)); }
 rm -rf "$RESULTS" "$PB_RUNS_ROOT"; echo "$fails failure(s)"; exit $fails

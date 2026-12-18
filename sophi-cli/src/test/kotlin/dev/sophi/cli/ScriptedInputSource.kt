@@ -33,12 +33,12 @@ class ScriptedInputSource(
         return if (index < lines.size) lines[index++] else null
     }
 
-    val offers = mutableListOf<Boolean>()
+    val offers = mutableListOf<List<ConfirmAnswer>>()
     private var confirmIndex = 0
 
-    override suspend fun awaitConfirmation(offerAlways: Boolean): ConfirmAnswer {
-        offers += offerAlways
-        return confirmAnswers.getOrNull(confirmIndex++) ?: super.awaitConfirmation(offerAlways)
+    override suspend fun awaitConfirmation(options: List<ConfirmAnswer>): ConfirmAnswer {
+        offers += options
+        return confirmAnswers.getOrNull(confirmIndex++) ?: super.awaitConfirmation(options)
     }
 
     override suspend fun awaitYesNo(): Boolean = yesNoAnswers.getOrElse(yesNoIndex++) { false }

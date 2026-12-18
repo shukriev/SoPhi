@@ -1,6 +1,5 @@
 package dev.sophi.cli
 
-import com.github.ajalt.mordant.rendering.TextColors
 import com.github.ajalt.mordant.terminal.Terminal
 import dev.sophi.core.audit.noteDecision
 import dev.sophi.core.permissions.PermissionRules
@@ -15,32 +14,71 @@ class TerminalConfirmationPolicy(
     override suspend fun confirm(requests: List<ConfirmationRequest>): Map<String, Boolean> {
         if (requests.isEmpty()) return emptyMap()
         val single = requests.size == 1
-        if (single) {
-            val r = requests.single()
-            terminal.println(TextColors.yellow("SoPhi wants to run '${r.toolName}' (${r.riskLevel}): ${r.preview ?: r.argumentsJson}"))
-        } else {
-            terminal.println(TextColors.yellow("SoPhi wants to run ${requests.size} actions this round:"))
-            requests.forEach { r ->
-                terminal.println(TextColors.yellow("  - ${r.toolName} (${r.riskLevel}): ${r.preview ?: r.argumentsJson}"))
+        val offerRules = rules != null && requests.all { it.alwaysAllow != null }
+        val toWrite = if (offerRules) requests.flatMap { it.alwaysAllow.orEmpty() } else emptyList()
+        val ruleList = toWrite.distinct().joinToString(", ") { "${it.tool} ${it.pattern ?: "(any call)"}" }
+        val answers = buildList {
+            add(ConfirmAnswer.YES)
+            if (offerRules) { add(ConfirmAnswer.SESSION); if (single) add(ConfirmAnswer.ALWAYS) }
+            if (!single && requests.any { it.preview != null }) add(ConfirmAnswer.SHOW_ALL)
+            add(ConfirmAnswer.NO)
+        }
+        val options = answers.mapIndexed { i, a ->
+            val key = 'A' + i
+            when (a) {
+                ConfirmAnswer.YES -> Option(key, if (single) "Allow once" else "Allow all")
+                ConfirmAnswer.SESSION -> Option(key, if (single) "Allow for this session" else "Allow these for this session", "allows " + ruleList + " until sophi exits")
+                ConfirmAnswer.ALWAYS -> Option(key, "Always allow", "saves $ruleList to .sophi/permissions.json")
+                ConfirmAnswer.SHOW_ALL -> Option(key, "Show every diff")
+                ConfirmAnswer.NO -> Option(key, "Deny")
             }
         }
-        val offerAlways = rules != null && requests.all { it.alwaysAllow != null }
-        val toWrite = if (offerAlways) requests.flatMap { it.alwaysAllow.orEmpty() } else emptyList()
-        toWrite.forEach {
-            terminal.println(TextColors.yellow("  a writes to .sophi/permissions.json: ${it.tool} ${it.pattern ?: "(any call)"}"))
-        }
-        val question = if (single) "Allow?" else "Allow all?"
-        terminal.print(TextColors.yellow("$question [y/N${if (offerAlways) "/a=always" else ""}] "))
-        val answer = input.awaitConfirmation(offerAlways)
-        if (answer == ConfirmAnswer.ALWAYS) {
+        val last = options.last().key
+        val hint = (if (options.size == 2) "Press A or $last" else "Press A to $last") + " · Enter or Esc denies"
+        val title = if (single) "SoPhi needs your approval to:" else "SoPhi wants to run ${requests.size} actions this round:"
+        val body = if (single) singleBody(requests.single()) else batchBody(requests)
+        while (true) {
+            terminal.println(needsYou(title, body, options, hint))
+            val answer = input.awaitConfirmation(answers)
+            if (answer == ConfirmAnswer.SHOW_ALL) {
+                requests.forEach { r ->
+                    terminal.println(paint(Role.TOOL, r.toolName))
+                    approvalBody(r).forEach(terminal::println)
+                }
+                continue
+            }
             try {
-                rules!!.addProjectAllows(toWrite)
+                if (answer == ConfirmAnswer.SESSION) rules!!.addSessionAllows(toWrite)
+                if (answer == ConfirmAnswer.ALWAYS) rules!!.addProjectAllows(toWrite)
             } catch (e: Exception) {
-                terminal.println(TextColors.yellow("Could not save the rule: ${e.message}"))
+                terminal.println(paint(Role.DEL, "Could not save the rule: ${e.message}"))
             }
+            val allow = answer in setOf(ConfirmAnswer.YES, ConfirmAnswer.SESSION, ConfirmAnswer.ALWAYS)
+            requests.forEach { noteDecision(it.callId, "user") }
+            return requests.associate { it.callId to allow }
         }
-        val allow = answer != ConfirmAnswer.NO
-        requests.forEach { noteDecision(it.callId, "user") }
-        return requests.associate { it.callId to allow }
+    }
+
+    private fun approvalBody(r: ConfirmationRequest): List<String> = r.preview?.let(::diffLines) ?: approvalLines(r.argumentsJson)
+
+    private fun singleBody(r: ConfirmationRequest): List<String> =
+        listOf(paint(Role.TOOL, r.toolName) + (riskTag(r.riskLevel)?.let { "  $it" } ?: "")) + approvalBody(r)
+
+    // edit_file/write_file have no confirmationPreview, so their rows show no +/- counts (the artboard's `new · +40` isn't produced).
+    private fun batchBody(requests: List<ConfirmationRequest>): List<String> {
+        val nameWidth = requests.maxOf { it.toolName.length }
+        val rows = requests.map { r ->
+            val lines = r.preview?.lines().orEmpty()
+            val add = lines.count { it.startsWith("+") && !it.startsWith("+++") }
+            val rm = lines.count { it.startsWith("-") && !it.startsWith("---") }
+            paint(Role.TOOL, r.toolName.padEnd(nameWidth)) + "  " + paint(Role.M, argSummary(r.argumentsJson)) +
+                (if (add + rm > 0) "  " + paint(Role.ADD, "+$add") + " " + paint(Role.RM, "-$rm") else "") +
+                (riskTag(r.riskLevel)?.let { "  $it" } ?: "")
+        }
+        val first = requests.firstNotNullOfOrNull { it.preview }?.lines().orEmpty()
+        val hunk = first.indexOfFirst { it.startsWith("@@") }.let { s ->
+            if (s < 0) first.take(12) else first.drop(s).let { t -> t.take(1) + t.drop(1).takeWhile { !it.startsWith("@@") } }
+        }
+        return if (hunk.isEmpty()) rows else rows + "" + diffLines(hunk.joinToString("\n"))
     }
 }

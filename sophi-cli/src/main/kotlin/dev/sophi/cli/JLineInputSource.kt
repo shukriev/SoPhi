@@ -6,6 +6,6 @@ class JLineInputSource(private val sophiTerminal: SophiTerminal) : InputSource {
     override suspend fun awaitControlKeys(toggleKey: Char, onToggle: suspend () -> Unit, onKey: (suspend (TurnKey) -> Unit)?) =
         sophiTerminal.awaitControlKeys(toggleKey, onToggle, onKey)
     override suspend fun awaitYesNo(): Boolean = sophiTerminal.awaitYesNo()
-    override suspend fun awaitConfirmation(offerAlways: Boolean): ConfirmAnswer = sophiTerminal.awaitConfirmation(offerAlways)
+    override suspend fun awaitConfirmation(options: List<ConfirmAnswer>): ConfirmAnswer = sophiTerminal.awaitConfirmation(options)
     override suspend fun awaitAnswer(): String? = sophiTerminal.awaitAnswer()
 }

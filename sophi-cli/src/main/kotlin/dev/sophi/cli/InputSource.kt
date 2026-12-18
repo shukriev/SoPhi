@@ -1,6 +1,6 @@
 package dev.sophi.cli
 
-enum class ConfirmAnswer { YES, NO, ALWAYS }
+enum class ConfirmAnswer { YES, SESSION, ALWAYS, SHOW_ALL, NO }
 
 interface InputSource {
     suspend fun readLine(prefill: String = ""): String?
@@ -21,8 +21,11 @@ interface InputSource {
      */
     suspend fun awaitYesNo(): Boolean
 
-    /** Like [awaitYesNo], but `a` answers [ConfirmAnswer.ALWAYS] when [offerAlways] is true (and is ignored otherwise). */
-    suspend fun awaitConfirmation(offerAlways: Boolean): ConfirmAnswer =
+    /**
+     * Like [awaitYesNo], but with lettered answers: `a` is options[0], `b` options[1], and so on; `y` and `n`
+     * alias YES and NO, Enter and Esc answer NO, and any other key is ignored.
+     */
+    suspend fun awaitConfirmation(options: List<ConfirmAnswer>): ConfirmAnswer =
         if (awaitYesNo()) ConfirmAnswer.YES else ConfirmAnswer.NO
 
     /**
