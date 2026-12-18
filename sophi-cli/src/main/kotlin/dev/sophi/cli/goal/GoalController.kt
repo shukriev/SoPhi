@@ -68,7 +68,7 @@ class GoalController(
         // token stream of whichever step is in flight. PlanRunner fires the boundary first, so the
         // renderer has already reset its presenter before the first token of a step arrives.
         // ESC listens only once the plan is approved, so it never competes with the y/N prompt.
-        val result: GoalResult? = coroutineScope {
+        val result: GoalResult? = try { coroutineScope {
             val runDeferred = async {
                 runtime.runGoal(
                     session, args.task, args.check, planLog, escalationModel, ::approve,
@@ -88,11 +88,12 @@ class GoalController(
             select {
                 runDeferred.onAwait { r -> escDeferred.cancel(); ticker.cancel(); r }
                 // runGoal records the interruption before its cancellation finishes; coroutineScope waits for it.
-                escDeferred.onAwait { runDeferred.cancel(); ticker.cancel(); null }
+                escDeferred.onAwait { renderer.interrupt(); runDeferred.cancel(); ticker.cancel(); null }
             }
+        } } finally {
+            // The live region goes even when the run throws; the final checklist stays in scrollback once (a piped run keeps its plain output).
+            if (approved.isCompleted) { liveRegion.clear(); if (interactive) output(renderer.checklist(null, final = true)) }
         }
-        // The live region goes; the final checklist stays in scrollback once.
-        if (approved.isCompleted) { liveRegion.clear(); output(renderer.checklist(null)) }
 
         when {
             result == null -> Unit

@@ -60,12 +60,13 @@ class GoalControllerTest : FunSpec({
         runtime: SophiRuntime,
         input: ScriptedInputSource = ScriptedInputSource(listOf("y")),
         interactive: Boolean = true,
-        output: MutableList<String> = mutableListOf()
+        output: MutableList<String> = mutableListOf(),
+        screen: StringBuilder = StringBuilder()
     ): Pair<GoalController, MutableList<String>> {
         val gc = GoalController(
             runtime, PlanLog(tempdir().toPath()),
             input = input,
-            liveRegion = LiveRegion(StringBuilder()) { 80 },
+            liveRegion = LiveRegion(screen) { 80 },
             interactive = interactive, tokenViewKey = 'T', autoExitTokenView = true,
             planFirst = runtime.planFirst?.let { dev.sophi.cli.PlanFirstHost(runtime, input) { output.add(it) } },
         ) { output.add(it) }
@@ -334,5 +335,62 @@ class GoalControllerTest : FunSpec({
         runBlocking { gc.run(session, "copy hosts") }
 
         FileRestorer(runtime.checkpointStore!!).plan(session)!!.warnings shouldBe listOf("cat /etc/hosts > out.txt")
+    }
+
+    fun checklistsIn(out: List<String>) = out.filter { it.contains("Plan · ") }
+
+    test("a finished goal prints its final checklist once, without the hint, and nothing draws afterwards") {
+        val provider = mockk<LLMProvider>()
+        every { provider.stream(any()) } returns flowOf(StreamEvent.Content("done"))
+        provider.completes("YES")
+        val screen = StringBuilder(); val out = mutableListOf<String>()
+        val (gc, _) = controller(runtime(provider), output = out, screen = screen)
+        runBlocking {
+            gc.run(AgentSession(id = "s1"), "do the thing")
+            val len = screen.length
+            delay(350)
+            screen.length shouldBe len
+        }
+        checklistsIn(out).size shouldBe 1
+        checklistsIn(out).single() shouldNotContain "Esc stops"
+        checklistsIn(out).single() shouldContain "1 of 1"
+    }
+
+    test("Esc ends the ticker and prints the checklist once with the step stopped") {
+        val provider = mockk<LLMProvider>()
+        every { provider.stream(any()) } returns flow { delay(2_000); emit(StreamEvent.Content("too late")) }
+        provider.completes("YES")
+        val screen = StringBuilder(); val out = mutableListOf<String>()
+        val input = ScriptedInputSource(listOf("y"))
+        val (gc, _) = controller(runtime(provider), input, output = out, screen = screen)
+        runBlocking {
+            val r = async { gc.run(AgentSession(id = "s1"), "do the thing") }
+            delay(250); input.signalEsc(); r.await()
+            val len = screen.length
+            delay(350)
+            screen.length shouldBe len
+        }
+        checklistsIn(out).size shouldBe 1
+        checklistsIn(out).single() shouldContain "stopped"
+    }
+
+    test("a declined goal never draws a checklist") {
+        val provider = mockk<LLMProvider>()
+        provider.completes("YES")
+        val screen = StringBuilder(); val out = mutableListOf<String>()
+        val (gc, _) = controller(runtime(provider), ScriptedInputSource(listOf("n")), output = out, screen = screen)
+        runBlocking { gc.run(AgentSession(id = "s1"), "x"); delay(250) }
+        screen.toString() shouldBe ""
+        checklistsIn(out).size shouldBe 0
+    }
+
+    test("a non-interactive run prints no checklist") {
+        val provider = mockk<LLMProvider>()
+        every { provider.stream(any()) } returns flowOf(StreamEvent.Content("done"))
+        provider.completes("YES")
+        val out = mutableListOf<String>()
+        val (gc, _) = controller(runtime(provider), ScriptedInputSource(emptyList()), interactive = false, output = out)
+        runBlocking { gc.run(AgentSession(id = "s1"), "x") }
+        checklistsIn(out).size shouldBe 0
     }
 })

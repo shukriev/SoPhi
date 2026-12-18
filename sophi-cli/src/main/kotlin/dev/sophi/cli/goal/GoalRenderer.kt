@@ -46,37 +46,45 @@ class GoalRenderer(
     private val finishedMs = mutableMapOf<String, Long>()
     private val failed = mutableSetOf<String>()
     private var retryNote: String? = null
+    private var stoppedId: String? = null
     private class Replan(val stepId: String, val index: Int, val reason: String)
     private val replans = mutableListOf<Replan>()
 
     private fun newPresenter() = StreamingTurnPresenter(autoExitTokenView, thoughtHint = false, width = { liveRegion.columns() - INDENT })
 
     /** Redraws the live checklist so the spinner and clocks move; a pending question owns the screen, so it waits. */
-    fun tick() { if (!presenter.confirmationPending) render() }
+    @Synchronized fun tick() { if (!presenter.confirmationPending) render() }
 
     private fun cut(s: String, n: Int) = if (s.length <= n) s else if (n <= 1) s.take(n.coerceAtLeast(0)) else s.take(n - 1) + "…"
 
-    internal fun checklist(spinner: String?): String {
+    /** [final] is the scrollback copy: no hint, and a step still running was interrupted. */
+    internal fun checklist(spinner: String?, final: Boolean = false): String {
         val w = minOf(liveRegion.columns(), 112).coerceAtLeast(1)
         val steps = currentPlan.steps
         fun isDone(s: dev.sophi.core.agent.plan.PlanStep) = s.id in finishedMs && s.id !in failed || s.status == StepStatus.Done
         val doneCount = steps.count(::isDone)
         val elapsed = formatDuration(now() - startedAt)
-        val out = mutableListOf<String>()
-        out += paint(Role.P, "Plan") + paint(Role.F, cut(" · $doneCount of ${steps.size}   $elapsed" + if (model.isBlank()) "" else " · $model", w - 4))
+        val head0 = mutableListOf<String>()
+        head0 += paint(Role.P, "Plan") + paint(Role.F, cut(" · $doneCount of ${steps.size}   $elapsed" + if (model.isBlank()) "" else " · $model", w - 4))
         val cells = (w - 4).coerceAtLeast(0)
         val filled = if (steps.isEmpty()) 0 else cells * doneCount / steps.size
-        out += "  " + paint(Role.P, "▰".repeat(filled)) + paint(Role.F, "▱".repeat(cells - filled))
-        out += ""
+        head0 += "  " + paint(Role.P, "▰".repeat(filled)) + paint(Role.F, "▱".repeat(cells - filled))
+        val hint = "  " + paint(Role.F, cut("Esc stops the goal", w - 2))
+
+        // One block per step (its row, spinner, note and replan rows), so a window never splits a step from its notes.
+        class Block(val lines: List<String>, val steps: Int, val running: Boolean)
         val fold = steps.size > height() - 8
         val digits = steps.size.toString().length
         val replansLeft = replans.toMutableList()
         fun replanRow(r: Replan) = "  " + paint(Role.M, cut("↻     Replanned after step ${r.index}: ${r.reason}", w - 2))
-        if (fold && doneCount > 0) out += "  " + paint(Role.OK, "✓") + "  " + "$doneCount step${if (doneCount == 1) "" else "s"} done"
+        val blocks = mutableListOf<Block>()
+        if (fold && doneCount > 0) blocks += Block(listOf("  " + paint(Role.OK, "✓") + "  " + "$doneCount step${if (doneCount == 1) "" else "s"} done"), 0, false)
         steps.forEachIndexed { i, step ->
             val running = step.id == runningId
+            val lines = mutableListOf<String>()
             if (!(fold && isDone(step))) {
                 val (mark, dur) = when {
+                    step.id == stoppedId || (running && final) -> paint(Role.F, "○") to "stopped"
                     running -> paint(Role.P, "◉") to "running · ${formatDuration(now() - runningSince)}"
                     step.id in failed -> paint(Role.DEL, "✗") to finishedMs[step.id]?.let(::formatDuration)
                     isDone(step) -> paint(Role.OK, "✓") to finishedMs[step.id]?.let(::formatDuration)
@@ -88,29 +96,62 @@ class GoalRenderer(
                 if (withDur) room -= dur!!.length + 2
                 val text = cut(modelLine(step.instruction), room.coerceAtLeast(0))
                 val pad = if (withDur) " ".repeat((room - text.length).coerceAtLeast(0) + 2) + paint(Role.F, dur!!) else ""
-                out += prefix.replace("X", mark) + text + pad
+                lines += prefix.replace("X", mark) + text + pad
+                if (running && !final) {
+                    spinner?.takeIf { it.isNotBlank() }?.let { lines += " ".repeat(INDENT) + it }
+                    retryNote?.let { lines += " ".repeat(INDENT) + paint(Role.M, cut(it, w - INDENT)) }
+                }
             }
-            if (running) {
-                spinner?.takeIf { it.isNotBlank() }?.let { out += " ".repeat(INDENT) + it }
-                retryNote?.let { out += " ".repeat(INDENT) + paint(Role.M, cut(it, w - INDENT)) }
-            }
-            replansLeft.filter { it.stepId == step.id && !(fold && isDone(step)) }.forEach { out += replanRow(it); replansLeft.remove(it) }
+            replansLeft.filter { it.stepId == step.id && !(fold && isDone(step)) }.forEach { lines += replanRow(it); replansLeft.remove(it) }
+            if (lines.isNotEmpty()) blocks += Block(lines, if (fold && isDone(step)) 0 else 1, running && !final)
         }
-        replansLeft.forEach { out += replanRow(it) }
-        out += ""
-        out += "  " + paint(Role.F, cut("Esc stops the goal", w - 2))
+        if (replansLeft.isNotEmpty()) blocks += Block(replansLeft.map(::replanRow), 0, false)
+
+        // Never taller than the terminal, or the live region's cursor-up clamps and redraws leak into scrollback.
+        // The blank separators are the first thing to go when even the running step with its notes does not fit.
+        var head: List<String> = head0; var tail = if (final) emptyList() else listOf("", hint)
+        head = head + ""
+        var room = height() - 2 - head.size - tail.size
+        fun more(n: Int) = "  " + paint(Role.F, cut("…  $n more", w - 2))
+        var lo = blocks.indexOfFirst { it.running }.coerceAtLeast(0)
+        var hi = lo
+        fun minimal(): Int = if (blocks.isEmpty()) 0 else blocks[lo].lines.size +
+            (if ((0 until lo).sumOf { blocks[it].steps } > 0) 1 else 0) + (if ((lo + 1 until blocks.size).sumOf { blocks[it].steps } > 0) 1 else 0)
+        if (blocks.sumOf { it.lines.size } > room && minimal() > room) { head = head0; tail = tail.filter { it.isNotBlank() }; room = height() - 2 - head.size - tail.size }
+        if (blocks.isNotEmpty() && blocks.sumOf { it.lines.size } > room) {
+            fun cost(l: Int, h: Int): Int =
+                (l..h).sumOf { blocks[it].lines.size } +
+                    (if ((0 until l).sumOf { blocks[it].steps } > 0) 1 else 0) +
+                    (if ((h + 1 until blocks.size).sumOf { blocks[it].steps } > 0) 1 else 0)
+            var grew = true
+            while (grew) {
+                grew = false
+                if (hi + 1 < blocks.size && cost(lo, hi + 1) <= room) { hi++; grew = true }
+                if (lo > 0 && cost(lo - 1, hi) <= room) { lo--; grew = true }
+            }
+        } else { lo = 0; hi = blocks.size - 1 }
+        val out = head.toMutableList()
+        val above = (0 until lo).sumOf { blocks[it].steps }
+        val below = (hi + 1 until blocks.size).sumOf { blocks[it].steps }
+        if (above > 0) out += more(above)
+        if (blocks.isNotEmpty()) for (i in lo..hi) out += blocks[i].lines
+        if (below > 0) out += more(below)
+        out += tail
         return out.joinToString("\n")
     }
 
-    fun toggleTokenView() {
+    /** Esc is about to cancel the run: the step in flight is shown as stopped, not failed, and the cancellation's own events change nothing. */
+    @Synchronized fun interrupt() { stoppedId = runningId }
+
+    @Synchronized fun toggleTokenView() {
         presenter.toggleTokenView()
         render()
     }
 
-    private fun render() = liveRegion.update(checklist(presenter.renderFrame()))
+    @Synchronized private fun render() = liveRegion.update(checklist(presenter.renderFrame()))
 
     /** PlanRunner's raw onEvent seam — the tokens and tool calls of whichever step is in flight. */
-    fun handleTurnEvent(event: TurnEvent) {
+    @Synchronized fun handleTurnEvent(event: TurnEvent) {
         when (val rendered = presenter.feed(event)) {
             is StreamingTurnPresenter.Rendered.Cleared -> liveRegion.clear()
             is StreamingTurnPresenter.Rendered.Redraw -> render()
@@ -123,7 +164,12 @@ class GoalRenderer(
         }
     }
 
+    // No suspension point inside, so the lock never spans a suspend: the ticker and the event seams cannot interleave a clear/print/redraw.
     suspend fun handle(event: PlanProgressEvent) {
+        synchronized(this) { handleLocked(event) }
+    }
+
+    private fun handleLocked(event: PlanProgressEvent) {
         when (event) {
             // Never arrives on the /goal path — GoalController supplies the approved initialPlan.
             is PlanProgressEvent.PlanReady -> Unit
@@ -140,7 +186,7 @@ class GoalRenderer(
                 render()
             }
             is PlanProgressEvent.Escalating -> {
-                retryNote = "↑ Retrying with ${event.toModel}: confidence %.2f was below the threshold".format(event.confidence)
+                retryNote = "↑ Retrying with ${modelLine(event.toModel)}: confidence %.2f was below the threshold".format(event.confidence)
                 render()
             }
             is PlanProgressEvent.Decomposed ->
@@ -151,11 +197,12 @@ class GoalRenderer(
                 val text = presenter.finalText()
                 lastStepOutput = text
                 val done = event.step.status == StepStatus.Done
-                if (event.step.id == runningId) {
+                if (event.step.id == stoppedId) { runningId = null; retryNote = null }
+                else if (event.step.id == runningId) {
                     finishedMs[event.step.id] = now() - runningSince
                     runningId = null; retryNote = null
                 }
-                if (!done) failed += event.step.id
+                if (!done && event.step.id != stoppedId) failed += event.step.id
                 val index = currentPlan.steps.indexOfFirst { it.id == event.step.id } + 1
                 output(paint(Role.F, "step $index · ${modelLine(event.step.instruction)}"))
                 if (text.isNotBlank()) output(ResponseRenderer.renderText(text))
@@ -171,7 +218,7 @@ class GoalRenderer(
                 render()
             }
             is PlanProgressEvent.Replanned -> {
-                replans += Replan(event.stepId, currentPlan.steps.indexOfFirst { it.id == event.stepId } + 1, modelLine(event.reason))
+                if (stoppedId == null) replans += Replan(event.stepId, currentPlan.steps.indexOfFirst { it.id == event.stepId } + 1, modelLine(event.reason))
                 currentPlan = event.plan
                 render()
             }

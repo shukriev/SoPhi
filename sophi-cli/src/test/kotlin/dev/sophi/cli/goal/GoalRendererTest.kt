@@ -96,6 +96,44 @@ class GoalRendererTest : FunSpec({
         }
     }
 
+    test("a 30-step plan never renders more than height - 2 rows and keeps the running step") {
+        val big = Plan(id = "p", goalPrompt = "g", steps = (1..30).map { PlanStep(id = "s$it", instruction = "instruction $it") })
+        for (h in listOf(24, 10)) for (at in listOf(1, 15, 30)) {
+            val out = mutableListOf<String>()
+            val r = GoalRenderer(AgentSession(id = "s"), big, LiveRegion(StringBuilder()) { 80 }, { out.add(it) },
+                autoExitTokenView = true, now = { 0L }, height = { h })
+            runBlocking {
+                r.handle(PlanProgressEvent.StepStarted("p", big.steps[at - 1], 1))
+                r.handle(PlanProgressEvent.Escalating("p", "s$at", 0.4, "m"))
+                repeat(3) { r.handle(PlanProgressEvent.Replanned(big, "s${(it % 30) + 1}", "r$it")) }
+            }
+            val lines = r.checklist("⠹ bash 1.0s").lines()
+            (lines.size <= h - 2) shouldBe true
+            lines.any { it.startsWith("  ◉  ${at.toString().padStart(2)}  ") } shouldBe true
+            lines.any { it.trim() == "⠹ bash 1.0s" } shouldBe true
+            lines.last().trim() shouldBe "Esc stops the goal"
+            if (at == 15) lines.any { it.trim().endsWith("more") } shouldBe true
+        }
+    }
+
+    test("the final checklist has no hint and shows an interrupted step as stopped") {
+        val (r, _, t) = fixture()
+        runBlocking { r.handle(PlanProgressEvent.StepStarted("plan_1", six.steps[0], 1)); t[0] += 5_000 }
+        val lines = r.checklist(null, final = true).lines()
+        lines.any { it.contains("Esc stops") } shouldBe false
+        lines.any { it.startsWith("  ○  1  ") && it.endsWith("stopped") } shouldBe true
+        lines.any { it.contains("running") } shouldBe false
+    }
+
+    test("a retry note's model name is sanitised") {
+        val (r, _, _) = fixture()
+        runBlocking {
+            r.handle(PlanProgressEvent.StepStarted("plan_1", six.steps[0], 1))
+            r.handle(PlanProgressEvent.Escalating("plan_1", "s1", 0.4, "m\u001b[31mred\nx"))
+        }
+        r.checklist(null).contains("\u001b") shouldBe false
+    }
+
     test("step output still goes to scrollback; no ▸ step lines any more") {
         val (r, out, _) = fixture()
         runBlocking {
