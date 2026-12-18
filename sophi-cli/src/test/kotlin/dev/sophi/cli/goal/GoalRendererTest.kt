@@ -13,6 +13,7 @@ import dev.sophi.core.session.EntryRole
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import kotlinx.coroutines.runBlocking
 
 class GoalRendererTest : FunSpec({
@@ -223,7 +224,8 @@ class GoalRendererTest : FunSpec({
     }
 
     test("a piped log marks each step's outcome and prints each replan once") {
-        val (r, out, _) = fixture()
+        val out = mutableListOf<String>()
+        val r = GoalRenderer(AgentSession(id = "s"), six, LiveRegion(StringBuilder()) { 80 }, { out.add(it) }, autoExitTokenView = true, interactive = false)
         runBlocking {
             r.handle(PlanProgressEvent.StepStarted("plan_1", six.steps[0], 1))
             r.handle(PlanProgressEvent.StepFinished("plan_1", done(1), 1, "ok"))
@@ -232,8 +234,29 @@ class GoalRendererTest : FunSpec({
             r.handle(PlanProgressEvent.Replanned(six, "s2", "step s2 failed"))
         }
         out.any { it == "✓ step 1 · instruction 1" } shouldBe true
-        out.any { it == "✗ step 2 · instruction 2 failed: boom second line" } shouldBe true
+        out.any { it == "✗ step 2 · instruction 2 failed" } shouldBe true
         out.count { it == "↻ Replanned after step 2: step s2 failed" } shouldBe 1
+    }
+
+    test("on a terminal the replan is not repeated in scrollback; the checklist shows it") {
+        val (r, out, _) = fixture()
+        runBlocking {
+            r.handle(PlanProgressEvent.StepStarted("plan_1", six.steps[1], 1))
+            r.handle(PlanProgressEvent.Replanned(six, "s2", "step s2 failed"))
+        }
+        out.any { it.startsWith("↻ Replanned") } shouldBe false
+    }
+
+    test("step text in scrollback is masked") {
+        val out = mutableListOf<String>()
+        val r = GoalRenderer(AgentSession(id = "s"), six, LiveRegion(StringBuilder()) { 80 }, { out.add(it) }, autoExitTokenView = true, mask = { it.replace("sekret-value-123", "[REDACTED:secret]") })
+        runBlocking {
+            r.handle(PlanProgressEvent.StepStarted("plan_1", six.steps[0], 1))
+            r.handleTurnEvent(TurnEvent.Token("the key is sekret-value-123"))
+            r.handle(PlanProgressEvent.StepFinished("plan_1", done(1), 1, "ok"))
+        }
+        out.joinToString("\n") shouldContain "[REDACTED:secret]"
+        out.joinToString("\n") shouldNotContain "sekret-value-123"
     }
 
     test("two replans fold to a singular count") {

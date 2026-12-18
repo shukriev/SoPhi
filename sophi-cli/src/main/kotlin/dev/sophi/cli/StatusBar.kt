@@ -100,7 +100,7 @@ open class StatusBar(
         this.state = state
         val s = status?.takeIf { enabled } ?: return
         if (resized) { resized = false; s.resize() }
-        if (resetRow) { resetRow = false; s.reset() }
+        if (resetRow) { resetRow = false; s.hide() } // not Status.reset(): that sends a bare, off-by-one scroll region and homes the cursor
         s.update(listOf(AttributedString.fromAnsi(barLine(state, consoleWidth(terminal.width)))))
     }
 
@@ -112,9 +112,13 @@ open class StatusBar(
 
     /**
      * Redraws at the current width now; for the one caller that already holds the reader's monitor (see [SophiTerminal.afterResize]).
-     * ponytail: a screen that neither writes nor polls for keys (a bare println wait, /settings' own menu) leaves a resized bar at
-     * its old width until the next [show]; only readLine's handler and the key-poll tick (SophiTerminal.onIdle) can redraw there.
+     * ponytail: JLine's own resize+redisplay inside readLine still draws the old-width text on the signal thread for an instant
+     * before this redraw overwrites it (JLine-internal locks, no public hook); a bare println wait with no key poll, if one is
+     * ever added, would also need to call [redrawIfResized].
      */
+    @Synchronized
+    open fun resume() { if (status != null && enabled) { resetRow = true; show(state) } }
+
     @Synchronized
     open fun refresh() { if (status != null && enabled) { resized = true; show(state) } }
 

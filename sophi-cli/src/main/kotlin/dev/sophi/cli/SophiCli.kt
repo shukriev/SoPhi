@@ -453,6 +453,7 @@ class SophiCli(
         // A resize is only marked on JLine's signal thread; the thread that writes next (this region, or readLine's own handler) redraws the bar.
         liveRegion.beforeWrite = { bar?.redrawIfResized() }
         sophiTerminal.afterResize = { bar?.refresh() }
+        sophiTerminal.afterResume = { bar?.resume() }
         sophiTerminal.onIdle = { bar?.redrawIfResized() } // a prompt waiting for a key polls here, off the signal thread
         // Plugin hooks fire from AgentLoop itself, so this only has to mirror events out to a connected companion.
         val onEvent: suspend (dev.sophi.core.agent.TurnEvent) -> Unit = { event ->

@@ -60,7 +60,8 @@ class GoalController(
             val yes = !interactive || statusBar.asking("plan", restore = true) { input.readLine() }?.trim()?.lowercase() in setOf("a", "y", "yes")
             if (!yes) { output("Cancelled."); return false }
             renderer = GoalRenderer(session, plan, liveRegion, output, autoExitTokenView,
-                model = runtime.config.model, height = { liveRegion.rows() }, statusBar = statusBar)
+                model = runtime.config.model, height = { liveRegion.rows() }, statusBar = statusBar,
+                interactive = interactive, mask = runtime::maskSecrets)
             approved.complete(Unit)
             return true
         }

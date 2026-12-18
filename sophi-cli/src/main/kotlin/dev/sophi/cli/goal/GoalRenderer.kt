@@ -35,6 +35,10 @@ class GoalRenderer(
     private val now: () -> Long = System::currentTimeMillis,
     private val height: () -> Int = { 40 },
     private val statusBar: dev.sophi.cli.StatusBar? = null,
+    /** False for a piped run: no live checklist, so a replan is also printed once to scrollback. */
+    private val interactive: Boolean = true,
+    /** The runtime's secret mask, applied to a step's text before it reaches scrollback. */
+    private val mask: (String) -> String = { it },
 ) {
     var currentPlan: Plan = approvedPlan; private set
     var lastStepOutput: String = ""; private set
@@ -249,13 +253,13 @@ class GoalRenderer(
                 if (!done && event.step.id != stoppedId) failed += event.step.id
                 val index = currentPlan.steps.indexOfFirst { it.id == event.step.id } + 1
                 // Piped runs have no live checklist: this line is where a step's outcome shows.
-                val title = "step $index · ${modelLine(event.step.instruction)}"
+                val title = "step $index · ${modelLine(mask(event.step.instruction))}"
                 output(when {
                     event.step.id == stoppedId -> paint(Role.F, title)
                     done -> paint(Role.OK, "✓") + " " + paint(Role.F, title)
-                    else -> paint(Role.DEL, "✗") + " " + paint(Role.F, title + " failed" + modelLine(event.output).trim().let { if (it.isEmpty()) "" else ": " + cut(it, 200) })
+                    else -> paint(Role.DEL, "✗") + " " + paint(Role.F, title + " failed")
                 })
-                if (text.isNotBlank()) output(ResponseRenderer.renderText(text))
+                if (text.isNotBlank()) output(ResponseRenderer.renderText(mask(text)))
                 session.append(
                     EntryRole.ASSISTANT,
                     "[step ${event.step.id}] ${event.step.instruction}\n\n$text",
@@ -271,8 +275,7 @@ class GoalRenderer(
                 if (stoppedId == null) {
                     val r = Replan(event.stepId, currentPlan.steps.indexOfFirst { it.id == event.stepId } + 1, modelLine(event.reason))
                     replans += r
-                    liveRegion.clear()
-                    output(paint(Role.M, "↻ Replanned after step ${r.index}: ${r.reason}")) // once, for a log with no live checklist
+                    if (!interactive) { liveRegion.clear(); output(paint(Role.M, "↻ Replanned after step ${r.index}: ${r.reason}")) } // a log has no live checklist
                 }
                 currentPlan = event.plan
                 render()

@@ -46,6 +46,9 @@ class SophiTerminal(
     @Volatile var afterResize: () -> Unit = {}
 
     /** Called on every idle tick while [awaitControlKeys] waits for a key. */
+    /** Called after JLine has handled a resume (Ctrl-Z, fg) inside [readLine]. */
+    @Volatile var afterResume: () -> Unit = {}
+
     @Volatile var onIdle: () -> Unit = {}
 
     // What LineReaderBuilder would build, as a subclass: handleSignal is where JLine resizes the pinned row and redraws its old text.
@@ -53,7 +56,7 @@ class SophiTerminal(
     private val reader: LineReader = object : LineReaderImpl(jlineTerminal, jlineTerminal.name, mutableMapOf<String, Any>(LineReader.SECONDARY_PROMPT_PATTERN to "... ")) {
         override fun handleSignal(signal: Terminal.Signal) = synchronized(this) {
             super.handleSignal(signal)
-            if (signal == Terminal.Signal.WINCH) afterResize()
+            if (signal == Terminal.Signal.WINCH) afterResize() else if (signal == Terminal.Signal.CONT) afterResume()
         }
     }.also {
         it.history = DefaultHistory()
@@ -177,10 +180,11 @@ class SophiTerminal(
             val decoder = onKey?.let { TurnKeyDecoder() }
             while (currentCoroutineContext().isActive) {
                 val ch = read(100)
+                if (ch == -2) onIdle() // before any branch: a pending confirmation or answer must not skip it
                 val confirmation = pendingConfirmation.get()
                 val answer = pendingAnswer.get()
                 if (decoder != null) {
-                    if (ch == -2) { decoder.idle(); onIdle(); continue }
+                    if (ch == -2) { decoder.idle(); continue }
                     val pasted = decoder.pasting
                     val toggle = !pasted && (ch == toggleLower || ch == toggleUpper)
                     val action = if (toggle) KeyAction.Ignore else decoder.decode(ch, read)
@@ -223,7 +227,7 @@ class SophiTerminal(
                 }
                 when (ch) {
                     toggleLower, toggleUpper -> onToggle()
-                    -2 -> onIdle()
+                    -2 -> {}
                     27 -> return
                 }
             }

@@ -4,6 +4,7 @@ import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
+import io.kotest.matchers.ints.shouldBeGreaterThan
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -93,7 +94,13 @@ class StatusBarTerminalTest : FunSpec({
         r.term.raise(Terminal.Signal.CONT)
         r.written() shouldBe ""   // marked only, nothing drawn on the signal thread
         r.bar.redrawIfResized()
-        r.written() shouldContain "Idle"
+        val drawn = r.written()
+        drawn shouldContain "Idle"
+        drawn shouldNotContain "\u001b[1;25r"   // Status.reset()'s bare, off-by-one scroll region
+        // every scroll-region change sits inside a cursor save/restore, or it homes the cursor
+        Regex("\u001b\\[[0-9;]*r").findAll(drawn).forEach { m ->
+            drawn.substring(0, m.range.first).let { it.lastIndexOf("\u001b7") shouldBeGreaterThan it.lastIndexOf("\u001b8") }
+        }
         r.term.raise(Terminal.Signal.CONT)
         r.bar.close(); r.written()
         r.term.raise(Terminal.Signal.CONT)
@@ -120,6 +127,48 @@ class StatusBarTerminalTest : FunSpec({
         val after = out.toString(Charsets.UTF_8)
         after shouldContain "Idle"
         after shouldNotContain "/settings"
+        bar.close()
+    }
+
+    test("a resize is redrawn on the idle tick while a confirmation is pending too") {
+        val out = ByteArrayOutputStream()
+        val keys = java.io.PipedOutputStream()
+        val term = ExternalTerminal("t", "xterm-256color", java.io.PipedInputStream(keys), out, Charsets.UTF_8).also { it.setSize(Size(100, 24)) }
+        val bar = StatusBar(term, true, { "Ask before writes" }, "off")
+        val st = SophiTerminal(term).also { it.onIdle = bar::redrawIfResized }
+        bar.show(idle)
+        kotlinx.coroutines.runBlocking {
+            val keysJob = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default).launch { st.awaitControlKeys('t', {}) }
+            val ask = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default).launch { st.awaitConfirmation(listOf(ConfirmAnswer.YES, ConfirmAnswer.NO)) }
+            delay(300)
+            out.reset()
+            term.setSize(Size(40, 24))
+            term.raise(Terminal.Signal.WINCH)
+            val until = System.currentTimeMillis() + 3_000
+            while (!out.toString(Charsets.UTF_8).contains("Idle") && System.currentTimeMillis() < until) delay(50)
+            ask.cancelAndJoin(); keysJob.cancelAndJoin()
+        }
+        out.toString(Charsets.UTF_8) shouldContain "Idle"
+        bar.close()
+    }
+
+    test("inside readLine, Ctrl-Z then fg re-pins the bar with a cursor-safe redraw") {
+        val out = ByteArrayOutputStream()
+        val keys = java.io.PipedOutputStream()
+        val term = ExternalTerminal("t", "xterm-256color", java.io.PipedInputStream(keys), out, Charsets.UTF_8).also { it.setSize(Size(100, 24)) }
+        val bar = StatusBar(term, true, { "Ask before writes" }, "off")
+        val st = SophiTerminal(term).also { it.afterResize = bar::refresh; it.afterResume = bar::resume }
+        bar.show(idle)
+        val line = java.util.concurrent.CompletableFuture.supplyAsync { st.readLine("> ") }
+        val until = System.currentTimeMillis() + 5_000
+        while (!out.toString(Charsets.UTF_8).endsWith("> ") && System.currentTimeMillis() < until) Thread.sleep(10)
+        out.reset()
+        term.raise(Terminal.Signal.CONT)
+        val after = out.toString(Charsets.UTF_8)
+        keys.write("\n".toByteArray()); keys.flush()
+        line.get(5, java.util.concurrent.TimeUnit.SECONDS)
+        after shouldContain "Idle"
+        after shouldNotContain "\u001b[1;25r"
         bar.close()
     }
 
