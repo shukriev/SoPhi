@@ -126,7 +126,7 @@ tty_session() {
     if [ "$nh" -gt $answered ]; then
       h="$(sed -n "$((answered+1))p" <<< "$hdrs")"; sleep 0.6; answered=$((answered+1))
       case "$h" in '● SoPhi needs your approval'*|'● SoPhi wants to run'*|'● SoPhi seems stuck'*) printf 'A' >&5 ;;
-        '● Plan first'*) printf 'A\r' >&5 ;;
+        '● Plan first'*) printf 'A\r' >&5; owned=$((owned+1)) ;;  # the review reads its answer at its own `you ›`
         '● Plan '[!\ ]*' · '[0-9]*' steps') printf 'A\r' >&5; owned=$((owned+1)) ;;  # the /goal run question reads its answer at its own `you ›`: not a turn prompt
         *) printf 'A\r' >&5 ;; esac
       continue

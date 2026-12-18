@@ -61,7 +61,7 @@ const val PLAN_HINT = "t 18:00 runs it later · s saves it for later"
 internal fun renderPlan(plan: ChangePlan, mask: (String) -> String, full: Boolean = false, dropped: Set<Int> = emptySet(), prompt: Boolean = true): String {
     val systems = plan.steps.map { systemAndTool(it.tool).first }.distinct().size
     val n = plan.steps.size
-    val title = "Plan first · $n change${if (n == 1) "" else "s"} in $systems system${if (systems == 1) "" else "s"} ${if (n == 1) "waits" else "wait"} for you"
+    val title = "Plan first · $n change${if (n == 1) "" else "s"} in $systems system${if (systems == 1) "" else "s"}${if (!prompt) "" else if (n == 1) " waits for you" else " wait for you"}"
     val options = if (!prompt) emptyList() else if (n == 1) listOf(Option('A', "Approve"), Option('B', "Save for later"), Option('C', "Cancel"))
     else listOf(Option('A', "Approve all"), Option('B', "View arguments"), Option('C', "Drop steps…"), Option('D', "Cancel"))
     return needsYou(title, plan.steps.map { stepRow(plan, it, mask, full, dropped) }, options, if (n == 1 || !prompt) "" else PLAN_HINT)
@@ -142,6 +142,10 @@ internal fun resultLine(plan: ChangePlan, r: StepResult): String {
     }
 }
 
+/** The last line of a run: how many of the plan's changes are done. */
+internal fun planSummary(p: ChangePlan): String =
+    paint(Role.F, "${p.results.count { it.outcome == "ok" }} of ${p.results.size} changes done · each one is in the audit log")
+
 /** Carries out [choice]: approve and replay (ESC stops it), schedule, keep, or cancel. */
 internal suspend fun applyPlanChoice(
     runtime: SophiRuntime, plan: ChangePlan, choice: PlanChoice, input: InputSource, output: (String) -> Unit,
@@ -173,10 +177,14 @@ internal suspend fun runApprovedPlan(
     try {
         val done = run.await()
         done.results.filter { it.outcome == "not-run" }.forEach { output(resultLine(done, it)) }
-        output(paint(Role.F, "${done.results.count { it.outcome == "ok" }} of ${done.results.size} changes done · each one is in the audit log"))
+        output(planSummary(done))
     } catch (e: CancellationException) {
         if (!run.isCancelled) throw e
         output("Stopped. What ran: sophi plans show $id")
+        runtime.plan(id)?.let { p -> // the replayer saved the in-flight step as cancelled and the rest as not-run
+            p.results.filter { it.outcome == "cancelled" || it.outcome == "not-run" }.forEach { output(resultLine(p, it)) }
+            output(planSummary(p))
+        }
     } catch (e: Exception) {
         output("Couldn't run the plan: ${e.message}")
     } finally {

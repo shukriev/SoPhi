@@ -10,7 +10,7 @@ The interactive console prints through one palette and a fixed set of screens. E
 | tool rows + result | Main, Coding | `tool-rows.dsl` | `toolRow()` |
 | permission, single | Permission | `permission-single.dsl` | `TerminalConfirmationPolicy` |
 | permission, batch with diff | Coding (start) | `permission-batch.dsl` | `TerminalConfirmationPolicy` |
-| plan-first review + results | PlanFirst | shipped | `PlanReview`; golden `console/plan-first.dsl`; playbook case `console-2` |
+| plan-first review + results | PlanFirst | `plan-first.dsl` | `PlanReview` (playbook `console-2`) |
 | goal checklist | Goal | lands in phase 5 | `GoalRenderer` |
 | settings menu | Settings | lands in phase 6 | `SettingsMenu` |
 | status bar, three states | all (footer) | lands in phase 4 | `StatusBar` |

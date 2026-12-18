@@ -98,7 +98,7 @@ class ConsoleGoldenTest : FunSpec({
             kotlinx.coroutines.runBlocking { reviewPlan(plan, ScriptedInputSource(listOf("a")), out::add, { it }, width = 112) }
             out += paint(Role.F, YOU_PROMPT) + " A"
             steps.forEach { out += resultLine(plan, dev.sophi.core.dryrun.StepResult(it.n, "ok", "done")) }
-            out += paint(Role.F, "3 of 3 changes done · each one is in the audit log")
+            out += planSummary(plan.copy(results = steps.map { dev.sophi.core.dryrun.StepResult(it.n, "ok", "done") }))
             assertGolden("plan-first", out.joinToString("\n"))
         }
     }

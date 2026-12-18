@@ -68,7 +68,7 @@ you › A
 3 of 3 changes done · each one is in the audit log
 ```
 
-Keys: `a` approves all, `b` (or `v`) views the arguments, `c 2,3` drops steps (the older `d 1,3` still works), a lone `d` or `n` cancels, `s` saves it for later, `t 18:00` approves it now and runs it at that time. After a run each step gets a row, and the last line says how many of the changes are done. `sophi plans show <id>` prints the title and the step rows only.
+Keys: `a` approves all, `b` (or `v`) views the arguments, `c 2,3` drops steps (the older `d 1,3` still works), a lone `d` or `n` cancels, `s` saves it for later, `t 18:00` approves it now and runs it at that time. After a run each step gets a row, and the last line says how many of the changes are done. `sophi plans show <id>` prints the title, the step rows, the status and, after a run, what each step did.
 
 Nothing changes before you approve, even calls a permission rule or grant would allow. Approving replays exactly those calls (same tools, same arguments) with no model involved, stopping at the first failure; each call is in the audit log with its plan and step. A plan with one change offers `[A] Approve [B] Save for later [C] Cancel` instead. `t` approves it now and runs it later from the scheduler; a recurring scheduled task that wants to change something leaves a pending plan and tells you instead.
 

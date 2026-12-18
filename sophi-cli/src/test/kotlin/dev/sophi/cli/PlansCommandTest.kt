@@ -78,6 +78,8 @@ class PlansCommandTest : FunSpec({
         val (rt, _, _) = setup()
         val shown = run(rt, "show plan_c")
         shown shouldContain "1  okta  deactivate_user  id=00u9"
+        shown.lines().first() shouldBe "● Plan first · 1 change in 1 system"
+        shown shouldNotContain "for you"
         shown shouldNotContain "[A]"; shown shouldNotContain "runs it later"
         run(rt, "cancel plan_c") shouldContain "Cancelled"
         rt.plan("plan_c")!!.status shouldBe PlanStatus.CANCELLED
@@ -93,6 +95,6 @@ class PlansCommandTest : FunSpec({
         val (rt, _, _) = setup()
         val out = mutableListOf<String>()
         runBlocking { PlanFirstHost(rt, NoEscInput, out::add).command("show", "plan_c") }
-        out.joinToString("\n") shouldContain "1 change in 1 system waits for you"
+        out.joinToString("\n") shouldContain "1 change in 1 system"
     }
 })
