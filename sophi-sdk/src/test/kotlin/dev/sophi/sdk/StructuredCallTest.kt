@@ -1,6 +1,13 @@
 package dev.sophi.sdk
 
+import dev.sophi.ai.api.CompletionRequest
+import dev.sophi.ai.api.LLMProvider
+import dev.sophi.ai.api.LLMResponse
 import dev.sophi.ai.api.MessageRole
+import dev.sophi.ai.api.StreamEvent
+import dev.sophi.ai.api.TokenUsage
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
@@ -54,6 +61,24 @@ class StructuredCallTest : FunSpec({
         val p = ScriptedProvider("not json", """{"score":1}""")
         runBlocking { call(p).call("s", "u", schema) } shouldBe """{"score":1}"""
         p.requests.size shouldBe 2
+    }
+
+    test("non-text responses are invalid attempts: no empty assistant message, lastOutput is the last answer") {
+        val replies = ArrayDeque<LLMResponse>(
+            listOf(LLMResponse.Error("boom"), LLMResponse.ToolUse(emptyList(), TokenUsage(0, 0))),
+        )
+        val requests = mutableListOf<CompletionRequest>()
+        val p = object : LLMProvider {
+            override val name = "fake"
+            override suspend fun complete(request: CompletionRequest): LLMResponse {
+                requests += request
+                return replies.removeFirst()
+            }
+            override fun stream(request: CompletionRequest): Flow<StreamEvent> = emptyFlow()
+        }
+        val e = shouldThrow<StructuredOutputException> { runBlocking { StructuredCall(p, "m").call("s", "u", schema) } }
+        e.lastOutput shouldBe ""
+        requests[1].messages.map { it.role } shouldBe listOf(MessageRole.USER, MessageRole.USER)
     }
 
     test("audit record has exactly the six metadata fields, no text") {

@@ -57,14 +57,17 @@ public class StructuredCall(
                     last = stripFence(response.content)
                     validate(schema, last)
                 }
-                else -> "the answer was not a plain text response"
+                else -> {
+                    last = ""
+                    "the answer was not a plain text response"
+                }
             }
             if (errors.isEmpty()) {
                 finish(inTokens, outTokens, started, attempt, true)
                 return last
             }
             if (attempt < MAX_ATTEMPTS) {
-                messages += Message(MessageRole.ASSISTANT, last)
+                if (last.isNotBlank()) messages += Message(MessageRole.ASSISTANT, last)
                 messages += Message(
                     MessageRole.USER,
                     "Your previous answer did not match the JSON schema: $errors. Answer again with JSON only.",
