@@ -45,6 +45,7 @@ tb='● Running · mcp__acme_very_long_tool_name · Auto · low-risk runs · Pla
 if cc "${base}┃ [A] Allow once\n┃ [D] Deny\n$tb\n" && ! cc "${nb%%●*}$tb\n┃ [A] Allow once\n┃ [D] Deny\n" ; then echo "ok   console.py: a truncated status bar line is not a block header"; else echo "FAIL console.py truncated bar"; fails=$((fails+1)); fi
 eval "$(grep '^STRIP=' "$PB/run.sh")"
 if [ "$(printf '%s\n' "$tb" | sed -E "$STRIP")" = "" ] && [ "$(printf '● Needs you · permission · m · /settings   ● SoPhi needs your approval to:\n' | sed -E "$STRIP")" = "● SoPhi needs your approval to:" ]; then echo "ok   run.sh STRIP drops a full or truncated bar and keeps a real block"; else echo "FAIL run.sh STRIP bar"; fails=$((fails+1)); fi
+if cc "${base}● Idle · m · Plan first · off · /settings\n┃ [A] Allow once\n┃ [D] Deny\nyou › done…\n" && [ "$(printf '● Idle · m · /settings   you › go…\n' | sed -E "$STRIP")" = "you › go…" ]; then echo "ok   status bar strip stays on its line and stops at you ›"; else echo "FAIL status bar strip crossed a line or a prompt"; fails=$((fails+1)); fi
 wide="$(printf '┃ saves bash %0150d to .sophi/permissions.json' 0)"
 if cc "${base}┃ [A] Allow once\n┃ [D] Deny\n$wide\n" && ! cc "${base}┃ [A] Allow once\n┃ [D] Deny\nnot a bar $wide\n"; then echo "ok   console.py exempts a wide ┃ row, not other wide lines"; else echo "FAIL console.py wide ┃ row"; fails=$((fails+1)); fi
 cols() { cc "${base}┃ [A] Allow once\n┃ [D] Deny\n$1\n"; }
