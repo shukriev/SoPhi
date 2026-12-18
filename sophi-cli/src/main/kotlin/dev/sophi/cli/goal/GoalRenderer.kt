@@ -73,38 +73,54 @@ class GoalRenderer(
 
     /** [final] is the scrollback copy: no hint, and a step still running was interrupted. */
     internal fun checklist(spinner: String?, final: Boolean = false): String {
-        val full = build(spinner, final, foldReplans = false)
-        // Replan rows are the only unbounded part left after windowing; fold them when they push past the terminal.
-        return if (full.lines().size > height() - 2 && replans.size > 1) build(spinner, final, foldReplans = true) else full
+        val cap = (height() - 2).coerceAtLeast(0)
+        var rows = build(spinner, final, foldReplans = false)
+        // Old replans fold into a count first; whatever still overflows is trimmed row by row, least important first.
+        if (rows.size > cap && replans.size > 1) rows = build(spinner, final, foldReplans = true)
+        val kept = rows.toMutableList()
+        while (kept.size > cap) {
+            val kind = DROP_ORDER.firstOrNull { k -> kept.any { it.k == k } } ?: break
+            val victims = kept.indices.filter { kept[it].k == kind }
+            // Step rows go farthest-from-the-running-step first; everything else from the bottom up.
+            val run = kept.indexOfFirst { it.k == RUN }
+            kept.removeAt(if (kind == STEP && run >= 0) victims.maxBy { kotlin.math.abs(it - run) } else victims.last())
+        }
+        val w = minOf(liveRegion.columns(), 112).coerceAtLeast(1)
+        return kept.joinToString("\n") { cutVisible(it.s, w) }
     }
 
-    private fun build(spinner: String?, final: Boolean, foldReplans: Boolean): String {
+    /** One checklist row and what it is, so a too-tall checklist can drop the least important rows first. */
+    private class Ln(val s: String, val k: Int)
+
+    private fun build(spinner: String?, final: Boolean, foldReplans: Boolean): List<Ln> {
         val w = minOf(liveRegion.columns(), 112).coerceAtLeast(1)
         val steps = currentPlan.steps
         fun isDone(s: dev.sophi.core.agent.plan.PlanStep) = s.id in finishedMs && s.id !in failed || s.status == StepStatus.Done
         val doneCount = steps.count(::isDone)
         val elapsed = formatDuration(now() - startedAt)
-        val head0 = mutableListOf<String>()
-        head0 += paint(Role.P, "Plan") + paint(Role.F, cut(" · $doneCount of ${steps.size}   $elapsed" + if (model.isBlank()) "" else " · $model", w - 4))
+        val head0 = mutableListOf<Ln>()
+        val hasRun = steps.any { it.id == runningId } && !final
+        head0 += Ln(paint(Role.P, "Plan") + paint(Role.F, cut(" · $doneCount of ${steps.size}   $elapsed" + if (model.isBlank()) "" else " · $model", w - 4)), if (hasRun) HEADER else RUN)
         val cells = (w - 4).coerceAtLeast(0)
         val filled = if (steps.isEmpty()) 0 else cells * doneCount / steps.size
-        head0 += "  " + paint(Role.P, "▰".repeat(filled)) + paint(Role.F, "▱".repeat(cells - filled))
-        val hint = "  " + paint(Role.F, cut("Esc stops the goal", w - 2))
+        head0 += Ln("  " + paint(Role.P, "▰".repeat(filled)) + paint(Role.F, "▱".repeat(cells - filled)), BAR)
+        val hint = Ln("  " + paint(Role.F, cut("Esc stops the goal", w - 2)), HINT)
 
         // One block per step (its row, spinner, note and replan rows), so a window never splits a step from its notes.
-        class Block(val lines: List<String>, val steps: Int, val running: Boolean)
+        class Block(val lines: List<Ln>, val steps: Int, val running: Boolean)
         val fold = steps.size > height() - 8
         val digits = steps.size.toString().length
         val shownReplans = if (foldReplans) replans.takeLast(1) else replans
         val replansLeft = shownReplans.toMutableList()
         // The folded count sits right above the one replan still shown, so the window never separates them.
         val countRow = "  " + paint(Role.M, cut("↻  ${replans.size - 1} replans", w - 2))
-        fun replanRow(r: Replan) = (if (foldReplans) countRow + "\n" else "") + "  " + paint(Role.M, cut("↻     Replanned after step ${r.index}: ${r.reason}", w - 2))
+        fun replanRow(r: Replan) = listOfNotNull(if (foldReplans) Ln(countRow, REPLAN) else null,
+            Ln("  " + paint(Role.M, cut("↻     Replanned after step ${r.index}: ${r.reason}", w - 2)), REPLAN))
         val blocks = mutableListOf<Block>()
-        if (fold && doneCount > 0) blocks += Block(listOf("  " + paint(Role.OK, "✓") + "  " + "$doneCount step${if (doneCount == 1) "" else "s"} done"), 0, false)
+        if (fold && doneCount > 0) blocks += Block(listOf(Ln("  " + paint(Role.OK, "✓") + "  " + "$doneCount step${if (doneCount == 1) "" else "s"} done", STEP)), 0, false)
         steps.forEachIndexed { i, step ->
             val running = step.id == runningId
-            val lines = mutableListOf<String>()
+            val lines = mutableListOf<Ln>()
             if (!(fold && isDone(step))) {
                 val (mark, dur) = when {
                     step.id == stoppedId || (running && final) -> paint(Role.F, "○") to "stopped"
@@ -119,30 +135,30 @@ class GoalRenderer(
                 if (withDur) room -= dur!!.length + 2
                 val text = cut(modelLine(step.instruction), room.coerceAtLeast(0))
                 val pad = if (withDur) " ".repeat((room - text.length).coerceAtLeast(0) + 2) + paint(Role.F, dur!!) else ""
-                lines += prefix.replace("X", mark) + text + pad
+                lines += Ln(prefix.replace("X", mark) + text + pad, if (running && !final) RUN else STEP)
                 if (running && !final) {
                     // A token-view frame has several lines; keep as many as leave room for the rest of the chrome.
                     val maxSpin = (height() - 2 - 3 - 1 - 2 - (if (retryNote != null) 1 else 0)).coerceAtLeast(1)
-                    spinner?.takeIf { it.isNotBlank() }?.lines()?.take(maxSpin)?.forEach { lines += " ".repeat(INDENT) + it }
-                    retryNote?.let { lines += " ".repeat(INDENT) + paint(Role.M, cut(it, w - INDENT)) }
+                    spinner?.takeIf { it.isNotBlank() }?.lines()?.take(maxSpin)?.forEachIndexed { n, l -> lines += Ln(" ".repeat(INDENT) + l, if (n == 0) SPIN else SPINX) }
+                    retryNote?.let { lines += Ln(" ".repeat(INDENT) + paint(Role.M, cut(it, w - INDENT)), NOTE) }
                 }
             }
-            replansLeft.filter { it.stepId == step.id && !(fold && isDone(step)) }.forEach { lines += replanRow(it).lines(); replansLeft.remove(it) }
+            replansLeft.filter { it.stepId == step.id && !(fold && isDone(step)) }.forEach { lines += replanRow(it); replansLeft.remove(it) }
             if (lines.isNotEmpty()) blocks += Block(lines, if (fold && isDone(step)) 0 else 1, running && !final)
         }
-        if (replansLeft.isNotEmpty()) blocks += Block(replansLeft.flatMap { replanRow(it).lines() }, 0, false)
+        if (replansLeft.isNotEmpty()) blocks += Block(replansLeft.flatMap { replanRow(it) }, 0, false)
 
         // Never taller than the terminal, or the live region's cursor-up clamps and redraws leak into scrollback.
         // The blank separators are the first thing to go when even the running step with its notes does not fit.
-        var head: List<String> = head0; var tail = if (final) emptyList() else listOf("", hint)
-        head = head + ""
+        var head: List<Ln> = head0; var tail = if (final) emptyList() else listOf(Ln("", BLANK), hint)
+        head = head + Ln("", BLANK)
         var room = height() - 2 - head.size - tail.size
-        fun more(n: Int) = "  " + paint(Role.F, cut("…  $n more", w - 2))
+        fun more(n: Int) = Ln("  " + paint(Role.F, cut("…  $n more", w - 2)), MORE)
         var lo = blocks.indexOfFirst { it.running }.coerceAtLeast(0)
         var hi = lo
         fun minimal(): Int = if (blocks.isEmpty()) 0 else blocks[lo].lines.size +
             (if ((0 until lo).sumOf { blocks[it].steps } > 0) 1 else 0) + (if ((lo + 1 until blocks.size).sumOf { blocks[it].steps } > 0) 1 else 0)
-        if (blocks.sumOf { it.lines.size } > room && minimal() > room) { head = head0; tail = tail.filter { it.isNotBlank() }; room = height() - 2 - head.size - tail.size }
+        if (blocks.sumOf { it.lines.size } > room && minimal() > room) { head = head0; tail = tail.filter { it.k != BLANK }; room = height() - 2 - head.size - tail.size }
         if (blocks.isNotEmpty() && blocks.sumOf { it.lines.size } > room) {
             fun cost(l: Int, h: Int): Int =
                 (l..h).sumOf { blocks[it].lines.size } +
@@ -162,7 +178,7 @@ class GoalRenderer(
         if (blocks.isNotEmpty()) for (i in lo..hi) out += blocks[i].lines
         if (below > 0) out += more(below)
         out += tail
-        return out.joinToString("\n") { cutVisible(it, w) }
+        return out
     }
 
     /** Esc is about to cancel the run: the step in flight is shown as stopped, not failed, and the cancellation's own events change nothing. */
@@ -252,6 +268,10 @@ class GoalRenderer(
 
     private companion object {
         const val INDENT = 8
+        // Row kinds, and the order a too-tall checklist drops them in: the header and the running step go last.
+        const val HEADER = 0; const val RUN = 1; const val STEP = 2; const val HINT = 3; const val SPIN = 4; const val BAR = 5
+        const val BLANK = 6; const val MORE = 7; const val REPLAN = 8; const val SPINX = 9; const val NOTE = 10
+        val DROP_ORDER = listOf(NOTE, SPINX, REPLAN, MORE, BLANK, BAR, SPIN, HINT, STEP, HEADER, RUN)
         val MARK = Regex("\u001b\\[[0-9;?]*[ -/]*[@-~]|\uE000[a-z]*\uE001|\uE002")
     }
 }

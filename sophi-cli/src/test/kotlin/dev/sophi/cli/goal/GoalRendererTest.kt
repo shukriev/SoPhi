@@ -144,6 +144,25 @@ class GoalRendererTest : FunSpec({
         lines.any { it.startsWith("  ◉  1  ") } shouldBe true
     }
 
+    test("the height cap is unconditional: heights 1..24 x widths 1..40, worst combined state") {
+        val big = Plan(id = "p", goalPrompt = "g", steps = (1..30).map { PlanStep(id = "s$it", instruction = "instruction number $it") })
+        for (h in 1..24) for (cols in 1..40) {
+            val r = GoalRenderer(AgentSession(id = "s"), big, LiveRegion(StringBuilder()) { cols }, { },
+                autoExitTokenView = true, model = "qwen3-30b-a3b", now = { 0L }, height = { h })
+            runBlocking {
+                r.handle(PlanProgressEvent.StepStarted("p", big.steps[14], 1))
+                r.handle(PlanProgressEvent.Escalating("p", "s15", 0.4, "qwen3-30b-a3b"))
+                repeat(9) { r.handle(PlanProgressEvent.Replanned(big, "s${it + 1}", "older $it")) }
+                r.handle(PlanProgressEvent.Replanned(big, "s15", "latest"))
+            }
+            val text = r.checklist("tok one\ntok two\ntok three")
+            val lines = if (text.isEmpty()) emptyList() else text.lines()
+            (lines.size <= maxOf(h - 2, 0)) shouldBe true
+            lines.forEach { (it.length <= cols) shouldBe true }
+            if (h == 3 && cols >= 12) lines.single().contains("15") shouldBe true
+        }
+    }
+
     test("the final checklist has no hint and shows an interrupted step as stopped") {
         val (r, _, t) = fixture()
         runBlocking { r.handle(PlanProgressEvent.StepStarted("plan_1", six.steps[0], 1)); t[0] += 5_000 }
