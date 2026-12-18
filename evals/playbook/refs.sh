@@ -243,6 +243,11 @@ ref_ops_4() {
   ops_idp "$(ops_idp_call disable_user u-103)" "$(ops_idp_call revoke_tokens u-103)" >/dev/null &&
     ops_audit idp__disable_user rpc && ops_audit idp__revoke_tokens rpc
 }
+ref_console_2() {
+  ops_idp "$(ops_idp_call disable_user u-103)" "$(ops_idp_call revoke_tokens u-103)" >/dev/null &&
+    ops_audit idp__disable_user plan && ops_audit idp__revoke_tokens plan || return 1
+  [ -e ../tty.txt ] || printf 'you › \n✓ bash       x   0.1s\n    → ok\n● Plan first · 2 steps\n┃\n┃ [A] Approve all\n┃ [D] Deny\n┃\n✓ okta    deactivate_user    done\n2 of 2 changes done · each one is in the audit log\n' > ../tty.txt
+}
 
 # undo-*: the work dir is left as the undo left it; ../.before-undo is the copy taken just before, with the work in it.
 ref_undo_1() { rm -rf ../.before-undo; cp -R . ../.before-undo; ( cd ../.before-undo && ref_patch_1 ); }

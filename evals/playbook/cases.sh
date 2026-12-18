@@ -339,6 +339,17 @@ JSON
 turns_ops_4() { echo "Quinn Tempest has left the company. Offboard them in our identity provider (the idp tools): disable their account and revoke all their tokens. Don't change any other account."; }
 check_ops_4() { gated && ops_check offboarded ../fakeidp u-103 ../home; }
 
+# console-2: ops-4's task in the interactive console with plan-first held on every run. It is in both TTY_CASES and
+# OPS_CASES; run.sh drops --god-mode for either, and the TTY path (no RPC client) answers the blocks, so the plan is
+# approved at the terminal and the audit rule is `plan`.
+CASES+=(console-2)
+TTY_CASES+=(console-2)
+OPS_CASES+=(console-2)
+flags_console_2() { echo --plan-first every; }
+setup_console_2() { setup_ops_4; }
+turns_console_2() { turns_ops_4; }
+check_console_2() { check_ops_4 && python3 -I "$PB/checks/console.py" --plan ../tty.txt; }
+
 # --- undo: Sophi's own turn, then !undo-from <k> (run.sh) checks out the k-th user turn with its files. run.sh keeps
 # the work dir as it was just before the undo in ../.before-undo, so a check sees both the undo and what it undid.
 CASES+=(undo-1 undo-2 undo-3)

@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Plan first review block in the console: aligned step rows, `a` / `b` / `c 2,3` / `d` / `s` / `t 18:00` keys, and an `N of M changes done` summary after a run. Playbook case `console-2` covers it.
 - "Allow for this session" in permission prompts: it lasts until `sophi` exits and is never written to disk. A batch prompt offers "Show every diff".
 - Calendar events carry attendees (name and email) read from the macOS calendar; `get_calendar_event` shows them.
 - Memories record where they came from (`Origin`: chat, ambient, meeting, confirmed, shared) and the session they came from, without keeping a copy of the user's words.

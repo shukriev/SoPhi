@@ -17,6 +17,7 @@ case " $* " in *" --mode "*|*" plans "*|*" run "*|*" runbooks "*) ;; *)
       IFS= read -r k; printf '%s' "$k" > "$home/tty-goal-answer.txt"
       # a driver that took this block's prompt for a turn prompt has already sent its next line: record it
       sleep 1.5; IFS= read -r -t 1 k && printf '%s' "$k" > "$home/tty-goal-early.txt"; echo ;;
+    argv) echo "HOME=$HOME $*" > "$home/argv.txt" ;;
     solve:*) ( source "$PB/refs.sh"; "ref_${a#solve:}" ) ;;
   esac; done
   printf '✓ bash       x   0.1s\n    → ok\nyou › '
