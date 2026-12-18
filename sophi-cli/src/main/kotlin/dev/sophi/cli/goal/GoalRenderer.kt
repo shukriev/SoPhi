@@ -83,7 +83,10 @@ class GoalRenderer(
             val victims = kept.indices.filter { kept[it].k == kind }
             // Step rows go farthest-from-the-running-step first; everything else from the bottom up.
             val run = kept.indexOfFirst { it.k == RUN }
-            kept.removeAt(if (kind == STEP && run >= 0) victims.maxBy { kotlin.math.abs(it - run) } else victims.last())
+            val at = if (kind == STEP && run >= 0) victims.maxBy { kotlin.math.abs(it - run) } else victims.last()
+            kept.removeAt(at)
+            // The replan rows go as a group: its "↻ N replans" count row sits right above the latest replan and means nothing alone.
+            if (kind == REPLAN && at > 0 && kept[at - 1].k == COUNT) kept.removeAt(at - 1)
         }
         val w = minOf(liveRegion.columns(), 112).coerceAtLeast(1)
         return kept.joinToString("\n") { cutVisible(it.s, w) }
@@ -114,7 +117,7 @@ class GoalRenderer(
         val replansLeft = shownReplans.toMutableList()
         // The folded count sits right above the one replan still shown, so the window never separates them.
         val countRow = "  " + paint(Role.M, cut("↻  ${replans.size - 1} replans", w - 2))
-        fun replanRow(r: Replan) = listOfNotNull(if (foldReplans) Ln(countRow, REPLAN) else null,
+        fun replanRow(r: Replan) = listOfNotNull(if (foldReplans) Ln(countRow, COUNT) else null,
             Ln("  " + paint(Role.M, cut("↻     Replanned after step ${r.index}: ${r.reason}", w - 2)), REPLAN))
         val blocks = mutableListOf<Block>()
         if (fold && doneCount > 0) blocks += Block(listOf(Ln("  " + paint(Role.OK, "✓") + "  " + "$doneCount step${if (doneCount == 1) "" else "s"} done", STEP)), 0, false)
@@ -270,8 +273,8 @@ class GoalRenderer(
         const val INDENT = 8
         // Row kinds, and the order a too-tall checklist drops them in: the header and the running step go last.
         const val HEADER = 0; const val RUN = 1; const val STEP = 2; const val HINT = 3; const val SPIN = 4; const val BAR = 5
-        const val BLANK = 6; const val MORE = 7; const val REPLAN = 8; const val SPINX = 9; const val NOTE = 10
-        val DROP_ORDER = listOf(NOTE, SPINX, REPLAN, MORE, BLANK, BAR, SPIN, HINT, STEP, HEADER, RUN)
+        const val BLANK = 6; const val MORE = 7; const val REPLAN = 8; const val SPINX = 9; const val NOTE = 10; const val COUNT = 11
+        val DROP_ORDER = listOf(NOTE, SPINX, REPLAN, COUNT, MORE, BLANK, BAR, SPIN, HINT, STEP, HEADER, RUN)
         val MARK = Regex("\u001b\\[[0-9;?]*[ -/]*[@-~]|\uE000[a-z]*\uE001|\uE002")
     }
 }

@@ -163,6 +163,34 @@ class GoalRendererTest : FunSpec({
         }
     }
 
+    test("rows go in the documented order as the cap shrinks; the replan count never outlives its replan row; header and running row last") {
+        fun kind(l: String) = when {
+            l.startsWith("Plan") -> "header"; "▱" in l || "▰" in l -> "bar"; "more" in l -> "more"; "◉" in l -> "run"
+            "tok one" in l -> "spin"; "tok two" in l -> "spinx"; "Retrying" in l -> "note"; "replans" in l -> "count"
+            "Replanned" in l -> "replan"; "Esc stops" in l -> "hint"; else -> "step"
+        }
+        val p = Plan(id = "p", goalPrompt = "g", steps = (1..3).map { PlanStep(id = "s$it", instruction = "step $it") })
+        fun kinds(cap: Int): List<String> {
+            val r = GoalRenderer(AgentSession(id = "s"), p, LiveRegion(StringBuilder()) { 60 }, { }, autoExitTokenView = true, model = "qwen3-30b-a3b", now = { 0L }, height = { cap + 2 })
+            runBlocking {
+                r.handle(PlanProgressEvent.StepStarted("p", p.steps[1], 1))
+                r.handle(PlanProgressEvent.Escalating("p", "s2", 0.4, "qwen3-30b-a3b"))
+                repeat(3) { r.handle(PlanProgressEvent.Replanned(p, "s2", "older $it")) }
+            }
+            return r.checklist("tok one\ntok two").lines().map(::kind)
+        }
+        kinds(12) shouldBe listOf("header", "bar", "step", "run", "spin", "spinx", "note", "replan", "replan", "replan", "step", "hint")
+        kinds(11) shouldBe listOf("header", "bar", "step", "run", "spin", "spinx", "note", "count", "replan", "step", "hint")   // old replans fold
+        kinds(10) shouldBe listOf("header", "bar", "more", "run", "spin", "spinx", "count", "replan", "more", "hint")           // note goes, steps window
+        kinds(9) shouldBe listOf("header", "bar", "more", "run", "spin", "count", "replan", "more", "hint")                      // extra spinner lines go
+        kinds(8) shouldBe listOf("header", "bar", "more", "run", "spin", "more", "hint")                                          // the replan row and its count go together
+        kinds(6) shouldBe listOf("header", "bar", "more", "run", "spin", "hint")                                                  // the bottom "more"
+        kinds(5) shouldBe listOf("header", "bar", "run", "spin", "hint")
+        kinds(4) shouldBe listOf("header", "run", "spin", "hint")                                                                 // the bar
+        kinds(3) shouldBe listOf("header", "run", "hint")                                                                         // the spinner
+        kinds(2) shouldBe listOf("header", "run")                                                                                 // the hint: header and running row survive
+    }
+
     test("the final checklist has no hint and shows an interrupted step as stopped") {
         val (r, _, t) = fixture()
         runBlocking { r.handle(PlanProgressEvent.StepStarted("plan_1", six.steps[0], 1)); t[0] += 5_000 }
