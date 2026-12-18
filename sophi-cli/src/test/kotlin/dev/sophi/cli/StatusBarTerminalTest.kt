@@ -87,11 +87,14 @@ class StatusBarTerminalTest : FunSpec({
         bar.close()
     }
 
-    test("Ctrl-Z then fg (SIGCONT) redraws the bar, and close hands the signal back") {
+    test("Ctrl-Z then fg (SIGCONT) marks the bar; the next writer redraws it, and close hands the signal back") {
         val r = Rig()
         r.bar.show(idle); r.written()
         r.term.raise(Terminal.Signal.CONT)
+        r.written() shouldBe ""   // marked only, nothing drawn on the signal thread
+        r.bar.redrawIfResized()
         r.written() shouldContain "Idle"
+        r.term.raise(Terminal.Signal.CONT)
         r.bar.close(); r.written()
         r.term.raise(Terminal.Signal.CONT)
         r.written() shouldBe ""

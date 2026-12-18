@@ -82,14 +82,17 @@ open class StatusBar(
     @Volatile
     private var resized = false
 
+    @Volatile
+    private var resetRow = false
+
     private fun attach() {
         if (status != null || terminal.type == Terminal.TYPE_DUMB || terminal.type == Terminal.TYPE_DUMB_COLOR) return
         status = Status.getStatus(terminal)
         // A resize outside readLine (mid-turn, in /settings) would otherwise clear the row and never redraw it. JLine runs this on its
         // signal thread, where a draw could interleave with the main thread's bytes: so only mark; the next writer (show, LiveRegion, refresh) redraws.
         winch = terminal.handle(Terminal.Signal.WINCH) { resized = true }
-        // Ctrl-Z then fg: the shell may have reset the scroll region and the row. Inside readLine JLine's own CONT handler redraws instead.
-        cont = terminal.handle(Terminal.Signal.CONT) { synchronized(this) { status?.takeIf { enabled }?.let { it.reset(); show(state) } } }
+        // Ctrl-Z then fg: the shell may have reset the scroll region and the row; the next draw re-pins it. Inside readLine JLine's own CONT handler takes over.
+        cont = terminal.handle(Terminal.Signal.CONT) { resetRow = true } // marked only, like WINCH: the next writer redraws
     }
 
     @Synchronized
@@ -97,6 +100,7 @@ open class StatusBar(
         this.state = state
         val s = status?.takeIf { enabled } ?: return
         if (resized) { resized = false; s.resize() }
+        if (resetRow) { resetRow = false; s.reset() }
         s.update(listOf(AttributedString.fromAnsi(barLine(state, consoleWidth(terminal.width)))))
     }
 
@@ -104,7 +108,7 @@ open class StatusBar(
     open fun update(change: (BarState) -> BarState) = show(change(state).copy(mode = modeNow()))
 
     /** For a writer about to put its own bytes on the terminal: draws the bar at the new width if a resize is waiting. */
-    open fun redrawIfResized() { if (resized) show(state) }
+    open fun redrawIfResized() { if (resized || resetRow) show(state) }
 
     /**
      * Redraws at the current width now; for the one caller that already holds the reader's monitor (see [SophiTerminal.afterResize]).
