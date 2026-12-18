@@ -147,6 +147,25 @@ class PlanReviewFlowTest : FunSpec({
         resultLine(p, dev.sophi.core.dryrun.StepResult(1, "not-run", "")) shouldBe "· okta  deactivate_user  not run"
     }
 
+    test("a result row never exceeds the row width: the message is cut, the columns stay whole") {
+        val step = dev.sophi.core.dryrun.PlanStep(1, "okta__deactivate_user", "{}", RiskLevel.DESTRUCTIVE, false)
+        val p = dev.sophi.core.dryrun.ChangePlan("p", 1L, "t", "s", reads = emptyList(), steps = listOf(step))
+        val row = resultLine(p, dev.sophi.core.dryrun.StepResult(1, "error", "Error: " + "boom ".repeat(60)), width = 60)
+        plainWidth(row) shouldBe 60
+        row shouldContain "okta  deactivate_user  boom"
+        row shouldContain "…"
+    }
+
+    test("the Scheduled line never exceeds the row width and still names the plan") {
+        val rt = runtime(Change())
+        val out = mutableListOf<String>()
+        runBlocking { rt.streamTurn(rt.sessionManager.load(rt.newSession()), "offboard jane") {} }
+        val plan = rt.plans().single()
+        runBlocking { applyPlanChoice(rt, plan, PlanChoice.RunAt(System.currentTimeMillis() + 3_600_000, emptySet()), ScriptedInputSource(emptyList()), out::add, width = 80) }
+        (plainWidth(out.single()) <= 80) shouldBe true
+        out.single() shouldContain "sophi plans show ${plan.id}"
+    }
+
     test("a plan that changed state elsewhere is reported, not thrown") {
         val change = Change()
         val rt = runtime(change)

@@ -33,10 +33,10 @@ private fun systemAndTool(tool: String): Pair<String, String> =
     if (PLAN_TOOL_SERVER_SEPARATOR in tool) tool.substringBefore(PLAN_TOOL_SERVER_SEPARATOR) to tool.substringAfter(PLAN_TOOL_SERVER_SEPARATOR)
     else "local" to tool
 
-private fun argsLine(args: String, full: Boolean): String {
+private fun argsLine(args: String, full: Boolean, mask: (String) -> String): String {
     val obj = runCatching { Json.parseToJsonElement(args) as? JsonObject }.getOrNull() ?: return args
     return obj.entries.joinToString(" ") { (k, v) ->
-        val text = (v as? JsonPrimitive)?.content ?: v.toString()
+        val text = mask((v as? JsonPrimitive)?.content ?: v.toString()) // mask first: a secret cut to VALUE_CUT would no longer match
         "$k=" + if (full || text.length <= VALUE_CUT) text else text.take(VALUE_CUT) + "…"
     }
 }
@@ -52,9 +52,12 @@ private fun columns(plan: ChangePlan): Pair<Int, Int> {
 private fun stepRow(plan: ChangePlan, s: PlanStep, mask: (String) -> String, full: Boolean, dropped: Set<Int>): String {
     val (sw, tw) = columns(plan)
     val (system, tool) = systemAndTool(s.tool)
-    return modelLine(mask("${s.n}  ${system.padEnd(sw)}  ${tool.padEnd(tw)}  ${argsLine(s.args, full)}".trimEnd())) +
+    return modelLine(mask("${s.n}  ${system.padEnd(sw)}  ${tool.padEnd(tw)}  ${argsLine(s.args, full, mask)}".trimEnd())) +
         (if (s.allowedByRule) paint(Role.F, " (allowed by your rule)") else "") + (if (s.n in dropped) paint(Role.F, " (dropped)") else "")
 }
+
+/** What a multi-step plan's keys do; printed again when a key matches none of them. */
+const val PLAN_KEYS = "A approve · B arguments · C 2,3 drops · D cancel · t 18:00 · s saves"
 
 const val PLAN_HINT = "t 18:00 runs it later · s saves it for later"
 
@@ -87,7 +90,7 @@ internal fun parseRunAt(text: String, nowMs: Long, zone: ZoneId): Long? {
 internal suspend fun reviewPlan(
     plan: ChangePlan, input: InputSource, output: (String) -> Unit, mask: (String) -> String,
     nowMs: () -> Long = System::currentTimeMillis, zone: ZoneId = ZoneId.systemDefault(),
-    width: Int = consoleWidth(runCatching { com.github.ajalt.mordant.terminal.Terminal().info.width }.getOrDefault(0)),
+    width: Int = rowWidth(),
 ): PlanChoice {
     plan.reads.forEach { r ->
         val (system, tool) = systemAndTool(r.tool)
@@ -125,18 +128,21 @@ internal suspend fun reviewPlan(
             }
             "t" -> parseRunAt(rest, nowMs(), zone)?.let { return PlanChoice.RunAt(it, dropped) }
                 ?: output("When? HH:mm (today, or tomorrow if that's past) or yyyy-MM-dd HH:mm")
-            else -> output(PLAN_HINT)
+            else -> output(PLAN_KEYS)
         }
     }
 }
 
-internal fun resultLine(plan: ChangePlan, r: StepResult): String {
+private fun rowWidth(): Int = consoleWidth(runCatching { com.github.ajalt.mordant.terminal.Terminal().info.width }.getOrDefault(0))
+
+/** One result row, at most [width] wide: a long message is cut, the system and tool columns stay whole. */
+internal fun resultLine(plan: ChangePlan, r: StepResult, width: Int = rowWidth()): String {
     val (sw, tw) = columns(plan)
     val (system, tool) = plan.steps.firstOrNull { it.n == r.n }?.let { systemAndTool(it.tool) } ?: ("" to "")
     val cols = "${modelLine(system).padEnd(sw)}  ${modelLine(tool).padEnd(tw)}"
     return when (r.outcome) {
         "ok" -> paint(Role.OK, "✓") + " $cols  " + paint(Role.F, "done")
-        "error" -> paint(Role.DEL, "✗ $cols  ${modelLine(r.result.removePrefix("Error: ").take(200))}")
+        "error" -> paint(Role.DEL, "✗ $cols  " + cut(modelLine(r.result.removePrefix("Error: ")), (width - plainWidth("✗ $cols  ")).coerceAtLeast(0)))
         "cancelled" -> paint(Role.M, "? $cols  stopped mid-call, it may have run")
         else -> paint(Role.F, "· $cols  not run")
     }
@@ -149,7 +155,7 @@ internal fun planSummary(p: ChangePlan): String =
 /** Carries out [choice]: approve and replay (ESC stops it), schedule, keep, or cancel. */
 internal suspend fun applyPlanChoice(
     runtime: SophiRuntime, plan: ChangePlan, choice: PlanChoice, input: InputSource, output: (String) -> Unit,
-    session: dev.sophi.core.session.AgentSession? = null,
+    session: dev.sophi.core.session.AgentSession? = null, width: Int = rowWidth(),
 ) {
     when (choice) {
         is PlanChoice.Approve -> {
@@ -160,7 +166,8 @@ internal suspend fun applyPlanChoice(
             runtime.approvePlan(plan.id, choice.dropped)
             runtime.schedulePlan(plan.id, choice.atMs)
             val at = java.time.Instant.ofEpochMilli(choice.atMs).atZone(ZoneId.systemDefault()).format(DATE_TIME)
-            output(paint(Role.F, "Scheduled for $at — runs if `sophi schedule daemon` (or the launchd job) is running. sophi plans show ${plan.id}"))
+            val show = " sophi plans show ${plan.id}"
+            output(paint(Role.F, cut("Scheduled for $at — runs if `sophi schedule daemon` (or the launchd job) is running.", (width - show.length).coerceAtLeast(0)) + show))
         }
         PlanChoice.Save -> output(paint(Role.F, "Saved: sophi plans show ${plan.id}"))
         PlanChoice.Cancel -> { runtime.cancelPlan(plan.id); output(paint(Role.F, "Cancelled; nothing ran.")) }
@@ -172,17 +179,18 @@ internal suspend fun runApprovedPlan(
     runtime: SophiRuntime, id: String, input: InputSource, output: (String) -> Unit, session: dev.sophi.core.session.AgentSession? = null,
 ) = supervisorScope { // a refused plan surfaces at await, instead of cancelling this scope
     val plan = runtime.plan(id) ?: return@supervisorScope output("No plan $id")
-    val run = async { runtime.runPlan(id, session) { output(resultLine(plan, it)) } }
+    val width = rowWidth()
+    val run = async { runtime.runPlan(id, session) { output(resultLine(plan, it, width)) } }
     val esc = launch { input.awaitEsc(); run.cancel() }
     try {
         val done = run.await()
-        done.results.filter { it.outcome == "not-run" }.forEach { output(resultLine(done, it)) }
+        done.results.filter { it.outcome == "not-run" }.forEach { output(resultLine(done, it, width)) }
         output(planSummary(done))
     } catch (e: CancellationException) {
         if (!run.isCancelled) throw e
         output("Stopped. What ran: sophi plans show $id")
         runtime.plan(id)?.let { p -> // the replayer saved the in-flight step as cancelled and the rest as not-run
-            p.results.filter { it.outcome == "cancelled" || it.outcome == "not-run" }.forEach { output(resultLine(p, it)) }
+            p.results.filter { it.outcome == "cancelled" || it.outcome == "not-run" }.forEach { output(resultLine(p, it, width)) }
             output(planSummary(p))
         }
     } catch (e: Exception) {
