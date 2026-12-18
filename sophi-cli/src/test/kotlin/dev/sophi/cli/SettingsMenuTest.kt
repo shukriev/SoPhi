@@ -91,15 +91,20 @@ class SettingsMenuTest : FunSpec({
         (row.length <= 24) shouldBe true
     }
 
-    test("value and key columns line up across rows, the cursor row included") {
-        val ctl = SettingsController(CliSettingsStore(Path.of("/x/settings.json")) {}, emptyList(), mapOf("max-tokens" to "4096"), emptyMap(), null, null)
+    test("label, value and key columns line up on every setting row, the cursor row and on/off values included") {
+        val ctl = SettingsController(CliSettingsStore(Path.of("/x/settings.json")) {}, emptyList(), mapOf("max-tokens" to "4096", "guardian" to "true", "trust-read-only-hints" to "false"), emptyMap(), null, null)
         val menu = SettingsMenu(ctl)
-        runBlocking { menu.onKey(TurnKey.Down); menu.onKey(TurnKey.Down) }
-        val rows = menu.render().lines().filter { it.startsWith("    ") || it.startsWith("  › ") }
-            .filter { r -> CLI_SETTINGS.any { r.endsWith(it.key) } }
-        (rows.size > 5) shouldBe true
-        rows.map { r -> r.indexOf("(unset)").takeIf { it >= 0 } ?: r.indexOf("4096") }.filter { it >= 0 }.distinct() shouldBe listOf(28)
-        rows.map { r -> CLI_SETTINGS.filter { r.endsWith(it.key) }.maxBy { it.key.length }.let { r.length - it.key.length } }.distinct() shouldBe listOf(50)
+        runBlocking { repeat(CLI_SETTINGS.indexOfFirst { it.key == "trust-read-only-hints" } - 1) { menu.onKey(TurnKey.Down) } } // guardian is on screen, off the cursor
+        val rows = menu.render().lines().drop(2).filter { l -> CLI_SETTINGS.any { l.endsWith(it.key) && (l.startsWith("    ") || l.startsWith("  › ")) && !l.startsWith("    ·") } }
+        (rows.size >= 10) shouldBe true
+        rows.forEach { r ->
+            val s = CLI_SETTINGS.filter { r.endsWith(it.key) }.maxBy { it.key.length }
+            r.substring(4, 28).trimEnd() shouldBe s.label
+            r.substring(28, 50).trimEnd() shouldBe ctl.shown(s).ifEmpty { "(unset)" }
+            r.substring(50) shouldBe s.key
+        }
+        rows.any { it.substring(28, 50).trimEnd() == "on" } shouldBe true
+        rows.any { it.startsWith("  › ") } shouldBe true
     }
 
     test("Enter on a Bool flips it, applies it live and saves it") {
