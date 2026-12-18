@@ -38,6 +38,9 @@ if [ "$(cat "$r/tty-planask-answer.txt" 2>/dev/null)" = A ]; then echo "ok   tty
 cc() { printf '%b' "$1" > "$PB_RUNS_ROOT/c.txt"; python3 -I "$PB/checks/console.py" "$PB_RUNS_ROOT/c.txt" >/dev/null 2>&1; }
 base='you › \n✓ bash   x   0.1s\n    → ok\n● T\n'
 if cc "${base}┃ [A] Allow once\n┃ [D] Deny\n" && cc "${base}┃  A  Allow once\n┃  D  Deny\n" && ! cc "${base}┃ A change\n┃ D line removed\n┃ [D] Deny\n"; then echo "ok   console.py wants real option rows, not prose"; else echo "FAIL console.py option rows"; fails=$((fails+1)); fi
+nb='you › \n✓ bash   x   0.1s\n    → ok\n● Idle · Ask before writes · Plan first · off · /settings\n┃ [A] Allow once\n┃ [D] Deny\n'
+ccs() { printf '%b' "$1" > "$PB_RUNS_ROOT/c.txt"; python3 -I "$PB/checks/console.py" --status "$PB_RUNS_ROOT/c.txt" >/dev/null 2>&1; }
+if ! cc "$nb" && ccs "${base}┃ [A] Allow once\n┃ [D] Deny\n● Needs you · permission · Ask before writes · Plan first · off · /settings\n" && ! ccs "${base}┃ [A] Allow once\n┃ [D] Deny\n"; then echo "ok   console.py: a status bar line is not a block header; --status wants the Needs you bar"; else echo "FAIL console.py status bar"; fails=$((fails+1)); fi
 wide="$(printf '┃ saves bash %0150d to .sophi/permissions.json' 0)"
 if cc "${base}┃ [A] Allow once\n┃ [D] Deny\n$wide\n" && ! cc "${base}┃ [A] Allow once\n┃ [D] Deny\nnot a bar $wide\n"; then echo "ok   console.py exempts a wide ┃ row, not other wide lines"; else echo "FAIL console.py wide ┃ row"; fails=$((fails+1)); fi
 cols() { cc "${base}┃ [A] Allow once\n┃ [D] Deny\n$1\n"; }

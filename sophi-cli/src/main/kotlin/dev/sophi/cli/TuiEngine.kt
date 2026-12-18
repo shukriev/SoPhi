@@ -13,7 +13,8 @@ class TuiEngine(
     // Messages the companion sent via the hub while this CLI session was idle at the prompt.
     // Buffered (Channel.UNLIMITED at the call site) so a message sent while a turn is running
     // is not lost — it's simply picked up the next time this loop is idle here.
-    private val hubMessages: ReceiveChannel<String>? = null
+    private val hubMessages: ReceiveChannel<String>? = null,
+    private val statusBar: StatusBar? = null,
 ) {
     // Unsent text from the last turn, kept until the user's own prompt takes it: a companion
     // message winning the prompt race must not drop it.
@@ -26,10 +27,12 @@ class TuiEngine(
     suspend fun run(session: AgentSession) {
         var current = session
         while (true) {
+            statusBar?.update { it.copy(activity = Activity.Idle) }
             val line = nextLine() ?: break
             val trimmed = line.trim()
             if (trimmed.isEmpty()) continue
             if (trimmed.lowercase() in EXIT_COMMANDS) break
+            if (!trimmed.startsWith("/")) statusBar?.update { it.copy(activity = Activity.Running(null)) }
             current = if (trimmed.startsWith("/")) {
                 slashHandler.handle(trimmed, current)
             } else {

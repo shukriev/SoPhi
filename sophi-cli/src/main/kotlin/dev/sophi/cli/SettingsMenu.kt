@@ -12,7 +12,7 @@ import kotlinx.coroutines.withContext
 private const val VISIBLE_ROWS = 12
 
 /** What the built-in default is for the live settings, so `d` can put the session back. */
-private val LIVE_DEFAULTS = mapOf("sandbox" to "off", "network" to "true", "docker-image" to DEFAULT_DOCKER_IMAGE, "auto" to "false", "max-cost-usd" to "0")
+private val LIVE_DEFAULTS = mapOf("sandbox" to "off", "network" to "true", "docker-image" to DEFAULT_DOCKER_IMAGE, "auto" to "false", "max-cost-usd" to "0", "status-bar" to "true")
 
 /**
  * Reads and changes the CLI's settings: live ones ([Setting.live]) change this session at once,
@@ -36,6 +36,8 @@ class SettingsController(
     private val currentModel: (() -> String)? = null,
     /** Switches the session to a model; the reason when it can't, and then nothing changed. */
     private val switchModel: (suspend (String) -> String?)? = null,
+    /** The pinned status bar; `status-bar` turns it on or off. Null: this terminal has none. */
+    private val statusBar: StatusBar? = null,
 ) {
     /** Changed or reset in this session: their origin is no longer what the command line said. */
     private val touched = mutableSetOf<String>()
@@ -48,6 +50,7 @@ class SettingsController(
         "docker-image" -> bashSandbox?.image
         "auto" -> autoToggle?.autoModeEnabled?.toString()
         "model" -> currentModel?.invoke()
+        "status-bar" -> statusBar?.enabled?.toString()
         "max-cost-usd" -> costMeter?.let { m -> m.maxUsd?.let { usdText(it) } ?: "0" }
         else -> null
     } ?: store.saved()[s.key] ?: if (s.key in touched) "(default)" else thisRun[s.key] ?: ""
@@ -92,6 +95,11 @@ class SettingsController(
         if (key == "max-cost-usd") {
             val meter = costMeter ?: return@withContext "there's no cost meter in this session"
             meter.maxUsd = value.toDouble().takeIf { it > 0 }
+            return@withContext null
+        }
+        if (key == "status-bar") {
+            val bar = statusBar ?: return@withContext "the status bar isn't available in this terminal"
+            bar.enabled = value.toBoolean()
             return@withContext null
         }
         if (key == "auto") {

@@ -103,6 +103,16 @@ class TuiEngineTest : FunSpec({
         outcomes.last() shouldContain "\"turns\":1"
     }
 
+    test("the bar is Idle while readLine waits and Running during a turn") {
+        val bar = RecordingStatusBar()
+        val input = ScriptedInputSource(listOf("hi", "exit"))
+        every { provider.stream(any()) } answers { bar.activities += Activity.Running("probe"); flowOf(StreamEvent.Content("ok")) }
+        val turnController = TurnController(runtime, input, LiveRegion(StringBuilder()) { 80 }) {}
+        TuiEngine(turnController, slashHandler, input, statusBar = bar).run(AgentSession(id = "s1"))
+        bar.activities.take(3) shouldBe listOf(Activity.Idle, Activity.Running(null), Activity.Running("probe"))
+        bar.activities.last() shouldBe Activity.Idle
+    }
+
     test("run() calls provider.stream() once for each regular input line") {
         buildEngine(listOf("hello", "exit")).run(AgentSession(id = "s1"))
         verify(exactly = 1) { provider.stream(any()) }

@@ -123,6 +123,8 @@ internal suspend fun buildCliRuntime(
     interactive: Boolean = false,
     /** Replaces the terminal prompt as the manual confirmation policy (rpc mode asks its client); god/auto wrap it as usual. */
     manualConfirmation: ConfirmationPolicy? = null,
+    /** The pinned status bar the terminal prompts report to; null = none. */
+    statusBar: StatusBar? = null,
 ): CliRuntime {
     // Assigned once the runtime exists (below). The confirmation policy reads them lazily, which
     // is what breaks the cycle: the policy must exist before the runtime that owns the
@@ -135,7 +137,7 @@ internal suspend fun buildCliRuntime(
     // confirmation policy needs the same instance the runtime enforces.
     val permissionRules = loadPermissionRules(Path.of("").toAbsolutePath())
     val manualConfirmationPolicy: ConfirmationPolicy = manualConfirmation ?: RemoteAwareConfirmationPolicy(
-        TerminalConfirmationPolicy(terminal, input, permissionRules),
+        TerminalConfirmationPolicy(terminal, input, permissionRules, statusBar),
         { hubClient },
         { requireNotNull(session) { "confirmation requested before the session was created" }.id }
     )
@@ -154,7 +156,7 @@ internal suspend fun buildCliRuntime(
     }
     val confirmationPolicy: ConfirmationPolicy = toggleableConfirmationPolicy
         ?: AutoModeConfirmationPolicy(registry, RiskClassifier.ALWAYS_LOW_RISK, manualConfirmationPolicy, classifierRule = "allow-all")
-    val loopGuardPolicy = TerminalLoopGuardPolicy(terminal, input)
+    val loopGuardPolicy = TerminalLoopGuardPolicy(terminal, input, statusBar)
 
     val agentsDir = Path.of(opts.agentsDir)
 
@@ -207,7 +209,7 @@ internal suspend fun buildCliRuntime(
         goalDecomposition(Path.of(opts.plansDir))
         skillTools(foreignSkillDirs = foreignSkillDirs)
         loopGuard(loopGuardPolicy)
-        if (interactive) { askUser(TerminalUserAsker(terminal, input)); desktop() }
+        if (interactive) { askUser(TerminalUserAsker(terminal, input, statusBar)); desktop() }
         confirmationPolicy(confirmationPolicy)
         learning(LearningConfig(home = opts.learningHome, sessionModel = opts.model))
         schedule(Path.of(opts.scheduleDir))

@@ -39,7 +39,7 @@ private class ContinuationParser : DefaultParser() {
 const val CONFIRMATION_GRACE_MS = 500L
 
 class SophiTerminal(
-    private val jlineTerminal: Terminal,
+    internal val jlineTerminal: Terminal,
     private val now: () -> Long = System::currentTimeMillis
 ) {
     private val reader: LineReader = LineReaderBuilder.builder()

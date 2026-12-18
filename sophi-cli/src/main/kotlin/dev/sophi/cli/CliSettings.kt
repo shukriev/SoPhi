@@ -44,6 +44,7 @@ val CLI_SETTINGS: List<Setting> = listOf(
     live("auto", SettingKind.Bool),
     live("model", SettingKind.Text),
     live("max-cost-usd", SettingKind.Decimal),
+    live("status-bar", SettingKind.Bool),
     next("provider", SettingKind.Choice(listOf("local", "openai-compat", "claude"))),
     next("base-url", SettingKind.Text),
     next("fallback-models", SettingKind.Text),

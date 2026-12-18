@@ -94,7 +94,7 @@ class PlansCommandTest : FunSpec({
     test("/plans show renders the plan") {
         val (rt, _, _) = setup()
         val out = mutableListOf<String>()
-        runBlocking { PlanFirstHost(rt, NoEscInput, out::add).command("show", "plan_c") }
+        runBlocking { PlanFirstHost(rt, NoEscInput, output = out::add).command("show", "plan_c") }
         out.joinToString("\n") shouldContain "1 change in 1 system"
     }
 })

@@ -84,7 +84,7 @@ class PlanReviewFlowTest : FunSpec({
         val rt = runtime(change)
         val out = mutableListOf<String>()
         runBlocking { rt.streamTurn(rt.sessionManager.load(rt.newSession()), "offboard jane") {} }
-        runBlocking { PlanFirstHost(rt, ScriptedInputSource(listOf("a")), out::add).review(rt.plans().single()) }
+        runBlocking { PlanFirstHost(rt, ScriptedInputSource(listOf("a")), output = out::add).review(rt.plans().single()) }
         val text = out.joinToString("\n")
         text shouldContain "✓ okta  deactivate_user  done"
         text.lines().last() shouldBe "1 of 1 changes done · each one is in the audit log"
@@ -105,7 +105,7 @@ class PlanReviewFlowTest : FunSpec({
             }
             val out = mutableListOf<String>()
             runBlocking { rt.streamTurn(rt.sessionManager.load(rt.newSession()), "offboard jane") {} }
-            runBlocking { PlanFirstHost(rt, ScriptedInputSource(listOf("a")), out::add).review(rt.plans().single()) }
+            runBlocking { PlanFirstHost(rt, ScriptedInputSource(listOf("a")), output = out::add).review(rt.plans().single()) }
             return out.joinToString("\n")
         }
         val one = run(Change("okta__deactivate_user", fails = true))
@@ -124,7 +124,7 @@ class PlanReviewFlowTest : FunSpec({
         val rt = runtime(change)
         val out = mutableListOf<String>()
         runBlocking { rt.streamTurn(rt.sessionManager.load(rt.newSession()), "offboard jane") {} }
-        runBlocking { PlanFirstHost(rt, input, out::add).review(rt.plans().single()) }
+        runBlocking { PlanFirstHost(rt, input, output = out::add).review(rt.plans().single()) }
         val text = out.joinToString("\n")
         text shouldContain "? okta  deactivate_user  stopped mid-call, it may have run"
         text shouldContain "sophi plans show"
@@ -155,7 +155,7 @@ class PlanReviewFlowTest : FunSpec({
         runBlocking { rt.streamTurn(rt.sessionManager.load(rt.newSession()), "offboard jane") {} }
         val plan = rt.plans().single()
         rt.cancelPlan(plan.id) // e.g. the companion cancelled it meanwhile
-        runBlocking { PlanFirstHost(rt, input, out::add).review(plan, AgentSession(id = "x")) }
+        runBlocking { PlanFirstHost(rt, input, output = out::add).review(plan, AgentSession(id = "x")) }
         out.joinToString("\n") shouldContain "cancelled"
         change.calls shouldBe 0
     }

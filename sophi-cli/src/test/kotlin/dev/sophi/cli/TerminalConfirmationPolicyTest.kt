@@ -243,4 +243,15 @@ class TerminalConfirmationPolicyTest : FunSpec({
         out shouldContain "+line12"
         out shouldNotContain "+line13"
     }
+    test("the bar says Needs you before the answer and Running after; a batch counts its actions") {
+        val bar = RecordingStatusBar()
+        val one = TerminalConfirmationPolicy(Terminal(terminalInterface = TerminalRecorder()), ScriptedInputSource(emptyList(), confirmAnswers = listOf(ConfirmAnswer.NO)), statusBar = bar)
+        runBlocking { one.confirm(listOf(bashRequest)) }
+        bar.activities shouldBe listOf(Activity.NeedsYou("permission"), Activity.Running(null))
+        bar.activities.clear()
+        val three = (1..3).map { ConfirmationRequest("c$it", "bash", """{"command":"ls"}""", RiskLevel.CAUTION) }
+        val many = TerminalConfirmationPolicy(Terminal(terminalInterface = TerminalRecorder()), ScriptedInputSource(emptyList(), confirmAnswers = listOf(ConfirmAnswer.NO)), statusBar = bar)
+        runBlocking { many.confirm(three) }
+        bar.activities shouldBe listOf(Activity.NeedsYou("3 actions"), Activity.Running(null))
+    }
 })

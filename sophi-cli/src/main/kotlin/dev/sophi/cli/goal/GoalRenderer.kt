@@ -25,7 +25,8 @@ class GoalRenderer(
     approvedPlan: Plan,
     private val liveRegion: LiveRegion,
     private val output: (String) -> Unit,
-    private val autoExitTokenView: Boolean
+    private val autoExitTokenView: Boolean,
+    private val statusBar: dev.sophi.cli.StatusBar? = null,
 ) {
     var currentPlan: Plan = approvedPlan; private set
     var lastStepOutput: String = ""; private set
@@ -61,6 +62,7 @@ class GoalRenderer(
             is PlanProgressEvent.StepStarted -> {
                 presenter = newPresenter()
                 val index = currentPlan.steps.indexOfFirst { it.id == event.step.id } + 1
+                statusBar?.update { it.copy(activity = dev.sophi.cli.Activity.Running("plan $index of ${currentPlan.steps.size}")) }
                 output("\n▸ step $index/${currentPlan.steps.size} [${event.step.id}] ${event.step.instruction}")
                 render()
             }

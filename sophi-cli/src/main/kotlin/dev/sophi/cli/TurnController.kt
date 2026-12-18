@@ -34,6 +34,7 @@ class TurnController(
     private val cloud: Boolean = false,
     /** Reviews the plan a turn recorded, after its reply is shown; null = plan-first isn't shown here. */
     private val planFirst: PlanFirstHost? = null,
+    private val statusBar: StatusBar? = null,
     private val output: (String) -> Unit
 ) {
     private fun printUsage(rounds: List<TurnEvent.RoundUsage>, usdBefore: Double, settled: AgentSession) {
@@ -108,6 +109,16 @@ class TurnController(
                 try {
                     runtime.streamTurn(session, userInput, inbox) { event ->
                         onEvent(event)
+                        statusBar?.let { bar ->
+                            when (event) {
+                                is TurnEvent.ToolCallStarted -> bar.update { it.copy(activity = Activity.Running(event.name)) }
+                                is TurnEvent.ToolCallFinished -> bar.update { it.copy(activity = Activity.Running(null)) }
+                                is TurnEvent.RoundUsage -> runtime.contextWindowTokens.takeIf { it > 0 }?.let { window ->
+                                    bar.update { it.copy(contextPct = (event.usage.inputTokens.toLong() * 100 / window).toInt(), windowTokens = window) }
+                                }
+                                else -> Unit
+                            }
+                        }
                         if (event is TurnEvent.RoundUsage) rounds += event
                         if (event is TurnEvent.PlanReady) recorded = event.plan
                         if (event is TurnEvent.HintedReads) hinted = event.reads

@@ -35,6 +35,14 @@ class ConsoleGoldenTest : FunSpec({
         bad.shouldBeEmpty()
     }
 
+    test("status-bar") {
+        withDslPalette {
+            val s = BarState(Activity.Running("bash"), "Ask before writes", "off", 18, 32_768)
+            assertGolden("status-bar", listOf(s, s.copy(activity = Activity.NeedsYou("permission")), s.copy(activity = Activity.Idle))
+                .joinToString("\n") { barLine(it, 112) })
+        }
+    }
+
     test("header") {
         withDslPalette {
             assertGolden("header", header("1.2.1", "local · qwen3-30b-a3b on LM Studio", "New session · ~/code/acme-api",

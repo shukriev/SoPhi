@@ -9,7 +9,8 @@ import dev.sophi.core.tools.ConfirmationRequest
 class TerminalConfirmationPolicy(
     private val terminal: Terminal,
     private val input: InputSource,
-    private val rules: PermissionRules? = null
+    private val rules: PermissionRules? = null,
+    private val statusBar: StatusBar? = null,
 ) : ConfirmationPolicy {
     override suspend fun confirm(requests: List<ConfirmationRequest>): Map<String, Boolean> {
         if (requests.isEmpty()) return emptyMap()
@@ -37,6 +38,7 @@ class TerminalConfirmationPolicy(
         val hint = (if (options.size == 2) "Press A or $last" else "Press A to $last") + " · Enter or Esc denies"
         val title = if (single) "SoPhi needs your approval to:" else "SoPhi wants to run ${requests.size} actions this round:"
         val body = if (single) singleBody(requests.single()) else batchBody(requests)
+        statusBar?.update { it.copy(activity = Activity.NeedsYou(if (single) "permission" else "${requests.size} actions")) }
         while (true) {
             terminal.println(needsYou(title, body, options, hint))
             val answer = input.awaitConfirmation(answers)
@@ -55,6 +57,7 @@ class TerminalConfirmationPolicy(
             }
             val allow = answer in setOf(ConfirmAnswer.YES, ConfirmAnswer.SESSION, ConfirmAnswer.ALWAYS)
             requests.forEach { noteDecision(it.callId, "user") }
+            statusBar?.update { it.copy(activity = Activity.Running(null)) }
             return requests.associate { it.callId to allow }
         }
     }
