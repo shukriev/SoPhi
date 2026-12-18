@@ -28,8 +28,8 @@ class ConsoleGoldenTest : FunSpec({
 
     test("goal-progress") {
         withDslPalette {
-            val titles = listOf("Read the release workflow", "Check the version in pom.xml", "Build and verify the SDK module",
-                "Tag the release", "Publish to Maven Central", "Report what was published")
+            val titles = listOf("Read the release workflow", "Bump the japicmp baseline to 1.2.0", "Run the SDK compatibility check",
+                "Push the tag v1.2.1", "Poll repo1.maven.org for the 1.2.1 pom", "Report what was published")
             val plan = dev.sophi.core.agent.plan.Plan(id = "plan_1", goalPrompt = "release",
                 steps = titles.mapIndexed { i, t -> dev.sophi.core.agent.plan.PlanStep(id = "s${i + 1}", instruction = t) })
             var t = 0L
@@ -37,13 +37,13 @@ class ConsoleGoldenTest : FunSpec({
                 autoExitTokenView = true, model = "qwen3-30b-a3b", now = { t }, height = { 40 })
             fun done(i: Int) = plan.steps[i - 1].copy(status = dev.sophi.core.agent.plan.StepStatus.Done)
             kotlinx.coroutines.runBlocking {
-                for ((i, ms) in listOf(1 to 2_400L, 2 to 600L)) {
+                for ((i, ms) in listOf(1 to 400L, 2 to 12_000L)) {
                     r.handle(dev.sophi.core.agent.plan.PlanProgressEvent.StepStarted("plan_1", plan.steps[i - 1], 1)); t += ms
                     r.handle(dev.sophi.core.agent.plan.PlanProgressEvent.StepFinished("plan_1", done(i), 1, "ok"))
                 }
                 r.handle(dev.sophi.core.agent.plan.PlanProgressEvent.StepStarted("plan_1", plan.steps[2], 1))
-                r.handle(dev.sophi.core.agent.plan.PlanProgressEvent.Escalating("plan_1", "s3", 0.42, "qwen3-235b-a22b"))
-                r.handle(dev.sophi.core.agent.plan.PlanProgressEvent.Replanned(plan, "s4", "no tag permission"))
+                r.handle(dev.sophi.core.agent.plan.PlanProgressEvent.Escalating("plan_1", "s3", 0.42, "qwen3-30b-a3b"))
+                r.handle(dev.sophi.core.agent.plan.PlanProgressEvent.Replanned(plan, "s4", "Central search lags behind downloads"))
             }
             val t0 = Instant.EPOCH
             t += 41_000
