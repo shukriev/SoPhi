@@ -7,12 +7,16 @@ class LiveRegion(
 ) {
     private var lastLineCount = 0
 
+    /** Runs before this region writes: the status bar uses it to redraw after a resize on the writer's thread. */
+    var beforeWrite: () -> Unit = {}
+
     fun columns(): Int = width()
 
     fun rows(): Int = height()
 
     fun update(text: String) {
         val lines = wrap(text, width())
+        beforeWrite()
         repositionForRewrite()
         out.append(lines.joinToString("\n"))
         flushIfPossible()
@@ -20,6 +24,7 @@ class LiveRegion(
     }
 
     fun clear() {
+        beforeWrite()
         repositionForRewrite()
         flushIfPossible()
         lastLineCount = 0

@@ -77,22 +77,38 @@ open class StatusBar(
 
     private var winch: Terminal.SignalHandler? = null
 
+    @Volatile
+    private var resized = false
+
     private fun attach() {
         if (status != null || terminal.type == Terminal.TYPE_DUMB || terminal.type == Terminal.TYPE_DUMB_COLOR) return
         status = Status.getStatus(terminal)
-        // A resize outside readLine (mid-turn, in /settings) otherwise clears the row and never redraws it; JLine runs this on its signal thread.
-        winch = terminal.handle(Terminal.Signal.WINCH) { synchronized(this) { status?.let { it.resize(); show(state) } } }
+        // A resize outside readLine (mid-turn, in /settings) would otherwise clear the row and never redraw it. JLine runs this on its
+        // signal thread, where a draw could interleave with the main thread's bytes: so only mark; the next writer (show, LiveRegion, refresh) redraws.
+        winch = terminal.handle(Terminal.Signal.WINCH) { resized = true }
     }
 
     @Synchronized
     open fun show(state: BarState) {
         this.state = state
         val s = status?.takeIf { enabled } ?: return
+        if (resized) { resized = false; s.resize() }
         s.update(listOf(AttributedString.fromAnsi(barLine(state, consoleWidth(terminal.width)))))
     }
 
     @Synchronized
     open fun update(change: (BarState) -> BarState) = show(change(state).copy(mode = modeNow()))
+
+    /** For a writer about to put its own bytes on the terminal: draws the bar at the new width if a resize is waiting. */
+    open fun redrawIfResized() { if (resized) show(state) }
+
+    /**
+     * Redraws at the current width now; for the one caller that already holds the reader's monitor (see [SophiTerminal.afterResize]).
+     * ponytail: during a stretch where nothing else writes (a permission prompt waiting for a key) a resize leaves the bar at its
+     * old width until the next write; JLine's public API has no safe way to draw from the signal thread.
+     */
+    @Synchronized
+    open fun refresh() { if (status != null && enabled) { resized = true; show(state) } }
 
     @Synchronized
     open fun close() {

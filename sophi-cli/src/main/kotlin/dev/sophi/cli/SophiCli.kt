@@ -450,6 +450,9 @@ class SophiCli(
             }
         }
         val liveRegion = LiveRegion(liveRegionSink, height = { mordantTerminal.info.height }) { consoleWidth(sophiTerminal.width) }
+        // A resize is only marked on JLine's signal thread; the thread that writes next (this region, or readLine's own handler) redraws the bar.
+        liveRegion.beforeWrite = { bar?.redrawIfResized() }
+        sophiTerminal.afterResize = { bar?.refresh() }
         // Plugin hooks fire from AgentLoop itself, so this only has to mirror events out to a connected companion.
         val onEvent: suspend (dev.sophi.core.agent.TurnEvent) -> Unit = { event ->
             event.toHubEvent(session.id)?.let { hubClient?.publish(it) }

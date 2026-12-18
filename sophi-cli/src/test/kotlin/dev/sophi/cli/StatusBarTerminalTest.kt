@@ -32,16 +32,56 @@ class StatusBarTerminalTest : FunSpec({
         r.bar.close()
     }
 
-    test("a resize redraws the bar at the new width") {
+    test("a resize writes nothing on the signal thread; the next writer redraws the bar at the new width") {
         val r = Rig()
         r.bar.show(idle); r.written()
         r.term.setSize(Size(40, 24))
         r.term.raise(Terminal.Signal.WINCH)
+        r.written() shouldBe ""   // the handler only marks the bar; a draw here could interleave with the main thread's bytes
+        r.bar.show(idle)
         val after = r.written()
         after shouldContain "Idle"
         after shouldContain "…"
         after shouldNotContain "/settings"
         r.bar.close()
+    }
+
+    test("a live region's update redraws a resized bar first, in the same thread's bytes") {
+        val r = Rig()
+        r.bar.show(idle); r.written()
+        val sink = StringBuilder()
+        val live = LiveRegion(sink, width = { 40 }).also { it.beforeWrite = r.bar::redrawIfResized }
+        r.term.setSize(Size(40, 24))
+        r.term.raise(Terminal.Signal.WINCH)
+        live.update("hello")
+        val after = r.written()
+        after shouldContain "Idle"        // the bar was redrawn by the writer's own update
+        after shouldNotContain "/settings"
+        sink.toString() shouldBe "hello"
+        r.bar.close()
+    }
+
+    test("inside readLine a resize leaves the bar redrawn at the new width, not JLine's inverse ellipsis") {
+        val out = ByteArrayOutputStream()
+        val keys = java.io.PipedOutputStream()
+        val term = ExternalTerminal("t", "xterm-256color", java.io.PipedInputStream(keys), out, Charsets.UTF_8).also { it.setSize(Size(100, 24)) }
+        val bar = StatusBar(term, true, { "Ask before writes" }, "off")
+        val st = SophiTerminal(term).also { it.afterResize = bar::refresh }
+        bar.show(idle)
+        val line = java.util.concurrent.CompletableFuture.supplyAsync { st.readLine("> ") }
+        val until = System.currentTimeMillis() + 5_000
+        while (!out.toString(Charsets.UTF_8).endsWith("> ") && System.currentTimeMillis() < until) Thread.sleep(10)
+        out.reset()
+        term.setSize(Size(40, 24))
+        term.raise(Terminal.Signal.WINCH)
+        val after = out.toString(Charsets.UTF_8)
+        keys.write("\n".toByteArray()); keys.flush()
+        line.get(5, java.util.concurrent.TimeUnit.SECONDS)
+        // JLine's own redraw of the old text ends in an inverse ellipsis; the last thing written on the bar row must be our plain one.
+        val lastDraw = after.substringAfterLast("\u001b[24;1H")
+        lastDraw shouldContain "…"
+        lastDraw shouldNotContain "\u001b[7m"
+        bar.close()
     }
 
     test("a tool name with an escape or a newline cannot reach the pinned row") {
