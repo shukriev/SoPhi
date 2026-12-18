@@ -58,7 +58,7 @@
         <test.logconfig>${project.build.directory}/test-arcadedb-log.properties</test.logconfig>
         <test.jdkopts>-Djava.util.logging.config.file=${test.logconfig}</test.jdkopts>
         <kotlin.version>2.4.0</kotlin.version>
-        <spring-boot.version>4.0.5</spring-boot.version>
+        <spring-boot.version>4.0.11</spring-boot.version>
         <spring-ai.version>2.0.0-RC1</spring-ai.version>
         <coroutines.version>1.11.0</coroutines.version>
         <serialization.version>1.7.0</serialization.version>
@@ -116,6 +116,33 @@
                 <groupId>org.antlr</groupId>
                 <artifactId>antlr4-runtime</artifactId>
                 <version>4.9.1</version>
+            </dependency>
+            <!-- Boot 4.0.x still manages HttpComponents 5.5.2/5.3.6 (CVE-2026-64607, -54399, -54428). -->
+            <dependency>
+                <groupId>org.apache.httpcomponents.client5</groupId>
+                <artifactId>httpclient5</artifactId>
+                <version>5.6.6</version>
+            </dependency>
+            <dependency>
+                <groupId>org.apache.httpcomponents.core5</groupId>
+                <artifactId>httpcore5</artifactId>
+                <version>5.4.4</version>
+            </dependency>
+            <dependency>
+                <groupId>org.apache.httpcomponents.core5</groupId>
+                <artifactId>httpcore5-h2</artifactId>
+                <version>5.4.4</version>
+            </dependency>
+            <!-- ArcadeDB 26.7.x still ships lz4-java 1.11.1 and snappy-java 1.1.10.8 (GHSA-mcr4-qmvw-px4g, GHSA-gwq9-9ffj-mvrv et al.). -->
+            <dependency>
+                <groupId>at.yawk.lz4</groupId>
+                <artifactId>lz4-java</artifactId>
+                <version>1.11.4</version>
+            </dependency>
+            <dependency>
+                <groupId>org.xerial.snappy</groupId>
+                <artifactId>snappy-java</artifactId>
+                <version>1.1.10.9</version>
             </dependency>
             <!-- Sophi internal modules -->
             <dependency>

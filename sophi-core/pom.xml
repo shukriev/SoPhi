@@ -37,7 +37,7 @@
         <dependency>
             <groupId>org.jsoup</groupId>
             <artifactId>jsoup</artifactId>
-            <version>1.19.1</version>
+            <version>1.23.2</version>
         </dependency>
         <!-- code_mode: sandboxed JavaScript. 1.6 MB, MPL-2.0, no transitive dependencies. GraalJS was ~62 MB (see the
              exclusions in sophi-store/pom.xml); its community edition has no CPU or memory limit either. -->

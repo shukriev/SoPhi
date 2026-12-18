@@ -33,11 +33,11 @@
             <artifactId>kotlinx-serialization-json</artifactId>
             <version>${serialization.version}</version>
         </dependency>
-        <!-- Snowball English stemmer only. Must stay the version arcadedb-engine 26.5.1 declares. -->
+        <!-- Snowball English stemmer only. Must stay the version arcadedb-engine 26.7.2 declares. -->
         <dependency>
             <groupId>org.apache.lucene</groupId>
             <artifactId>lucene-analysis-common</artifactId>
-            <version>10.4.0</version>
+            <version>10.5.0</version>
         </dependency>
         <dependency>
             <groupId>io.kotest</groupId>
