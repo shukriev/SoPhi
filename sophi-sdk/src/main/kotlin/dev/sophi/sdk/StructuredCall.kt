@@ -23,14 +23,17 @@ public fun interface StructuredAudit {
     public fun record(r: StructuredCallRecord)
 }
 
-/** The model's answer still did not match the schema after the retry. [lastOutput] is its final answer. */
+/**
+ * The model's answer still did not match the schema after the retry. [lastOutput] is its final answer:
+ * raw model text, so it must never be logged. The exception message holds no model text.
+ */
 public class StructuredOutputException(message: String, public val lastOutput: String) : RuntimeException(message)
 
 /**
  * One-shot, schema-validated JSON completion straight against an [LLMProvider]: no session, no
  * transcript, no files. One retry with the validator's errors if the first answer does not match.
  */
-public class StructuredCall(
+public class StructuredCall @JvmOverloads constructor(
     private val provider: LLMProvider,
     private val model: String,
     private val audit: StructuredAudit = StructuredAudit {},
@@ -56,6 +59,11 @@ public class StructuredCall(
                     outTokens += response.usage.outputTokens
                     last = stripFence(response.content)
                     validate(schema, last)
+                }
+                is LLMResponse.Error -> {
+                    last = ""
+                    // type name only: the message may echo request or model text
+                    "the provider returned an error (${(response.cause ?: response)::class.java.simpleName})"
                 }
                 else -> {
                     last = ""
@@ -87,8 +95,11 @@ public class StructuredCall(
     private fun validate(schema: com.networknt.schema.JsonSchema, text: String): String {
         val node = try {
             mapper.readTree(text) ?: return "empty answer"
+        } catch (e: com.fasterxml.jackson.core.JsonProcessingException) {
+            // location only: Jackson's message can quote a token of the model's output
+            return "not valid JSON (line ${e.location?.lineNr}, column ${e.location?.columnNr})"
         } catch (e: Exception) {
-            return "not valid JSON (${e.message?.lineSequence()?.first()})"
+            return "not valid JSON"
         }
         return schema.validate(node).joinToString("; ") { it.message }
     }

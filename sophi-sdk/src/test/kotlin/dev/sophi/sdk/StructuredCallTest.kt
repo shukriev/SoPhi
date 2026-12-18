@@ -81,6 +81,30 @@ class StructuredCallTest : FunSpec({
         requests[1].messages.map { it.role } shouldBe listOf(MessageRole.USER, MessageRole.USER)
     }
 
+    test("invalid JSON message carries line and column only, never model text") {
+        val p = ScriptedProvider("SECRETTOKEN {", "SECRETTOKEN {")
+        val e = shouldThrow<StructuredOutputException> { runBlocking { call(p).call("s", "u", schema) } }
+        e.message!!.contains("SECRETTOKEN") shouldBe false
+        e.message!! shouldContain "not valid JSON (line 1, column"
+        p.requests[1].messages.last().content.contains("SECRETTOKEN") shouldBe false
+    }
+
+    test("a provider error names its type, not its message, in the exception") {
+        val p = object : LLMProvider {
+            override val name = "fake"
+            override suspend fun complete(request: CompletionRequest): LLMResponse =
+                LLMResponse.Error("secret detail", java.net.ConnectException("refused"))
+            override fun stream(request: CompletionRequest): Flow<StreamEvent> = emptyFlow()
+        }
+        val e = shouldThrow<StructuredOutputException> { runBlocking { StructuredCall(p, "m").call("s", "u", schema) } }
+        e.message!! shouldContain "ConnectException"
+        e.message!!.contains("secret detail") shouldBe false
+    }
+
+    test("Java callers can omit the defaulted constructor parameters") {
+        StructuredCall::class.java.getConstructor(LLMProvider::class.java, String::class.java).newInstance(ScriptedProvider(), "m")
+    }
+
     test("audit record has exactly the six metadata fields, no text") {
         StructuredCallRecord::class.java.declaredFields.filter { !it.isSynthetic }.map { it.name }.toSet() shouldBe
             setOf("model", "inputTokens", "outputTokens", "latencyMs", "attempts", "valid")
