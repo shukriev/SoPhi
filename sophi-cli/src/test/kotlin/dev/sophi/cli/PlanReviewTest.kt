@@ -25,40 +25,68 @@ class PlanReviewTest : FunSpec({
     val mask: (String) -> String = { it.replace("sekret-value-123", "[REDACTED:secret]") }
     val now = { at(2026, 11, 2, 10, 0) }
 
-    test("renderPlan lists reads, steps, rule marks and masks secrets") {
-        val text = renderPlan(plan(okta, github, reads = listOf(PlanRead("okta__find_user", """{"q":"jane"}""", "00u9f", viaHint = true))), mask)
-        text shouldContain "offboard jane@acme.com: 2 changes in 2 systems"
-        text shouldContain "Looked up (read-only, already ran):"
-        text shouldContain "okta find_user → 00u9f (read-only per server)"
-        text shouldContain "Changes waiting for you:"
-        text shouldContain "1 okta deactivate_user id=00u9f"
-        text shouldContain "2 github remove_org_member org=acme user=jdoe (allowed by your rule)"
-        text shouldNotContain "sekret-value-123"
+    val third = PlanStep(3, "slack__deactivate_user", """{"user":"U04"}""", RiskLevel.DESTRUCTIVE, false)
+    val plan3 = plan(okta, github, third)
+    fun review(p: ChangePlan = plan3, lines: List<String>, out: MutableList<String> = mutableListOf()) =
+        runBlocking { reviewPlan(p, ScriptedInputSource(lines), out::add, mask, now, zone) }
+
+    test("the block: title, aligned step rows, options A to D and the hint") {
+        val block = renderPlan(plan3, mask)
+        block.lines().first() shouldBe "● Plan first · 3 changes in 3 systems wait for you"
+        block shouldContain "1  okta    deactivate_user    id=00u9f token=[REDACTED:secret]"
+        block shouldContain "2  github  remove_org_member  org=acme user=jdoe (allowed by your rule)"
+        block shouldContain "[A] Approve all"; block shouldContain "[D] Cancel"; block shouldContain PLAN_HINT
+        block shouldNotContain "sekret-value-123"
     }
 
-    test("long values are cut in the list and shown whole with v") {
+    test("rows align: args start at one offset; a name past the cap is shown whole") {
+        val rows = renderPlan(plan3, mask).lines().filter { Regex("^┃ \\d  ").containsMatchIn(it) }
+        rows.size shouldBe 3
+        rows.map { r -> Regex("(id|org|user)=").find(r)!!.range.first }.distinct().size shouldBe 1
+        val long = "x".repeat(30)
+        renderPlan(plan(okta.copy(tool = "okta__$long")), mask) shouldContain "okta  $long  id=00u9f"
+    }
+
+    test("reads print above the block as read-only rows") {
+        val out = mutableListOf<String>()
+        review(plan(okta, github, reads = listOf(PlanRead("okta__find_user", "{}", "00u9f", viaHint = true))), listOf("s"), out)
+        out.first() shouldContain "okta find_user"
+        out.first() shouldContain "read-only per server"
+        out[1] shouldContain "Plan first"
+    }
+
+    test("long values are cut in the list and shown whole with b") {
         val long = okta.copy(args = """{"note":"${"x".repeat(80)}"}""")
         renderPlan(plan(long), mask) shouldNotContain "x".repeat(80)
         renderPlan(plan(long), mask, full = true) shouldContain "x".repeat(80)
     }
 
-    test("a one-step plan asks a single yes/no") {
+    test("a lone letter picks; c 2,3 and the old d 1,3 drop; a lone d cancels") {
         val out = mutableListOf<String>()
-        runBlocking { reviewPlan(plan(okta), ScriptedInputSource(listOf("y")), out::add, mask, now, zone) } shouldBe PlanChoice.Approve(emptySet())
-        out.joinToString("\n") shouldContain "Allow okta deactivate_user id=00u9f"
-        runBlocking { reviewPlan(plan(okta), ScriptedInputSource(listOf("n")), {}, mask, now, zone) } shouldBe PlanChoice.Cancel
-        runBlocking { reviewPlan(plan(okta), ScriptedInputSource(listOf("s")), {}, mask, now, zone) } shouldBe PlanChoice.Save
-    }
-
-    test("d then a approves without the dropped step") {
-        runBlocking { reviewPlan(plan(okta, github), ScriptedInputSource(listOf("d 1", "a")), {}, mask, now, zone) } shouldBe
-            PlanChoice.Approve(setOf(1))
-    }
-
-    test("v shows full arguments, masked") {
-        val out = mutableListOf<String>()
-        runBlocking { reviewPlan(plan(okta, github), ScriptedInputSource(listOf("v", "a")), out::add, mask, now, zone) }
+        review(lines = listOf("c 2", "a")) shouldBe PlanChoice.Approve(setOf(2))
+        review(lines = listOf("d 1,3", "a")) shouldBe PlanChoice.Approve(setOf(1, 3))
+        review(lines = listOf("d")) shouldBe PlanChoice.Cancel
+        review(lines = listOf("b", "a"), out = out) shouldBe PlanChoice.Approve(emptySet())
         out.joinToString("\n") shouldContain "token=[REDACTED:secret]"
+        review(lines = listOf("c", "a"), out = out)
+        out.joinToString("\n") shouldContain "Which steps? For example: c 2,3"
+        review(lines = listOf("s")) shouldBe PlanChoice.Save
+        review(lines = listOf("zzz", "s"), out = out)
+        out.count { it == PLAN_HINT } shouldBe 1
+    }
+
+    test("a one-step plan: A approves, B saves, C cancels, end of input saves") {
+        val out = mutableListOf<String>()
+        review(plan(okta), listOf("a"), out) shouldBe PlanChoice.Approve(emptySet())
+        out.joinToString("\n") shouldContain "[A] Approve"
+        out.joinToString("\n") shouldContain "[B] Save for later"
+        out.joinToString("\n") shouldContain "[C] Cancel"
+        review(plan(okta), listOf("y")) shouldBe PlanChoice.Approve(emptySet())
+        review(plan(okta), listOf("b")) shouldBe PlanChoice.Save
+        review(plan(okta), listOf("c")) shouldBe PlanChoice.Cancel
+        review(plan(okta), listOf("n")) shouldBe PlanChoice.Cancel
+        review(plan(okta), listOf("")) shouldBe PlanChoice.Save
+        review(plan(okta), emptyList()) shouldBe PlanChoice.Save
     }
 
     test("t parses a time and schedules") {

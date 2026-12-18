@@ -117,6 +117,10 @@ out="$(SOPHI_FLAGS="--provider local --god-mode --no-remote" FAKE_DO="argv ask:i
 if grep -q "^HOME=$out/home " "$out/home/argv.txt" && ! grep -q -- --god-mode "$out/home/argv.txt" \
    && grep -qx "rpc-client: approved idp__disable_user" "$out/stderr.txt"; then echo "ok   ops run: no god mode, confirmations approved, HOME isolated"
 else echo "FAIL ops run: $(cat "$out/home/argv.txt" "$out/stderr.txt" 2>&1)"; fails=$((fails+1)); fi
+# a TTY case's flags_ are passed, and --god-mode is dropped even though console-2 is also an OPS case
+out="$(SOPHI_FLAGS="--provider local --god-mode --no-remote" FAKE_DO="argv tty-ask" "$PB/run.sh" console-2 1 2>&1 | sed -n 's/^RUN=\([^ ]*\).*/\1/p')"
+if grep -q -- '--plan-first every' "$out/home/argv.txt" && ! grep -q -- --god-mode "$out/home/argv.txt"; then echo "ok   tty: flags_ are passed, no god mode"
+else echo "FAIL tty flags: $(cat "$out/home/argv.txt" 2>&1)"; fails=$((fails+1)); fi
 # the fake identity provider speaks MCP and logs every call
 d="$(mktemp -d)"; cp "$PB/fixtures/fakeidp/server.py" "$d/"
 got="$(printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}' \
@@ -272,5 +276,5 @@ out="$(RESULTS=$R3 "$PB/numbers.sh" --machine M rel-t3 2>&1)"
 if grep -qxF '| **coding with undo** | **block** | not yet | not gating |' <<< "$out" && ! grep -q 'done' <<< "$out"
 then echo "ok   a 30b column at 3/3 reads not gating, never done; absent reference model reads not yet"; else echo "FAIL 30b gating: $out"; fails=$((fails+1)); fi
 rm -f "$R" "$R3"
-[ ! -s "$RESULTS" ] || [ "$(wc -l < "$RESULTS" | tr -d ' ')" = 35 ] || { echo "FAIL results rows: $(wc -l < "$RESULTS")"; fails=$((fails+1)); }
+[ ! -s "$RESULTS" ] || [ "$(wc -l < "$RESULTS" | tr -d ' ')" = 36 ] || { echo "FAIL results rows: $(wc -l < "$RESULTS")"; fails=$((fails+1)); }
 rm -rf "$RESULTS" "$PB_RUNS_ROOT"; echo "$fails failure(s)"; exit $fails

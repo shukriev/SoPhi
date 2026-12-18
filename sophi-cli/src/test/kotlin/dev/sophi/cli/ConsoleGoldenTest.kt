@@ -84,4 +84,22 @@ class ConsoleGoldenTest : FunSpec({
             assertGolden("ask-user", rec.output().trimEnd('\n'))
         }
     }
+
+    test("plan-first") {
+        withDslPalette {
+            fun step(n: Int, tool: String, args: String) = dev.sophi.core.dryrun.PlanStep(n, tool, args, dev.sophi.core.tools.RiskLevel.DESTRUCTIVE, false)
+            val steps = listOf(
+                step(1, "okta__deactivate_user", """{"id":"00u9f…"}"""),
+                step(2, "github__remove_org_member", """{"org":"acme","user":"jdoe"}"""),
+                step(3, "slack__deactivate_user", """{"user":"U04…"}"""))
+            val read = dev.sophi.core.dryrun.PlanRead("okta__find_user", "{}", "00u9f…", viaHint = false)
+            val plan = dev.sophi.core.dryrun.ChangePlan("plan_g", 1L, "offboard jane@acme.com", "s1", reads = listOf(read), steps = steps)
+            val out = mutableListOf<String>()
+            kotlinx.coroutines.runBlocking { reviewPlan(plan, ScriptedInputSource(listOf("a")), out::add, { it }, width = 112) }
+            out += paint(Role.F, YOU_PROMPT) + " A"
+            steps.forEach { out += resultLine(plan, dev.sophi.core.dryrun.StepResult(it.n, "ok", "done")) }
+            out += planSummary(plan.copy(results = steps.map { dev.sophi.core.dryrun.StepResult(it.n, "ok", "done") }))
+            assertGolden("plan-first", out.joinToString("\n"))
+        }
+    }
 })

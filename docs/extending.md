@@ -47,17 +47,30 @@ Stored values never reach the model: they're masked as `[REDACTED:secret]` in ev
 When a task wants to change something in another system (an MCP tool that isn't read-only), Sophi doesn't do it and doesn't stop to ask either. It records the change and carries on: lookups still run, so the plan has real ids and names. At the end of the turn you see one plan:
 
 ```
-offboard jane@acme.com: 3 changes in 3 systems
-Looked up (read-only, already ran):
-  okta find_user → 00u9f… (read-only per server)
-Changes waiting for you:
-  1 okta deactivate_user id=00u9f…
-  2 github remove_org_member org=acme user=jdoe (allowed by your rule)
-  3 slack deactivate_user user=U04…
-[a] approve all  [v] view arguments  [d 1,2] drop steps  [t 18:00] run at a time  [s] save for later  [n] cancel
+✓ okta find_user                                                                          read-only, ran at once
+    → 00u9f…
+● Plan first · 3 changes in 3 systems wait for you
+┃
+┃ 1  okta    deactivate_user    id=00u9f…
+┃ 2  github  remove_org_member  org=acme user=jdoe
+┃ 3  slack   deactivate_user    user=U04…
+┃
+┃  A  Approve all
+┃  B  View arguments
+┃  C  Drop steps…
+┃  D  Cancel
+┃
+  t 18:00 runs it later · s saves it for later
+you › A
+✓ okta    deactivate_user    done
+✓ github  remove_org_member  done
+✓ slack   deactivate_user    done
+3 of 3 changes done · each one is in the audit log
 ```
 
-Nothing changes before you approve, even calls a permission rule or grant would allow. Approving replays exactly those calls (same tools, same arguments) with no model involved, stopping at the first failure; each call is in the audit log with its plan and step. A plan with one change shows the usual allow prompt instead. `t` approves it now and runs it later from the scheduler; a recurring scheduled task that wants to change something leaves a pending plan and tells you instead.
+Keys: `a` approves all, `b` (or `v`) views the arguments, `c 2,3` drops steps (the older `d 1,3` still works), a lone `d` or `n` cancels, `s` saves it for later, `t 18:00` approves it now and runs it at that time. After a run each step gets a row, and the last line says how many of the changes are done. `sophi plans show <id>` prints the title, the step rows, the status and, after a run, what each step did.
+
+Nothing changes before you approve, even calls a permission rule or grant would allow. Approving replays exactly those calls (same tools, same arguments) with no model involved, stopping at the first failure; each call is in the audit log with its plan and step. A plan with one change offers `[A] Approve [B] Save for later [C] Cancel` instead. `t` approves it now and runs it later from the scheduler; a recurring scheduled task that wants to change something leaves a pending plan and tells you instead.
 
 `sophi plans` lists plans; `sophi plans show|approve|run|cancel <id>` (or `/plans ...` in a session). Plans live in `~/.sophi/plans`. Settings (`/settings`): `plan-first` = `outside` (default) / `every` (local changes too) / `off`, and `trust-read-only-hints` (default on: a tool its MCP server marks read-only runs without asking in these turns; list lookups in `safeTools` to rely on your own word instead). Scheduled runs use the servers in `~/.sophi/mcp.json`. SDK: `RuntimeBuilder.planFirst(mode)`, `TurnEvent.PlanReady`, `SophiRuntime.approvePlan` / `runPlan` / `cancelPlan` / `schedulePlan` / `planFirstScope`.
 

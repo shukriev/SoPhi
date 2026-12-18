@@ -41,32 +41,36 @@ private fun argsLine(args: String, full: Boolean): String {
     }
 }
 
-private fun stepLine(s: PlanStep, mask: (String) -> String, full: Boolean, dropped: Set<Int> = emptySet()): String {
-    val (system, tool) = systemAndTool(s.tool)
-    return mask("${s.n} $system $tool ${argsLine(s.args, full)}".trimEnd()) +
-        (if (s.allowedByRule) " (allowed by your rule)" else "") + (if (s.n in dropped) " (dropped)" else "")
+private const val COL_CAP = 24
+
+/** Widths of the system and tool columns: the longest in the plan, at most [COL_CAP]; a longer name is printed whole and runs past its column. */
+private fun columns(plan: ChangePlan): Pair<Int, Int> {
+    val st = plan.steps.map { systemAndTool(it.tool) }
+    return minOf(COL_CAP, st.maxOfOrNull { it.first.length } ?: 0) to minOf(COL_CAP, st.maxOfOrNull { it.second.length } ?: 0)
 }
 
-internal fun renderPlan(plan: ChangePlan, mask: (String) -> String, full: Boolean = false, dropped: Set<Int> = emptySet()): String = buildString {
+private fun stepRow(plan: ChangePlan, s: PlanStep, mask: (String) -> String, full: Boolean, dropped: Set<Int>): String {
+    val (sw, tw) = columns(plan)
+    val (system, tool) = systemAndTool(s.tool)
+    return modelLine(mask("${s.n}  ${system.padEnd(sw)}  ${tool.padEnd(tw)}  ${argsLine(s.args, full)}".trimEnd())) +
+        (if (s.allowedByRule) paint(Role.F, " (allowed by your rule)") else "") + (if (s.n in dropped) paint(Role.F, " (dropped)") else "")
+}
+
+const val PLAN_HINT = "t 18:00 runs it later · s saves it for later"
+
+internal fun renderPlan(plan: ChangePlan, mask: (String) -> String, full: Boolean = false, dropped: Set<Int> = emptySet(), prompt: Boolean = true): String {
     val systems = plan.steps.map { systemAndTool(it.tool).first }.distinct().size
     val n = plan.steps.size
-    appendLine("${plan.task}: $n change${if (n == 1) "" else "s"} in $systems system${if (systems == 1) "" else "s"}")
-    if (plan.reads.isNotEmpty()) {
-        appendLine("Looked up (read-only, already ran):")
-        plan.reads.forEach { r ->
-            val (system, tool) = systemAndTool(r.tool)
-            appendLine("  " + mask("$system $tool → ${r.result.lineSequence().first().take(VALUE_CUT)}") + if (r.viaHint) " (read-only per server)" else "")
-        }
-    }
-    appendLine("Changes waiting for you:")
-    plan.steps.forEach { appendLine("  " + stepLine(it, mask, full, dropped)) }
-}.trimEnd()
+    val title = "Plan first · $n change${if (n == 1) "" else "s"} in $systems system${if (systems == 1) "" else "s"}${if (!prompt) "" else if (n == 1) " waits for you" else " wait for you"}"
+    val options = if (!prompt) emptyList() else if (n == 1) listOf(Option('A', "Approve"), Option('B', "Save for later"), Option('C', "Cancel"))
+    else listOf(Option('A', "Approve all"), Option('B', "View arguments"), Option('C', "Drop steps…"), Option('D', "Cancel"))
+    return needsYou(title, plan.steps.map { stepRow(plan, it, mask, full, dropped) }, options, if (n == 1 || !prompt) "" else PLAN_HINT)
+}
 
 /** The lookups a plan-first turn ran on their server's word alone, when it changed nothing. */
 internal fun hintedReadsLine(reads: List<dev.sophi.core.dryrun.PlanRead>): String =
     "Ran without asking (its server says read-only): " + reads.map { systemAndTool(it.tool) }.distinct().joinToString(", ") { (s, t) -> "$s $t" }
 
-private const val KEYS = "[a] approve all  [v] view arguments  [d 1,2] drop steps  [t 18:00] run at a time  [s] save for later  [n] cancel"
 private val DATE_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
 
 /** `HH:mm` (today, or tomorrow once that's past) or `yyyy-MM-dd HH:mm`, in [zone]; null if neither. */
@@ -83,18 +87,22 @@ internal fun parseRunAt(text: String, nowMs: Long, zone: ZoneId): Long? {
 internal suspend fun reviewPlan(
     plan: ChangePlan, input: InputSource, output: (String) -> Unit, mask: (String) -> String,
     nowMs: () -> Long = System::currentTimeMillis, zone: ZoneId = ZoneId.systemDefault(),
+    width: Int = consoleWidth(runCatching { com.github.ajalt.mordant.terminal.Terminal().info.width }.getOrDefault(0)),
 ): PlanChoice {
+    plan.reads.forEach { r ->
+        val (system, tool) = systemAndTool(r.tool)
+        output(toolRow(modelLine("$system $tool"), "{}", mask(r.result), false, 0, if (r.viaHint) "read-only per server" else "read-only, ran at once", width))
+    }
+    output(renderPlan(plan, mask))
     if (plan.steps.size == 1) {
-        output("Allow ${stepLine(plan.steps.single(), mask, full = false).substringAfter(' ')}? [y/n/s=save for later]")
         return when (input.readLine()?.trim()?.lowercase()) {
-            "y", "yes" -> PlanChoice.Approve(emptySet())
-            "n", "no" -> PlanChoice.Cancel
-            else -> PlanChoice.Save
+            "a", "y", "yes" -> PlanChoice.Approve(emptySet())
+            "c", "n", "no", "d" -> PlanChoice.Cancel
+            else -> PlanChoice.Save // b, s, anything else, end of input
         }
     }
     var dropped = emptySet<Int>()
     var full = false
-    output(renderPlan(plan, mask, full, dropped)); output(KEYS)
     while (true) {
         val line = input.readLine()?.trim() ?: return PlanChoice.Save
         val (cmd, rest) = line.substringBefore(' ').lowercase() to line.substringAfter(' ', "").trim()
@@ -102,32 +110,41 @@ internal suspend fun reviewPlan(
             "a" -> return PlanChoice.Approve(dropped)
             "s" -> return PlanChoice.Save
             "n" -> return PlanChoice.Cancel
-            "v" -> { full = !full; output(renderPlan(plan, mask, full, dropped)) }
-            "d" -> {
+            "b", "v" -> { full = !full; output(renderPlan(plan, mask, full, dropped)) }
+            "c", "d" -> {
                 val wanted = rest.split(',', ' ').mapNotNull { it.trim().toIntOrNull() }.filter { n -> plan.steps.any { it.n == n } }.toSet()
-                if (wanted.isEmpty()) output("Which steps? For example: d 1,3") else {
-                    dropped = dropped + wanted
-                    if (dropped.size == plan.steps.size) { output("That drops every step — nothing would run."); dropped = dropped - wanted }
-                    output(renderPlan(plan, mask, full, dropped))
+                when {
+                    wanted.isNotEmpty() -> {
+                        dropped = dropped + wanted
+                        if (dropped.size == plan.steps.size) { output("That drops every step — nothing would run."); dropped = dropped - wanted }
+                        output(renderPlan(plan, mask, full, dropped))
+                    }
+                    cmd == "d" && rest.isEmpty() -> return PlanChoice.Cancel
+                    else -> output("Which steps? For example: c 2,3")
                 }
             }
             "t" -> parseRunAt(rest, nowMs(), zone)?.let { return PlanChoice.RunAt(it, dropped) }
                 ?: output("When? HH:mm (today, or tomorrow if that's past) or yyyy-MM-dd HH:mm")
-            else -> output(KEYS)
+            else -> output(PLAN_HINT)
         }
     }
 }
 
-private fun resultLine(plan: ChangePlan, r: StepResult): String {
-    val step = plan.steps.firstOrNull { it.n == r.n }
-    val (system, tool) = step?.let { systemAndTool(it.tool) } ?: ("" to "")
+internal fun resultLine(plan: ChangePlan, r: StepResult): String {
+    val (sw, tw) = columns(plan)
+    val (system, tool) = plan.steps.firstOrNull { it.n == r.n }?.let { systemAndTool(it.tool) } ?: ("" to "")
+    val cols = "${modelLine(system).padEnd(sw)}  ${modelLine(tool).padEnd(tw)}"
     return when (r.outcome) {
-        "ok" -> "✓ ${r.n} $system $tool"
-        "error" -> "✗ ${r.n} $system $tool: ${r.result.removePrefix("Error: ").take(200)}"
-        "cancelled" -> "? ${r.n} $system $tool stopped mid-call — it may have run"
-        else -> "· ${r.n} $system $tool not run"
+        "ok" -> paint(Role.OK, "✓") + " $cols  " + paint(Role.F, "done")
+        "error" -> paint(Role.DEL, "✗ $cols  ${modelLine(r.result.removePrefix("Error: ").take(200))}")
+        "cancelled" -> paint(Role.M, "? $cols  stopped mid-call, it may have run")
+        else -> paint(Role.F, "· $cols  not run")
     }
 }
+
+/** The last line of a run: how many of the plan's changes are done. */
+internal fun planSummary(p: ChangePlan): String =
+    paint(Role.F, "${p.results.count { it.outcome == "ok" }} of ${p.results.size} changes done · each one is in the audit log")
 
 /** Carries out [choice]: approve and replay (ESC stops it), schedule, keep, or cancel. */
 internal suspend fun applyPlanChoice(
@@ -143,10 +160,10 @@ internal suspend fun applyPlanChoice(
             runtime.approvePlan(plan.id, choice.dropped)
             runtime.schedulePlan(plan.id, choice.atMs)
             val at = java.time.Instant.ofEpochMilli(choice.atMs).atZone(ZoneId.systemDefault()).format(DATE_TIME)
-            output("Scheduled for $at — runs if `sophi schedule daemon` (or the launchd job) is running. sophi plans show ${plan.id}")
+            output(paint(Role.F, "Scheduled for $at — runs if `sophi schedule daemon` (or the launchd job) is running. sophi plans show ${plan.id}"))
         }
-        PlanChoice.Save -> output("Saved: sophi plans show ${plan.id}")
-        PlanChoice.Cancel -> { runtime.cancelPlan(plan.id); output("Cancelled; nothing ran.") }
+        PlanChoice.Save -> output(paint(Role.F, "Saved: sophi plans show ${plan.id}"))
+        PlanChoice.Cancel -> { runtime.cancelPlan(plan.id); output(paint(Role.F, "Cancelled; nothing ran.")) }
     }
 }
 
@@ -160,9 +177,14 @@ internal suspend fun runApprovedPlan(
     try {
         val done = run.await()
         done.results.filter { it.outcome == "not-run" }.forEach { output(resultLine(done, it)) }
+        output(planSummary(done))
     } catch (e: CancellationException) {
         if (!run.isCancelled) throw e
         output("Stopped. What ran: sophi plans show $id")
+        runtime.plan(id)?.let { p -> // the replayer saved the in-flight step as cancelled and the rest as not-run
+            p.results.filter { it.outcome == "cancelled" || it.outcome == "not-run" }.forEach { output(resultLine(p, it)) }
+            output(planSummary(p))
+        }
     } catch (e: Exception) {
         output("Couldn't run the plan: ${e.message}")
     } finally {
