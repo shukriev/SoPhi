@@ -35,6 +35,13 @@ public class SophiJava(public val runtime: SophiRuntime) : AutoCloseable {
     }
 
     public companion object {
+        private val structuredScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+        /** One-shot schema-validated completion; see [StructuredCall]. Needs no runtime or session. */
+        @JvmStatic public fun structured(
+            call: StructuredCall, system: String, user: String, schemaJson: String,
+        ): CompletableFuture<String> = structuredScope.future { call.call(system, user, schemaJson) }
+
         /** Builds the runtime: set the provider, model and contextWindowTokens on the builder in [configure]. */
         @JvmStatic public fun build(configure: Consumer<RuntimeBuilder>): SophiJava =
             SophiJava(RuntimeBuilder().also(configure::accept).build())
