@@ -16,7 +16,7 @@ data class BarState(val activity: Activity, val mode: String, val planFirst: Str
 internal fun barLine(state: BarState, width: Int): String {
     val parts = mutableListOf<Pair<Role, String>>()
     when (val a = state.activity) {
-        is Activity.Running -> { parts += Role.P to "●"; parts += Role.F to " Running" + (a.what?.let { " · $it" } ?: "") }
+        is Activity.Running -> { parts += Role.P to "●"; parts += Role.F to " Running" + (a.what?.let { " · ${modelLine(it)}" } ?: "") }
         is Activity.NeedsYou -> { parts += Role.BAR to "●"; parts += Role.NY to " Needs you · ${a.what}" }
         Activity.Idle -> { parts += Role.F to "●"; parts += Role.F to " Idle" }
     }
@@ -75,8 +75,13 @@ open class StatusBar(
     // Nothing is drawn until the first show: a start that fails before the REPL leaves the terminal untouched.
     init { on = enabled; if (enabled) attach() }
 
+    private var winch: Terminal.SignalHandler? = null
+
     private fun attach() {
-        if (status == null && terminal.type != Terminal.TYPE_DUMB && terminal.type != Terminal.TYPE_DUMB_COLOR) status = Status.getStatus(terminal)
+        if (status != null || terminal.type == Terminal.TYPE_DUMB || terminal.type == Terminal.TYPE_DUMB_COLOR) return
+        status = Status.getStatus(terminal)
+        // A resize outside readLine (mid-turn, in /settings) otherwise clears the row and never redraws it; JLine runs this on its signal thread.
+        winch = terminal.handle(Terminal.Signal.WINCH) { synchronized(this) { status?.let { it.resize(); show(state) } } }
     }
 
     @Synchronized
@@ -91,7 +96,10 @@ open class StatusBar(
 
     @Synchronized
     open fun close() {
-        status?.close()
+        // hide() first: it clears the row and forgets the drawn text, so a later enable pins the row again.
+        status?.let { it.hide(); it.close(); terminal.flush() }
         status = null
+        winch?.let { terminal.handle(Terminal.Signal.WINCH, it) }
+        winch = null
     }
 }

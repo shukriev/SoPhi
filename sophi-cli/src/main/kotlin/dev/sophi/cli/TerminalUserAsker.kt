@@ -27,9 +27,10 @@ class TerminalUserAsker(private val terminal: Terminal, private val input: Input
             else -> "Type a letter · Esc skips"
         }
         val options = q.choices.mapIndexed { i, c -> Option('A' + i, c.label, c.description) }
-        terminal.println(needsYou(q.text, emptyList(), options, hint))
-        statusBar?.update { it.copy(activity = Activity.NeedsYou("answer")) }
-        try { return read(q, hint) } finally { statusBar?.update { it.copy(activity = Activity.Running(null)) } }
+        return statusBar.asking("answer") {
+            terminal.println(needsYou(q.text, emptyList(), options, hint))
+            read(q, hint)
+        }
     }
 
     private suspend fun read(q: UserQuestion, hint: String): Answer {

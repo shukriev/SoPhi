@@ -22,11 +22,12 @@ class LiveRegion(
         lastLineCount = 0
     }
 
+    // Erase-below (ESC[0J) would also wipe a pinned status row; clear only this region's own lines, from the last up.
     private fun repositionForRewrite() {
         if (lastLineCount == 0) return
         out.append("\r")
-        if (lastLineCount > 1) out.append("[${lastLineCount - 1}A")
-        out.append("[0J")
+        repeat(lastLineCount - 1) { out.append("\u001b[2K\u001b[1A") }
+        out.append("\u001b[2K")
     }
 
     private fun flushIfPossible() {

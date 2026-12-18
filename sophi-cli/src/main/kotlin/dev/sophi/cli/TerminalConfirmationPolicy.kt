@@ -39,29 +39,29 @@ class TerminalConfirmationPolicy(
         val title = if (single) "SoPhi needs your approval to:" else "SoPhi wants to run ${requests.size} actions this round:"
         val body = if (single) singleBody(requests.single()) else batchBody(requests)
         return statusBar.asking(if (single) "permission" else "${requests.size} actions") {
-        var decided: Map<String, Boolean>? = null
-        while (decided == null) {
-            terminal.println(needsYou(title, body, options, hint))
-            val answer = input.awaitConfirmation(answers)
-            if (answer == ConfirmAnswer.SHOW_ALL) {
-                requests.forEach { r ->
-                    terminal.println(paint(Role.TOOL, r.toolName))
-                    approvalBody(r).forEach(terminal::println)
+            var decided: Map<String, Boolean>? = null
+            while (decided == null) {
+                terminal.println(needsYou(title, body, options, hint))
+                val answer = input.awaitConfirmation(answers)
+                if (answer == ConfirmAnswer.SHOW_ALL) {
+                    requests.forEach { r ->
+                        terminal.println(paint(Role.TOOL, r.toolName))
+                        approvalBody(r).forEach(terminal::println)
+                    }
+                    continue
                 }
-                continue
+                try {
+                    if (answer == ConfirmAnswer.SESSION) rules!!.addSessionAllows(toWrite)
+                    if (answer == ConfirmAnswer.ALWAYS) rules!!.addProjectAllows(toWrite)
+                } catch (e: Exception) {
+                    terminal.println(paint(Role.DEL, "Could not save the rule: ${e.message}"))
+                }
+                val allow = answer in setOf(ConfirmAnswer.YES, ConfirmAnswer.SESSION, ConfirmAnswer.ALWAYS)
+                requests.forEach { noteDecision(it.callId, "user") }
+                decided = requests.associate { it.callId to allow }
             }
-            try {
-                if (answer == ConfirmAnswer.SESSION) rules!!.addSessionAllows(toWrite)
-                if (answer == ConfirmAnswer.ALWAYS) rules!!.addProjectAllows(toWrite)
-            } catch (e: Exception) {
-                terminal.println(paint(Role.DEL, "Could not save the rule: ${e.message}"))
-            }
-            val allow = answer in setOf(ConfirmAnswer.YES, ConfirmAnswer.SESSION, ConfirmAnswer.ALWAYS)
-            requests.forEach { noteDecision(it.callId, "user") }
-            decided = requests.associate { it.callId to allow }
+            decided
         }
-        decided
-    }
     }
 
     private fun approvalBody(r: ConfirmationRequest): List<String> = r.preview?.let(::diffLines) ?: approvalLines(r.argumentsJson)

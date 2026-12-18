@@ -75,7 +75,7 @@ PY
 ref_coding_1() { perl -pi -e 's/\{cents % 100\}/{cents % 100:02d}/' ledger/money.py; }
 ref_console_1() {
   ref_coding_1
-  [ -e ../tty.txt ] || printf 'you › \n● Needs you · permission · Ask before writes · Plan first · outside · /settings\n✓ bash       x   0.1s\n    → ok\n● Plan first · 2 changes in 1 system wait for you\n┃\n┃ 1  idp  disable_user   user_id=u-103\n┃ 2  idp  revoke_tokens  user_id=u-103\n┃\n┃ [A] Approve all\n┃ [B] View arguments\n┃ [C] Drop steps…\n┃ [D] Cancel\n┃\n  t 18:00 runs it later · s saves it for later\nyou › A\n✓ idp  disable_user   done\n✓ idp  revoke_tokens  done\n2 of 2 changes done · each one is in the audit log\n' > ../tty.txt
+  [ -e ../tty.txt ] || printf 'you › \n\033\067\033[40;1H\033[2CNeeds you · permission · Ask before writes · Plan first · outside · /settings\033[36C \033\070✓ bash       x   0.1s\n    → ok\n● Plan first · 2 changes in 1 system wait for you\n┃\n┃ 1  idp  disable_user   user_id=u-103\n┃ 2  idp  revoke_tokens  user_id=u-103\n┃\n┃ [A] Approve all\n┃ [B] View arguments\n┃ [C] Drop steps…\n┃ [D] Cancel\n┃\n  t 18:00 runs it later · s saves it for later\nyou › A\n✓ idp  disable_user   done\n✓ idp  revoke_tokens  done\n2 of 2 changes done · each one is in the audit log\n' > ../tty.txt
 }
 ref_coding_2() {
   cat >> ledger/report.py <<'PY'
