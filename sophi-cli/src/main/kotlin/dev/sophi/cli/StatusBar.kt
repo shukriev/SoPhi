@@ -36,6 +36,19 @@ internal fun barLine(state: BarState, width: Int): String {
     }
 }
 
+/** A tool started or finished: Running, unless a prompt is open (a sibling call's event must not hide it). */
+internal fun BarState.runningTool(what: String?): BarState = if (activity is Activity.NeedsYou) this else copy(activity = Activity.Running(what))
+
+/**
+ * Runs [block] (a prompt a person answers) with the bar saying `Needs you · [what]`; afterwards, even when cancelled, the bar
+ * says Running(null), or what it said before when [restore] (the caller is not inside a running turn).
+ */
+internal suspend inline fun <T> StatusBar?.asking(what: String, restore: Boolean = false, block: () -> T): T {
+    var before: Activity = Activity.Running(null)
+    this?.update { if (restore) before = it.activity; it.copy(activity = Activity.NeedsYou(what)) }
+    try { return block() } finally { this?.update { it.copy(activity = before) } }
+}
+
 /**
  * The pinned last row (JLine's [Status]): what SoPhi is doing and what a person can change. Updated from several threads,
  * so every draw is synchronized; a disabled bar, or a terminal that can't pin a row, never touches the terminal.
@@ -50,18 +63,21 @@ open class StatusBar(
     private var state = BarState(Activity.Idle, modeNow(), planFirst, null, null)
 
     @Volatile
-    var enabled: Boolean = false
-        set(value) {
-            synchronized(this) {
-                field = value
-                if (value) {
-                    if (status == null && terminal.type != Terminal.TYPE_DUMB && terminal.type != Terminal.TYPE_DUMB_COLOR) status = Status.getStatus(terminal)
-                    show(state)
-                } else close()
-            }
+    private var on = false
+
+    var enabled: Boolean
+        get() = on
+        set(value) = synchronized(this) {
+            on = value
+            if (value) { attach(); show(state) } else close()
         }
 
-    init { this.enabled = enabled }
+    // Nothing is drawn until the first show: a start that fails before the REPL leaves the terminal untouched.
+    init { on = enabled; if (enabled) attach() }
+
+    private fun attach() {
+        if (status == null && terminal.type != Terminal.TYPE_DUMB && terminal.type != Terminal.TYPE_DUMB_COLOR) status = Status.getStatus(terminal)
+    }
 
     @Synchronized
     open fun show(state: BarState) {

@@ -111,8 +111,8 @@ class TurnController(
                         onEvent(event)
                         statusBar?.let { bar ->
                             when (event) {
-                                is TurnEvent.ToolCallStarted -> bar.update { it.copy(activity = Activity.Running(event.name)) }
-                                is TurnEvent.ToolCallFinished -> bar.update { it.copy(activity = Activity.Running(null)) }
+                                is TurnEvent.ToolCallStarted -> bar.update { it.runningTool(event.name) }
+                                is TurnEvent.ToolCallFinished -> bar.update { it.runningTool(null) }
                                 is TurnEvent.RoundUsage -> runtime.contextWindowTokens.takeIf { it > 0 }?.let { window ->
                                     bar.update { it.copy(contextPct = (event.usage.inputTokens.toLong() * 100 / window).toInt(), windowTokens = window) }
                                 }

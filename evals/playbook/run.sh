@@ -107,7 +107,7 @@ session() {
 # (script rejects a FIFO as stdin, hence the cat; a raw-key block after a 0.6 s grace; line-reading blocks get `A` + Enter), and `exit` after the last turn.
 # CSI, OSC (ended by BEL or ST), keypad-mode, the pinned status bar (`● Idle · … · /settings`, not a block); then per line keep only the text after the last CR (a spinner repaint
 # `\r ESC[0J` precedes a block with no newline). Same semantics as checks/console.py.
-STRIP=$'s/\x1b\\[[0-9;?]*[A-Za-z]//g; s/\x1b\\][^\x07\x1b]*(\x07|\x1b\\\\)//g; s/\x1b[=>]//g; s/● (Running|Idle|Needs you)[^●]* · \\/settings *//g'
+STRIP=$'s/\x1b\\[[0-9;?]*[A-Za-z]//g; s/\x1b\\][^\x07\x1b]*(\x07|\x1b\\\\)//g; s/\x1b[=>]//g; s/● (Running|Idle|Needs you) · [^●]*( · \\/settings *|…)//g'
 strip_tty() { sed -E "$STRIP" "$1" | sed $'s/\r*$//; s/.*\r//'; }
 tty_session() {
   local io pid turns=() l sent=0 answered=0 owned=0 txt cnt hdrs nh h

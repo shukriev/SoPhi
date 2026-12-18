@@ -14,7 +14,7 @@ try:
 except OSError as e:
     fail(str(e))
 text = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b[=>]", "", raw).replace("\r", "")
-BAR = re.compile(r"● (Running|Idle|Needs you)[^●]* · /settings *")
+BAR = re.compile(r"● (Running|Idle|Needs you) · [^●]*( · /settings *|…)")
 lines = BAR.sub("", text).split("\n")   # the pinned status bar is not a block header
 
 if "you ›" not in text: fail("no 'you ›' prompt")

@@ -368,7 +368,6 @@ class SophiCli(
             }
         ) }
         cliRef = cli
-        bar?.update { it }
         val session = cli.session
         val hubClient = cli.hubClient
         val learningPlugin = cli.runtime.learningPlugin
@@ -523,6 +522,7 @@ class SophiCli(
         val engine = TuiEngine(turnController, slashHandler, inputSource, hubMessages.takeIf { hubClient != null }, bar)
 
         try {
+            bar?.update { it }
             engine.run(session)
         } finally {
             // TuiEngine.run returns on both exit paths (exit/quit and EOF); record the outcome once.

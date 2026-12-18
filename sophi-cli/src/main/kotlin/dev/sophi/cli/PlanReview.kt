@@ -202,15 +202,14 @@ class PlanFirstHost internal constructor(private val runtime: SophiRuntime, priv
 
     /** Shows [plan] and carries out the choice; a replay's outcome is noted on [session], the host's live one. */
     suspend fun review(plan: ChangePlan, session: dev.sophi.core.session.AgentSession? = null) {
-        statusBar?.update { it.copy(activity = Activity.NeedsYou("plan")) }
         try {
-            applyPlanChoice(runtime, plan, reviewPlan(plan, input, output, runtime::maskSecrets), input, output, session)
+            statusBar.asking("plan", restore = true) {
+                applyPlanChoice(runtime, plan, reviewPlan(plan, input, output, runtime::maskSecrets), input, output, session)
+            }
         } catch (e: IllegalStateException) {
             output(e.message ?: "That plan can't be changed now") // e.g. approved or cancelled elsewhere meanwhile
         } catch (e: IllegalArgumentException) {
             output(e.message ?: "That plan can't be approved like that")
-        } finally {
-            statusBar?.update { it.copy(activity = Activity.Idle) }
         }
     }
 }

@@ -243,6 +243,17 @@ class TerminalConfirmationPolicyTest : FunSpec({
         out shouldContain "+line12"
         out shouldNotContain "+line13"
     }
+    test("a cancelled prompt puts the bar back to Running, and so does a cancelled loop-guard question") {
+        val bar = RecordingStatusBar()
+        val cancelling = object : InputSource by ScriptedInputSource(emptyList()) {
+            override suspend fun awaitConfirmation(options: List<ConfirmAnswer>): ConfirmAnswer = throw kotlinx.coroutines.CancellationException("remote answered")
+        }
+        runCatching { runBlocking { TerminalConfirmationPolicy(Terminal(terminalInterface = TerminalRecorder()), cancelling, statusBar = bar).confirm(listOf(bashRequest)) } }
+        bar.activities shouldBe listOf(Activity.NeedsYou("permission"), Activity.Running(null))
+        bar.activities.clear()
+        runCatching { runBlocking { TerminalLoopGuardPolicy(Terminal(terminalInterface = TerminalRecorder()), cancelling, bar).askToContinue("same call") } }
+        bar.activities shouldBe listOf(Activity.NeedsYou("stuck"), Activity.Running(null))
+    }
     test("the bar says Needs you before the answer and Running after; a batch counts its actions") {
         val bar = RecordingStatusBar()
         val one = TerminalConfirmationPolicy(Terminal(terminalInterface = TerminalRecorder()), ScriptedInputSource(emptyList(), confirmAnswers = listOf(ConfirmAnswer.NO)), statusBar = bar)
