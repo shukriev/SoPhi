@@ -34,4 +34,4 @@ for l in lines:
         fail("line wider than 112: %r" % l[:40])
 if "--plan" in flags and not (re.search(r"● Plan first ·", text) and re.search(r"\d+ of \d+ changes done", text)):
     fail("no plan block or progress")
-if "--status" in flags and not re.search(r"Needs you · permission · .* · /settings", bar_text): fail("no 'Needs you · permission' status bar draw")
+if "--status" in flags and not re.search(r"Needs you · permission", bar_text): fail("no 'Needs you · permission' status bar draw")

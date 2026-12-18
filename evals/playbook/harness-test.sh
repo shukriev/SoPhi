@@ -44,6 +44,8 @@ nb="you › \n✓ bash   x   0.1s\n    → ok\n$(spanbar 'Idle · Ask before wri
 ccs() { printf '%b' "$1" > "$PB_RUNS_ROOT/c.txt"; python3 -I "$PB/checks/console.py" --status "$PB_RUNS_ROOT/c.txt" >/dev/null 2>&1; }
 real="$(spanbar 'Needs you · permission · Ask before writes · Plan first · off · /settings')● SoPhi needs your approval to:\n┃ [A] Allow once\n┃ [D] Deny\n"
 if ! cc "$nb" && ccs "you › \n✓ bash   x   0.1s\n    → ok\n$real" && ! ccs "${base}┃ [A] Allow once\n┃ [D] Deny\n"; then echo "ok   console.py: a status bar draw is not a block header; --status wants the Needs you bar; the header glued after ESC 8 counts"; else echo "FAIL console.py status bar"; fails=$((fails+1)); fi
+short="you › \n✓ bash   x   0.1s\n    → ok\n$(printf '\033%s\033[40;1H\033[2C%s\033[87C \033%s' 7 'Needs you · permission' 8)● SoPhi needs your approval to:\n┃ [A] Allow once\n┃ [D] Deny\n"
+if ccs "$short"; then echo "ok   console.py --status accepts a diff-only Needs you span (no unchanged tail)"; else echo "FAIL console.py --status wants the unchanged tail"; fails=$((fails+1)); fi
 eval "$(grep -E '^(STRIP=|strip_tty\(\))' "$PB/run.sh")"
 printf '%b' "$real" > "$PB_RUNS_ROOT/s.txt"
 if [ "$(strip_tty "$PB_RUNS_ROOT/s.txt" | head -1)" = "● SoPhi needs your approval to:" ]; then echo "ok   run.sh strip_tty leaves the real block header at line start"; else echo "FAIL run.sh strip_tty on a real bar draw: $(strip_tty "$PB_RUNS_ROOT/s.txt" | head -1)"; fails=$((fails+1)); fi
