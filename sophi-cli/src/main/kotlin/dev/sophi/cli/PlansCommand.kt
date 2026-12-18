@@ -36,12 +36,12 @@ internal suspend fun plansAction(action: String?, id: String?, runtime: SophiRun
     try {
         when (action) {
             "show" -> {
-                output(renderPlan(plan, runtime::maskSecrets, full = true, dropped = plan.dropped))
+                output(renderPlan(plan, runtime::maskSecrets, full = true, dropped = plan.dropped, prompt = false))
                 output("Status: ${plan.status.name.lowercase()}")
                 plan.results.takeIf { it.isNotEmpty() }?.let { output(runtime.maskSecrets(plan.replayReport())) }
             }
             "approve" -> {
-                output(renderPlan(plan, runtime::maskSecrets, dropped = plan.dropped))
+                output(renderPlan(plan, runtime::maskSecrets, dropped = plan.dropped, prompt = false))
                 runtime.approvePlan(id, plan.dropped)
                 runApprovedPlan(runtime, id, input, output)
             }

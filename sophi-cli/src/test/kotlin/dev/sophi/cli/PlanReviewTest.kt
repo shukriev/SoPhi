@@ -33,10 +33,18 @@ class PlanReviewTest : FunSpec({
     test("the block: title, aligned step rows, options A to D and the hint") {
         val block = renderPlan(plan3, mask)
         block.lines().first() shouldBe "● Plan first · 3 changes in 3 systems wait for you"
-        block shouldContain "1  okta    deactivate_user   id=00u9f token=[REDACTED:secret]"
+        block shouldContain "1  okta    deactivate_user    id=00u9f token=[REDACTED:secret]"
         block shouldContain "2  github  remove_org_member  org=acme user=jdoe (allowed by your rule)"
         block shouldContain "[A] Approve all"; block shouldContain "[D] Cancel"; block shouldContain PLAN_HINT
         block shouldNotContain "sekret-value-123"
+    }
+
+    test("rows align: args start at one offset; a name past the cap is shown whole") {
+        val rows = renderPlan(plan3, mask).lines().filter { Regex("^┃ \\d  ").containsMatchIn(it) }
+        rows.size shouldBe 3
+        rows.map { r -> Regex("(id|org|user)=").find(r)!!.range.first }.distinct().size shouldBe 1
+        val long = "x".repeat(30)
+        renderPlan(plan(okta.copy(tool = "okta__$long")), mask) shouldContain "okta  $long  id=00u9f"
     }
 
     test("reads print above the block as read-only rows") {

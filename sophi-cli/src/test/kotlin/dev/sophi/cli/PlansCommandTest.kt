@@ -14,6 +14,7 @@ import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
 
@@ -75,7 +76,9 @@ class PlansCommandTest : FunSpec({
 
     test("show renders the plan and cancel stops it") {
         val (rt, _, _) = setup()
-        run(rt, "show plan_c") shouldContain "1  okta  deactivate_user  id=00u9"
+        val shown = run(rt, "show plan_c")
+        shown shouldContain "1  okta  deactivate_user  id=00u9"
+        shown shouldNotContain "[A]"; shown shouldNotContain "runs it later"
         run(rt, "cancel plan_c") shouldContain "Cancelled"
         rt.plan("plan_c")!!.status shouldBe PlanStatus.CANCELLED
         run(rt, "approve plan_c") shouldContain "cancelled"

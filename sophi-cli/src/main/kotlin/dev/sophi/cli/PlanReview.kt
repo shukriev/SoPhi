@@ -41,9 +41,9 @@ private fun argsLine(args: String, full: Boolean): String {
     }
 }
 
-private const val COL_CAP = 16
+private const val COL_CAP = 24
 
-/** Widths of the system and tool columns: the longest in the plan, at most [COL_CAP]. */
+/** Widths of the system and tool columns: the longest in the plan, at most [COL_CAP]; a longer name is printed whole and runs past its column. */
 private fun columns(plan: ChangePlan): Pair<Int, Int> {
     val st = plan.steps.map { systemAndTool(it.tool) }
     return minOf(COL_CAP, st.maxOfOrNull { it.first.length } ?: 0) to minOf(COL_CAP, st.maxOfOrNull { it.second.length } ?: 0)
@@ -58,13 +58,13 @@ private fun stepRow(plan: ChangePlan, s: PlanStep, mask: (String) -> String, ful
 
 const val PLAN_HINT = "t 18:00 runs it later · s saves it for later"
 
-internal fun renderPlan(plan: ChangePlan, mask: (String) -> String, full: Boolean = false, dropped: Set<Int> = emptySet()): String {
+internal fun renderPlan(plan: ChangePlan, mask: (String) -> String, full: Boolean = false, dropped: Set<Int> = emptySet(), prompt: Boolean = true): String {
     val systems = plan.steps.map { systemAndTool(it.tool).first }.distinct().size
     val n = plan.steps.size
     val title = "Plan first · $n change${if (n == 1) "" else "s"} in $systems system${if (systems == 1) "" else "s"} ${if (n == 1) "waits" else "wait"} for you"
-    val options = if (n == 1) listOf(Option('A', "Approve"), Option('B', "Save for later"), Option('C', "Cancel"))
+    val options = if (!prompt) emptyList() else if (n == 1) listOf(Option('A', "Approve"), Option('B', "Save for later"), Option('C', "Cancel"))
     else listOf(Option('A', "Approve all"), Option('B', "View arguments"), Option('C', "Drop steps…"), Option('D', "Cancel"))
-    return needsYou(title, plan.steps.map { stepRow(plan, it, mask, full, dropped) }, options, if (n == 1) "" else PLAN_HINT)
+    return needsYou(title, plan.steps.map { stepRow(plan, it, mask, full, dropped) }, options, if (n == 1 || !prompt) "" else PLAN_HINT)
 }
 
 /** The lookups a plan-first turn ran on their server's word alone, when it changed nothing. */

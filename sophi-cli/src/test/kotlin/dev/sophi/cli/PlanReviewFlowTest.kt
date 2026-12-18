@@ -23,13 +23,13 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 
-private class Change(override val name: String = "okta__deactivate_user", private val where: Reach = Reach.OUTSIDE_CHANGE) : Tool {
+private class Change(override val name: String = "okta__deactivate_user", private val where: Reach = Reach.OUTSIDE_CHANGE, private val fails: Boolean = false) : Tool {
     var calls = 0
     override val description = "fake"
     override val parametersJson = "{}"
     override fun riskLevel(argumentsJson: String) = RiskLevel.DESTRUCTIVE
     override fun reach(argumentsJson: String) = where
-    override suspend fun execute(argumentsJson: String): String { calls++; return "done" }
+    override suspend fun execute(argumentsJson: String): String { calls++; if (fails) error("401 token expired\nretry later"); return "done" }
 }
 
 /** Like a real terminal: the control-key reader takes a moment to give the terminal back after it's cancelled. */
@@ -88,6 +88,41 @@ class PlanReviewFlowTest : FunSpec({
         val text = out.joinToString("\n")
         text shouldContain "✓ okta  deactivate_user  done"
         text.lines().last() shouldBe "1 of 1 changes done · each one is in the audit log"
+    }
+
+    test("a failing step prints its message; the summary counts what worked, mixed too") {
+        fun run(vararg changes: Change): String {
+            val provider = mockk<LLMProvider>()
+            every { provider.stream(any()) } returnsMany listOf(
+                flowOf(StreamEvent.ToolCallsReady(changes.mapIndexed { i, c -> ToolCall("c$i", c.name, """{"id":"$i"}""") })),
+                flowOf(StreamEvent.Content("planned")),
+            )
+            val rt = Sophi.runtime {
+                this.provider = provider; model = "m"; contextWindowTokens(100_000); sessionsDir = tempdir().toPath()
+                confirmationPolicy(ConfirmationPolicy.ALLOW_ALL)
+                changes.forEach { tool(it) }
+                planFirst(PlanFirst.OUTSIDE, dir = tempdir().toPath())
+            }
+            val out = mutableListOf<String>()
+            runBlocking { rt.streamTurn(rt.sessionManager.load(rt.newSession()), "offboard jane") {} }
+            runBlocking { PlanFirstHost(rt, ScriptedInputSource(listOf("a")), out::add).review(rt.plans().single()) }
+            return out.joinToString("\n")
+        }
+        val one = run(Change("okta__deactivate_user", fails = true))
+        one shouldContain "✗ okta  deactivate_user  401 token expired retry later"
+        one.lines().last() shouldBe "0 of 1 changes done · each one is in the audit log"
+        val three = run(Change("okta__a_step"), Change("github__b_step", fails = true), Change("slack__c_step"))
+        three shouldContain "✓ okta"
+        three shouldContain "✗ github"
+        three shouldContain "· slack"
+        three.lines().last() shouldBe "1 of 3 changes done · each one is in the audit log"
+    }
+
+    test("resultLine: stopped mid-call and not-run rows") {
+        val step = dev.sophi.core.dryrun.PlanStep(1, "okta__deactivate_user", "{}", RiskLevel.DESTRUCTIVE, false)
+        val p = dev.sophi.core.dryrun.ChangePlan("p", 1L, "t", "s", reads = emptyList(), steps = listOf(step))
+        resultLine(p, dev.sophi.core.dryrun.StepResult(1, "cancelled", "")) shouldBe "? okta  deactivate_user  stopped mid-call, it may have run"
+        resultLine(p, dev.sophi.core.dryrun.StepResult(1, "not-run", "")) shouldBe "· okta  deactivate_user  not run"
     }
 
     test("a plan that changed state elsewhere is reported, not thrown") {
