@@ -105,10 +105,10 @@ session() {
 }
 # The interactive console in a pty (bash 3.2: FIFO + polling). Sends each turn at a `you ›` prompt, `A` to every `● ` block
 # (script rejects a FIFO as stdin, hence the cat; a raw-key block after a 0.6 s grace; line-reading blocks get `A` + Enter), and `exit` after the last turn.
-# CSI, OSC (ended by BEL or ST), keypad-mode; then per line keep only the text after the last CR (a spinner repaint
+# CSI, OSC (ended by BEL or ST), keypad-mode; first every ESC 7 … ESC 8 span (JLine draws the pinned status bar only so: diff-only, saved/restored cursor), then per line keep only the text after the last CR (a spinner repaint
 # `\r ESC[0J` precedes a block with no newline). Same semantics as checks/console.py.
 STRIP=$'s/\x1b\\[[0-9;?]*[A-Za-z]//g; s/\x1b\\][^\x07\x1b]*(\x07|\x1b\\\\)//g; s/\x1b[=>]//g'
-strip_tty() { sed -E "$STRIP" "$1" | sed $'s/\r*$//; s/.*\r//'; }
+strip_tty() { perl -0pe 's/\e7.*?\e8//gs' "$1" | sed -E "$STRIP" | sed $'s/\r*$//; s/.*\r//'; }
 tty_session() {
   local io pid turns=() l sent=0 answered=0 owned=0 txt cnt hdrs nh h
   while IFS= read -r l; do

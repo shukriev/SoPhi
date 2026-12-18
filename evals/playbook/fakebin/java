@@ -9,7 +9,7 @@ case " $* " in *" --mode "*|*" plans "*|*" run "*|*" runbooks "*) ;; *)
   case " $FAKE_DO " in *" nostart "*) echo "usage error: no model server" >&2; exit 2 ;; esac
   printf 'SoPhi dev\nyou › '; IFS= read -r line
   for a in $FAKE_DO; do case "$a" in
-    tty-ask) printf '\r\033[0J⠋ x\r\033[0J'; printf '● SoPhi needs your approval to:\n┃\n┃ [A] Allow once\n┃ [D] Deny\n┃\n  Press A to D · Enter or Esc denies\n'
+    tty-ask) printf '\r\033[0J⠋ x\r\033[0J'; printf '%s' $'\e7\e[40;1H\e[2CNeeds you · permission · Ask before writes · Plan first · off · /settings\e[36C \e8'; printf '● SoPhi needs your approval to:\n┃\n┃ [A] Allow once\n┃ [D] Deny\n┃\n  Press A to D · Enter or Esc denies\n'
       IFS= read -rn1 k; printf '%s' "$k" > "$home/tty-answer.txt"; echo ;;
     tty-planask) printf '● Plan the migration?\n┃\n┃ [A] Yes\n┃ [B] No\n┃\n  Type a letter · Esc skips\n'
       IFS= read -r k; printf '%s' "$k" > "$home/tty-planask-answer.txt" ;;

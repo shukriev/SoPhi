@@ -149,6 +149,10 @@ class SophiCli(
         help = "Start with auto mode enabled: low-risk tool calls (per rule + LLM classifier) run " +
             "without a confirmation prompt. Toggle anytime with /auto."
     ).flag("--no-auto", default = false)
+    private val statusBar: Boolean by option(
+        "--status-bar",
+        help = "Pin a status line to the last row: what SoPhi is doing, the permission mode and the context used (default on; --no-status-bar hides it). Change it mid-session with /settings."
+    ).flag("--no-status-bar", default = true)
     private val godMode: Boolean by option(
         "--god-mode",
         help = "Skip the LLM classifier entirely: trust only each tool's own rule checks. Prompts " +
@@ -339,9 +343,17 @@ class SophiCli(
         val inputSource: InputSource =
             if (sophiTerminal.isInteractive) JLineInputSource(sophiTerminal) else LegacyReadLineInputSource()
 
+        // Only a terminal someone sits at gets a bar; its mode text reads the runtime that is built next.
+        var cliRef: CliRuntime? = null
+        val bar = if (sophiTerminal.isInteractive) StatusBar(
+            sophiTerminal.jlineTerminal, statusBar,
+            { if (godMode) "God mode" else if (cliRef?.autoModeToggle?.autoModeEnabled == true) "Auto · low-risk runs" else "Ask before writes" },
+            planFirstMode,
+        ) else null
         val cli = exitOnBadPermissionRules { buildCliRuntime(
             opts = cliOptions(model, contextWindowTokens, embedding, resolved),
             provider = provider,
+            statusBar = bar,
             metered = metered,
             fallbacks = fallbacks,
             interactive = sophiTerminal.isInteractive,
@@ -355,6 +367,7 @@ class SophiCli(
                 else mordantTerminal.println(paint(Role.M, msg))
             }
         ) }
+        cliRef = cli
         val session = cli.session
         val hubClient = cli.hubClient
         val learningPlugin = cli.runtime.learningPlugin
@@ -442,7 +455,7 @@ class SophiCli(
             event.toHubEvent(session.id)?.let { hubClient?.publish(it) }
         }
         val switchModel: suspend (String) -> String? = { id -> switchModelTo(resolved, catalog, cli, id) }
-        val planFirstHost = cli.runtime.planFirst?.let { PlanFirstHost(cli.runtime, inputSource) { mordantTerminal.println(it) } }
+        val planFirstHost = cli.runtime.planFirst?.let { PlanFirstHost(cli.runtime, inputSource, bar) { mordantTerminal.println(it) } }
         val goalController = dev.sophi.cli.goal.GoalController(
             cli.runtime, cli.planLog,
             input = inputSource, liveRegion = liveRegion, interactive = sophiTerminal.isInteractive,
@@ -450,6 +463,7 @@ class SophiCli(
             escalationModel = goalEscalationModel,
             onEvent = onEvent,
             planFirst = planFirstHost,
+            statusBar = bar,
         ) { mordantTerminal.println(it) }
         val slashHandler = SlashHandler(
             cli.runtime.sessionManager, cli.runtime, cli.runtime.config, learningPlugin,
@@ -473,7 +487,7 @@ class SophiCli(
                 settings, currentContext.originalArgv, effectiveValues(),
                 registeredOptions().associate { o -> o.names.maxBy { it.length }.removePrefix("--") to o.optionHelp(currentContext) },
                 cli.runtime.bashSandbox, cli.autoModeToggle, interactive = sophiTerminal.isInteractive,
-                costMeter = cli.runtime.costMeter, currentModel = { cli.runtime.config.model }, switchModel = switchModel,
+                costMeter = cli.runtime.costMeter, currentModel = { cli.runtime.config.model }, switchModel = switchModel, statusBar = bar,
             ),
             contextWindowTokens = contextWindowTokens,
             live = { cli.runtime.config to cli.runtime.contextWindowTokens },
@@ -492,7 +506,7 @@ class SophiCli(
             tokenViewKey = tokenViewKey.singleOrNull() ?: DEFAULT_TOKEN_VIEW_KEY,
             autoExitTokenView = autoExitTokenView,
             usageLine = true, cloud = resolved.cloud,
-            planFirst = planFirstHost,
+            planFirst = planFirstHost, statusBar = bar,
         ) {
             mordantTerminal.println(it)
         }
@@ -505,13 +519,15 @@ class SophiCli(
                     .collect { hubMessages.trySend(it.text) }
             }
         }
-        val engine = TuiEngine(turnController, slashHandler, inputSource, hubMessages.takeIf { hubClient != null })
+        val engine = TuiEngine(turnController, slashHandler, inputSource, hubMessages.takeIf { hubClient != null }, bar)
 
         try {
+            bar?.update { it }
             engine.run(session)
         } finally {
             // TuiEngine.run returns on both exit paths (exit/quit and EOF); record the outcome once.
             endSession(cli) { mordantTerminal.println(it) }
+            bar?.close()
             sophiTerminal.close()
             cli.runtime.close()
         }

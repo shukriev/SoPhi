@@ -100,6 +100,19 @@ class SettingsMenuTest : FunSpec({
         f.store.saved() shouldBe emptyMap()
     }
 
+    test("status-bar commits to the bar and reset turns it back on") {
+        val bar = StatusBar(org.jline.terminal.impl.DumbTerminal(java.io.ByteArrayInputStream(ByteArray(0)), java.io.ByteArrayOutputStream()), true, { "m" }, "off")
+        val store = CliSettingsStore(tempdir().toPath().resolve("settings.json")) {}
+        val ctl = SettingsController(store, emptyList(), emptyMap(), emptyMap(), null, null, statusBar = bar)
+        val row = CLI_SETTINGS.single { it.key == "status-bar" }
+        runBlocking { ctl.commit(row, "false") } shouldBe null
+        bar.enabled shouldBe false
+        ctl.current(row) shouldBe "false"
+        runBlocking { ctl.reset(row) } shouldBe null
+        bar.enabled shouldBe true
+        runBlocking { SettingsController(store, emptyList(), emptyMap(), emptyMap(), null, null).commit(row, "false") } shouldBe "the status bar isn't available in this terminal"
+    }
+
     test("d resets to the default") {
         val f = Fixture()
         runBlocking { f.keys(TurnKey.Down, TurnKey.Enter) }

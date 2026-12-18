@@ -33,6 +33,7 @@ class GoalController(
     private val onEvent: suspend (TurnEvent) -> Unit = {},
     /** Reviews the goal's recorded outside changes when it ends; null = plan-first off. */
     private val planFirst: dev.sophi.cli.PlanFirstHost? = null,
+    private val statusBar: dev.sophi.cli.StatusBar? = null,
     private val output: (String) -> Unit
 ) {
     suspend fun run(session: AgentSession, rawInput: String?): GoalRunResult {
@@ -56,7 +57,7 @@ class GoalController(
                 if (interactive) "Type A to run · anything else cancels" else ""))
             val yes = !interactive || input.readLine()?.trim()?.lowercase() in setOf("a", "y", "yes")
             if (!yes) { output("Cancelled."); return false }
-            renderer = GoalRenderer(session, plan, liveRegion, output, autoExitTokenView)
+            renderer = GoalRenderer(session, plan, liveRegion, output, autoExitTokenView, statusBar)
             approved.complete(Unit)
             return true
         }

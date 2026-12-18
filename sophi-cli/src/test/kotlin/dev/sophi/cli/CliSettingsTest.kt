@@ -72,6 +72,12 @@ class CliSettingsTest : FunSpec({
             .secondaryNames shouldBe setOf("--no-subagent-worktrees")
     }
 
+    test("status-bar is a live on/off setting with --no-status-bar") {
+        CLI_SETTINGS.single { it.key == "status-bar" } shouldBe Setting("status-bar", SettingKind.Bool, live = true)
+        SophiCli(Path.of("/nonexistent/settings.json")).registeredOptions().single { "--status-bar" in it.names }
+            .secondaryNames shouldBe setOf("--no-status-bar")
+    }
+
     test("god mode is never a saved setting") {
         CLI_SETTINGS.none { it.key == "god-mode" } shouldBe true
     }

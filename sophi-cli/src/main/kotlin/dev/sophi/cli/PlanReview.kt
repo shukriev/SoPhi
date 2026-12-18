@@ -193,7 +193,7 @@ internal suspend fun runApprovedPlan(
 }
 
 /** Plan-first for the REPL: a chat turn's plan is reviewed after it; host loops (/goal, /plan) also scope their run. */
-class PlanFirstHost internal constructor(private val runtime: SophiRuntime, private val input: InputSource, private val output: (String) -> Unit) {
+class PlanFirstHost internal constructor(private val runtime: SophiRuntime, private val input: InputSource, private val statusBar: StatusBar? = null, private val output: (String) -> Unit) {
     suspend fun <T> scope(sessionId: String, task: String, block: suspend () -> T): Pair<T, ChangePlan?> =
         runtime.planFirstScope(sessionId, task, block)
 
@@ -203,7 +203,9 @@ class PlanFirstHost internal constructor(private val runtime: SophiRuntime, priv
     /** Shows [plan] and carries out the choice; a replay's outcome is noted on [session], the host's live one. */
     suspend fun review(plan: ChangePlan, session: dev.sophi.core.session.AgentSession? = null) {
         try {
-            applyPlanChoice(runtime, plan, reviewPlan(plan, input, output, runtime::maskSecrets), input, output, session)
+            statusBar.asking("plan", restore = true) {
+                applyPlanChoice(runtime, plan, reviewPlan(plan, input, output, runtime::maskSecrets), input, output, session)
+            }
         } catch (e: IllegalStateException) {
             output(e.message ?: "That plan can't be changed now") // e.g. approved or cancelled elsewhere meanwhile
         } catch (e: IllegalArgumentException) {

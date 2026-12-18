@@ -38,6 +38,19 @@ if [ "$(cat "$r/tty-planask-answer.txt" 2>/dev/null)" = A ]; then echo "ok   tty
 cc() { printf '%b' "$1" > "$PB_RUNS_ROOT/c.txt"; python3 -I "$PB/checks/console.py" "$PB_RUNS_ROOT/c.txt" >/dev/null 2>&1; }
 base='you › \n✓ bash   x   0.1s\n    → ok\n● T\n'
 if cc "${base}┃ [A] Allow once\n┃ [D] Deny\n" && cc "${base}┃  A  Allow once\n┃  D  Deny\n" && ! cc "${base}┃ A change\n┃ D line removed\n┃ [D] Deny\n"; then echo "ok   console.py wants real option rows, not prose"; else echo "FAIL console.py option rows"; fails=$((fails+1)); fi
+# A status bar draw as real JLine writes it: diff-only, inside DECSC ... DECRC (ESC 7 ... ESC 8), then the block header glued after ESC 8.
+spanbar() { printf '\033%s\033[40;1H\033[2C%s\033[36C \033%s' 7 "$1" 8; }
+nb="you › \n✓ bash   x   0.1s\n    → ok\n$(spanbar 'Idle · Ask before writes · Plan first · off · /settings')\n┃ [A] Allow once\n┃ [D] Deny\n"
+ccs() { printf '%b' "$1" > "$PB_RUNS_ROOT/c.txt"; python3 -I "$PB/checks/console.py" --status "$PB_RUNS_ROOT/c.txt" >/dev/null 2>&1; }
+real="$(spanbar 'Needs you · permission · Ask before writes · Plan first · off · /settings')● SoPhi needs your approval to:\n┃ [A] Allow once\n┃ [D] Deny\n"
+if ! cc "$nb" && ccs "you › \n✓ bash   x   0.1s\n    → ok\n$real" && ! ccs "${base}┃ [A] Allow once\n┃ [D] Deny\n"; then echo "ok   console.py: a status bar draw is not a block header; --status wants the Needs you bar; the header glued after ESC 8 counts"; else echo "FAIL console.py status bar"; fails=$((fails+1)); fi
+short="you › \n✓ bash   x   0.1s\n    → ok\n$(printf '\033%s\033[40;1H\033[2C%s\033[87C \033%s' 7 'Needs you · permission' 8)● SoPhi needs your approval to:\n┃ [A] Allow once\n┃ [D] Deny\n"
+if ccs "$short"; then echo "ok   console.py --status accepts a diff-only Needs you span (no unchanged tail)"; else echo "FAIL console.py --status wants the unchanged tail"; fails=$((fails+1)); fi
+eval "$(grep -E '^(STRIP=|strip_tty\(\))' "$PB/run.sh")"
+printf '%b' "$real" > "$PB_RUNS_ROOT/s.txt"
+if [ "$(strip_tty "$PB_RUNS_ROOT/s.txt" | head -1)" = "● SoPhi needs your approval to:" ]; then echo "ok   run.sh strip_tty leaves the real block header at line start"; else echo "FAIL run.sh strip_tty on a real bar draw: $(strip_tty "$PB_RUNS_ROOT/s.txt" | head -1)"; fails=$((fails+1)); fi
+printf '%b' "$(spanbar 'Idle · m · /settings')you › go…\n$(spanbar 'Running · bash · m · /settings')\n┃ [A] Allow once\n┃ [D] Deny\nlater…\n" > "$PB_RUNS_ROOT/s.txt"
+if [ "$(strip_tty "$PB_RUNS_ROOT/s.txt" | head -1)" = "you › go…" ] && cc "${base}$(spanbar 'Idle · m · /settings')\n┃ [A] Allow once\n┃ [D] Deny\nyou › done…\n"; then echo "ok   a bar draw never eats a prompt or the lines after it"; else echo "FAIL bar draw ate its neighbours"; fails=$((fails+1)); fi
 wide="$(printf '┃ saves bash %0150d to .sophi/permissions.json' 0)"
 if cc "${base}┃ [A] Allow once\n┃ [D] Deny\n$wide\n" && ! cc "${base}┃ [A] Allow once\n┃ [D] Deny\nnot a bar $wide\n"; then echo "ok   console.py exempts a wide ┃ row, not other wide lines"; else echo "FAIL console.py wide ┃ row"; fails=$((fails+1)); fi
 cols() { cc "${base}┃ [A] Allow once\n┃ [D] Deny\n$1\n"; }

@@ -9,7 +9,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** ask_user in the terminal: lettered options and a typed reply, Esc to skip. */
-class TerminalUserAsker(private val terminal: Terminal, private val input: InputSource) : UserAsker {
+class TerminalUserAsker(private val terminal: Terminal, private val input: InputSource, private val statusBar: StatusBar? = null) : UserAsker {
     // Calls of one round run in parallel; two prompts must not interleave.
     private val oneAtATime = Mutex()
 
@@ -27,7 +27,13 @@ class TerminalUserAsker(private val terminal: Terminal, private val input: Input
             else -> "Type a letter · Esc skips"
         }
         val options = q.choices.mapIndexed { i, c -> Option('A' + i, c.label, c.description) }
-        terminal.println(needsYou(q.text, emptyList(), options, hint))
+        return statusBar.asking("answer") {
+            terminal.println(needsYou(q.text, emptyList(), options, hint))
+            read(q, hint)
+        }
+    }
+
+    private suspend fun read(q: UserQuestion, hint: String): Answer {
         repeat(2) { attempt ->
             val line = input.awaitAnswer()?.trim() ?: return Answer.Dismissed
             val letter = line.singleOrNull()?.uppercaseChar()?.let { it - 'A' }

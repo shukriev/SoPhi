@@ -13,7 +13,11 @@ try:
     raw = open(args[0], encoding="utf-8", errors="replace").read()
 except OSError as e:
     fail(str(e))
-text = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b[=>]", "", raw).replace("\r", "")
+ESC = r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b[=>]"
+# JLine draws the pinned status bar only inside ESC 7 ... ESC 8 (diff-only): take those spans out first; they are not blocks.
+spans = re.findall(r"\x1b7(.*?)\x1b8", raw, re.S)
+bar_text = re.sub(ESC, "", "\n".join(spans))
+text = re.sub(ESC, "", re.sub(r"\x1b7.*?\x1b8", "", raw, flags=re.S)).replace("\r", "")
 lines = text.split("\n")
 
 if "you ›" not in text: fail("no 'you ›' prompt")
@@ -30,4 +34,4 @@ for l in lines:
         fail("line wider than 112: %r" % l[:40])
 if "--plan" in flags and not (re.search(r"● Plan first ·", text) and re.search(r"\d+ of \d+ changes done", text)):
     fail("no plan block or progress")
-if "--status" in flags and "Needs you · permission" not in text: fail("no 'Needs you · permission' status")
+if "--status" in flags and not re.search(r"Needs you · permission", bar_text): fail("no 'Needs you · permission' status bar draw")

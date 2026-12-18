@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- A status bar pinned to the last row of the console: `Running`, `Needs you` or `Idle`, the permission mode, plan-first and how much of the context window is used. `status-bar` in `/settings` (`--no-status-bar` for one run) turns it off.
 - Plan first review block in the console: aligned step rows, `a` / `b` / `c 2,3` / `d` / `s` / `t 18:00` keys, and an `N of M changes done` summary after a run. Playbook case `console-2` covers it.
 - "Allow for this session" in permission prompts: it lasts until `sophi` exits and is never written to disk. A batch prompt offers "Show every diff".
 - Calendar events carry attendees (name and email) read from the macOS calendar; `get_calendar_event` shows them.

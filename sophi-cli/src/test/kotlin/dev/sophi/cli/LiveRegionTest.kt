@@ -21,7 +21,7 @@ class LiveRegionTest : FunSpec({
 
         region.update("Hi")
 
-        out.toString() shouldBe "\r[0JHi"
+        out.toString() shouldBe "\r[2KHi"
     }
 
     test("update() wraps text to the given width and tracks the wrapped line count") {
@@ -33,7 +33,7 @@ class LiveRegionTest : FunSpec({
         region.update("Hi")
 
         // previous draw was 2 lines ("Hello" / "World") -> move up 1, then erase
-        out.toString() shouldBe "\r[1A[0JHi"
+        out.toString() shouldBe "\r[2K[1A[2KHi"
     }
 
     test("update() with empty text draws one empty line") {
@@ -45,7 +45,7 @@ class LiveRegionTest : FunSpec({
         out.toString() shouldBe ""
         out.clear()
         region.update("X")
-        out.toString() shouldBe "\r[0JX"
+        out.toString() shouldBe "\r[2KX"
     }
 
     test("clear() erases previously drawn content and leaves nothing behind") {
@@ -56,7 +56,7 @@ class LiveRegionTest : FunSpec({
 
         region.clear()
 
-        out.toString() shouldBe "\r[0J"
+        out.toString() shouldBe "\r[2K"
     }
 
     test("clear() on an already-empty region writes nothing") {
@@ -87,6 +87,19 @@ class LiveRegionTest : FunSpec({
         region.update(line)
         out.toString() shouldBe line
         region.update("\u001b[38;2;1;2;3m" + "x".repeat(14) + "\u001b[39m")
-        out.toString().substringAfter("[0J").replace(Regex("\u001b\\[[0-9;]*m"), "") shouldBe "x".repeat(12) + "\n" + "xx"
+        out.toString().substringAfter("[2K").replace(Regex("\u001b\\[[0-9;]*m"), "") shouldBe "x".repeat(12) + "\n" + "xx"
+    }
+
+    test("rewriting never erases below the region, so a pinned status row survives; each of its own lines is cleared") {
+        val out = StringBuilder()
+        val region = LiveRegion(out) { 5 }
+        region.update("HelloWorldAgain")   // three lines
+        out.clear()
+        region.update("Hi")
+        out.toString() shouldBe "\r\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2KHi"
+        out.toString().contains("\u001b[0J") shouldBe false
+        out.clear()
+        region.clear()
+        out.toString().contains("\u001b[J") shouldBe false
     }
 })
