@@ -45,6 +45,9 @@ class SophiTerminal(
     /** Called after JLine has handled a resize inside [readLine]; the status bar redraws at the new width here. */
     @Volatile var afterResize: () -> Unit = {}
 
+    /** Called on every idle tick while [awaitControlKeys] waits for a key. */
+    @Volatile var onIdle: () -> Unit = {}
+
     // What LineReaderBuilder would build, as a subclass: handleSignal is where JLine resizes the pinned row and redraws its old text.
     // ponytail: JLine's own resize+redisplay still run on the signal thread, under its monitor, while readLine's thread redisplays under its `lock`; two JLine-internal locks we can't unify, so we only fix the stale text afterwards.
     private val reader: LineReader = object : LineReaderImpl(jlineTerminal, jlineTerminal.name, mutableMapOf<String, Any>(LineReader.SECONDARY_PROMPT_PATTERN to "... ")) {
@@ -177,7 +180,7 @@ class SophiTerminal(
                 val confirmation = pendingConfirmation.get()
                 val answer = pendingAnswer.get()
                 if (decoder != null) {
-                    if (ch == -2) { decoder.idle(); continue }
+                    if (ch == -2) { decoder.idle(); onIdle(); continue }
                     val pasted = decoder.pasting
                     val toggle = !pasted && (ch == toggleLower || ch == toggleUpper)
                     val action = if (toggle) KeyAction.Ignore else decoder.decode(ch, read)
@@ -220,7 +223,7 @@ class SophiTerminal(
                 }
                 when (ch) {
                     toggleLower, toggleUpper -> onToggle()
-                    -2 -> {}
+                    -2 -> onIdle()
                     27 -> return
                 }
             }

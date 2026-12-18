@@ -57,7 +57,7 @@ class GoalController(
             output(needsYou("Plan ${plan.id} · ${plan.steps.size} steps", steps + stop,
                 if (interactive) listOf(Option('A', "Run"), Option('B', "Cancel")) else emptyList(),
                 if (interactive) "Type A to run · anything else cancels" else ""))
-            val yes = !interactive || statusBar.asking("plan") { input.readLine() }?.trim()?.lowercase() in setOf("a", "y", "yes")
+            val yes = !interactive || statusBar.asking("plan", restore = true) { input.readLine() }?.trim()?.lowercase() in setOf("a", "y", "yes")
             if (!yes) { output("Cancelled."); return false }
             renderer = GoalRenderer(session, plan, liveRegion, output, autoExitTokenView,
                 model = runtime.config.model, height = { liveRegion.rows() }, statusBar = statusBar)
@@ -92,8 +92,8 @@ class GoalController(
                 escDeferred.onAwait { renderer.interrupt(); runDeferred.cancel(); ticker.cancel(); null }
             }
         } } finally {
-            // The live region goes even when the run throws; the final checklist stays in scrollback once (a piped run keeps its plain output).
-            if (approved.isCompleted) { liveRegion.clear(); if (interactive) output(renderer.checklist(null, final = true)) }
+            // The live region goes even when the run throws; the final checklist stays in scrollback once, piped runs too (it is their only outcome summary).
+            if (approved.isCompleted) { liveRegion.clear(); output(renderer.checklist(null, final = true)) }
         }
 
         when {
@@ -104,6 +104,7 @@ class GoalController(
                 return GoalRunResult.Declined(session)
             }
             result.error is dev.sophi.ai.api.BudgetExceededException -> output(dev.sophi.cli.BUDGET_HINT)
+            result.status == GoalStatus.Failed -> output("goal: failed — ${result.error?.message ?: "see the checklist above"}")
         }
         // After the goal's own summary, so the replay note is the session's newest entry.
         result?.changePlan?.let { planFirst?.review(it, session) }

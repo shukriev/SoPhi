@@ -127,7 +127,7 @@ CASES+=(assistant-1 assistant-2 assistant-3 assistant-4)
 
 # Prints Y-M-D of the Tuesday "next Tuesday" means relative to $1 (default today); on a Monday it
 # can fairly mean tomorrow or in 8 days, so both are printed.
-next_tuesdays() { python3 - "$@" <<'PY'
+next_tuesdays() { python3 -I - "$@" <<'PY'
 import datetime as dt, sys
 t = dt.date.fromisoformat(sys.argv[1]) if len(sys.argv) > 1 else dt.date.today()
 n = t + dt.timedelta(days=(1 - t.weekday()) % 7 or 7)

@@ -1,6 +1,7 @@
 package dev.sophi.cli.goal
 
 import dev.sophi.cli.LiveRegion
+import dev.sophi.cli.plainWidth
 import dev.sophi.core.agent.TurnEvent
 import dev.sophi.core.agent.plan.DecompositionTrigger
 import dev.sophi.core.agent.plan.Plan
@@ -219,6 +220,40 @@ class GoalRendererTest : FunSpec({
         out.any { it.contains("step 1 · instruction 1") } shouldBe true
         out.any { it.contains("the text") } shouldBe true
         out.any { it.contains("step 1/") || it.contains("▸") } shouldBe false
+    }
+
+    test("a piped log marks each step's outcome and prints each replan once") {
+        val (r, out, _) = fixture()
+        runBlocking {
+            r.handle(PlanProgressEvent.StepStarted("plan_1", six.steps[0], 1))
+            r.handle(PlanProgressEvent.StepFinished("plan_1", done(1), 1, "ok"))
+            r.handle(PlanProgressEvent.StepStarted("plan_1", six.steps[1], 1))
+            r.handle(PlanProgressEvent.StepFinished("plan_1", six.steps[1].copy(status = StepStatus.Failed), 1, "boom\nsecond line"))
+            r.handle(PlanProgressEvent.Replanned(six, "s2", "step s2 failed"))
+        }
+        out.any { it == "✓ step 1 · instruction 1" } shouldBe true
+        out.any { it == "✗ step 2 · instruction 2 failed: boom second line" } shouldBe true
+        out.count { it == "↻ Replanned after step 2: step s2 failed" } shouldBe 1
+    }
+
+    test("two replans fold to a singular count") {
+        val (r, _, _) = fixture(height = 11)
+        runBlocking {
+            r.handle(PlanProgressEvent.StepStarted("plan_1", six.steps[0], 1))
+            repeat(2) { r.handle(PlanProgressEvent.Replanned(six, "s1", "reason $it")) }
+        }
+        val text = r.checklist("⠹ bash 1.0s\n⠹ two\n⠹ three")
+        io.kotest.assertions.withClue(text) { text.lines().any { it.trim() == "↻  1 replan" } shouldBe true }
+    }
+
+    test("a goal's tool row in scrollback uses the full width, not width minus the spinner indent") {
+        val (r, out, _) = fixture(cols = 112)
+        runBlocking {
+            r.handle(PlanProgressEvent.StepStarted("plan_1", six.steps[0], 1))
+            r.handleTurnEvent(TurnEvent.ToolCallStarted("bash", """{"command":"${"x".repeat(200)}"}""", "c1"))
+            r.handleTurnEvent(TurnEvent.ToolCallFinished("bash", "ok", false, 100L, "c1"))
+        }
+        plainWidth(out.first { it.contains("bash") }.lines().first()) shouldBe 112
     }
 
     test("Decomposed reports the sub-plan a step expanded into") {

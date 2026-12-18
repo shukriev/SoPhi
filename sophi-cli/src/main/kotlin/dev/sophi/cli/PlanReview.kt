@@ -133,16 +133,17 @@ internal suspend fun reviewPlan(
     }
 }
 
-private fun rowWidth(): Int = consoleWidth(runCatching { com.github.ajalt.mordant.terminal.Terminal().info.width }.getOrDefault(0))
+/** The row width: min(terminal, 112); a pipe has no terminal width, so it gets the full 112 rather than the 80 fallback. */
+private fun rowWidth(): Int = runCatching { com.github.ajalt.mordant.terminal.Terminal().info.let { if (it.outputInteractive) consoleWidth(it.width) else null } }.getOrNull() ?: consoleWidth(Int.MAX_VALUE)
 
 /** One result row, at most [width] wide: a long message is cut, the system and tool columns stay whole. */
-internal fun resultLine(plan: ChangePlan, r: StepResult, width: Int = rowWidth()): String {
+internal fun resultLine(plan: ChangePlan, r: StepResult, width: Int = rowWidth(), mask: (String) -> String = { it }): String {
     val (sw, tw) = columns(plan)
     val (system, tool) = plan.steps.firstOrNull { it.n == r.n }?.let { systemAndTool(it.tool) } ?: ("" to "")
     val cols = "${modelLine(system).padEnd(sw)}  ${modelLine(tool).padEnd(tw)}"
     return when (r.outcome) {
         "ok" -> paint(Role.OK, "✓") + " $cols  " + paint(Role.F, "done")
-        "error" -> paint(Role.DEL, "✗ $cols  " + cut(modelLine(r.result.removePrefix("Error: ")), (width - plainWidth("✗ $cols  ")).coerceAtLeast(0)))
+        "error" -> paint(Role.DEL, "✗ $cols  " + cut(modelLine(mask(r.result.removePrefix("Error: "))), (width - plainWidth("✗ $cols  ")).coerceAtLeast(0)))
         "cancelled" -> paint(Role.M, "? $cols  stopped mid-call, it may have run")
         else -> paint(Role.F, "· $cols  not run")
     }
@@ -180,17 +181,17 @@ internal suspend fun runApprovedPlan(
 ) = supervisorScope { // a refused plan surfaces at await, instead of cancelling this scope
     val plan = runtime.plan(id) ?: return@supervisorScope output("No plan $id")
     val width = rowWidth()
-    val run = async { runtime.runPlan(id, session) { output(resultLine(plan, it, width)) } }
+    val run = async { runtime.runPlan(id, session) { output(resultLine(plan, it, width, runtime::maskSecrets)) } }
     val esc = launch { input.awaitEsc(); run.cancel() }
     try {
         val done = run.await()
-        done.results.filter { it.outcome == "not-run" }.forEach { output(resultLine(done, it, width)) }
+        done.results.filter { it.outcome == "not-run" }.forEach { output(resultLine(done, it, width, runtime::maskSecrets)) }
         output(planSummary(done))
     } catch (e: CancellationException) {
         if (!run.isCancelled) throw e
         output("Stopped. What ran: sophi plans show $id")
         runtime.plan(id)?.let { p -> // the replayer saved the in-flight step as cancelled and the rest as not-run
-            p.results.filter { it.outcome == "cancelled" || it.outcome == "not-run" }.forEach { output(resultLine(p, it, width)) }
+            p.results.filter { it.outcome == "cancelled" || it.outcome == "not-run" }.forEach { output(resultLine(p, it, width, runtime::maskSecrets)) }
             output(planSummary(p))
         }
     } catch (e: Exception) {

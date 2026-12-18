@@ -77,6 +77,8 @@ open class StatusBar(
 
     private var winch: Terminal.SignalHandler? = null
 
+    private var cont: Terminal.SignalHandler? = null
+
     @Volatile
     private var resized = false
 
@@ -86,6 +88,8 @@ open class StatusBar(
         // A resize outside readLine (mid-turn, in /settings) would otherwise clear the row and never redraw it. JLine runs this on its
         // signal thread, where a draw could interleave with the main thread's bytes: so only mark; the next writer (show, LiveRegion, refresh) redraws.
         winch = terminal.handle(Terminal.Signal.WINCH) { resized = true }
+        // Ctrl-Z then fg: the shell may have reset the scroll region and the row. Inside readLine JLine's own CONT handler redraws instead.
+        cont = terminal.handle(Terminal.Signal.CONT) { synchronized(this) { status?.takeIf { enabled }?.let { it.reset(); show(state) } } }
     }
 
     @Synchronized
@@ -104,8 +108,8 @@ open class StatusBar(
 
     /**
      * Redraws at the current width now; for the one caller that already holds the reader's monitor (see [SophiTerminal.afterResize]).
-     * ponytail: during a stretch where nothing else writes (a permission prompt waiting for a key) a resize leaves the bar at its
-     * old width until the next write; JLine's public API has no safe way to draw from the signal thread.
+     * ponytail: a screen that neither writes nor polls for keys (a bare println wait, /settings' own menu) leaves a resized bar at
+     * its old width until the next [show]; only readLine's handler and the key-poll tick (SophiTerminal.onIdle) can redraw there.
      */
     @Synchronized
     open fun refresh() { if (status != null && enabled) { resized = true; show(state) } }
@@ -117,5 +121,7 @@ open class StatusBar(
         status = null
         winch?.let { terminal.handle(Terminal.Signal.WINCH, it) }
         winch = null
+        cont?.let { terminal.handle(Terminal.Signal.CONT, it) }
+        cont = null
     }
 }

@@ -138,7 +138,7 @@ class GoalControllerTest : FunSpec({
         val bar = dev.sophi.cli.RecordingStatusBar()
         val (gc, _) = controller(runtime(provider), ScriptedInputSource(listOf("")), statusBar = bar)
         runBlocking { gc.run(AgentSession(id = "s1"), "do the thing") }
-        bar.activities shouldBe listOf(dev.sophi.cli.Activity.NeedsYou("plan"), dev.sophi.cli.Activity.Running(null))
+        bar.activities shouldBe listOf(dev.sophi.cli.Activity.NeedsYou("plan"), dev.sophi.cli.Activity.Idle)
     }
 
     test("the run question offers A Run and B Cancel; a runs, blank cancels") {
@@ -395,13 +395,27 @@ class GoalControllerTest : FunSpec({
         checklistsIn(out).size shouldBe 0
     }
 
-    test("a non-interactive run prints no checklist") {
+    test("a piped run with a failed step and a replan reports both, then the final checklist") {
+        val provider = mockk<LLMProvider>()
+        every { provider.stream(any()) } returns flowOf(StreamEvent.Content("did not work"))
+        provider.completes("0") // the critic's zero confidence; the judge's not-YES
+        val out = mutableListOf<String>()
+        val (gc, _) = controller(runtime(provider), ScriptedInputSource(emptyList()), interactive = false, output = out)
+        runBlocking { gc.run(AgentSession(id = "s1"), "x") }
+        val text = out.joinToString("\n")
+        text shouldContain "✗ step 1 · do it failed"
+        text shouldContain "↻ Replanned after step 1"
+        checklistsIn(out).size shouldBe 1
+        checklistsIn(out).single() shouldNotContain "Esc stops"
+    }
+
+    test("a non-interactive met run prints the final checklist once too") {
         val provider = mockk<LLMProvider>()
         every { provider.stream(any()) } returns flowOf(StreamEvent.Content("done"))
         provider.completes("YES")
         val out = mutableListOf<String>()
         val (gc, _) = controller(runtime(provider), ScriptedInputSource(emptyList()), interactive = false, output = out)
         runBlocking { gc.run(AgentSession(id = "s1"), "x") }
-        checklistsIn(out).size shouldBe 0
+        checklistsIn(out).size shouldBe 1
     }
 })

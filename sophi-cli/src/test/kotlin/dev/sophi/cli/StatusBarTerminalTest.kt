@@ -4,6 +4,9 @@ import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import org.jline.terminal.Size
 import org.jline.terminal.Terminal
 import org.jline.terminal.impl.ExternalTerminal
@@ -81,6 +84,39 @@ class StatusBarTerminalTest : FunSpec({
         val lastDraw = after.substringAfterLast("\u001b[24;1H")
         lastDraw shouldContain "…"
         lastDraw shouldNotContain "\u001b[7m"
+        bar.close()
+    }
+
+    test("Ctrl-Z then fg (SIGCONT) redraws the bar, and close hands the signal back") {
+        val r = Rig()
+        r.bar.show(idle); r.written()
+        r.term.raise(Terminal.Signal.CONT)
+        r.written() shouldContain "Idle"
+        r.bar.close(); r.written()
+        r.term.raise(Terminal.Signal.CONT)
+        r.written() shouldBe ""
+    }
+
+    test("a resize while a prompt waits for a key is redrawn on awaitControlKeys' idle tick") {
+        val out = ByteArrayOutputStream()
+        val keys = java.io.PipedOutputStream()
+        val term = ExternalTerminal("t", "xterm-256color", java.io.PipedInputStream(keys), out, Charsets.UTF_8).also { it.setSize(Size(100, 24)) }
+        val bar = StatusBar(term, true, { "Ask before writes" }, "off")
+        val st = SophiTerminal(term).also { it.onIdle = bar::redrawIfResized }
+        bar.show(idle)
+        kotlinx.coroutines.runBlocking {
+            val job = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default).launch { st.awaitControlKeys('t', {}, {}) }
+            delay(300)
+            out.reset()
+            term.setSize(Size(40, 24))
+            term.raise(Terminal.Signal.WINCH)
+            val until = System.currentTimeMillis() + 3_000
+            while (!out.toString(Charsets.UTF_8).contains("Idle") && System.currentTimeMillis() < until) delay(50)
+            job.cancelAndJoin()
+        }
+        val after = out.toString(Charsets.UTF_8)
+        after shouldContain "Idle"
+        after shouldNotContain "/settings"
         bar.close()
     }
 

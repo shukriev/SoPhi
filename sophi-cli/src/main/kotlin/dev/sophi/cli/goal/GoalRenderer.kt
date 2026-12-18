@@ -51,7 +51,7 @@ class GoalRenderer(
     private class Replan(val stepId: String, val index: Int, val reason: String)
     private val replans = mutableListOf<Replan>()
 
-    private fun newPresenter() = StreamingTurnPresenter(autoExitTokenView, thoughtHint = false, width = { liveRegion.columns() - INDENT })
+    private fun newPresenter() = StreamingTurnPresenter(autoExitTokenView, thoughtHint = false, width = liveRegion::columns)
 
     /** Redraws the live checklist so the spinner and clocks move; a pending question owns the screen, so it waits. */
     @Synchronized fun tick() { if (!presenter.confirmationPending) render() }
@@ -116,7 +116,7 @@ class GoalRenderer(
         val shownReplans = if (foldReplans) replans.takeLast(1) else replans
         val replansLeft = shownReplans.toMutableList()
         // The folded count sits right above the one replan still shown, so the window never separates them.
-        val countRow = "  " + paint(Role.M, cut("↻  ${replans.size - 1} replans", w - 2))
+        val countRow = "  " + paint(Role.M, cut("↻  ${replans.size - 1} replan${if (replans.size == 2) "" else "s"}", w - 2))
         fun replanRow(r: Replan) = listOfNotNull(if (foldReplans) Ln(countRow, COUNT) else null,
             Ln("  " + paint(Role.M, cut("↻     Replanned after step ${r.index}: ${r.reason}", w - 2)), REPLAN))
         val blocks = mutableListOf<Block>()
@@ -142,7 +142,7 @@ class GoalRenderer(
                 if (running && !final) {
                     // A token-view frame has several lines; keep as many as leave room for the rest of the chrome.
                     val maxSpin = (height() - 2 - 3 - 1 - 2 - (if (retryNote != null) 1 else 0)).coerceAtLeast(1)
-                    spinner?.takeIf { it.isNotBlank() }?.lines()?.take(maxSpin)?.forEachIndexed { n, l -> lines += Ln(" ".repeat(INDENT) + l, if (n == 0) SPIN else SPINX) }
+                    spinner?.takeIf { it.isNotBlank() }?.lines()?.take(maxSpin)?.forEachIndexed { n, l -> lines += Ln(" ".repeat(INDENT) + cutVisible(l, w - INDENT), if (n == 0) SPIN else SPINX) }
                     retryNote?.let { lines += Ln(" ".repeat(INDENT) + paint(Role.M, cut(it, w - INDENT)), NOTE) }
                 }
             }
@@ -248,7 +248,13 @@ class GoalRenderer(
                 }
                 if (!done && event.step.id != stoppedId) failed += event.step.id
                 val index = currentPlan.steps.indexOfFirst { it.id == event.step.id } + 1
-                output(paint(Role.F, "step $index · ${modelLine(event.step.instruction)}"))
+                // Piped runs have no live checklist: this line is where a step's outcome shows.
+                val title = "step $index · ${modelLine(event.step.instruction)}"
+                output(when {
+                    event.step.id == stoppedId -> paint(Role.F, title)
+                    done -> paint(Role.OK, "✓") + " " + paint(Role.F, title)
+                    else -> paint(Role.DEL, "✗") + " " + paint(Role.F, title + " failed" + modelLine(event.output).trim().let { if (it.isEmpty()) "" else ": " + cut(it, 200) })
+                })
                 if (text.isNotBlank()) output(ResponseRenderer.renderText(text))
                 session.append(
                     EntryRole.ASSISTANT,
@@ -262,7 +268,12 @@ class GoalRenderer(
                 render()
             }
             is PlanProgressEvent.Replanned -> {
-                if (stoppedId == null) replans += Replan(event.stepId, currentPlan.steps.indexOfFirst { it.id == event.stepId } + 1, modelLine(event.reason))
+                if (stoppedId == null) {
+                    val r = Replan(event.stepId, currentPlan.steps.indexOfFirst { it.id == event.stepId } + 1, modelLine(event.reason))
+                    replans += r
+                    liveRegion.clear()
+                    output(paint(Role.M, "↻ Replanned after step ${r.index}: ${r.reason}")) // once, for a log with no live checklist
+                }
                 currentPlan = event.plan
                 render()
             }
