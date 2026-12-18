@@ -18,6 +18,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The interactive console uses one palette, compact tool rows and a collapsed thinking line (Ctrl+O shows it); `/help` lists commands.
 - System 1 tier: context-file summaries, risk, outside-read and skill-security judgments get specs, so `sophi system1 render`/`parse` cover them.
 
+### Security
+- Dependency CVEs fixed in the published modules: Spring Boot 4.0.11 (Jackson 2.21.9 / 3.1.9, Micrometer 1.16.10, Spring Framework 7.0.12), HttpComponents client 5.6.6 / core 5.4.4, jsoup 1.23.2, ArcadeDB 26.7.2, lz4-java 1.11.4, snappy-java 1.1.10.9. `undertow-core` GHSA-3x3v-w654-m28m (multipart DoS) has no fixed release yet; Sophi's embedded ArcadeDB server listens on 127.0.0.1 only.
+- ArcadeDB 26.7 ranks full-text results by relevance, so its `$score` is no longer a hit count. Context search computes its own BM25 and is unaffected.
+
 ### Removed
 - `sophi-infra` (`MetricsPlugin`), which no module used and which counted turns per session id. OpenTelemetry export is on the roadmap instead.
 

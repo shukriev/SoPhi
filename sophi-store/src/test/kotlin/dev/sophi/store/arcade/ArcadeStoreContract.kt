@@ -4,6 +4,7 @@ import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.doubles.plusOrMinus
+import io.kotest.matchers.doubles.shouldBeGreaterThan
 import io.kotest.matchers.shouldBe
 import java.nio.file.Path
 
@@ -58,7 +59,10 @@ abstract class ArcadeStoreContract(open: (Path) -> ArcadeStore) : FunSpec({
         val rows = s.fullText("Chunk", "toks", "compactor session", fields = listOf("id"), limit = 10,
             where = "projectId = ?", params = listOf("p1"))
         rows.map { it["id"] } shouldBe listOf("c1", "c2")
-        (rows.first()["score"] as Number).toDouble() shouldBe 2.0
+        // ArcadeDB 26.7 scores by relevance (was a term-hit count): assert order, not a value.
+        val scores = rows.map { (it["score"] as Number).toDouble() }
+        scores.last() shouldBeGreaterThan 0.0
+        scores shouldBe scores.sortedDescending()
     }
 
     test("vectors inserted with the record are found by nearestVectors, score = cosine distance") {

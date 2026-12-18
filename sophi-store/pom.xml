@@ -25,49 +25,36 @@
             <artifactId>arcadedb-engine</artifactId>
             <!-- Single source of truth for the ArcadeDB version now that sophi-memory's own
                  copy of this dependency is removed in Task 2. -->
-            <version>26.5.1</version>
+            <version>26.7.2</version>
             <exclusions>
                 <!-- ~62 MB of GraalVM (js-language 25 MB, icu4j 17 MB, truffle-api 13 MB, regex
-                     3.7 MB, polyglot, truffle-runtime), pulled in only for ArcadeDB's JavaScript
-                     query engine and polyglot stored functions — nothing here runs either; every
-                     query goes through the SQL engine. Safe to drop: GraalPolyglotEngine's static
-                     init catches Throwable and falls back to an empty supported-language set, so
-                     QueryEngineManager just registers no polyglot engine. Also skips Truffle's
-                     runtime init (~200 classes) at first database open. -->
-                <exclusion>
-                    <groupId>org.graalvm.polyglot</groupId>
-                    <artifactId>*</artifactId>
-                </exclusion>
+                     3.7 MB, truffle-runtime), pulled in only for ArcadeDB's JavaScript query engine
+                     and polyglot stored functions — nothing here runs either; every query goes
+                     through the SQL engine. Since 26.7 QueryEngineManager links
+                     org.graalvm.polyglot.HostAccess directly, so the ~1 MB polyglot + graal-sdk
+                     API jars must stay; without a language, no polyglot engine registers. -->
                 <exclusion>
                     <groupId>org.graalvm.js</groupId>
-                    <artifactId>*</artifactId>
-                </exclusion>
-                <exclusion>
-                    <groupId>org.graalvm.sdk</groupId>
                     <artifactId>*</artifactId>
                 </exclusion>
             </exclusions>
         </dependency>
         <!-- Shared store across processes (ADR-041): the elected host embeds an ArcadeDB server on
-             127.0.0.1, other processes use RemoteDatabase. Same GraalVM exclusions as the engine. -->
+             127.0.0.1, other processes use RemoteDatabase. Same GraalVM JS exclusion as the engine. -->
         <dependency>
             <groupId>com.arcadedb</groupId>
             <artifactId>arcadedb-server</artifactId>
-            <version>26.5.1</version>
+            <version>26.7.2</version>
             <exclusions>
-                <exclusion><groupId>org.graalvm.polyglot</groupId><artifactId>*</artifactId></exclusion>
                 <exclusion><groupId>org.graalvm.js</groupId><artifactId>*</artifactId></exclusion>
-                <exclusion><groupId>org.graalvm.sdk</groupId><artifactId>*</artifactId></exclusion>
             </exclusions>
         </dependency>
         <dependency>
             <groupId>com.arcadedb</groupId>
             <artifactId>arcadedb-network</artifactId>
-            <version>26.5.1</version>
+            <version>26.7.2</version>
             <exclusions>
-                <exclusion><groupId>org.graalvm.polyglot</groupId><artifactId>*</artifactId></exclusion>
                 <exclusion><groupId>org.graalvm.js</groupId><artifactId>*</artifactId></exclusion>
-                <exclusion><groupId>org.graalvm.sdk</groupId><artifactId>*</artifactId></exclusion>
             </exclusions>
         </dependency>
         <dependency>

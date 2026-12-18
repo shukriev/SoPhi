@@ -7,6 +7,7 @@ import com.arcadedb.remote.RemoteDatabase
 import com.arcadedb.server.ArcadeDBServer
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
+import io.kotest.matchers.doubles.shouldBeGreaterThan
 import io.kotest.matchers.doubles.shouldBeLessThan
 import io.kotest.matchers.ints.shouldBeGreaterThan
 import io.kotest.matchers.shouldBe
@@ -61,7 +62,10 @@ class ArcadeServerFactsTest : FunSpec({
                 "compactor session", "p1"
             ).use { rs -> generateSequence { if (rs.hasNext()) rs.next() else null }.toList() }
             rows.map { it.getProperty<String>("text") } shouldBe listOf("compactor session window", "compactor only")
-            rows.first().getProperty<Number>("score").toDouble() shouldBe 2.0
+            // 26.7 scores by relevance (was a term-hit count): assert order, not a value.
+            val scores = rows.map { it.getProperty<Number>("score").toDouble() }
+            scores.last() shouldBeGreaterThan 0.0
+            scores shouldBe scores.sortedDescending()
         } finally { db.close() }
     }
 
