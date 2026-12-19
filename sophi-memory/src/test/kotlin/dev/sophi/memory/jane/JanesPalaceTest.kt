@@ -75,6 +75,33 @@ class JanesPalaceTest : FunSpec({
         PalaceStore(home).let { it.embeddings().values.map { v -> v.size }.toSet() shouldBe setOf(32); it.close() }
     }
 
+    test("switching to an embedder that is down keeps the old vectors") {
+        val home = tempdir().toPath()
+        seedPalace(home, FakeEmbeddingProvider(64), "openai", "the offsite moved to Lisbon")
+        val down = object : dev.sophi.ai.api.EmbeddingProvider {
+            override val dimensions = 32
+            override suspend fun embed(texts: List<String>): List<FloatArray> = error("embedder down")
+        }
+        val warnings = mutableListOf<String>()
+        JanesPalace(JanesPalaceConfig(home = home, sessionModel = "m"), null, down, "nomic", onWarning = { warnings += it }).close()
+        warnings shouldHaveSize 1
+        PalaceStore(home).let { it.embeddings().values.map { v -> v.size } shouldBe listOf(64); it.close() }
+    }
+
+    test("an embedder whose vectors don't match its declared size keeps the old vectors and says so") {
+        val home = tempdir().toPath()
+        seedPalace(home, FakeEmbeddingProvider(64), "openai", "the offsite moved to Lisbon")
+        val wrong = object : dev.sophi.ai.api.EmbeddingProvider {
+            val real = FakeEmbeddingProvider(1024)
+            override val dimensions = 1536 // e.g. --embedding-dimensions left at the default for a 1024-d model
+            override suspend fun embed(texts: List<String>) = real.embed(texts)
+        }
+        val warnings = mutableListOf<String>()
+        JanesPalace(JanesPalaceConfig(home = home, sessionModel = "m"), null, wrong, "e5", onWarning = { warnings += it }).close()
+        warnings.single() shouldContain "1024"
+        PalaceStore(home).let { it.embeddings().values.map { v -> v.size } shouldBe listOf(64); it.close() }
+    }
+
     test("consolidate() records a MEMORY_CONSOLIDATION Version when JanesPalace is given a VersionStore") {
         val vs = VersionStore(tempdir().toPath())
         val palace = JanesPalace(

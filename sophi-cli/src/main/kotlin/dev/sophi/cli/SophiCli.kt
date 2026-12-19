@@ -335,6 +335,9 @@ class SophiCli(
             )
         })
         val embedding = chooseEmbedding(memoryEnabled, embeddingModel, embeddingBaseUrl, embeddingDimensions, resolved)
+        // Picking it silently can move an existing palace to another model (a full re-embed): say which.
+        if (embeddingModel == null && embedding.model != null)
+            System.err.println("Memory uses ${embedding.model} (${embedding.dimensions} dims) from the local server.")
         if (mode != "interactive") return@runBlocking runRpc(
             build = { manual, onWarning, input ->
                 exitOnBadPermissionRules { buildCliRuntime(

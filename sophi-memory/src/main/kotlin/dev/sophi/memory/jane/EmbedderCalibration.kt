@@ -16,6 +16,6 @@ fun JanesPalaceConfig.forEmbedder(model: String): JanesPalaceConfig =
     else copy(
         relevanceFloor = 0.641, sensitiveFloor = 0.698, restrictedFloor = 0.795,
         relevanceMargin = 0.024, sensitiveMargin = 0.057,
-        mergeThreshold = 0.953, repetitionThreshold = 0.887,
+        mergeThreshold = 0.956, repetitionThreshold = 0.887,
         queryPrefix = "Instruct: Given a question, retrieve the memory that answers it\nQuery: "
     )

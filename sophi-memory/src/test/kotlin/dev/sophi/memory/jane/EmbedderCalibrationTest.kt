@@ -18,7 +18,7 @@ class EmbedderCalibrationTest : FunSpec({
             c.restrictedFloor shouldBe 0.795
             c.relevanceMargin shouldBe 0.024
             c.sensitiveMargin shouldBe 0.057
-            c.mergeThreshold shouldBe 0.953
+            c.mergeThreshold shouldBe 0.956
             c.repetitionThreshold shouldBe 0.887
             c.queryPrefix shouldStartWith "Instruct: "
         }

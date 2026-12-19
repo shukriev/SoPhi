@@ -62,12 +62,26 @@ class JanesPalace(
     /**
      * Vectors from another model can't be searched with this one (a different size breaks the index; the same size
      * still means something else), so they are dropped and every memory is embedded again. A memory left without a
-     * vector, after a failed run, is embedded on the next start.
+     * vector, after a failed run, is embedded on the next start. Nothing is dropped unless one probe text embeds at the
+     * configured size.
      */
     private fun reembedIfModelChanged(provider: EmbeddingProvider, model: String, onWarning: (String) -> Unit) {
         val size = store.vectorSize()
         val otherModel = model != "unknown" && store.embeddingModels().any { it.isNotBlank() && it != "unknown" && it != model }
-        if ((size != null && size != provider.dimensions) || otherModel) store.dropVectors()
+        if ((size != null && size != provider.dimensions) || otherModel) {
+            // Prove the new embedder works before throwing away the vectors it replaces.
+            val probe = try { runBlocking { provider.embed(listOf("probe")) }.single().size }
+            catch (e: InterruptedException) { Thread.currentThread().interrupt(); return }
+            catch (e: Exception) {
+                onWarning("Memory kept its old embeddings: the new embedding model didn't answer (${e.message}). It will try again next time SoPhi starts.")
+                return
+            }
+            if (probe != provider.dimensions) {
+                onWarning("Memory kept its old embeddings: $model returns $probe dimensions, not the ${provider.dimensions} configured. Set --embedding-dimensions $probe.")
+                return
+            }
+            store.dropVectors()
+        }
         val missing = store.memoriesWithoutVectors().ifEmpty { return }
         try {
             // ponytail: blocks startup while it embeds; a background pass if palaces grow to many thousands of memories
