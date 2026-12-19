@@ -17,6 +17,9 @@ class TextSafetyTest : FunSpec({
         oneLine("a\u001b[31mb\u001b[0m") shouldBe "ab"
         oneLine("a\u001b]52;c;x\u0007b") shouldBe "ab"
     }
+    test("a bare ESC takes the character after it (ESC c, ESC =)") {
+        modelLine("a\u001bcb") shouldBe "ab"; oneLine("a\u001b=b") shouldBe "ab"
+    }
     test("modelLine keeps spacing, oneLine collapses it") {
         modelLine("a  b\nc\r\nd\te") shouldBe "a  b c d e"
         oneLine("  a  b\nc\r\nd\te ") shouldBe "a b c d e"

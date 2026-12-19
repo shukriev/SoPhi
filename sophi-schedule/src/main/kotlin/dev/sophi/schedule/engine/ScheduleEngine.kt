@@ -49,6 +49,8 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.job
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -333,6 +335,10 @@ class ScheduleEngine(
         } catch (e: TimeoutCancellationException) {
             RunRecord(task.id, startedAtMs, System.currentTimeMillis(),
                 RunOutcome.Failed("timed out after ${taskTimeoutMs / 1000}s"), "", sessionId = sessionId)
+        } catch (e: CancellationException) {
+            // A real cancellation (shutdown, the caller cancelling) propagates; a stray one thrown by a tool still becomes a Failed run.
+            currentCoroutineContext().ensureActive()
+            RunRecord(task.id, startedAtMs, System.currentTimeMillis(), RunOutcome.Failed(e.message ?: "cancelled"), "", sessionId = sessionId)
         } catch (e: Exception) {
             RunRecord(task.id, startedAtMs, System.currentTimeMillis(),
                 RunOutcome.Failed(e.message ?: "unknown error"), "", sessionId = sessionId)

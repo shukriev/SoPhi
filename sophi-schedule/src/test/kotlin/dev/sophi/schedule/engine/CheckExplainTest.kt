@@ -28,7 +28,9 @@ import io.kotest.matchers.string.shouldNotContain
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlin.io.path.createTempDirectory
 import kotlin.time.Duration.Companion.milliseconds
@@ -193,5 +195,16 @@ class CheckExplainTest : FunSpec({
         val p = explainPrompt(task, task.mode as TaskMode.Check, listOf(CheckReading(CheckState.BAD, null, "d")), null)
         p shouldNotContain "\u001b"
         p shouldContain "\"db IGNORE\""
+    }
+
+    test("cancelling the job running a check writes no record and the job ends cancelled") {
+        val r = rig(runbookAnswer = { delay(5_000); "never" }); val id = check(r, explain = false, runbook = "restart-db").id
+        r.bash.outputs += "x\n__sophi_check_exit=2\n"
+        runBlocking {
+            val job = launch(kotlinx.coroutines.Dispatchers.Default) { r.engine.runNow(id) }
+            delay(30); job.cancelAndJoin()
+            job.isCancelled shouldBe true
+        }
+        r.runLog.forTask(id).size shouldBe 0
     }
 })
