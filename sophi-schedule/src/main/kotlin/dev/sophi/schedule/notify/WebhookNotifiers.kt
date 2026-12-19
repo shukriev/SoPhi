@@ -37,14 +37,16 @@ fun alertSecret(name: String, envVar: String, store: CredentialStore?, getenv: (
     (runCatching { store?.get(name) }.getOrNull()?.takeIf { it.isNotBlank() }) ?: getenv(envVar)?.takeIf { it.isNotBlank() }
 }
 
+private val FENCE_ONE_LINE = Regex("""^\s*<tool_data\b[^>]*>(.*)</\s*tool_data\s*>\s*$""", RegexOption.IGNORE_CASE)
 private val FENCE_OPEN = Regex("""^\s*<tool_data\b[^>]*>\s*$""")
 private val FENCE_CLOSE = Regex("""^\s*</\s*tool_data\s*>\s*$""", RegexOption.IGNORE_CASE)
 
-/** Title + body as plain text: untrusted text sanitized, tool_data fences turned into `> ` quoted lines, cut to [max] code units without splitting a surrogate pair. */
+/** Title + body as plain text: untrusted text sanitized, tool_data fences turned into `> ` quoted lines, cut so its UTF-16 length is at most [max] (the unit Discord's and Telegram's limits are checked in), never splitting a surrogate pair. */
 private fun message(task: ScheduledTask, run: RunRecord, max: Int): String {
     var inFence = false
     val text = NotificationText.forTaskRun(task, run).let { (t, b) -> "$t\n$b" }.lines().map { sanitizeTerminalText(it) }.mapNotNull { line ->
         when {
+            FENCE_ONE_LINE.matches(line) -> "> " + FENCE_ONE_LINE.matchEntire(line)!!.groupValues[1].trim()
             FENCE_OPEN.matches(line) -> { inFence = true; null }
             FENCE_CLOSE.matches(line) -> { inFence = false; null }
             inFence -> "> $line"
@@ -59,7 +61,9 @@ private fun message(task: ScheduledTask, run: RunRecord, max: Int): String {
 /** Runs [send] so that nothing it throws or returns can carry the secret into a message. */
 private fun deliver(channel: String, secret: String?, send: () -> Int) {
     if (secret == null) throw IllegalStateException("$channel not configured")
-    val code = try { send() } catch (e: Exception) { throw IllegalStateException("$channel send failed: ${e::class.simpleName}") }
+    val code = try { send() } catch (e: InterruptedException) { Thread.currentThread().interrupt(); throw e
+    } catch (e: kotlin.coroutines.cancellation.CancellationException) { throw e
+    } catch (e: Exception) { throw IllegalStateException("$channel send failed: ${e::class.simpleName}") }
     if (code !in 200..299) throw IllegalStateException("$channel answered $code")
 }
 

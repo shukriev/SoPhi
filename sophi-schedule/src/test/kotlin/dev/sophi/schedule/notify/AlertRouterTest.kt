@@ -5,6 +5,7 @@ import dev.sophi.schedule.model.RunRecord
 import dev.sophi.schedule.model.ScheduledTask
 import dev.sophi.schedule.model.TaskMode
 import dev.sophi.schedule.model.Trigger
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
@@ -42,5 +43,29 @@ class AlertRouterTest : FunSpec({
         log shouldBe listOf("d")
         errs.single() shouldStartWith "alert via slack"
         errs.single() shouldContain "t1"
+    }
+
+    test("a throwing fallback is logged, not thrown") {
+        val errs = mutableListOf<String>()
+        AlertRouter(emptyMap(), Notifier { _, _ -> error("osascript missing") }, { errs += it }).notify(task("hub"), run)
+        errs.last() shouldBe "alert fallback failed for t1: osascript missing"
+    }
+
+    test("duplicate names send once and a name with control codes is logged on one line") {
+        val log = mutableListOf<String>(); val errs = mutableListOf<String>()
+        AlertRouter(mapOf("discord" to rec(log, "d")), rec(log, "fallback"), { errs += it }).notify(task("discord", "discord", "x\ny\u001b[31m"), run)
+        log shouldBe listOf("d")
+        errs.single() shouldBe "alert via x y failed for t1: no such channel"
+    }
+
+    test("an interrupted channel restores the flag and propagates") {
+        val log = mutableListOf<String>()
+        try {
+            shouldThrow<InterruptedException> {
+                AlertRouter(mapOf("discord" to Notifier { _, _ -> throw InterruptedException() }), rec(log, "fallback"), {}).notify(task("discord"), run)
+            }
+            Thread.currentThread().isInterrupted shouldBe true
+            log shouldBe emptyList()
+        } finally { Thread.interrupted() }
     }
 })

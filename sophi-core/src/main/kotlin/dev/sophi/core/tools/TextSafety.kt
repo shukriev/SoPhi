@@ -9,7 +9,7 @@ private val SPACES = Regex("\\s+")
 
 private fun noEscapes(s: String) = s.replace(CSI, "").replace(OSC, "").replace(CHARSET, "").replace(BARE_ESC, "")
 
-/** One printable line, nothing else changed: terminal escapes gone, tabs as spaces, CR and other controls dropped (a newline stays). */
+/** One printable line, nothing else changed: terminal escapes gone, tabs as spaces, CR, newlines and other controls dropped. */
 fun sanitizeTerminalText(s: String): String = noEscapes(s).replace('\t', ' ').replace("\r", "").replace(CTRL, "")
 
 /** Model- or service-supplied text on one row: a newline becomes a space, control codes go, spacing is kept. */

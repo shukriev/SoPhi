@@ -50,6 +50,23 @@ class WebhookNotifiersTest : FunSpec({
         text shouldBe "Sophi: disk\ncompleted — bad\n> body\nred"
     }
 
+    test("multi-line text with CR, a trailing ESC and an escape spanning a newline keeps line breaks and leaves no control bytes") {
+        var json = ""
+        val body = "a\r\nb\u001b\nc \u001b[3\n1mred\u001b]0;t\u0007 <tool_data source=\"x\">one line</tool_data>".replace(" <tool", "\n<tool")
+        DiscordWebhookNotifier({ "u" }, { _, j -> json = j; 200 }).notify(task, firing(body))
+        val text = obj(json)["content"]!!.jsonPrimitive.content
+        text.any { it.code < 32 && it != '\n' || it.code == 127 } shouldBe false
+        text.lines().take(3) shouldBe listOf("Sophi: disk firing", "a", "b")
+        text.lines().last() shouldBe "> one line"
+    }
+
+    test("an interrupted send restores the flag and propagates") {
+        try {
+            shouldThrow<InterruptedException> { DiscordWebhookNotifier({ "u" }, { _, _ -> throw InterruptedException() }).notify(task, run("x")) }
+            Thread.currentThread().isInterrupted shouldBe true
+        } finally { Thread.interrupted() }
+    }
+
     test("a failure message never contains the secret") {
         val hook = "https://discord.test/api/webhooks/SECRETHOOK"
         val e1 = shouldThrow<IllegalStateException> { DiscordWebhookNotifier({ hook }, { _, _ -> 500 }).notify(task, run("x")) }
