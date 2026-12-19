@@ -558,7 +558,11 @@ public class SophiRuntime @InternalSophiApi internal constructor(
     }
 
     /** The 7-parameter form, kept for binary compatibility. */
-    @Deprecated("Use the overload with alertChannels and runRunbook", level = DeprecationLevel.HIDDEN)
+    @Deprecated(
+        "Use the overload with alertChannels and runRunbook",
+        ReplaceWith("scheduleEngine(taskStore, runLog, notifier, maxConcurrentTasks, taskTimeoutMs, maxTokens, plansDir)"),
+        level = DeprecationLevel.HIDDEN,
+    )
     public fun scheduleEngine(
         taskStore: TaskStore,
         runLog: RunLog,
@@ -618,7 +622,7 @@ public class SophiRuntime @InternalSophiApi internal constructor(
             },
             checkpoints = checkpointStore,
             runRunbook = runRunbook,
-            price = { m, u -> costMeter.costOf(m, u) },
+            price = { m, u -> costMeter.costOf(metered?.billedAs(m) ?: m, u) },
         )
     }
 }

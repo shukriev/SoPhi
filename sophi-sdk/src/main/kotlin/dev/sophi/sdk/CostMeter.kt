@@ -103,6 +103,9 @@ public class MeteredProvider(private val delegate: LLMProvider, public val meter
 
     override val name: String get() = delegate.name
 
+    /** The model a request naming [model] is billed as: the start model is sent to [activeModel] (`/model`). */
+    internal fun billedAs(model: String): String = if (model == startModel) activeModel else model
+
     private fun prepare(request: CompletionRequest): CompletionRequest {
         meter.overBudget()?.let { throw BudgetExceededException(it) }
         return if (request.model == startModel && activeModel != startModel) request.copy(model = activeModel) else request

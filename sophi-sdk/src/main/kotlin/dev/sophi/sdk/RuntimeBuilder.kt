@@ -479,7 +479,7 @@ public class RuntimeBuilder {
                 TaskStore(dir.resolve("tasks.json")),
                 dev.sophi.schedule.store.RunLog(dir.resolve("runs.jsonl")),
                 alertChannelConfigured, defaultAlertVia,
-                modelPriced = { metered.meter.priced(model) },
+                modelPriced = { metered.meter.priced(metered.activeModel) },
                 workingDir = builtinToolsConfig?.root ?: Path.of("").toAbsolutePath(),
             ))
         }
