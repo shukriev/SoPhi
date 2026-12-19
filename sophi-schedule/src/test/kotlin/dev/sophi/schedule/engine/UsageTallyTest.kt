@@ -106,4 +106,14 @@ class UsageTallyTest : FunSpec({
         }
         t.unavailable shouldBe null
     }
+
+    test("collecting the same flow twice counts each collection's own usage once") {
+        val p = mockk<LLMProvider>()
+        // The second collection reports no usage: it must not re-add the first one's.
+        every { p.stream(any()) } returnsMany listOf(flowOf(StreamEvent.Usage(TokenUsage(3, 4))), flowOf(StreamEvent.Content("x")))
+        val t = tally(p)
+        val f = t.stream(req)
+        runBlocking { f.collect(); f.collect() }
+        t.tokens shouldBe 7L
+    }
 })

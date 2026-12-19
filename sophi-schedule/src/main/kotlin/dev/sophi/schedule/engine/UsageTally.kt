@@ -88,11 +88,14 @@ class UsageTally(
      * A stream reports usage once per request; the last [StreamEvent.Usage] is the request's total, added even when the
      * stream fails or is cancelled. Only the delegate's own failure can set [unavailable]: `catch` sits upstream of the collector.
      */
-    override fun stream(request: CompletionRequest): Flow<StreamEvent> {
+    override fun stream(request: CompletionRequest): Flow<StreamEvent> = flow {
+        // Per collection: collecting the returned flow twice is two requests, each counted once.
         var last: TokenUsage? = null
-        return flow { admit(); emitAll(delegate.stream(request)) }
+        admit()
+        flow { emitAll(delegate.stream(request)) }
             .catch { note(it); throw it }
             .onEach { if (it is StreamEvent.Usage) last = it.usage }
             .onCompletion { last?.let { add(request.model, it) } }
+            .collect { emit(it) }
     }
 }
