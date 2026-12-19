@@ -40,6 +40,7 @@ import kotlin.io.path.createTempDirectory
 
 class CheckRunTest : FunSpec({
     val over90 = Threshold(">", 90.0)
+    fun commandReading(r: String, t: Threshold?) = (dev.sophi.schedule.engine.commandReading(r, t) as CommandResult.Read).reading
 
     /** Stands in for bash: answers a queue of outputs and records its arguments. */
     class FakeBash : Tool {
@@ -59,7 +60,7 @@ class CheckRunTest : FunSpec({
 
     val audited = mutableListOf<dev.sophi.core.audit.AuditEntry>()
 
-    fun rig(withBash: Boolean = true, rules: PermissionRules? = null): Rig {
+    fun rig(withBash: Boolean = true, rules: PermissionRules? = null, realBash: Boolean = false): Rig {
         audited.clear()
         val home = tempdir().toPath()
         val store = TaskStore(home.resolve("tasks.json"))
@@ -67,7 +68,7 @@ class CheckRunTest : FunSpec({
         val bash = FakeBash()
         val notified = mutableListOf<RunRecord>()
         val provider = mockk<LLMProvider>()
-        val engine = ScheduleEngine(store, runLog, provider, ToolRegistry().apply { if (withBash) register(bash) },
+        val engine = ScheduleEngine(store, runLog, provider, ToolRegistry().apply { if (realBash) register(dev.sophi.core.tools.BashTool()) else if (withBash) register(bash) },
             FileSessionManager(createTempDirectory("check-test")), Notifier { _, r -> notified += r },
             model = "m", contextWindowTokens = 100_000, permissions = rules, audit = { audited += it })
         return Rig(engine, store, runLog, bash, notified, provider)
@@ -167,14 +168,14 @@ class CheckRunTest : FunSpec({
         val r = rig()
         val dir = tempdir().absolutePath
         run(r, check(r, cwd = dir).id, "1")
-        command(r) shouldContain "cd '$dir' && cat x"
+        command(r) shouldContain "cd -- '$dir' && (\ncat x\n)"
     }
 
     test("a cwd with a single quote is quoted safely") {
         val dir = tempdir().resolve("bob's api").also { it.mkdirs() }.absolutePath
         val r = rig()
         run(r, check(r, cwd = dir).id, "1")
-        command(r) shouldContain "cd '${dir.replace("'", "'\\''")}' && "
+        command(r) shouldContain "cd -- '${dir.replace("'", "'\\''")}' && ("
         shellQuote("a'b") shouldBe "'a'\\''b'"
     }
 
@@ -214,6 +215,67 @@ class CheckRunTest : FunSpec({
         checkStatus(t, listOf(rec("10:00", CheckState.OK)))!!.label(utc) shouldBe "ok"
         checkStatus(t, listOf(rec("10:00", CheckState.OK), rec("10:05", CheckState.BAD)))!!.label(utc) shouldBe "bad 1/2"
         checkStatus(t, listOf(rec("10:00", CheckState.OK), rec("10:05", CheckState.BAD), rec("10:55", CheckState.BAD, AlertEvent.FIRING)))!!
-            .label(utc) shouldBe "firing since 10:55"
+            .label(utc) shouldBe "firing since 10:05"
+    }
+
+    test("a failing command whose output starts with Error: is BAD exit N; exit 0 printing Error: is judged on its output; a tool error is Failed") {
+        commandReading("Error: x\nCommand exited with code 2", over90).let { it.state shouldBe CheckState.BAD; it.detail shouldBe "exit 2" }
+        commandReading("Error: x", null).state shouldBe CheckState.OK
+        dev.sophi.schedule.engine.commandReading("Error: invalid arguments: bad. Call bash again", null) shouldBe
+            CommandResult.ToolError("invalid arguments: bad. Call bash again")
+        val r = rig()
+        r.bash.outputs += "Error: Tool 'bash' not found"
+        (runBlocking { r.engine.runNow(check(r).id) }!!.outcome as RunOutcome.Failed).error shouldBe "Tool 'bash' not found"
+    }
+
+    test("the whole command runs as one unit in cwd, and its exit is the unit's") {
+        val dir = tempdir().canonicalPath
+        val r = rig(realBash = true)
+        fun probe(cmd: String, cwd: String? = dir) = runBlocking { r.engine.testCheck(check(r, Probe.Command(cmd), cwd = cwd).id) }!!
+        probe("pwd; pwd").evidence shouldBe "$dir\n$dir\n"
+        probe("false; echo 1").state shouldBe CheckState.OK
+        probe("true; false").let { it.state shouldBe CheckState.BAD; it.detail shouldBe "exit 1" }
+    }
+
+    test("a cwd named -x, and a relative cwd, are the same absolute path for the check and the cd") {
+        val base = tempdir()
+        val dash = base.resolve("-x").also { it.mkdirs() }.canonicalPath
+        val r = rig(realBash = true)
+        runBlocking { r.engine.testCheck(check(r, Probe.Command("pwd"), cwd = dash).id) }!!.evidence shouldBe "$dash\n"
+        val rel = java.nio.file.Path.of("").toAbsolutePath().relativize(java.nio.file.Path.of(dash))
+        runBlocking { r.engine.testCheck(check(r, Probe.Command("pwd"), cwd = rel.toString()).id) }!!.evidence shouldBe "$dash\n"
+    }
+
+    test("bad for and firing since start at the same first bad run, with confirmRuns 2") {
+        val t = ScheduledTask(id = "c", name = "disk", trigger = Trigger.Manual, prompt = "p",
+            mode = TaskMode.Check(Probe.Command("x"), over90, confirmRuns = 2, explain = false))
+        val min = 60_000L
+        fun rec(at: Long, state: CheckState, event: AlertEvent? = null) =
+            RunRecord("c", at * min, 0, RunOutcome.Succeeded, "", check = CheckReading(state, null, "d", event))
+        val past = listOf(rec(0, CheckState.OK), rec(10, CheckState.BAD), rec(20, CheckState.BAD, AlertEvent.FIRING))
+        checkStatus(t, past)!!.sinceMs shouldBe 10 * min
+        checkSummary("disk", CheckReading(CheckState.OK, null, "d"), AlertEvent.RESOLVED, past, 2, 40 * min) shouldContain "bad for 30 min"
+    }
+
+    test("a failed run between two bad ones doesn't break the streak") {
+        val r = rig()
+        val id = check(r, confirmRuns = 2).id
+        run(r, id, "95")
+        r.runLog.append(RunRecord(id, 1, 2, RunOutcome.Failed("boom"), ""))
+        run(r, id, "95").single().summary shouldStartWith "Alert firing"
+    }
+
+    test("a Recurring task skipped twice notifies once") {
+        val r = rig()
+        val id = r.store.add(ScheduledTask(name = "t", trigger = Trigger.Manual, mode = TaskMode.Recurring, prompt = "p", pausedReason = "x")).id
+        repeat(2) { runBlocking { r.engine.runNow(id) } }
+        r.notified.size shouldBe 1
+        r.runLog.forTask(id).size shouldBe 2
+    }
+
+    test("a command check is audited as bash") {
+        val r = rig()
+        run(r, check(r).id, "1")
+        audited.single().tool shouldBe "bash"
     }
 })

@@ -24,19 +24,30 @@ private val EXIT_CODE = Regex("""\nCommand exited with code (\d+)\s*$""")
 /** POSIX single-quoting: safe for any text, including a single quote. */
 fun shellQuote(s: String): String = "'" + s.replace("'", "'\\''") + "'"
 
-/** A command's reading: a non-zero exit or a timeout is BAD whatever the output says; on exit 0 the first number is the value. */
-internal fun commandReading(result: String, alertWhen: Threshold?): CheckReading {
+/** What a bash call came to: a reading, or the tool itself failing (the check failed, it says nothing about the target). */
+internal sealed interface CommandResult {
+    data class Read(val reading: CheckReading) : CommandResult
+    data class ToolError(val message: String) : CommandResult
+}
+
+// The pipeline's own errors; bash output is raw text, so an exit-0 command printing "Error: ..." must stay a reading.
+// ponytail: an exception message ("Error: <msg>") from the tool itself can't be told from output; it reads as output.
+private val TOOL_ERRORS = listOf("Error: Tool '", "Error: invalid arguments", "Error: background jobs")
+
+/** A command's result: a non-zero exit or a timeout is BAD whatever the output says; on exit 0 the first number is the value. */
+internal fun commandReading(result: String, alertWhen: Threshold?): CommandResult {
     val evidence = result.take(EVIDENCE_CAP).ifEmpty { null }
-    fun bad(value: Double?, detail: String) = CheckReading(CheckState.BAD, value, detail, evidence = evidence)
-    if (result.startsWith("Error: command timed out")) return bad(null, "timeout")
-    EXIT_CODE.find(result)?.let { return bad(null, "exit ${it.groupValues[1]}") }
+    fun bad(detail: String) = CommandResult.Read(CheckReading(CheckState.BAD, null, detail, evidence = evidence))
+    EXIT_CODE.find(result)?.let { return bad("exit ${it.groupValues[1]}") }
+    if (result.startsWith("Error: command timed out")) return bad("timeout")
+    if (TOOL_ERRORS.any { result.startsWith(it) }) return CommandResult.ToolError(result.removePrefix("Error: ").lineSequence().first())
     val value = NUMBER.find(result)?.value?.toDouble()
-    return when {
+    return CommandResult.Read(when {
         alertWhen == null -> CheckReading(CheckState.OK, value, value?.let(::show) ?: "exit 0", evidence = evidence)
-        value == null -> bad(null, "no number in output")
-        alertWhen.breached(value) -> bad(value, "${show(value)} (breached ${alertWhen.op} ${show(alertWhen.value)})")
+        value == null -> return bad("no number in output")
+        alertWhen.breached(value) -> CheckReading(CheckState.BAD, value, "${show(value)} (breached ${alertWhen.op} ${show(alertWhen.value)})", evidence = evidence)
         else -> CheckReading(CheckState.OK, value, show(value), evidence = evidence)
-    }
+    })
 }
 
 private fun show(d: Double) = if (d == Math.rint(d) && kotlin.math.abs(d) < 1e15) d.toLong().toString() else d.toString()
@@ -81,6 +92,7 @@ internal fun checkSummary(name: String, reading: CheckReading, event: AlertEvent
     }
 
 /** Where a check stands, for the briefing and the task list. */
+/** [sinceMs] is the first bad run of the streak, the same start as the resolved alert's "bad for". */
 data class CheckStatus(val firing: Boolean, val badRuns: Int, val confirmRuns: Int, val sinceMs: Long?, val detail: String) {
     fun label(zone: ZoneId = ZoneId.systemDefault()): String = when {
         firing -> "firing since " + DateTimeFormatter.ofPattern("HH:mm").withZone(zone).format(Instant.ofEpochMilli(sinceMs ?: 0))
@@ -96,5 +108,5 @@ fun checkStatus(task: ScheduledTask, past: List<RunRecord>): CheckStatus? {
     val last = runs.lastOrNull() ?: return null
     val firing = isFiring(runs)
     return CheckStatus(firing, trailingBad(runs).size, mode.confirmRuns,
-        if (firing) runs.last { it.check!!.event == AlertEvent.FIRING }.startedAtMs else null, last.check!!.detail)
+        if (firing) trailingBad(runs).first().startedAtMs else null, last.check!!.detail)
 }

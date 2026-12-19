@@ -386,8 +386,9 @@ class ScheduleEngine(
 
     /** Probes [task] once: a reading, or the outcome (Failed or Skipped) that stopped the probe. */
     private suspend fun probeCheck(task: ScheduledTask, mode: TaskMode.Check): Pair<CheckReading?, RunOutcome?> {
-        val cwd = task.cwd
-        if (cwd != null && !java.nio.file.Files.isDirectory(java.nio.file.Path.of(cwd))) return null to RunOutcome.Failed("cwd $cwd is not a directory")
+        // One absolute path for the directory check, the cd and a relative log file.
+        val cwd = task.cwd?.let { java.nio.file.Path.of(it).toAbsolutePath().toString() }
+        if (cwd != null && !java.nio.file.Files.isDirectory(java.nio.file.Path.of(cwd))) return null to RunOutcome.Failed("cwd ${task.cwd} is not a directory")
         val session = dev.sophi.core.session.AgentSession("schedule:${task.id}")
         val probe = mode.probe
         val (name, registry, args, subject) = when (probe) {
@@ -407,14 +408,16 @@ class ScheduleEngine(
             is Probe.Command -> {
                 if (fullRegistry.getOrNull("bash") == null) return null to RunOutcome.Failed("bash is not available to the scheduler")
                 CheckCall("bash", fullRegistry, buildJsonObject {
-                    put("command", (cwd?.let { "cd ${shellQuote(it)} && " } ?: "") + probe.command)
+                    // One unit in cwd: `false; true` is exit 0, `true; false` is exit 1, as in a shell of its own.
+                    put("command", cwd?.let { "cd -- ${shellQuote(it)} && (\n${probe.command}\n)" } ?: probe.command)
                 }.toString(), "bash")
             }
         }
         val (result, denied) = withContext(dev.sophi.core.tools.Unattended) { loopFor(task, registry).callTool(session, name, args) }
         if (denied) return null to RunOutcome.Skipped("$subject: ${result.removePrefix("Error: ")}")
-        if (probe is Probe.Command) return commandReading(result, mode.alertWhen).let { r ->
-            if (result.startsWith("Error: ") && r.detail != "timeout") null to RunOutcome.Failed(result.removePrefix("Error: ").lineSequence().first()) else r to null
+        if (probe is Probe.Command) return when (val c = commandReading(result, mode.alertWhen)) {
+            is CommandResult.Read -> c.reading to null
+            is CommandResult.ToolError -> null to RunOutcome.Failed(c.message)
         }
         if (result.startsWith("Error: ")) return null to RunOutcome.Failed(result.removePrefix("Error: "))
         return try { Json { ignoreUnknownKeys = true }.decodeFromString<CheckReading>(result) to null }
