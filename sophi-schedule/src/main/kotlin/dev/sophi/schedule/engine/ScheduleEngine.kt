@@ -408,8 +408,7 @@ class ScheduleEngine(
             is Probe.Command -> {
                 if (fullRegistry.getOrNull("bash") == null) return null to RunOutcome.Failed("bash is not available to the scheduler")
                 CheckCall("bash", fullRegistry, buildJsonObject {
-                    // One unit in cwd: `false; true` is exit 0, `true; false` is exit 1, as in a shell of its own.
-                    put("command", cwd?.let { "cd -- ${shellQuote(it)} && (\n${probe.command}\n)" } ?: probe.command)
+                    put("command", checkCommand(probe.command, cwd))
                 }.toString(), "bash")
             }
         }

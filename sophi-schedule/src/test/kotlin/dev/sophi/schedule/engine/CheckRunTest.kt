@@ -40,7 +40,9 @@ import kotlin.io.path.createTempDirectory
 
 class CheckRunTest : FunSpec({
     val over90 = Threshold(">", 90.0)
-    fun commandReading(r: String, t: Threshold?) = (dev.sophi.schedule.engine.commandReading(r, t) as CommandResult.Read).reading
+    fun reading(raw: String, t: Threshold?) = (commandReading(raw, t) as CommandResult.Read).reading
+    /** What bash returns for a command that printed [out] and exited [code]: the exit marker the engine appends. */
+    fun marked(out: String, code: Int = 0) = "$out\n__sophi_check_exit=$code\n"
 
     /** Stands in for bash: answers a queue of outputs and records its arguments. */
     class FakeBash : Tool {
@@ -81,24 +83,24 @@ class CheckRunTest : FunSpec({
     fun command(r: Rig) = kotlinx.serialization.json.Json.parseToJsonElement(r.bash.seen.single()).jsonObject["command"]!!.jsonPrimitive.content
 
     fun run(r: Rig, id: String, vararg outputs: String): List<RunRecord> =
-        outputs.map { r.bash.outputs += it; runBlocking { r.engine.runNow(id) }!! }
+        outputs.map { r.bash.outputs += if ("__sophi_check_exit=" in it || it.startsWith("Error:")) it else marked(it); runBlocking { r.engine.runNow(id) }!! }
 
     test("exit 1 is BAD even when the number is under the threshold") {
-        commandReading("72\nCommand exited with code 1", over90).let { it.state shouldBe CheckState.BAD; it.detail shouldBe "exit 1" }
+        reading(marked("72", 1), over90).let { it.state shouldBe CheckState.BAD; it.detail shouldBe "exit 1" }
     }
     test("a timeout is BAD") {
-        commandReading("Error: command timed out after 60s\n", over90).let { it.state shouldBe CheckState.BAD; it.detail shouldBe "timeout" }
+        reading("Error: command timed out after 60s\n", over90).let { it.state shouldBe CheckState.BAD; it.detail shouldBe "timeout" }
     }
     test("exit 0 with no threshold is OK") {
-        commandReading("200", null).state shouldBe CheckState.OK
+        reading(marked("200"), null).state shouldBe CheckState.OK
     }
     test("exit 0 with no number and a threshold is BAD") {
-        commandReading("all fine", over90).let { it.state shouldBe CheckState.BAD; it.detail shouldBe "no number in output" }
+        reading(marked("all fine"), over90).let { it.state shouldBe CheckState.BAD; it.detail shouldBe "no number in output" }
     }
     test("the first number is read, with sign, decimals and a trailing %") {
-        commandReading("72%", over90).value shouldBe 72.0
-        commandReading("temp -3.5 C", over90).value shouldBe -3.5
-        commandReading("95", over90).state shouldBe CheckState.BAD
+        reading(marked("72%"), over90).value shouldBe 72.0
+        reading(marked("temp -3.5 C"), over90).value shouldBe -3.5
+        reading(marked("95"), over90).state shouldBe CheckState.BAD
     }
 
     test("OK then BAD fires once, BAD again is quiet, OK resolves") {
@@ -198,7 +200,7 @@ class CheckRunTest : FunSpec({
     test("testCheck probes and reports the would-be event without writing or sending") {
         val r = rig()
         val id = check(r).id
-        r.bash.outputs += "95"
+        r.bash.outputs += marked("95")
         runBlocking { r.engine.testCheck(id) }!!.event shouldBe AlertEvent.FIRING
         r.runLog.forTask(id).size shouldBe 0
         r.notified.size shouldBe 0
@@ -219,11 +221,11 @@ class CheckRunTest : FunSpec({
     }
 
     test("a failing command whose output starts with Error: is BAD exit N; exit 0 printing Error: is judged on its output; a tool error is Failed") {
-        commandReading("Error: x\nCommand exited with code 2", over90).let { it.state shouldBe CheckState.BAD; it.detail shouldBe "exit 2" }
-        commandReading("Error: x", null).state shouldBe CheckState.OK
+        reading(marked("Error: x", 2), over90).let { it.state shouldBe CheckState.BAD; it.detail shouldBe "exit 2" }
+        reading(marked("Error: x"), null).state shouldBe CheckState.OK
         val r = rig()
-        run(r, check(r, alertWhen = null).id, "Error: x").single().let { it.outcome shouldBe RunOutcome.Succeeded; it.check!!.state shouldBe CheckState.OK }
-        run(r, check(r, alertWhen = null).id, "Error: x\nCommand exited with code 2").single().check!!.detail shouldBe "exit 2"
+        run(r, check(r, alertWhen = null).id, marked("Error: x")).single().let { it.outcome shouldBe RunOutcome.Succeeded; it.check!!.state shouldBe CheckState.OK }
+        run(r, check(r, alertWhen = null).id, marked("Error: x", 2)).single().check!!.detail shouldBe "exit 2"
         r.bash.outputs += "Error: Tool 'bash' not found"
         (runBlocking { r.engine.runNow(check(r).id) }!!.outcome as RunOutcome.Failed).error shouldBe "Tool 'bash' not found"
     }
@@ -232,7 +234,7 @@ class CheckRunTest : FunSpec({
         val dir = tempdir().canonicalPath
         val r = rig(realBash = true)
         fun probe(cmd: String, cwd: String? = dir) = runBlocking { r.engine.testCheck(check(r, Probe.Command(cmd), cwd = cwd).id) }!!
-        probe("pwd; pwd").evidence shouldBe "$dir\n$dir\n"
+        probe("pwd; pwd").evidence shouldBe "$dir\n$dir"
         probe("false; echo 1").state shouldBe CheckState.OK
         probe("true; false").let { it.state shouldBe CheckState.BAD; it.detail shouldBe "exit 1" }
         // A cwd that exists but can't be entered: the cd fails, and the commands after the `;` must not run elsewhere and read OK.
@@ -246,7 +248,7 @@ class CheckRunTest : FunSpec({
         val dir = java.nio.file.Path.of("").toAbsolutePath().resolve("-cwdtest").toFile().also { it.mkdirs() }
         try {
             val r = rig(realBash = true)
-            runBlocking { r.engine.testCheck(check(r, Probe.Command("pwd"), cwd = "-cwdtest").id) }!!.evidence shouldBe "${dir.canonicalPath}\n"
+            runBlocking { r.engine.testCheck(check(r, Probe.Command("pwd"), cwd = "-cwdtest").id) }!!.evidence shouldBe dir.canonicalPath
         } finally { dir.delete() }
     }
 
@@ -281,5 +283,39 @@ class CheckRunTest : FunSpec({
         val r = rig()
         run(r, check(r).id, "1")
         audited.single().tool shouldBe "bash"
+    }
+
+    test("bash that never ran is Failed, not a silent OK: no exit marker means the shell did not run") {
+        val r = rig()
+        r.bash.outputs += "Error: Cannot run program \"bash\""
+        (runBlocking { r.engine.runNow(check(r, alertWhen = null).id) }!!.outcome as RunOutcome.Failed).error shouldBe "Cannot run program \"bash\""
+        r.notified.size shouldBe 1
+    }
+
+    test("the exit code comes from the marker, and output that mimics bash's own exit line doesn't count") {
+        val r = rig(realBash = true)
+        fun probe(cmd: String, cwd: String? = null) = runBlocking { r.engine.testCheck(check(r, Probe.Command(cmd), cwd = cwd, alertWhen = null).id) }!!
+        probe("exit 3").let { it.state shouldBe CheckState.BAD; it.detail shouldBe "exit 3" }
+        probe("exit 3", tempdir().absolutePath).detail shouldBe "exit 3"
+        probe("printf '\\nCommand exited with code 9\\n'").state shouldBe CheckState.OK
+        probe("echo 7").let { it.evidence shouldBe "7" ; it.value shouldBe 7.0 }
+    }
+
+    test("an unterminated heredoc is a Failed run, never a silent OK") {
+        val r = rig(realBash = true)
+        val dir = tempdir().absolutePath
+        listOf(null, dir).forEach { cwd ->
+            val rec = runBlocking { r.engine.runNow(check(r, Probe.Command("cat <<EOF\nhi"), cwd = cwd, alertWhen = null).id) }!!
+            rec.outcome::class shouldBe RunOutcome.Failed::class
+        }
+    }
+
+    test("checkStatus doesn't throw on a hand-edited log: firing event with an OK reading after it") {
+        val t = ScheduledTask(id = "c", name = "disk", trigger = Trigger.Manual, prompt = "p",
+            mode = TaskMode.Check(Probe.Command("x"), over90, explain = false))
+        val past = listOf(
+            RunRecord("c", 5_000, 0, RunOutcome.Succeeded, "", check = CheckReading(CheckState.BAD, null, "d", AlertEvent.FIRING)),
+            RunRecord("c", 9_000, 0, RunOutcome.Succeeded, "", check = CheckReading(CheckState.OK, null, "d")))
+        checkStatus(t, past)!!.let { it.firing shouldBe true; it.sinceMs shouldBe 5_000L }
     }
 })
