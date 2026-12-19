@@ -218,6 +218,14 @@ public class RuntimeBuilder {
         apply { learningConfig = config; learningEmbeddingProvider = embeddingProvider }
     public fun schedule(dir: Path): RuntimeBuilder = apply { scheduleDir = dir }
 
+    private var alertChannelConfigured: (String) -> Boolean = { it == "hub" || it == "desktop" }
+    private var defaultAlertVia: List<String> = listOf("hub")
+
+    /** Which alert channels the schedule tool accepts ([configured]) and where a check alerts when it names none ([defaults]). */
+    @ExperimentalSophiApi
+    public fun alertChannels(configured: (String) -> Boolean, defaults: List<String>): RuntimeBuilder =
+        apply { alertChannelConfigured = configured; defaultAlertVia = defaults }
+
     /** Wraps the provider with the System-1 tier from `[home]/system1.json` (ADR-042); no file, no change. */
     public fun system1(
         home: Path = Path.of(System.getProperty("user.home"), ".sophi"),
@@ -469,7 +477,10 @@ public class RuntimeBuilder {
         scheduleDir?.let { dir ->
             registry.register(ScheduleTaskTool(
                 TaskStore(dir.resolve("tasks.json")),
-                dev.sophi.schedule.store.RunLog(dir.resolve("runs.jsonl"))
+                dev.sophi.schedule.store.RunLog(dir.resolve("runs.jsonl")),
+                alertChannelConfigured, defaultAlertVia,
+                modelPriced = { metered.meter.priced(model) },
+                workingDir = builtinToolsConfig?.root ?: Path.of("").toAbsolutePath(),
             ))
         }
         val mcp = mcpConfigPath?.let { McpConfigLoader().load(it) }
