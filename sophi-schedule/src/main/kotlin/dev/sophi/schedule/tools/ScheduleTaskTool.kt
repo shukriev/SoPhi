@@ -6,22 +6,23 @@ import dev.sophi.core.tools.RuleVerdict
 import dev.sophi.core.tools.Tool
 import dev.sophi.core.tools.fenceAsData
 import dev.sophi.core.tools.oneLine
-import dev.sophi.schedule.engine.checkStatus
-import dev.sophi.schedule.model.Probe
-import dev.sophi.schedule.model.Threshold
-import java.nio.file.Path
 import dev.sophi.schedule.engine.PAGE_CHANGED
+import dev.sophi.schedule.engine.checkStatus
 import dev.sophi.schedule.engine.watchSnapshot
 import dev.sophi.schedule.model.CronSchedules
+import dev.sophi.schedule.model.Probe
 import dev.sophi.schedule.model.RunOutcome
 import dev.sophi.schedule.model.ScheduledTask
 import dev.sophi.schedule.model.TaskMode
+import dev.sophi.schedule.model.Threshold
 import dev.sophi.schedule.model.Trigger
 import dev.sophi.schedule.store.RunLog
 import dev.sophi.schedule.store.TaskStore
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import java.nio.file.Files
+import java.nio.file.Path
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.util.Locale
@@ -69,6 +70,8 @@ private const val THRESHOLD_FORMS = "Use an operator and a number: '> 90', '>= 5
 private const val DEFAULT_TOKENS_PER_WINDOW = 20_000L
 private const val DEFAULT_USD_PER_WINDOW = 0.10
 
+private const val NO_CHECK_GRANTS = "Error: checks take no tool_grants (the check type decides them)"
+
 private fun impliedGrant(type: String) = if (type == "command") "bash" else CHECK_PROBE
 
 class ScheduleTaskTool(
@@ -109,25 +112,25 @@ class ScheduleTaskTool(
         {"type":"object","properties":{
           "action":{"type":"string","enum":["create","list","update","pause","resume","remove","runs"]},
           "name":{"type":"string"},
-          "prompt":{"type":"string","description":"Instruction given to the agent each time this task runs"},
+          "prompt":{"type":"string","description":"What the agent does each run"},
           "trigger_type":{"type":"string","enum":["interval","once","cron","manual"]},
           "every_seconds":{"type":"integer","description":"Required when trigger_type=interval"},
-          "at":{"type":"string","description":"ISO-8601 local date-time, e.g. 2026-07-27T12:00:00; required when trigger_type=once"},
-          "cron_expression":{"type":"string","description":"Required when trigger_type=cron. Standard 5-field Unix cron syntax (minute hour day-of-month month day-of-week), e.g. \"0 9 * * *\" for 9am daily. Resolved in the local system timezone."},
+          "at":{"type":"string","description":"ISO-8601 local, e.g. 2026-07-27T12:00:00; for trigger_type=once"},
+          "cron_expression":{"type":"string","description":"Required when trigger_type=cron. 5-field Unix cron (minute hour day-of-month month day-of-week), e.g. \"0 9 * * *\" is 9am daily, local time."},
           "mode":{"type":"string","enum":["recurring","goal","watch","check"]},
           "check_type":{"type":"string","enum":["http","command","log"]},
           "target":{"type":"string","description":"URL, command or log file"},
-          "pattern":{"type":"string","description":"log regex"},
-          "alert_when":{"type":"string","description":"e.g. > 90"},
-          "confirm_runs":{"type":"integer"},"cwd":{"type":"string"},
+          "pattern":{"type":"string","description":"log: regex; http: body substring"},
+          "alert_when":{"type":"string","description":"> >= < <= == != and a number, e.g. > 90; log default > 0"},
+          "confirm_runs":{"type":"integer"},"cwd":{"type":"string","description":"dir for the command or a relative log"},
           "alert_via":{"type":"array","items":{"type":"string"},"description":"hub, desktop, discord, telegram"},
           "explain":{"type":"boolean"},"runbook":{"type":"string"},
-          "url":{"type":"string","description":"Required when mode=watch; on update, the watch's new page"},
+          "url":{"type":"string","description":"mode=watch: the page"},
           "stop_condition_type":{"type":"string","enum":["llm_judged","shell_check"],"description":"Required when mode=goal"},
           "shell_command":{"type":"string","description":"Required when stop_condition_type=shell_check"},
           "max_iterations":{"type":"integer","description":"Required when mode=goal"},
-          "tool_grants":{"type":"array","items":{"type":"string"},"description":"Tool names this task may call unattended without confirmation, e.g. fetch_url"},
-          "mcp_servers":{"type":"array","items":{"type":"string"},"description":"MCP servers (accounts) its runs may use, e.g. github-work; if two fit, ask the user now. Omit for all"},
+          "tool_grants":{"type":"array","items":{"type":"string"},"description":"Tools it may call unattended, e.g. fetch_url"},
+          "mcp_servers":{"type":"array","items":{"type":"string"},"description":"MCP servers (accounts) its runs may use, e.g. github-work; if two fit, ask the user. Omit for all"},
           "task_id":{"type":"string","description":"Required for update, pause, resume, remove; optional filter for runs"}
         },"required":["action"]}
     """.trimIndent()
@@ -139,6 +142,7 @@ class ScheduleTaskTool(
 
     override suspend fun execute(argumentsJson: String): String {
         val args = json.decodeFromString(ManageTaskArgs.serializer(), argumentsJson)
+        if (args.everySeconds != null && args.everySeconds <= 0) return "Error: 'every_seconds' must be positive"
         return when (args.action) {
             "create" -> create(args)
             "list" -> list()
@@ -152,6 +156,10 @@ class ScheduleTaskTool(
     }
 
     private fun create(args: ManageTaskArgs): String = try { createTask(args) } catch (e: IllegalArgumentException) { "Error: ${e.message}" }
+
+    private fun checkCwd(p: String): String = resolvePath(p, workingDir).also {
+        require(Files.isDirectory(Path.of(it))) { "'cwd' is not an existing directory: ${oneLine(it).take(200)}" }
+    }
 
     /** Resolves [p] (`~` = home, relative = against [base]) to an absolute path. */
     private fun resolvePath(p: String, base: Path): String =
@@ -169,21 +177,25 @@ class ScheduleTaskTool(
     /** The probe from the args, falling back to [current]'s parts on update. Throws IllegalArgumentException with the model-readable reason. */
     private fun buildCheck(args: ManageTaskArgs, current: TaskMode.Check?, cwd: String? = null): TaskMode.Check? {
         val cur = current?.probe
-        val type = args.checkType ?: when (cur) { is Probe.Http -> "http"; is Probe.Command -> "command"; is Probe.LogScan -> "log"; null -> null } ?: return null
+        val curType = when (cur) { is Probe.Http -> "http"; is Probe.Command -> "command"; is Probe.LogScan -> "log"; null -> null }
+        val type = args.checkType ?: curType ?: return null
+        // Same type: copy() the current probe so hand-edited fields (maxLatencyMs, lastLines) survive an update.
+        val keep = type == curType
         val target = args.target ?: when (cur) { is Probe.Http -> cur.url; is Probe.Command -> cur.command; is Probe.LogScan -> cur.file; null -> null }
         require(!target.isNullOrBlank()) { "'target' is required for mode=check" }
         val pattern = args.pattern ?: when (cur) { is Probe.LogScan -> cur.pattern; is Probe.Http -> cur.contains; else -> null }
         val probe = when (type) {
             "http" -> {
                 require(target.startsWith("http://") || target.startsWith("https://")) { "'target' must be an http(s) URL" }
-                Probe.Http(target, contains = pattern)
+                if (keep) (cur as Probe.Http).copy(url = target, contains = pattern) else Probe.Http(target, contains = pattern)
             }
             "command" -> Probe.Command(target)
             "log" -> {
                 require(!pattern.isNullOrBlank()) { "'pattern' (a regex) is required for check_type=log" }
                 runCatching { Regex(pattern) }.onFailure { throw IllegalArgumentException("invalid regex '${oneLine(pattern).take(80)}': ${oneLine(it.message ?: "")}") }
                 // A relative log path is fixed here, once, against the task's cwd (the run only resolves a hand-edited relative one).
-                Probe.LogScan(resolvePath(target, cwd?.let { Path.of(it) } ?: workingDir), pattern)
+                val file = resolvePath(target, cwd?.let { Path.of(it) } ?: workingDir)
+                if (keep) (cur as Probe.LogScan).copy(file = file, pattern = pattern) else Probe.LogScan(file, pattern)
             }
             else -> throw IllegalArgumentException("'check_type' must be http, command or log")
         }
@@ -198,8 +210,9 @@ class ScheduleTaskTool(
 
     private fun createTask(args: ManageTaskArgs): String {
         val name = args.name ?: return "Error: 'name' is required for action=create"
-        if (args.mode != "check" && args.hasCheckFields) return "Error: check_type, target, pattern, alert_when, confirm_runs, cwd, alert_via, explain, runbook and the window caps are for mode=check only"
-        val cwd = if (args.mode == "check") args.cwd?.let { resolvePath(it, workingDir) } else null
+        if (args.mode != "check" && args.hasCheckFields) return "Error: check_type, target, pattern, alert_when, confirm_runs, cwd, alert_via, explain, runbook are for mode=check only"
+        if (args.mode == "check" && !args.toolGrants.isNullOrEmpty()) return NO_CHECK_GRANTS
+        val cwd = if (args.mode == "check") args.cwd?.let { checkCwd(it) } else null
         val prompt = args.prompt ?: (if (args.mode == "watch") "Watch ${args.url} for changes" else null)
             ?: (if (args.mode == "check") "Check ${oneLine(args.target.orEmpty()).take(200)}" else null)
             ?: return "Error: 'prompt' is required for action=create"
@@ -257,7 +270,7 @@ class ScheduleTaskTool(
                 maxUsdPerWindow = if (check != null) DEFAULT_USD_PER_WINDOW.takeIf { modelPriced() } else null,
             )
         )
-        return "Created task ${task.id} (${task.name})"
+        return "Created task ${task.id} (${oneLine(task.name)})"
     }
 
     private fun update(args: ManageTaskArgs): String = try { updateTask(args) } catch (e: IllegalArgumentException) { "Error: ${e.message}" }
@@ -267,7 +280,8 @@ class ScheduleTaskTool(
         val current = store.get(id) ?: return "Error: no task found with id $id"
         val curCheck = current.mode as? TaskMode.Check
         if (curCheck == null && args.hasCheckFields) return "Error: check fields can change only a mode=check task"
-        val newCwd = args.cwd?.let { resolvePath(it, workingDir) }
+        if (curCheck != null && !args.toolGrants.isNullOrEmpty()) return NO_CHECK_GRANTS
+        val newCwd = args.cwd?.let { checkCwd(it) }
         val newCheck = curCheck?.let { buildCheck(args, it, newCwd ?: current.cwd) }
         val newVia = args.alertVia?.let { checkAlertVia(it) }
         val newUrl = args.url?.also { url ->
@@ -311,7 +325,7 @@ class ScheduleTaskTool(
         }
         // The new page compared with the old one's snapshot would report a bogus change: its first check starts fresh.
         if (updated && newUrl != null && newUrl != (current.mode as TaskMode.Watch).url) {
-            java.nio.file.Files.deleteIfExists(watchSnapshot(runLog, id))
+            Files.deleteIfExists(watchSnapshot(runLog, id))
         }
         return if (updated) "Updated $id" else "Error: no task found with id $id"
     }
@@ -328,7 +342,7 @@ class ScheduleTaskTool(
         if (tasks.isEmpty()) return "No scheduled tasks."
         return tasks.joinToString("\n") {
             val state = if (it.enabled) "enabled" else it.pausedReason?.let { r -> "paused after repeated failures ($r)" } ?: "paused"
-            "${it.id}  $state  ${it.name}  " +
+            "${it.id}  $state  ${oneLine(it.name)}  " +
                 "(${it.mode::class.simpleName}, ${renderTrigger(it.trigger)})" +
                 (checkStatus(it, runLog.forTask(it.id))?.let { st -> "  [${st.label()}]" } ?: "")
         }

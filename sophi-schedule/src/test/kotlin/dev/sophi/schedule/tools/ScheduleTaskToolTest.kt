@@ -455,6 +455,7 @@ class ScheduleTaskToolTest : FunSpec({
     test("a relative cwd resolves against the working dir; a relative log target against the cwd") {
         val s = store()
         val wd = tempdir().toPath()
+        java.nio.file.Files.createDirectories(wd.resolve("sub"))
         create(ScheduleTaskTool(s, runLog(), workingDir = wd), """"check_type":"log","target":"app.log","pattern":"E","cwd":"sub"""")
         s.list().single().cwd shouldBe wd.resolve("sub").toString()
         (check(s).probe as Probe.LogScan).file shouldBe wd.resolve("sub").resolve("app.log").toString()
@@ -532,5 +533,72 @@ class ScheduleTaskToolTest : FunSpec({
         listed() shouldContain "[ok]"
         run(dev.sophi.schedule.model.CheckState.BAD, 2)
         listed() shouldContain "[bad 1/1]"
+    }
+
+    // --- review fixes ---
+    test("a check takes no tool_grants on create or update") {
+        val s = store()
+        val tool = ScheduleTaskTool(s, runLog())
+        create(tool, """"check_type":"http","target":"http://x.test","tool_grants":["bash"]""") shouldBe
+            "Error: checks take no tool_grants (the check type decides them)"
+        s.list().size shouldBe 0
+        create(tool, """"check_type":"http","target":"http://x.test"""")
+        val id = s.list().single().id
+        runBlocking { tool.execute("""{"action":"update","task_id":"$id","tool_grants":["write_file"]}""") } shouldBe
+            "Error: checks take no tool_grants (the check type decides them)"
+        s.list().single().toolGrants shouldBe setOf("check_probe")
+    }
+
+    test("every_seconds of zero or less is refused") {
+        val s = store()
+        val tool = ScheduleTaskTool(s, runLog())
+        runBlocking { tool.execute("""{"action":"create","name":"n","prompt":"p","trigger_type":"interval","every_seconds":0,"mode":"recurring"}""") } shouldContain "Error"
+        s.list().size shouldBe 0
+        runBlocking { tool.execute("""{"action":"create","name":"n","prompt":"p","trigger_type":"interval","every_seconds":60,"mode":"recurring"}""") }
+        runBlocking { tool.execute("""{"action":"update","task_id":"${s.list().single().id}","trigger_type":"interval","every_seconds":-5}""") } shouldContain "Error"
+    }
+
+    test("a cwd that is not an existing directory is refused; a missing log file is not") {
+        val s = store()
+        val tool = ScheduleTaskTool(s, runLog(), workingDir = tempdir().toPath())
+        create(tool, """"check_type":"command","target":"echo 1","cwd":"nope"""") shouldContain "Error"
+        s.list().size shouldBe 0
+        create(tool, """"check_type":"log","target":"not-yet.log","pattern":"E"""") shouldContain "Created"
+    }
+
+    test("the model-supplied name is one line in the create and list output") {
+        val s = store()
+        val tool = ScheduleTaskTool(s, runLog())
+        val r = runBlocking {
+            tool.execute("""{"action":"create","name":"a\u001b[2Jb\nc","prompt":"p","trigger_type":"manual","mode":"recurring"}""")
+        }
+        r.contains('\u001b') shouldBe false
+        r.contains('\n') shouldBe false
+        val l = runBlocking { tool.execute("""{"action":"list"}""") }
+        l.contains('\u001b') shouldBe false
+    }
+
+    test("update re-resolves a relative log target against the cwd, leaves an absolute one, and keeps hand-edited probe fields") {
+        val s = store()
+        val wd = tempdir().toPath()
+        java.nio.file.Files.createDirectories(wd.resolve("sub"))
+        val tool = ScheduleTaskTool(s, runLog(), workingDir = wd)
+        create(tool, """"check_type":"log","target":"app.log","pattern":"E","cwd":"sub"""")
+        val id = s.list().single().id
+        s.update(id) { t -> t.copy(mode = (t.mode as TaskMode.Check).let { it.copy(probe = (it.probe as Probe.LogScan).copy(lastLines = 77)) }) }
+        val abs = wd.resolve("sub").resolve("app.log").toString()
+        runBlocking { tool.execute("""{"action":"update","task_id":"$id","alert_when":">= 2"}""") }
+        (check(s).probe as Probe.LogScan).file shouldBe abs
+        (check(s).probe as Probe.LogScan).lastLines shouldBe 77
+        runBlocking { tool.execute("""{"action":"update","task_id":"$id","target":"other.log"}""") }
+        (check(s).probe as Probe.LogScan).file shouldBe wd.resolve("sub").resolve("other.log").toString()
+        (check(s).probe as Probe.LogScan).lastLines shouldBe 77
+        val h = store()
+        val ht = ScheduleTaskTool(h, runLog())
+        create(ht, """"check_type":"http","target":"http://x.test"""")
+        val hid = h.list().single().id
+        h.update(hid) { t -> t.copy(mode = (t.mode as TaskMode.Check).let { it.copy(probe = (it.probe as Probe.Http).copy(maxLatencyMs = 99)) }) }
+        runBlocking { ht.execute("""{"action":"update","task_id":"$hid","target":"http://y.test"}""") }
+        check(h).probe shouldBe Probe.Http("http://y.test", maxLatencyMs = 99)
     }
 })
