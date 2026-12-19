@@ -1,5 +1,7 @@
 package dev.sophi.schedule.engine
 
+import dev.sophi.core.tools.fenceAsData
+import dev.sophi.core.tools.oneLine
 import dev.sophi.schedule.model.AlertEvent
 import dev.sophi.schedule.model.CheckReading
 import dev.sophi.schedule.model.CheckState
@@ -9,7 +11,6 @@ import dev.sophi.schedule.model.ScheduledTask
 import dev.sophi.schedule.model.TaskMode
 import dev.sophi.schedule.model.Threshold
 import dev.sophi.schedule.tools.EVIDENCE_CAP
-import dev.sophi.core.tools.fenceAsData
 import dev.sophi.schedule.tools.CHECK_PROBE
 import java.time.Instant
 import java.time.ZoneId
@@ -63,7 +64,7 @@ internal fun commandReading(result: String, alertWhen: Threshold?): CommandResul
 private fun show(d: Double) = if (d == Math.rint(d) && kotlin.math.abs(d) < 1e15) d.toLong().toString() else d.toString()
 
 /** The records of [past] that hold a reading: skipped and failed runs have none, and neither breaks a streak. */
-private fun readingRuns(past: List<RunRecord>) = past.filter { it.outcome !is RunOutcome.Skipped && it.check != null }
+internal fun readingRuns(past: List<RunRecord>) = past.filter { it.outcome !is RunOutcome.Skipped && it.check != null }
 
 private fun isFiring(runs: List<RunRecord>) = runs.lastOrNull { it.check!!.event != null }?.check?.event == AlertEvent.FIRING
 
@@ -122,17 +123,9 @@ fun checkStatus(task: ScheduledTask, past: List<RunRecord>): CheckStatus? {
 
 internal const val EXPLAIN_READINGS = 5
 private const val EXPLAIN_ASK = "In at most 2 short sentences: the likely cause, and the first thing to check. Plain text."
-private val ESCAPES = Regex("\u001b\\[[0-9;?]*[ -/]*[@-~]|\u001b\\][^\u0007\u001b]*(\u0007|\u001b\\\\)?|\u001b[()][0-9A-Za-z]")
-private val CONTROL = Regex("[\u0000-\u001f\u007f]")
-
-/** Model text as one printable line: terminal escapes and control characters gone, lines joined, spaces collapsed. */
-// ponytail: a copy of the CLI's modelLine rules (sophi-schedule can't depend on sophi-cli); one shared helper if a third caller appears.
-internal fun oneModelLine(s: String): String =
-    s.replace(ESCAPES, "").replace(Regex("\\s+"), " ").replace(CONTROL, "").trim()
-
 /** The explanation request's user message. Evidence and readings come from the probed service, so they stay inside the fence. */
 internal fun explainPrompt(task: ScheduledTask, mode: TaskMode.Check, last: List<CheckReading>, evidence: String?): String {
     val readings = last.takeLast(EXPLAIN_READINGS).joinToString("\n") { "${it.state}: ${it.detail}" }
     val data = "Readings, oldest first:\n$readings" + (evidence?.let { "\n\nEvidence:\n$it" } ?: "")
-    return "The check \"${task.name}\" is failing.\n\n${fenceAsData(CHECK_PROBE, data)}\n\n$EXPLAIN_ASK"
+    return "The check \"${oneLine(task.name)}\" is failing.\n\n${fenceAsData(CHECK_PROBE, data)}\n\n$EXPLAIN_ASK"
 }

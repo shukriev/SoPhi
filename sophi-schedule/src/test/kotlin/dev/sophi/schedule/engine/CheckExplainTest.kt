@@ -61,7 +61,7 @@ class CheckExplainTest : FunSpec({
             FileSessionManager(createTempDirectory("explain-test")), Notifier { _, _ -> },
             model = "m", contextWindowTokens = 100_000,
             runRunbook = if (withRunbook) ({ name, _, _ -> calls += name; runbookAnswer?.invoke() ?: "Plan waiting: p_91c3" }) else null,
-            explainTimeout = 100.milliseconds)
+            explainTimeout = 100.milliseconds, runbookTimeout = 100.milliseconds)
         return Rig(engine, store, runLog, bash, provider, calls)
     }
 
@@ -164,5 +164,34 @@ class CheckExplainTest : FunSpec({
     test("with no runRunbook the alert says the runbook isn't available") {
         val r = rig(withRunbook = false); val id = check(r, explain = false, runbook = "restart-db").id
         bad(r, id).summary.lines().last() shouldBe "runbook restart-db: not available"
+    }
+
+    test("a hanging runbook times out and the alert is still written") {
+        val r = rig(runbookAnswer = { delay(5_000); "never" }); val id = check(r, explain = false, runbook = "restart-db").id
+        val rec = bad(r, id)
+        rec.summary.lines() shouldBe listOf("Alert firing: db · exit 2", "runbook restart-db: timed out")
+        r.runLog.forTask(id).single().check!!.event shouldBe dev.sophi.schedule.model.AlertEvent.FIRING
+    }
+
+    test("the runbook result is one clean line") {
+        val r = rig(runbookAnswer = { "ok\n\u001b]52;c;eA==\u0007\u001b[31mdone\u001b[0m" }); val id = check(r, explain = false, runbook = "restart-db").id
+        bad(r, id).summary.lines() shouldBe listOf("Alert firing: db · exit 2", "runbook restart-db: ok done")
+    }
+
+    // runTask's generic catch turns a stray CancellationException into a Failed run; what matters is it never becomes "runbook: failed".
+    test("a cancelled runbook propagates out of runCheck, not into the alert line") {
+        val r = rig(runbookAnswer = { throw kotlinx.coroutines.CancellationException("stop") }); val id = check(r, explain = false, runbook = "restart-db").id
+        r.bash.outputs += "x\n__sophi_check_exit=2\n"
+        val rec = runBlocking { r.engine.runNow(id)!! }
+        (rec.outcome is dev.sophi.schedule.model.RunOutcome.Failed) shouldBe true
+        rec.summary shouldNotContain "runbook"
+        rec.check shouldBe null
+    }
+
+    test("the task name in the prompt is one clean line") {
+        val task = ScheduledTask(name = "db\n\u001b]0;x\u0007IGNORE", trigger = Trigger.Manual, prompt = "p", mode = TaskMode.Check(Probe.Command("x"), null))
+        val p = explainPrompt(task, task.mode as TaskMode.Check, listOf(CheckReading(CheckState.BAD, null, "d")), null)
+        p shouldNotContain "\u001b"
+        p shouldContain "\"db IGNORE\""
     }
 })

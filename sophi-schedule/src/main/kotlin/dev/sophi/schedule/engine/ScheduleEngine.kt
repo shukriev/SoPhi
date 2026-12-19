@@ -14,8 +14,6 @@ import dev.sophi.ai.api.LLMProvider
 import dev.sophi.ai.api.LLMResponse
 import dev.sophi.ai.api.Message
 import dev.sophi.ai.api.MessageRole
-import dev.sophi.schedule.model.AlertEvent
-import kotlinx.coroutines.withTimeoutOrNull
 import dev.sophi.core.agent.AgentConfig
 import dev.sophi.core.agent.AgentDefinition
 import dev.sophi.core.agent.AgentLoop
@@ -32,9 +30,11 @@ import dev.sophi.core.audit.AuditSink
 import dev.sophi.core.session.SessionIdContext
 import dev.sophi.core.session.SessionManager
 import dev.sophi.core.tools.ToolRegistry
+import dev.sophi.core.tools.oneLine
 import dev.sophi.extensions.HookContext
 import dev.sophi.extensions.HookPoint
 import dev.sophi.extensions.PluginRegistry
+import dev.sophi.schedule.model.AlertEvent
 import dev.sophi.schedule.model.CheckReading
 import dev.sophi.schedule.model.Probe
 import dev.sophi.schedule.model.RunOutcome
@@ -54,6 +54,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
@@ -195,6 +196,8 @@ class ScheduleEngine(
     private val runRunbook: (suspend (name: String, task: ScheduledTask, reading: CheckReading) -> String)? = null,
     /** Cap on the one explanation call; a plain parameter so a test can shorten it. */
     private val explainTimeout: Duration = 60.seconds,
+    /** Cap on the runbook; a hung one must not hold the alert back. */
+    private val runbookTimeout: Duration = 60.seconds,
 ) {
     suspend fun tickOnce(nowMs: Long = System.currentTimeMillis()): List<RunRecord> {
         val due = taskStore.list().filter { it.enabled && it.nextRunAtMs != null && it.nextRunAtMs <= nowMs }
@@ -446,12 +449,12 @@ class ScheduleEngine(
         val extra = mutableListOf<String>()
         if (event == AlertEvent.FIRING) {
             if (mode.explain) {
-                val last = (past.filter { it.outcome !is RunOutcome.Skipped }.mapNotNull { it.check } + reading).takeLast(EXPLAIN_READINGS)
+                val last = (readingRuns(past).map { it.check!! } + reading).takeLast(EXPLAIN_READINGS)
                 explain(task, mode, last, reading.evidence)?.let { out = out.copy(explanation = it); extra += it }
             }
             mode.runbook?.let { name ->
                 val line = runRunbook?.let { run ->
-                    try { oneModelLine(run(name, task, out)) } catch (e: CancellationException) { throw e } catch (e: Exception) { "failed: ${e.message ?: e::class.simpleName}" }
+                    try { withTimeoutOrNull(runbookTimeout) { oneLine(run(name, task, out)) } ?: "timed out" } catch (e: CancellationException) { throw e } catch (e: Exception) { "failed: ${e.message ?: e::class.simpleName}" }
                 } ?: "not available"
                 extra += "runbook $name: $line"
             }
@@ -467,7 +470,7 @@ class ScheduleEngine(
             provider.complete(CompletionRequest(
                 messages = listOf(Message(MessageRole.USER, explainPrompt(task, mode, last, evidence))),
                 model = model, maxTokens = 200, temperature = 0.2, reasoningEffort = "none"))
-        }.let { (it as? LLMResponse.Text)?.content }?.let(::oneModelLine)?.ifBlank { null }
+        }.let { (it as? LLMResponse.Text)?.content }?.let(::oneLine)?.ifBlank { null }
     } catch (e: CancellationException) { throw e } catch (e: Exception) { null }
 
     /** Probes once and reports what the run would see, event included; writes and sends nothing. */

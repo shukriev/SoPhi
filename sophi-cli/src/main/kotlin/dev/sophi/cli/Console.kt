@@ -98,10 +98,6 @@ const val YOU_PROMPT = "you ›"
 
 private const val MAX_WIDTH = 112
 private val ANSI = Regex("\u001b\\[[0-9;?]*[ -/]*[@-~]")
-private val OSC = Regex("\u001b\\][^\u0007\u001b]*(\u0007|\u001b\\\\)?")
-private val CHARSET = Regex("\u001b[()][0-9A-Za-z]")
-private val CTRL = Regex("[\u0000-\u001f\u007f]")
-private val SPACES = Regex("\\s+")
 private val DSL_MARK = Regex("[a-z]+|")
 private val ARG_KEYS = listOf("command", "path", "file_path", "pattern", "url", "query")
 
@@ -114,16 +110,11 @@ internal fun plainWidth(s: String): Int = s.replace(ANSI, "").replace(DSL_MARK, 
 
 internal fun cut(s: String, n: Int): String = if (s.length <= n) s else if (n <= 1) s.take(n) else s.take(n - 1) + "…"
 
-/** One printable line, nothing else changed: no ANSI/OSC/charset codes, tabs as spaces, CR and other control characters dropped. */
-private fun sanitize(s: String): String =
-    s.replace(ANSI, "").replace(OSC, "").replace(CHARSET, "").replace('\t', ' ').replace("\r", "").replace(CTRL, "")
+private fun sanitize(s: String): String = dev.sophi.core.tools.sanitize(s)
 
-/** Model-supplied text on one row: a newline becomes a space, control codes go, spacing is kept (a rule pattern shown must equal the saved one). */
-internal fun modelLine(s: String): String = sanitize(s.replace("\r\n", " ").replace('\n', ' '))
+internal fun modelLine(s: String): String = dev.sophi.core.tools.modelLine(s)
 
-/** [sanitize] plus whitespace runs (a newline too) collapsed to one space, trimmed. */
-private fun oneLine(s: String): String =
-    s.replace(ANSI, "").replace(OSC, "").replace(CHARSET, "").replace('\t', ' ').replace("\r", "").replace(SPACES, " ").replace(CTRL, "").trim()
+private fun oneLine(s: String): String = dev.sophi.core.tools.oneLine(s)
 
 internal fun argSummary(argsJson: String): String {
     val one = ::oneLine
