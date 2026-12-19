@@ -254,6 +254,32 @@ class PlanCommandTest : FunSpec({
         output.single { it.startsWith("Changed") } shouldContain "/undo reverts it"
     }
 
+    test("a /plan run that throws after a round still prints the Changed block") {
+        val root = tempdir().toPath()
+        val store = dev.sophi.core.undo.CheckpointStore(root, tempdir().toPath()) {}
+        val provider = mockk<LLMProvider>()
+        every { provider.stream(any()) } returns flowOf(StreamEvent.Content("done"))
+        coEvery { provider.complete(any()) } answers {
+            root.resolve("x.txt").toFile().writeText("x\n")
+            LLMResponse.Text("""{"steps":[{"id":"s1","instruction":"do it"}]}""", TokenUsage(1, 1))
+        }
+        val plansDir = tempdir().toPath()
+        val brokenLog = dev.sophi.core.agent.plan.PlanLog(plansDir)
+        plansDir.toFile().delete()
+        plansDir.toFile().writeText("not a dir")
+        val sm = FileSessionManager(tempdir().toPath())
+        val cmd = PlanCommand(
+            provider = provider, registry = ToolRegistry(), sessionManager = sm,
+            config = AgentConfig(model = "test-model"), contextWindowTokens = TEST_CONTEXT_WINDOW,
+            confirmationPolicy = ConfirmationPolicy.ALLOW_ALL, planLog = brokenLog,
+            checkpoints = store, echo = { output.add(it) }
+        )
+
+        runCatching { runBlocking { cmd.run("ship it", AgentSession(id = "s1")) } }.isFailure shouldBe true
+
+        output.single { it.startsWith("Changed") } shouldContain "x.txt"
+    }
+
     test("a run that throws still saves the session with its undo round") {
         val root = tempdir().toPath()
         val store = dev.sophi.core.undo.CheckpointStore(root, tempdir().toPath()) {}

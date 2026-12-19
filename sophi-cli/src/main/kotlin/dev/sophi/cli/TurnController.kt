@@ -9,7 +9,9 @@ import dev.sophi.core.agent.TurnInbox
 import dev.sophi.core.agent.TurnStopReason
 import dev.sophi.core.session.AgentSession
 import dev.sophi.core.session.SessionIdContext
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -154,10 +156,10 @@ class TurnController(
 
             select<AgentSession> {
                 turnDeferred.onAwait { (result, error) ->
+                    // Off the main thread, spinner still animating: a slow snapshot shouldn't freeze the terminal. On an error `session` already holds the rounds that ran.
+                    val changed = withContext(Dispatchers.IO) { changedBlock(runtime.checkpointStore, result, idsBefore, liveRegion.columns()) }
                     animationJob.cancel()
                     controlKeysDeferred.cancel()
-                    // Before the spinner goes: a slow snapshot shouldn't leave a blank terminal. On an error `session` already holds the rounds that ran.
-                    val changed = changedBlock(runtime.checkpointStore, result, idsBefore, liveRegion.columns())
                     liveRegion.clear()
                     outputReasoningIfAny()
                     if (error != null) {

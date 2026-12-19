@@ -238,6 +238,7 @@ private const val CHANGED_ROWS = 10
 
 /** The end-of-turn file list: a Changed line, up to [CHANGED_ROWS] rows (path cut on its left to fit), `… N more`, then the hint. */
 internal fun changedFiles(all: List<dev.sophi.core.undo.FileStat>, hint: String, width: Int): String {
+    if (all.isEmpty()) return ""
     val w = consoleWidth(width).coerceAtLeast(1)
     val stats = all.take(CHANGED_ROWS).map { it.copy(path = modelLine(it.path)) }
     // a mode-only change or a modified binary has no counts and no kind

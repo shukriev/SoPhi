@@ -52,4 +52,13 @@ class ChangedFilesTest : FunSpec({
             plainWidth(last) shouldBeLessThanOrEqual 15
         }
     }
+
+    test("26 files at widths 1..40: the cap and the more row stay within the width") {
+        val stats = (1..26).map { FileStat("api/src/main/kotlin/acme/auth/File$it.kt", it, 0, null) }
+        for (w in 1..40) changedFiles(stats, "/revert e1 reverts all 26", w).lines().forEach { plainWidth(it) shouldBeLessThanOrEqual w }
+    }
+
+    test("no files gives an empty string") {
+        changedFiles(emptyList(), "/undo reverts it", 112) shouldBe ""
+    }
 })
