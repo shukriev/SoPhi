@@ -411,4 +411,34 @@ class SettingsMenuTest : FunSpec({
             job.join()
         }
     }
+
+    test("with a message showing, heights 3..24 still stay within the five-line floor") {
+        for (h in 3..24) {
+            val menu = SettingsMenu(bare(), { 80 }, { h })
+            runBlocking {
+                repeat(CLI_SETTINGS.indexOfFirst { it.key == "context-window-tokens" }) { menu.onKey(TurnKey.Down) }
+                listOf(TurnKey.Enter, TurnKey.Text('x'), TurnKey.Enter).forEach { menu.onKey(it) }
+            }
+            val lines = menu.render().lines()
+            lines.any { "✗" in it } shouldBe true
+            (lines.size <= maxOf(h - 1, 5)) shouldBe true
+        }
+    }
+
+    test("a 20-character invalid saved value still shows the ignored marker inside the value column") {
+        val ctl = bare("""{"context-window-tokens":"abcdefghijklmnopqrst"}""")
+        val menu = SettingsMenu(ctl)
+        runBlocking { repeat(CLI_SETTINGS.indexOfFirst { it.key == "context-window-tokens" }) { menu.onKey(TurnKey.Down) } }
+        val row = menu.render().lines().first { it.startsWith("  › ") }
+        row.substring(28, 50) shouldContain "(ignored)"
+        row.substring(50) shouldBe "context-window-tokens"
+    }
+
+    test("a live setting with an invalid saved value shows the saved value as ignored, not the running one") {
+        val ctl = SettingsController(CliSettingsStore(tempdir().toPath().resolve("settings.json").also { it.toFile().writeText("""{"sandbox":"bogus"}""") }) {},
+            emptyList(), emptyMap(), emptyMap(), BashSandbox(tempdir().toPath()), null)
+        val row = SettingsMenu(ctl).render().lines().first { it.startsWith("    Sandbox") || "Sandbox" in it }
+        row shouldContain "bogus (ignored)"
+        row shouldNotContain "off"
+    }
 })

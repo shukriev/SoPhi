@@ -111,6 +111,15 @@ class CliSettingsTest : FunSpec({
         st.saved() shouldBe mapOf("auto" to "true")
     }
 
+    test("two saves of the same size back to back both land") {
+        val st = store("""{"max-tokens":"11"}""")
+        st.saved() // warm the cache
+        st.save("max-tokens", "12") shouldBe null
+        st.save("max-tokens", "13") shouldBe null
+        st.save("hub-port", "11") shouldBe null
+        st.saved() shouldBe mapOf("max-tokens" to "13", "hub-port" to "11")
+    }
+
     test("god mode is never a saved setting") {
         CLI_SETTINGS.none { it.key == "god-mode" } shouldBe true
     }

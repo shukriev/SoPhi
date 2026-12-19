@@ -156,6 +156,7 @@ class CliSettingsStore(val file: Path = DEFAULT_SETTINGS_FILE, private val onWar
 
     /** Writes [values] whole: keys this store doesn't edit keep their JSON, whatever its type. */
     private fun write(values: JsonObject) {
+        parsed = null // the file is rewritten: never serve the old parse, even if time and size happen to match
         Files.createDirectories(file.parent)
         val tmp = Files.createTempFile(file.parent, "settings", ".json")
         tmp.writeText(Json { prettyPrint = true }.encodeToString(JsonObject.serializer(), values))

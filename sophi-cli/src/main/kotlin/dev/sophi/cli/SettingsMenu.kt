@@ -6,12 +6,15 @@ import dev.sophi.core.tools.DEFAULT_DOCKER_IMAGE
 import dev.sophi.core.tools.SandboxMode
 import dev.sophi.core.tools.ToggleableConfirmationPolicy
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+
+private const val IGNORED = " (ignored)"
 
 /** Rows the menu shows at once; it scrolls with the cursor so a short terminal isn't overrun. */
 private const val VISIBLE_ROWS = 12
@@ -133,9 +136,12 @@ class SettingsController(
             (s.key in setOf("network", "docker-image") && bashSandbox?.mode == SandboxMode.DOCKER)
 
     /** The value as shown: booleans on/off. */
-    fun shown(s: Setting): String =
-        current(s).let { if (s.kind == SettingKind.Bool) if (it == "true") "on" else if (it == "false") "off" else it else it } +
-            if (ignoredReason(s) != null) " (ignored)" else ""
+    fun shown(s: Setting): String = shownValue(s) + if (ignoredReason(s) != null) IGNORED else ""
+
+    /** [shown] without the ignored marker: a saved value that isn't in use is what the file says, not what runs. */
+    fun shownValue(s: Setting): String =
+        (if (ignoredReason(s) != null) store.saved().getValue(s.key) else current(s))
+            .let { if (s.kind == SettingKind.Bool) if (it == "true") "on" else if (it == "false") "off" else it else it }
 
     fun row(s: Setting): String {
         val value = shown(s)
@@ -213,15 +219,15 @@ class SettingsMenu(private val ctl: SettingsController, private val width: () ->
     private fun windowStart(count: Int) = (cursor - count / 2).coerceIn(0, settings.size - count)
 
     /** How many rows to show, and whether the two blank lines fit, so title + rows + headers + help + footer stay under the terminal's height (at least one row). */
-    private fun fit(): Pair<Int, Boolean> {
+    private fun fit(): Triple<Int, Boolean, Boolean> {
         val limit = height() - 1
         val chrome = 3 + if (message != null) 1 else 0 // title, help, footer, message
         for (blanks in listOf(true, false)) for (n in minOf(VISIBLE_ROWS, settings.size) downTo 1) {
             val at = windowStart(n)
             val headers = settings.subList(at, at + n).map { it.group }.zipWithNext().count { (a, b) -> a != b } + 1
-            if (n + headers + chrome + (if (blanks) 2 else 0) <= limit) return n to blanks
+            if (n + headers + chrome + (if (blanks) 2 else 0) <= limit) return Triple(n, blanks, true)
         }
-        return 1 to false
+        return Triple(1, false, message == null) // too short for all of it: the message outranks the help line
     }
 
     fun render(): String = buildString {
@@ -229,7 +235,7 @@ class SettingsMenu(private val ctl: SettingsController, private val width: () ->
         val indent = " ".repeat(minOf(2, w))
         val avail = (w - 2).coerceAtLeast(0)
         appendLine(paint(Role.P, cut("Settings", w)) + (if (w >= 11) "  " + paint(Role.F, cut(tilde(ctl.store.file.toString()), w - 10)) else ""))
-        val (count, blanks) = fit()
+        val (count, blanks, showHelp) = fit()
         if (blanks) appendLine()
         val first = windowStart(count)
         var group: String? = null
@@ -245,23 +251,21 @@ class SettingsMenu(private val ctl: SettingsController, private val width: () ->
                 val lw = minOf(24, inner)
                 val vw = minOf(22, inner - lw)
                 val label = cut(s.label, lw).padEnd(lw)
-                val value = cut(tilde(ctl.shown(s).ifEmpty { "(unset)" }), vw).padEnd(vw)
+                val value = (if (ctl.ignoredReason(s) != null) cut(cut(tilde(ctl.shownValue(s)), (vw - IGNORED.length).coerceAtLeast(0)) + IGNORED, vw)
+                    else cut(tilde(ctl.shownValue(s).ifEmpty { "(unset)" }), vw)).padEnd(vw)
                 val key = cut(s.key, inner - lw - vw)
                 appendLine(prefix + (if (here) paint(Role.CODE, label + value) else label + value) + paint(Role.F, key))
             }
         }
         val s = settings[cursor]
         if (blanks) appendLine()
-        val base = "${ctl.help(s).ifEmpty { s.key }} · [${ctl.originText(s)}]"
-        val tail = if (s.live) "" else " (applies next start)"
-        append(indent)
-        if (2 + base.length + tail.length <= w) append(base).append(paint(Role.F, tail))
-        else append(cut(base + tail, avail))
-        message?.let { m ->
-            append("\n").append(indent)
-            append(cut(m, avail).let { if (m.startsWith("✗")) paint(Role.DEL, it) else it })
+        val help = run {
+            val base = "${ctl.help(s).ifEmpty { s.key }} · [${ctl.originText(s)}]"
+            val tail = if (s.live) "" else " (applies next start)"
+            indent + if (2 + base.length + tail.length <= w) base + paint(Role.F, tail) else cut(base + tail, avail)
         }
-        append("\n").append(paint(Role.F, cut("↑↓ move · Enter change · d reset · Esc close · changes apply from the next turn", w)))
+        val shownMessage = message?.let { m -> indent + cut(m, avail).let { if (m.startsWith("✗")) paint(Role.DEL, it) else it } }
+        append(listOfNotNull(help.takeIf { showHelp }, shownMessage, paint(Role.F, cut("↑↓ move · Enter change · d reset · Esc close · changes apply from the next turn", w))).joinToString("\n"))
     }
 }
 
@@ -283,7 +287,7 @@ suspend fun runSettingsMenu(menu: SettingsMenu, input: InputSource, liveRegion: 
         if (menu.onEsc()) break
         draw()
     }
-    poll.cancel()
+    poll.cancelAndJoin()
     liveRegion.clear()
 }
 
