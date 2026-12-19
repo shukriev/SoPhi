@@ -436,15 +436,6 @@ class ScheduleTaskToolTest : FunSpec({
         b.list().single().maxUsdPerWindow shouldBe 0.10
     }
 
-    test("a zero or negative cap is refused") {
-        val s = store()
-        val tool = ScheduleTaskTool(s, runLog())
-        val base = """"check_type":"http","target":"http://x.test""""
-        create(tool, """$base,"max_tokens_per_window":0""") shouldContain "Error"
-        create(tool, """$base,"max_usd_per_window":-1""") shouldContain "Error"
-        s.list().size shouldBe 0
-    }
-
     test("alert_via naming an unconfigured channel is refused and says how to set it up") {
         val s = store()
         val r = create(ScheduleTaskTool(s, runLog()), """"check_type":"http","target":"http://x.test","alert_via":["telegram"]""")

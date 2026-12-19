@@ -54,15 +54,13 @@ private data class ManageTaskArgs(
     @SerialName("alert_via") val alertVia: List<String>? = null,
     val explain: Boolean? = null,
     val runbook: String? = null,
-    @SerialName("max_tokens_per_window") val maxTokensPerWindow: Long? = null,
-    @SerialName("max_usd_per_window") val maxUsdPerWindow: Double? = null,
 ) {
     /** Tool grants and a watch's unattended fetches both hand the task power the user should approve. */
     val grantingPower get() = action in setOf("create", "update") && toolGrants?.isNotEmpty() == true || action == "create" && mode == "watch" ||
         action == "update" && url != null || action == "create" && mode == "check" ||
         action == "update" && (checkType != null || target != null || pattern != null || cwd != null || runbook != null)
     val hasCheckFields get() = checkType != null || target != null || pattern != null || alertWhen != null || confirmRuns != null ||
-        cwd != null || alertVia != null || explain != null || runbook != null || maxTokensPerWindow != null || maxUsdPerWindow != null
+        cwd != null || alertVia != null || explain != null || runbook != null
 }
 
 private const val ALERT_SETUP = "For telegram: sophi secret set alert-telegram-token (or SOPHI_ALERT_TELEGRAM_TOKEN) and alert-telegram-chat in /settings. " +
@@ -244,8 +242,6 @@ class ScheduleTaskTool(
         }
         val check = mode as? TaskMode.Check
         val via = if (check != null) checkAlertVia(args.alertVia ?: defaultAlertVia) else null
-        args.maxTokensPerWindow?.let { require(it > 0) { "'max_tokens_per_window' must be positive" } }
-        args.maxUsdPerWindow?.let { require(it > 0 && it.isFinite()) { "'max_usd_per_window' must be a positive number" } }
         val task = store.add(
             ScheduledTask(
                 name = name,
@@ -257,8 +253,8 @@ class ScheduleTaskTool(
                 mcpServers = args.mcpServers?.toSet(),
                 cwd = cwd,
                 alertVia = via ?: listOf("hub"),
-                maxTokensPerWindow = if (check != null) args.maxTokensPerWindow ?: DEFAULT_TOKENS_PER_WINDOW else null,
-                maxUsdPerWindow = if (check != null) args.maxUsdPerWindow ?: DEFAULT_USD_PER_WINDOW.takeIf { modelPriced() } else null,
+                maxTokensPerWindow = if (check != null) DEFAULT_TOKENS_PER_WINDOW else null,
+                maxUsdPerWindow = if (check != null) DEFAULT_USD_PER_WINDOW.takeIf { modelPriced() } else null,
             )
         )
         return "Created task ${task.id} (${task.name})"
@@ -274,8 +270,6 @@ class ScheduleTaskTool(
         val newCwd = args.cwd?.let { resolvePath(it, workingDir) }
         val newCheck = curCheck?.let { buildCheck(args, it, newCwd ?: current.cwd) }
         val newVia = args.alertVia?.let { checkAlertVia(it) }
-        args.maxTokensPerWindow?.let { require(it > 0) { "'max_tokens_per_window' must be positive" } }
-        args.maxUsdPerWindow?.let { require(it > 0 && it.isFinite()) { "'max_usd_per_window' must be a positive number" } }
         val newUrl = args.url?.also { url ->
             if (current.mode !is TaskMode.Watch) return "Error: 'url' can change only a watch task"
             if (!url.startsWith("http://") && !url.startsWith("https://")) return "Error: 'url' must be an http(s) URL"
@@ -307,8 +301,6 @@ class ScheduleTaskTool(
             task.copy(
                 cwd = newCwd ?: task.cwd,
                 alertVia = newVia ?: task.alertVia,
-                maxTokensPerWindow = args.maxTokensPerWindow ?: task.maxTokensPerWindow,
-                maxUsdPerWindow = args.maxUsdPerWindow ?: task.maxUsdPerWindow,
                 name = args.name ?: task.name,
                 prompt = args.prompt ?: task.prompt,
                 trigger = newTrigger ?: task.trigger,
