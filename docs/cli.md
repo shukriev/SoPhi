@@ -39,9 +39,9 @@ sophi --base-url <url>        # local: skip discovery and use this server; requi
 sophi --context-window-tokens <n>  # override the window (local: read from the server; openai-compat 8192; claude 200000)
 sophi --api-key <key>         # optional; falls back to SOPHI_API_KEY (keeps it out of `ps`), then ANTHROPIC_API_KEY for claude
 sophi --memory                # enable long-term memory (see docs/learning-and-memory.md)
-sophi --embedding-model <m>   # embedding model for --memory (local: a loaded nomic-embed model is used if present)
+sophi --embedding-model <m>   # embedding model for --memory (local: a loaded multilingual-e5-large-instruct, else nomic-embed, is used if present)
 sophi --embedding-base-url <url>   # embeddings endpoint (defaults to --base-url)
-sophi --embedding-dimensions <n>   # vector size (768 nomic-embed-text, 1536 OpenAI; default 1536)
+sophi --embedding-dimensions <n>   # vector size (1024 multilingual-e5-large-instruct, 768 nomic-embed-text, 1536 OpenAI; default 1536)
 sophi --hub-port <port>       # port a running companion's hub listens on (default: 8765)
 sophi --no-remote             # don't register with a running companion's hub for this session
 ```

@@ -52,12 +52,17 @@ organized as a memory palace: the leverage is at **encoding time**, not
 retrieval time. Opt-in and experimental:
 
 ```bash
-# Local server with a nomic-embed model loaded: picked up automatically
+# Local server with an embedding model loaded: picked up automatically.
+# multilingual-e5-large-instruct is preferred (recalls questions in bg/de/es/fr), else nomic-embed.
 sophi --memory
 
 # Or name the embeddings model — any OpenAI-compatible embeddings endpoint works
 sophi --memory --embedding-model nomic-embed-text --embedding-dimensions 768
 ```
+
+Recall thresholds follow the embedder: multilingual-e5-large-instruct scores everything higher than nomic, so it
+gets its own calibrated floors and merge threshold, and its queries carry the model's instruction
+(`EmbedderCalibration.kt`). Switching models re-embeds every stored memory on the next start.
 
 How it works, per turn:
 

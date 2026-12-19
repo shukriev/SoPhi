@@ -61,13 +61,15 @@ internal data class EmbeddingChoice(val model: String?, val baseUrl: String?, va
 
 /**
  * The embeddings --memory uses: the flags as given, or, when neither --embedding-model nor
- * --embedding-base-url was passed, the nomic-embed model the local server already has (768 dims).
+ * --embedding-base-url was passed, the embedding model the local server already has: multilingual-e5-large-instruct
+ * (1024 dims) when loaded, else nomic-embed (768 dims).
  */
 internal fun chooseEmbedding(
     memoryEnabled: Boolean, model: String?, baseUrl: String?, dimensions: Int?, resolved: ResolvedProvider
 ): EmbeddingChoice =
     if (memoryEnabled && model == null && baseUrl == null && resolved.embeddingModel != null)
-        EmbeddingChoice(resolved.embeddingModel, resolved.baseUrl, dimensions ?: 768)
+        EmbeddingChoice(resolved.embeddingModel, resolved.baseUrl,
+            dimensions ?: if ("multilingual-e5-large-instruct" in resolved.embeddingModel) 1024 else 768)
     else EmbeddingChoice(model, baseUrl, dimensions ?: 1536)
 
 /** The release version stamped into the jar manifest; "dev" when run from classes. */

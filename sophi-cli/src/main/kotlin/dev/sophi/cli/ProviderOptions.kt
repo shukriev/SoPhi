@@ -132,7 +132,8 @@ fun resolveProvider(
                 ?: 8192.also {
                     warnings += "Couldn't read the server's context window; assuming 8192. Pass --context-window-tokens to set it."
                 }
-            ResolvedProvider(t, server.baseUrl, chosen, window, server.models.firstOrNull { "nomic-embed" in it }, warnings,
+            ResolvedProvider(t, server.baseUrl, chosen, window, server.models.firstOrNull { "multilingual-e5-large-instruct" in it }
+                ?: server.models.firstOrNull { "nomic-embed" in it }, warnings,
                 info = catalog.base(chosen), server = server)
         }
         "openai-compat", "claude" -> {

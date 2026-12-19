@@ -148,6 +148,21 @@ class ProviderOptionsTest : FunSpec({
         r.embeddingModel shouldBe "text-embedding-nomic-embed-text-v1.5"
     }
 
+    test("local prefers multilingual-e5-large-instruct over nomic-embed for memory") {
+        val r = options("--context-window-tokens", "8192").resolve {
+            LocalServer(LocalServerKind.LM_STUDIO, NO_SERVER_URL,
+                listOf("qwen3-8b", "text-embedding-nomic-embed-text-v1.5", "text-embedding-multilingual-e5-large-instruct"))
+        }
+        r.embeddingModel shouldBe "text-embedding-multilingual-e5-large-instruct"
+    }
+
+    test("--memory sizes the local server's e5-instruct model at 1024 dimensions") {
+        val resolved = ResolvedProvider("local", "http://127.0.0.1:1234/v1", "qwen3-8b", 8192,
+            "text-embedding-multilingual-e5-large-instruct", emptyList())
+        chooseEmbedding(true, null, null, null, resolved) shouldBe
+            EmbeddingChoice("text-embedding-multilingual-e5-large-instruct", "http://127.0.0.1:1234/v1", 1024)
+    }
+
     test("local never picks an embedding model as the chat model") {
         val r = options("--context-window-tokens", "8192").resolve {
             LocalServer(LocalServerKind.LM_STUDIO, NO_SERVER_URL, listOf("text-embedding-nomic-embed-text-v1.5", "qwen3-8b"))

@@ -26,13 +26,15 @@ private const val AMBIENT_SESSION = "ambient"
  * always work.
  */
 class JanesPalace(
-    private val config: JanesPalaceConfig,
+    config: JanesPalaceConfig,
     llmProvider: LLMProvider?,
     private val embeddingProvider: EmbeddingProvider?,
     embeddingModelName: String = "unknown",
     onWarning: (String) -> Unit = {},
     versionStore: VersionStore? = null
 ) : MemoryTechnique {
+    /** The caller's config with the embedder's own thresholds and query instruction (EmbedderCalibration). */
+    private val config = config.forEmbedder(embeddingModelName)
     private val store = config.sharedRoot?.let { PalaceStore.shared(config.home, it) } ?: PalaceStore(config.home)
     private val profile: UserProfile
     private val walker: PalaceWalker?
@@ -81,7 +83,7 @@ class JanesPalace(
 
     override suspend fun recall(query: RecallQuery): MemoryBlock? {
         val w = walker ?: return null
-        val vector = embeddingProvider!!.embed(listOf(query.userInput)).first()
+        val vector = embeddingProvider!!.embed(listOf(config.queryPrefix + query.userInput)).first()
         return w.walk(query, vector)
     }
 
@@ -159,7 +161,7 @@ class JanesPalace(
      */
     override suspend fun search(query: String, k: Int): List<MemoryView> {
         val provider = embeddingProvider ?: return emptyList()
-        val vector = provider.embed(listOf(query)).first()
+        val vector = provider.embed(listOf(config.queryPrefix + query)).first()
         val all = store.memories()
         return store.nearest(vector, k).mapNotNull { scored ->
             all[scored.id]?.takeIf { it.active }?.let { view(it, System.currentTimeMillis()) }
