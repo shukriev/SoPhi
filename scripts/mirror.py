@@ -276,14 +276,27 @@ def assets_existing(assets):
     return {a["name"]: (a.get("digest") or "")[len("sha256:"):] or None for a in assets}
 
 
+def find_release(releases, tag):
+    """file -> sha256 of the release with this tag, None if there is none. A draft is what an interrupted
+    `gh release create` leaves behind (the tags endpoint can't see it): stop rather than make a second one."""
+    for rel in releases:
+        if rel.get("tag_name") == tag:
+            if rel.get("draft"):
+                raise MirrorError(f"release {tag} is a draft left by an interrupted run; delete it and run again")
+            return assets_existing(rel["assets"])
+    return None
+
+
 def release_existing(repo, tag):
-    """The release's assets from the REST API (which carries digests), or None when there is no release yet."""
-    try:
-        return assets_existing(_get_json_uncached(f"https://api.github.com/repos/{repo}/releases/tags/{urllib.parse.quote(tag)}")["assets"])
-    except urllib.error.HTTPError as e:
-        if e.code == 404:
-            return None
-        raise
+    """The release's assets from the REST API (which carries digests and, with our token, drafts)."""
+    # ponytail: first 100 releases only (newest first); page if this repo ever has more
+    return find_release(_get_json_uncached(f"https://api.github.com/repos/{repo}/releases?per_page=100"), tag)
+
+
+def check_hf_access(who, org):
+    """A bad token or a mistyped org must stop the run before anything is downloaded, not at the first upload."""
+    if org != who.get("name") and org not in {o.get("name") for o in who.get("orgs", [])}:
+        raise MirrorError(f"the HF token ({who.get('name')}) is not a member of {org}")
 
 
 def summary_line(rid, commit, file):
@@ -312,6 +325,8 @@ def main():
     for r in rows:
         check_upstream(r, upstream_sha(r, upstream_listing(r)))
     api = HfApi()
+    if os.environ.get("HF_TOKEN") or not a.dry_run:
+        check_hf_access(api.whoami(), a.hf_org)
     hf_todo, hf_existing = {}, {}
     to_hf = [r for r in rows if r.kind in ("hf", "convert")]
     for repo in sorted({dest_repo(r) for r in to_hf}):

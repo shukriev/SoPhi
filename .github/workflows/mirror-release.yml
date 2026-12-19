@@ -39,7 +39,7 @@ jobs:
           python-version: '3.12'
 
       # huggingface_hub plus the pinned environment for converted GGUFs (CPU torch on Linux).
-      - run: pip install --extra-index-url https://download.pytorch.org/whl/cpu -r mirror/convert-requirements.txt
+      - run: pip install --require-hashes --extra-index-url https://download.pytorch.org/whl/cpu -r mirror/convert-requirements.txt
 
       # The converter; scripts/mirror.py refuses any other commit than CONVERT's.
       - uses: actions/checkout@v4

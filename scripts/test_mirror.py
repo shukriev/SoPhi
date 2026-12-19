@@ -158,6 +158,51 @@ class MirrorTest(unittest.TestCase):
         self.assertIn(mirror.CONVERT[E5_FILE]["llama_cpp"], card)
         self.assertIn("q8_0", card)
 
+    def test_hf_access_needs_membership_of_the_org(self):
+        mirror.check_hf_access({"name": "me", "orgs": [{"name": "sophiloop"}]}, "sophiloop")
+        with self.assertRaisesRegex(MirrorError, "sophiloopp"):
+            mirror.check_hf_access({"name": "me", "orgs": [{"name": "sophiloop"}]}, "sophiloopp")
+
+    def test_release_found_among_drafts_and_a_draft_stops(self):
+        rels = [{"tag_name": "mirror-v1", "draft": False, "assets": [{"name": "t.zip", "digest": "sha256:" + A}]}]
+        self.assertEqual(mirror.find_release(rels, "mirror-v1"), {"t.zip": A})
+        self.assertIsNone(mirror.find_release(rels, "mirror-v2"))
+        with self.assertRaisesRegex(MirrorError, "draft"):
+            mirror.find_release([{"tag_name": "mirror-v1", "draft": True, "assets": []}], "mirror-v1")
+
+    def test_dry_run_uploads_nothing_and_lists_every_file(self):
+        import hashlib, tempfile, types
+        from unittest import mock
+        data = b"model bytes"
+        sha = hashlib.sha256(data).hexdigest()
+        rows = [Row("hf", HF, "f.gguf", sha, len(data), "mit"), Row("release", GH, "tool.zip", sha, len(data), "mit")]
+        calls = []
+
+        class Api:
+            def __init__(self, *a, **k): pass
+            def whoami(self): return {"name": "me", "orgs": [{"name": "org"}]}
+            def list_repo_tree(self, *a, **k): raise type("RepositoryNotFoundError", (Exception,), {})()
+            def __getattr__(self, name):  # create_repo, upload_file, ...
+                return lambda *a, **k: calls.append(name)
+
+        def fake_download(url, dest):
+            open(dest, "wb").write(data)
+            return sha
+        with tempfile.TemporaryDirectory() as work, \
+                mock.patch.dict(sys.modules, {"huggingface_hub": types.SimpleNamespace(HfApi=Api)}), \
+                mock.patch.object(mirror, "read_table", return_value=rows), \
+                mock.patch.object(mirror, "upstream_listing", side_effect=lambda r: [{"path": "dir/f.gguf", "lfs": {"oid": sha}}] if r.kind == "hf" else [{"name": "tool.zip", "digest": "sha256:" + sha}]), \
+                mock.patch.object(mirror, "release_existing", return_value=None), \
+                mock.patch.object(mirror, "download", side_effect=fake_download), \
+                mock.patch.object(mirror, "_gh", side_effect=lambda *a: calls.append("gh")), \
+                mock.patch.object(sys, "argv", ["mirror.py", "--hf-org", "org", "--release-tag", "mirror-v1", "--github-repo", "o/r", "--work", work, "--dry-run"]), \
+                mock.patch("builtins.print") as out:
+            mirror.main()
+        self.assertEqual(calls, [])
+        printed = out.call_args[0][0]
+        self.assertIn("org/r f.gguf (dry run)", printed)
+        self.assertIn("release mirror-v1 tool.zip (dry run)", printed)
+
     def test_hf_parts(self):
         self.assertEqual(mirror.hf_parts(HF), ("o/r", "rev1", "dir/f.gguf"))
 
