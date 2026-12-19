@@ -1,5 +1,7 @@
 package dev.sophi.schedule.tools
 
+import dev.sophi.schedule.model.Probe
+import dev.sophi.schedule.model.Threshold
 import dev.sophi.schedule.model.RunOutcome
 import dev.sophi.schedule.model.RunRecord
 import dev.sophi.schedule.model.ScheduledTask
@@ -386,5 +388,158 @@ class ScheduleTaskToolTest : FunSpec({
         log.append(RunRecord("t", 0, 1000, RunOutcome.Succeeded, dev.sophi.schedule.engine.pageChange("https://y.example", "", "new line")))
         val again = runBlocking { ScheduleTaskTool(store(), log).execute("""{"action":"runs"}""") }
         again.split("<tool_data").size shouldBe 3
+    }
+
+    // --- mode=check ---
+    fun create(tool: ScheduleTaskTool, extra: String) = runBlocking {
+        tool.execute("""{"action":"create","name":"c","trigger_type":"interval","every_seconds":60,"mode":"check",$extra}""")
+    }
+    fun check(s: TaskStore) = s.list().single().mode as TaskMode.Check
+
+    test("mode=check http creates an Http probe granting only check_probe") {
+        val s = store()
+        create(ScheduleTaskTool(s, runLog()), """"check_type":"http","target":"http://x.test/h"""") shouldContain "Created"
+        check(s).probe shouldBe Probe.Http("http://x.test/h")
+        s.list().single().toolGrants shouldBe setOf("check_probe")
+        s.list().single().prompt shouldBe "Check http://x.test/h"
+    }
+
+    test("mode=check command adds bash to the grants") {
+        val s = store()
+        create(ScheduleTaskTool(s, runLog()), """"check_type":"command","target":"echo 5","alert_when":"> 3"""")
+        s.list().single().toolGrants shouldBe setOf("bash")
+        check(s).alertWhen shouldBe Threshold(">", 3.0)
+    }
+
+    test("a blank command is refused") {
+        val s = store()
+        create(ScheduleTaskTool(s, runLog()), """"check_type":"command","target":"  """") shouldContain "Error"
+        s.list().size shouldBe 0
+    }
+
+    test("mode=check log defaults to > 0 and needs a pattern") {
+        val s = store()
+        val tool = ScheduleTaskTool(s, runLog())
+        create(tool, """"check_type":"log","target":"/var/log/a.log"""") shouldContain "Error"
+        create(tool, """"check_type":"log","target":"/var/log/a.log","pattern":"ERROR"""")
+        check(s).alertWhen shouldBe Threshold(">", 0.0)
+        (check(s).probe as Probe.LogScan).pattern shouldBe "ERROR"
+    }
+
+    test("a new check gets the 20k token cap, and the 0.10 USD cap only on a priced model") {
+        val a = store(); val b = store()
+        val args = """"check_type":"http","target":"http://x.test""""
+        create(ScheduleTaskTool(a, runLog()), args)
+        create(ScheduleTaskTool(b, runLog(), modelPriced = { true }), args)
+        a.list().single().maxTokensPerWindow shouldBe 20_000L
+        a.list().single().maxUsdPerWindow shouldBe null
+        b.list().single().maxUsdPerWindow shouldBe 0.10
+    }
+
+    test("a zero or negative cap is refused") {
+        val s = store()
+        val tool = ScheduleTaskTool(s, runLog())
+        val base = """"check_type":"http","target":"http://x.test""""
+        create(tool, """$base,"max_tokens_per_window":0""") shouldContain "Error"
+        create(tool, """$base,"max_usd_per_window":-1""") shouldContain "Error"
+        s.list().size shouldBe 0
+    }
+
+    test("alert_via naming an unconfigured channel is refused and says how to set it up") {
+        val s = store()
+        val r = create(ScheduleTaskTool(s, runLog()), """"check_type":"http","target":"http://x.test","alert_via":["telegram"]""")
+        r shouldContain "alert-telegram-token"
+        s.list().size shouldBe 0
+    }
+
+    test("alert_via defaults to defaultAlertVia, and a configured channel is accepted") {
+        val s = store()
+        create(ScheduleTaskTool(s, runLog(), defaultAlertVia = listOf("desktop")), """"check_type":"http","target":"http://x.test"""")
+        s.list().single().alertVia shouldBe listOf("desktop")
+        val t = store()
+        create(ScheduleTaskTool(t, runLog(), alertChannelConfigured = { true }), """"check_type":"http","target":"http://x.test","alert_via":["telegram"]""")
+        t.list().single().alertVia shouldBe listOf("telegram")
+    }
+
+    test("a relative cwd resolves against the working dir; a relative log target against the cwd") {
+        val s = store()
+        val wd = tempdir().toPath()
+        create(ScheduleTaskTool(s, runLog(), workingDir = wd), """"check_type":"log","target":"app.log","pattern":"E","cwd":"sub"""")
+        s.list().single().cwd shouldBe wd.resolve("sub").toString()
+        (check(s).probe as Probe.LogScan).file shouldBe wd.resolve("sub").resolve("app.log").toString()
+    }
+
+    test("cwd on a non-check task is refused") {
+        val s = store()
+        runBlocking {
+            ScheduleTaskTool(s, runLog()).execute("""{"action":"create","name":"c","prompt":"p","trigger_type":"manual","mode":"recurring","cwd":"/tmp"}""")
+        } shouldContain "Error"
+        s.list().size shouldBe 0
+    }
+
+    test("a bad regex or threshold is refused at creation") {
+        val s = store()
+        val tool = ScheduleTaskTool(s, runLog())
+        create(tool, """"check_type":"log","target":"/a.log","pattern":"ERROR["""") shouldContain "Error: "
+        val r = create(tool, """"check_type":"command","target":"echo 1","alert_when":"above 90"""")
+        r shouldContain "Error: "
+        r shouldContain ">="
+        s.list().size shouldBe 0
+    }
+
+    test("creating a check is HIGH_RISK") {
+        ScheduleTaskTool(store(), runLog()).ruleVerdict(
+            """{"action":"create","name":"c","trigger_type":"manual","mode":"check","check_type":"http","target":"http://x"}"""
+        ) shouldBe dev.sophi.core.tools.RuleVerdict.HIGH_RISK
+    }
+
+    test("update changing target or cwd is HIGH_RISK; only alert_when is not") {
+        val t = ScheduleTaskTool(store(), runLog())
+        t.ruleVerdict("""{"action":"update","task_id":"x","target":"http://y"}""") shouldBe dev.sophi.core.tools.RuleVerdict.HIGH_RISK
+        t.ruleVerdict("""{"action":"update","task_id":"x","cwd":"/y"}""") shouldBe dev.sophi.core.tools.RuleVerdict.HIGH_RISK
+        t.ruleVerdict("""{"action":"update","task_id":"x","alert_when":"> 5"}""") shouldBe dev.sophi.core.tools.RuleVerdict.LOW_RISK
+    }
+
+    test("update to check_type command adds bash, away from command drops it") {
+        val s = store()
+        val tool = ScheduleTaskTool(s, runLog())
+        create(tool, """"check_type":"http","target":"http://x.test"""")
+        val id = s.list().single().id
+        runBlocking { tool.execute("""{"action":"update","task_id":"$id","check_type":"command","target":"echo 1"}""") } shouldContain "Updated"
+        s.list().single().toolGrants shouldBe setOf("bash")
+        runBlocking { tool.execute("""{"action":"update","task_id":"$id","check_type":"http","target":"http://y.test"}""") } shouldContain "Updated"
+        s.list().single().toolGrants shouldBe setOf("check_probe")
+        check(s).probe shouldBe Probe.Http("http://y.test")
+    }
+
+    test("check fields on a non-check task are refused on update") {
+        val s = store()
+        val tool = ScheduleTaskTool(s, runLog())
+        val id = s.add(ScheduledTask(name = "n", trigger = Trigger.Manual, mode = TaskMode.Recurring, prompt = "p")).id
+        runBlocking { tool.execute("""{"action":"update","task_id":"$id","alert_when":"> 1"}""") } shouldContain "Error"
+    }
+
+    test("update checks alert_via against the configured channels as create does") {
+        val s = store()
+        val tool = ScheduleTaskTool(s, runLog())
+        create(tool, """"check_type":"http","target":"http://x.test"""")
+        val id = s.list().single().id
+        runBlocking { tool.execute("""{"action":"update","task_id":"$id","alert_via":["discord"]}""") } shouldContain "alert-discord-webhook"
+        s.list().single().alertVia shouldBe listOf("hub")
+    }
+
+    test("list shows a check's state") {
+        val s = store()
+        val log = runLog()
+        val tool = ScheduleTaskTool(s, log)
+        create(tool, """"check_type":"http","target":"http://x.test"""")
+        val id = s.list().single().id
+        fun listed() = runBlocking { tool.execute("""{"action":"list"}""") }
+        fun run(state: dev.sophi.schedule.model.CheckState, at: Long) = log.append(RunRecord(id, at, at + 1, RunOutcome.Succeeded, "x",
+            check = dev.sophi.schedule.model.CheckReading(state, null, "d")))
+        run(dev.sophi.schedule.model.CheckState.OK, 1)
+        listed() shouldContain "[ok]"
+        run(dev.sophi.schedule.model.CheckState.BAD, 2)
+        listed() shouldContain "[bad 1/1]"
     }
 })
