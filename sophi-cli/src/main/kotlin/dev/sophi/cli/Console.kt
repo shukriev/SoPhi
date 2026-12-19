@@ -229,9 +229,10 @@ fun todoLines(items: List<dev.sophi.core.tools.TodoItem>): String =
 internal fun countWord(n: Int): String =
     listOf("two", "three", "four", "five", "six", "seven", "eight", "nine", "ten").getOrNull(n - 2) ?: n.toString()
 
-/** The command that undoes a turn's file changes: /undo for one round, /revert <first id> for several. */
-internal fun undoHint(roundIds: List<String>, files: Int): String =
-    (if (roundIds.size == 1) "/undo" else "/revert ${roundIds.first()}") + if (files == 1) " reverts it" else " reverts all ${countWord(files)}"
+/** The command that undoes a turn's file changes: /undo for one round, /revert <first id> for several; [files] null = the count isn't known. */
+internal fun undoHint(roundIds: List<String>, files: Int?): String =
+    (if (roundIds.size == 1) "/undo" else "/revert ${roundIds.first()}") +
+        when (files) { null -> " reverts this turn"; 1 -> " reverts it"; else -> " reverts all ${countWord(files)}" }
 
 /** The end-of-turn file list: a Changed line, one row per file (path cut on its left to fit), then the hint. */
 internal fun changedFiles(stats: List<dev.sophi.core.undo.FileStat>, hint: String, width: Int): String {

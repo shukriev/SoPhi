@@ -5,6 +5,7 @@ import dev.sophi.ai.api.LLMProvider
 import dev.sophi.ai.api.Message
 import dev.sophi.ai.api.MessageRole
 import dev.sophi.ai.api.StreamEvent
+import dev.sophi.ai.api.TokenUsage
 import dev.sophi.ai.api.ToolCall
 import dev.sophi.core.session.AgentSession
 import dev.sophi.core.tools.ConfirmationPolicy
@@ -149,7 +150,7 @@ class TurnControllerTest : FunSpec({
         return rt to root
     }
 
-    test("a turn that wrote a file prints Changed with that file and the undo hint, ") {
+    test("a turn that wrote a file prints Changed with that file and the undo hint") {
         val (rt, root) = checkpointed()
         var round = 0
         every { provider.stream(any()) } answers {
@@ -166,6 +167,21 @@ class TurnControllerTest : FunSpec({
         rendered[i] shouldContain "notes.txt"
         rendered[i] shouldContain "+2 new"
         rendered[i] shouldContain "/undo reverts it"
+    }
+
+    test("Changed is printed before the usage line") {
+        val (rt, root) = checkpointed()
+        var round = 0
+        every { provider.stream(any()) } answers {
+            if (round++ == 0) flowOf(StreamEvent.ToolCallsReady(listOf(ToolCall("c1", "write_file", """{"path":"${root.resolve("u.txt")}","content":"a"}"""))), StreamEvent.Usage(TokenUsage(1000, 20)))
+            else flowOf(StreamEvent.Content("done"), StreamEvent.Usage(TokenUsage(1200, 30)))
+        }
+        val rendered = mutableListOf<String>()
+        TurnController(rt, ScriptedInputSource(emptyList()), LiveRegion(StringBuilder()) { 80 }, usageLine = true) { rendered.add(it) }.runTurn(AgentSession(id = "s1"), "write")
+        val changed = rendered.indexOfFirst { it.startsWith("Changed") }
+        val usage = rendered.indexOfFirst { it.contains("1.2k in") || it.contains(" in ·") || it.contains("out") }
+        (changed >= 0) shouldBe true
+        (usage > changed) shouldBe true
     }
 
     test("a turn with no tool calls prints no Changed") {

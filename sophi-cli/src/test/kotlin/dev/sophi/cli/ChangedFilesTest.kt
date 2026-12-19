@@ -10,6 +10,7 @@ class ChangedFilesTest : FunSpec({
         undoHint(listOf("e1"), 3) shouldBe "/undo reverts all three"
         undoHint(listOf("e1", "e2"), 12) shouldBe "/revert e1 reverts all 12"
         undoHint(listOf("e1"), 1) shouldBe "/undo reverts it"
+        undoHint(listOf("e1", "e2"), null) shouldBe "/revert e1 reverts this turn"
     }
 
     test("changedFiles: a Changed line, one row per file, then the hint") {
