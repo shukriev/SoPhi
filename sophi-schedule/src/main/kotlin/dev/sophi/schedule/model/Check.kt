@@ -34,7 +34,7 @@ data class Threshold(val op: String, val value: Double) {
     companion object {
         private val SHAPE = Regex("""^\s*(>=|<=|==|!=|>|<)\s*(-?\d+(\.\d+)?)\s*$""")
         fun parse(s: String): Threshold? =
-            SHAPE.matchEntire(s)?.let { Threshold(it.groupValues[1], it.groupValues[2].toDouble()) }
+            SHAPE.matchEntire(s)?.let { m -> m.groupValues[2].toDouble().takeIf { it.isFinite() }?.let { Threshold(m.groupValues[1], it) } }
     }
 }
 

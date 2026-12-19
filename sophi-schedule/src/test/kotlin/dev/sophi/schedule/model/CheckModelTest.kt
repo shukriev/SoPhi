@@ -17,6 +17,10 @@ class CheckModelTest : FunSpec({
         listOf("above 90", "> ", "=> 3", "").forEach { Threshold.parse(it) shouldBe null }
     }
 
+    test("parse rejects non-numbers and non-finite numbers") {
+        listOf("> abc", ".5", "90%", "above 90", "", "> " + "9".repeat(400)).forEach { Threshold.parse(it) shouldBe null }
+    }
+
     test("breached applies the operator") {
         Threshold(">", 90.0).breached(95.0) shouldBe true
         Threshold(">", 90.0).breached(90.0) shouldBe false
