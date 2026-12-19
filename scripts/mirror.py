@@ -3,6 +3,8 @@
 
 hf rows      -> a model repo in our Hugging Face org, named after the upstream repo
 release rows -> a GitHub release in this repo (GitHub caps assets at 2 GiB)
+convert rows -> a GGUF we build from the publisher's own weights (recipe in CONVERT), uploaded to
+                <org>/<source repo>-GGUF only if it hashes to the pin; the url is the source weights file
 
 Safety rules: every file must match the app's pin, the upstream's own hash and the downloaded bytes;
 all checks that need no big download run before the first upload; nothing on the mirror is ever
@@ -14,6 +16,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import urllib.error
@@ -23,6 +26,17 @@ from dataclasses import dataclass
 
 RELEASE_MAX_BYTES = 2 * 1024**3
 
+# How each converted file is built. The output is deterministic: the same inputs give the pinned sha256.
+CONVERT = {
+    "multilingual-e5-large-instruct-Q8_0.gguf": {
+        "source_sha256": "dd6b6e4f52db0a7aff83a13d10e6c5342ef9f6ab799bad3221f4b35ef390fa85",  # model.safetensors
+        "source_files": ["config.json", "model.safetensors", "modules.json", "sentencepiece.bpe.model",
+                         "special_tokens_map.json", "tokenizer_config.json", "tokenizer.json", "1_Pooling/config.json"],
+        "llama_cpp": "7b923e60af99239b876f33c192b736623ab573cf",
+        "outtype": "q8_0",
+    },
+}
+
 
 class MirrorError(Exception):
     pass
@@ -30,7 +44,7 @@ class MirrorError(Exception):
 
 @dataclass(frozen=True)
 class Row:
-    kind: str  # "hf" or "release": where the file goes
+    kind: str  # "hf", "release" or "convert": where the file goes
     url: str  # upstream; its host decides how the upstream hash is checked
     file: str
     sha256: str
@@ -82,6 +96,27 @@ def upstream_sha(row, tree):
     return None
 
 
+def dest_repo(row):
+    """The model repo name in our org: the upstream's, or <source>-GGUF for a file we convert."""
+    name = hf_parts(row.url)[0].split("/")[1]
+    return name + "-GGUF" if row.kind == "convert" else name
+
+
+def check_upstream(row, upstream):
+    """The upstream's own sha256 must equal what we pin: the file itself, or a converted file's source."""
+    if upstream is None or len(upstream) != 64:
+        return  # no digest published, or a git blob sha1 (checked against the download later)
+    want = CONVERT[row.file]["source_sha256"] if row.kind == "convert" else row.sha256
+    if upstream != want:
+        raise MirrorError(f"{row.file}: upstream reports {upstream}, we pin {want}")
+
+
+def check_converter(row, head):
+    want = CONVERT[row.file]["llama_cpp"]
+    if head != want:
+        raise MirrorError(f"{row.file}: llama.cpp checkout is {head}, the recipe needs {want}")
+
+
 def _guard_size(row):
     if row.kind == "release" and row.size > RELEASE_MAX_BYTES:
         raise MirrorError(f"{row.file}: {row.size} bytes is over GitHub's 2 GiB release asset limit")
@@ -123,11 +158,19 @@ def plan_uploads(rows, existing):
 
 def repo_card(row, licence):
     repo, rev, _ = hf_parts(row.url)
+    src = f"https://huggingface.co/{repo}/tree/{rev}"
+    if row.kind == "convert":
+        c = CONVERT[row.file]
+        body = (f"A GGUF built from the publisher's own weights at {src} with llama.cpp "
+                f"{c['llama_cpp']} (`convert_hf_to_gguf.py --outtype {c['outtype']}`, mirror/convert-requirements.txt), "
+                f"so SoPhi Companion can download it from a source we control. The build is reproducible: "
+                f"`{row.file}` has SHA-256 {row.sha256}.")
+    else:
+        body = (f"A byte-for-byte copy of files from {src} "
+                f"kept so SoPhi Companion can download them from a source we control.")
     return (
         f"---\nlicense: {licence}\n---\n"
-        f"# {repo.split('/')[1]} (mirror)\n\n"
-        f"A byte-for-byte copy of files from https://huggingface.co/{repo}/tree/{rev} "
-        f"kept so SoPhi Companion can download them from a source we control. "
+        f"# {dest_repo(row)} (mirror)\n\n{body} "
         f"See the upstream page for the model card and licence.\n"
     )
 
@@ -182,6 +225,40 @@ def download(url, dest):
     raise MirrorError(f"download failed for {url}: {last}")
 
 
+def file_sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        while chunk := f.read(1 << 20):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def source_dir(row, work):
+    """convert_hf_to_gguf names the model (general.basename etc.) after this folder: keep it the upstream repo's name."""
+    return os.path.join(work, "source", hf_parts(row.url)[0].split("/")[1])
+
+
+def build(row, work, llama_cpp):
+    """Convert the publisher's weights with the pinned llama.cpp; returns the output path (not yet checked)."""
+    from huggingface_hub import snapshot_download
+    c = CONVERT[row.file]
+    check_converter(row, subprocess.run(["git", "-C", llama_cpp, "rev-parse", "HEAD"], check=True,
+                                        capture_output=True, text=True).stdout.strip())
+    repo, rev, weights = hf_parts(row.url)
+    src = source_dir(row, work)
+    snapshot_download(repo, revision=rev, allow_patterns=c["source_files"], local_dir=src)
+    missing = [f for f in c["source_files"] if not os.path.isfile(os.path.join(src, f))]
+    if missing:
+        raise MirrorError(f"{row.file}: source files missing upstream: {missing}")
+    if file_sha256(os.path.join(src, weights)) != c["source_sha256"]:
+        raise MirrorError(f"{row.file}: downloaded {weights} does not match {c['source_sha256']}")
+    out = os.path.join(work, row.file)
+    subprocess.run([sys.executable, os.path.join(llama_cpp, "convert_hf_to_gguf.py"), src,
+                    "--outtype", c["outtype"], "--outfile", out], check=True)
+    shutil.rmtree(src)
+    return out
+
+
 def _gh(*args):
     return subprocess.run(["gh", *args], check=True, capture_output=True, text=True).stdout
 
@@ -213,6 +290,7 @@ def main():
     ap.add_argument("--release-tag", required=True)
     ap.add_argument("--github-repo", default=os.environ.get("GITHUB_REPOSITORY", ""))
     ap.add_argument("--work", default="mirror-work")
+    ap.add_argument("--llama-cpp", default="llama.cpp", help="llama.cpp checkout at the CONVERT recipe's commit")
     ap.add_argument("--dry-run", action="store_true", help="download and check everything, upload nothing")
     a = ap.parse_args()
     from huggingface_hub import HfApi  # only the real run needs it
@@ -224,14 +302,12 @@ def main():
 
     # Phase 1: no uploads and no big downloads. Pins vs what each upstream reports, then what the mirror already holds.
     for r in rows:
-        check_pin = upstream_sha(r, upstream_listing(r))
-        if check_pin is not None and len(check_pin) == 64 and check_pin != r.sha256:
-            raise MirrorError(f"{r.file}: upstream reports {check_pin}, the app pins {r.sha256}")
+        check_upstream(r, upstream_sha(r, upstream_listing(r)))
     api = HfApi()
     hf_todo, hf_existing = {}, {}
-    mirror_repo = lambda r: hf_parts(r.url)[0].split("/")[1]  # noqa: E731
-    for repo in sorted({mirror_repo(r) for r in rows if r.kind == "hf"}):
-        group = [r for r in rows if r.kind == "hf" and mirror_repo(r) == repo]
+    to_hf = [r for r in rows if r.kind in ("hf", "convert")]
+    for repo in sorted({dest_repo(r) for r in to_hf}):
+        group = [r for r in to_hf if dest_repo(r) == repo]
         rid = f"{a.hf_org}/{repo}"
         try:
             ex = {e.path: (e.lfs.sha256 if getattr(e, "lfs", None) else None) for e in api.list_repo_tree(rid, expand=True) if hasattr(e, "size")}
@@ -251,9 +327,13 @@ def main():
         for r in group:
             if r not in todo:
                 continue
-            path = os.path.join(a.work, r.file)
-            sha = download(r.url, path)
-            check(r, sha, upstream_sha(r, upstream_listing(r)), git_blob_sha1(path))
+            if r.kind == "convert":
+                path = build(r, a.work, a.llama_cpp)
+                check(r, file_sha256(path), None)  # the source was checked in build(); this pins the output
+            else:
+                path = os.path.join(a.work, r.file)
+                sha = download(r.url, path)
+                check(r, sha, upstream_sha(r, upstream_listing(r)), git_blob_sha1(path))
             if not a.dry_run:
                 api.create_repo(rid, repo_type="model", exist_ok=True)
                 if "README.md" not in hf_existing[rid]:

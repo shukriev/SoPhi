@@ -9,6 +9,8 @@ from mirror import MirrorError, Row  # noqa: E402
 A, B = "a" * 64, "b" * 64
 HF = "https://huggingface.co/o/r/resolve/rev1/dir/f.gguf"
 GH = "https://github.com/o/r/releases/download/v1/tool.zip"
+E5 = "https://huggingface.co/intfloat/multilingual-e5-large-instruct/resolve/274baa43b0e13e37fafa6428dbc7938e62e5c439/model.safetensors"
+E5_FILE = "multilingual-e5-large-instruct-Q8_0.gguf"
 TABLE = os.path.join(os.path.dirname(__file__), "..", "mirror", "mirror.tsv")
 
 
@@ -98,8 +100,10 @@ class MirrorTest(unittest.TestCase):
         for r in rows:
             self.assertRegex(r.sha256, r"^[0-9a-f]{64}$")
             self.assertGreater(r.size, 0)
-            self.assertIn(r.kind, ("hf", "release"))
-            if r.kind == "hf":
+            self.assertIn(r.kind, ("hf", "release", "convert"))
+            if r.kind == "convert":
+                self.assertIn(r.file, mirror.CONVERT)
+            if r.kind in ("hf", "convert"):
                 mirror.hf_parts(r.url)
             else:
                 self.assertLessEqual(r.size, mirror.RELEASE_MAX_BYTES, r.file)
@@ -108,6 +112,42 @@ class MirrorTest(unittest.TestCase):
         card = mirror.repo_card(hf_row(), licence="apache-2.0")
         self.assertTrue(card.startswith("---\nlicense: apache-2.0\n---"))
         self.assertIn("https://huggingface.co/o/r/tree/rev1", card)
+
+    def test_converted_file_goes_to_a_gguf_repo_named_after_its_source(self):
+        self.assertEqual(mirror.dest_repo(Row("convert", E5, E5_FILE, A, 10)), "multilingual-e5-large-instruct-GGUF")
+        self.assertEqual(mirror.dest_repo(hf_row()), "r")
+
+    def test_convert_source_checked_against_the_recipe_not_the_output(self):
+        row = Row("convert", E5, E5_FILE, A, 10)
+        src = mirror.CONVERT[E5_FILE]["source_sha256"]
+        up = mirror.upstream_sha(row, [{"path": "model.safetensors", "lfs": {"oid": src}}])
+        mirror.check_upstream(row, up)
+        with self.assertRaisesRegex(MirrorError, E5_FILE):
+            mirror.check_upstream(row, B)
+
+    def test_upstream_check_uses_the_pin_for_copied_files(self):
+        mirror.check_upstream(hf_row(B), B)
+        mirror.check_upstream(hf_row(B), None)
+        with self.assertRaisesRegex(MirrorError, "f.gguf"):
+            mirror.check_upstream(hf_row(B), A)
+
+    def test_convert_source_folder_is_named_after_the_upstream_repo(self):
+        # convert_hf_to_gguf writes the folder name into general.basename, so it must not depend on the machine
+        self.assertEqual(mirror.source_dir(Row("convert", E5, E5_FILE, A, 10), "w"),
+                         os.path.join("w", "source", "multilingual-e5-large-instruct"))
+
+    def test_wrong_converter_checkout_stops(self):
+        row = Row("convert", E5, E5_FILE, A, 10)
+        mirror.check_converter(row, mirror.CONVERT[E5_FILE]["llama_cpp"])
+        with self.assertRaisesRegex(MirrorError, E5_FILE):
+            mirror.check_converter(row, "0" * 40)
+
+    def test_repo_card_for_converted_file_names_source_and_converter(self):
+        card = mirror.repo_card(Row("convert", E5, E5_FILE, A, 10), licence="mit")
+        self.assertTrue(card.startswith("---\nlicense: mit\n---"))
+        self.assertIn("https://huggingface.co/intfloat/multilingual-e5-large-instruct/tree/274baa43b0e13e37fafa6428dbc7938e62e5c439", card)
+        self.assertIn(mirror.CONVERT[E5_FILE]["llama_cpp"], card)
+        self.assertIn("q8_0", card)
 
     def test_hf_parts(self):
         self.assertEqual(mirror.hf_parts(HF), ("o/r", "rev1", "dir/f.gguf"))

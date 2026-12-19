@@ -1,7 +1,7 @@
 name: Mirror Release
 
 # Copies the exact files the companion app pins (models, llama.cpp, Deno, Python, uv, Piper voice) into
-# mirrors we control: models -> our Hugging Face org, programs and voice -> a GitHub release here.
+# mirrors we control, and builds the GGUFs no trusted publisher ships (e5) from the publisher's own weights: models -> our Hugging Face org, programs and voice -> a GitHub release here.
 # Every file is checked against the app's pin, the upstream's own hash and the downloaded bytes; a mismatch
 # stops the run, and nothing already on a mirror is ever overwritten. Safe to rerun.
 
@@ -36,7 +36,15 @@ jobs:
         with:
           python-version: '3.12'
 
-      - run: pip install huggingface_hub
+      # huggingface_hub plus the pinned environment for converted GGUFs (CPU torch on Linux).
+      - run: pip install --extra-index-url https://download.pytorch.org/whl/cpu -r mirror/convert-requirements.txt
+
+      # The converter; scripts/mirror.py refuses any other commit than CONVERT's.
+      - uses: actions/checkout@v4
+        with:
+          repository: ggml-org/llama.cpp
+          ref: 7b923e60af99239b876f33c192b736623ab573cf
+          path: llama.cpp
 
       - name: Unit tests
         run: python -m unittest scripts/test_mirror.py
@@ -55,6 +63,6 @@ jobs:
           RELEASE_TAG: ${{ inputs.release_tag }}
           DRY_RUN: ${{ inputs.dry_run }}
         run: |
-          args=(--hf-org "$HF_ORG" --release-tag "$RELEASE_TAG" --work /mnt/mirror-work)
+          args=(--hf-org "$HF_ORG" --release-tag "$RELEASE_TAG" --work /mnt/mirror-work --llama-cpp llama.cpp)
           if [ "$DRY_RUN" = "true" ]; then args+=(--dry-run); fi
           python scripts/mirror.py "${args[@]}"
