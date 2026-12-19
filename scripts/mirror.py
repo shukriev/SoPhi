@@ -93,7 +93,7 @@ def upstream_sha(row, tree):
         if a.get("name") == name:
             d = a.get("digest") or ""
             return d[len("sha256:"):] if d.startswith("sha256:") else None
-    return None
+    raise MirrorError(f"{row.file}: not among the upstream release's assets")
 
 
 def dest_repo(row):
@@ -238,6 +238,11 @@ def source_dir(row, work):
     return os.path.join(work, "source", hf_parts(row.url)[0].split("/")[1])
 
 
+def converter_env(env):
+    """The converter is third-party code: it gets no tokens."""
+    return {k: v for k, v in env.items() if k not in ("HF_TOKEN", "GH_TOKEN", "GITHUB_TOKEN")}
+
+
 def build(row, work, llama_cpp):
     """Convert the publisher's weights with the pinned llama.cpp; returns the output path (not yet checked)."""
     from huggingface_hub import snapshot_download
@@ -254,13 +259,16 @@ def build(row, work, llama_cpp):
         raise MirrorError(f"{row.file}: downloaded {weights} does not match {c['source_sha256']}")
     out = os.path.join(work, row.file)
     subprocess.run([sys.executable, os.path.join(llama_cpp, "convert_hf_to_gguf.py"), src,
-                    "--outtype", c["outtype"], "--outfile", out], check=True)
+                    "--outtype", c["outtype"], "--outfile", out], check=True, env=converter_env(os.environ))
     shutil.rmtree(src)
     return out
 
 
 def _gh(*args):
-    return subprocess.run(["gh", *args], check=True, capture_output=True, text=True).stdout
+    p = subprocess.run(["gh", *args], capture_output=True, text=True)
+    if p.returncode:
+        raise MirrorError(f"gh {args[0]} {args[1]} failed: {p.stderr.strip()}")
+    return p.stdout
 
 
 def assets_existing(assets):
@@ -333,7 +341,8 @@ def main():
             else:
                 path = os.path.join(a.work, r.file)
                 sha = download(r.url, path)
-                check(r, sha, upstream_sha(r, upstream_listing(r)), git_blob_sha1(path))
+                up = upstream_sha(r, upstream_listing(r))
+                check(r, sha, up, git_blob_sha1(path) if up and len(up) == 40 else None)
             if not a.dry_run:
                 api.create_repo(rid, repo_type="model", exist_ok=True)
                 if "README.md" not in hf_existing[rid]:
@@ -348,13 +357,16 @@ def main():
                 summary.append(summary_line(rid, info.oid, r.file))
                 hf_existing[rid][r.file] = r.sha256
             os.remove(path)
+            if a.dry_run:
+                summary.append(f"{rid} {r.file} (dry run)")
         for r in group:
             if r not in todo:
                 summary.append(summary_line(rid, api.repo_info(rid).sha, r.file))  # already mirrored: current head
     staged = []
     for r in rel_todo:
         path = os.path.join(a.work, r.file)
-        check(r, download(r.url, path), upstream_sha(r, upstream_listing(r)), git_blob_sha1(path))
+        up = upstream_sha(r, upstream_listing(r))
+        check(r, download(r.url, path), up, git_blob_sha1(path) if up and len(up) == 40 else None)
         staged.append(path)
     if staged and not a.dry_run:
         if rel_ex is None:

@@ -31,6 +31,8 @@ jobs:
     timeout-minutes: 360
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-python@v5
         with:
@@ -45,6 +47,7 @@ jobs:
           repository: ggml-org/llama.cpp
           ref: 7b923e60af99239b876f33c192b736623ab573cf
           path: llama.cpp
+          persist-credentials: false
 
       - name: Unit tests
         run: python -m unittest scripts/test_mirror.py

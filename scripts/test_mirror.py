@@ -77,6 +77,15 @@ class MirrorTest(unittest.TestCase):
         self.assertIsNone(up)
         mirror.check(row, A, up)  # the app pin alone, verified against the download
 
+    def test_github_asset_missing_upstream_stops(self):
+        row = Row("release", GH, "tool.zip", A, 10)
+        with self.assertRaisesRegex(MirrorError, "tool.zip"):
+            mirror.upstream_sha(row, [{"name": "other.zip", "digest": "sha256:" + A}])
+
+    def test_converter_runs_without_tokens(self):
+        env = mirror.converter_env({"PATH": "/bin", "HF_TOKEN": "x", "GH_TOKEN": "y", "GITHUB_TOKEN": "z"})
+        self.assertEqual(env, {"PATH": "/bin"})
+
     def test_rerun_skips_same_sha(self):
         r1, r2 = hf_row(A, "one"), hf_row(B, "two")
         self.assertEqual(mirror.plan_uploads([r1, r2], {r1.file: r1.sha256}), [r2])
