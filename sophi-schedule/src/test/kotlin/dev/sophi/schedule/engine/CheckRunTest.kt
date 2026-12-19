@@ -1,0 +1,219 @@
+package dev.sophi.schedule.engine
+
+import com.sun.net.httpserver.HttpServer
+import dev.sophi.ai.api.LLMProvider
+import dev.sophi.core.permissions.Effect
+import dev.sophi.core.permissions.PermissionRule
+import dev.sophi.core.permissions.PermissionRules
+import dev.sophi.core.permissions.PermissionSubject
+import dev.sophi.core.session.FileSessionManager
+import dev.sophi.core.tools.EffectKind
+import dev.sophi.core.tools.RiskLevel
+import dev.sophi.core.tools.Tool
+import dev.sophi.core.tools.ToolRegistry
+import dev.sophi.schedule.model.AlertEvent
+import dev.sophi.schedule.model.CheckReading
+import dev.sophi.schedule.model.CheckState
+import dev.sophi.schedule.model.Probe
+import dev.sophi.schedule.model.RunOutcome
+import dev.sophi.schedule.model.RunRecord
+import dev.sophi.schedule.model.ScheduledTask
+import dev.sophi.schedule.model.TaskMode
+import dev.sophi.schedule.model.Threshold
+import dev.sophi.schedule.model.Trigger
+import dev.sophi.schedule.notify.Notifier
+import dev.sophi.schedule.store.RunLog
+import dev.sophi.schedule.store.TaskStore
+import io.kotest.core.spec.style.FunSpec
+import io.kotest.engine.spec.tempdir
+import io.kotest.matchers.nulls.shouldBeNull
+import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldStartWith
+import io.mockk.mockk
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import java.net.InetSocketAddress
+import java.time.ZoneId
+import kotlin.io.path.createTempDirectory
+
+class CheckRunTest : FunSpec({
+    val over90 = Threshold(">", 90.0)
+
+    /** Stands in for bash: answers a queue of outputs and records its arguments. */
+    class FakeBash : Tool {
+        val outputs = ArrayDeque<String>()
+        val seen = mutableListOf<String>()
+        override val name = "bash"
+        override val description = "bash"
+        override val parametersJson = "{}"
+        override fun riskLevel(argumentsJson: String) = RiskLevel.DESTRUCTIVE
+        override fun effects(argumentsJson: String) = setOf(EffectKind.PROCESS)
+        override fun permissionSubjects(argumentsJson: String) = listOf(PermissionSubject("cmd"))
+        override suspend fun execute(argumentsJson: String): String { seen += argumentsJson; return outputs.removeFirstOrNull() ?: "0" }
+    }
+
+    class Rig(val engine: ScheduleEngine, val store: TaskStore, val runLog: RunLog, val bash: FakeBash,
+              val notified: MutableList<RunRecord>, val provider: LLMProvider)
+
+    val audited = mutableListOf<dev.sophi.core.audit.AuditEntry>()
+
+    fun rig(withBash: Boolean = true, rules: PermissionRules? = null): Rig {
+        audited.clear()
+        val home = tempdir().toPath()
+        val store = TaskStore(home.resolve("tasks.json"))
+        val runLog = RunLog(home.resolve("runs.jsonl"))
+        val bash = FakeBash()
+        val notified = mutableListOf<RunRecord>()
+        val provider = mockk<LLMProvider>()
+        val engine = ScheduleEngine(store, runLog, provider, ToolRegistry().apply { if (withBash) register(bash) },
+            FileSessionManager(createTempDirectory("check-test")), Notifier { _, r -> notified += r },
+            model = "m", contextWindowTokens = 100_000, permissions = rules, audit = { audited += it })
+        return Rig(engine, store, runLog, bash, notified, provider)
+    }
+
+    fun check(r: Rig, probe: Probe = Probe.Command("cat x"), confirmRuns: Int = 1, cwd: String? = null, grants: Set<String> = setOf("bash")) =
+        r.store.add(ScheduledTask(name = "disk", trigger = Trigger.Manual, prompt = "check", toolGrants = grants, cwd = cwd,
+            mode = TaskMode.Check(probe, over90, confirmRuns = confirmRuns, explain = false)))
+
+    fun command(r: Rig) = kotlinx.serialization.json.Json.parseToJsonElement(r.bash.seen.single()).jsonObject["command"]!!.jsonPrimitive.content
+
+    fun run(r: Rig, id: String, vararg outputs: String): List<RunRecord> =
+        outputs.map { r.bash.outputs += it; runBlocking { r.engine.runNow(id) }!! }
+
+    test("exit 1 is BAD even when the number is under the threshold") {
+        commandReading("72\nCommand exited with code 1", over90).let { it.state shouldBe CheckState.BAD; it.detail shouldBe "exit 1" }
+    }
+    test("a timeout is BAD") {
+        commandReading("Error: command timed out after 60s\n", over90).let { it.state shouldBe CheckState.BAD; it.detail shouldBe "timeout" }
+    }
+    test("exit 0 with no threshold is OK") {
+        commandReading("200", null).state shouldBe CheckState.OK
+    }
+    test("exit 0 with no number and a threshold is BAD") {
+        commandReading("all fine", over90).let { it.state shouldBe CheckState.BAD; it.detail shouldBe "no number in output" }
+    }
+    test("the first number is read, with sign, decimals and a trailing %") {
+        commandReading("72%", over90).value shouldBe 72.0
+        commandReading("temp -3.5 C", over90).value shouldBe -3.5
+        commandReading("95", over90).state shouldBe CheckState.BAD
+    }
+
+    test("OK then BAD fires once, BAD again is quiet, OK resolves") {
+        val r = rig()
+        val runs = run(r, check(r).id, "72", "95", "95", "72")
+        runs.map { it.summary.substringBefore(" ·") } shouldBe listOf("Check steady: ok", "Alert firing: disk", "Check steady: bad 2/1", "Alert resolved: disk")
+        runs.map { it.check!!.event } shouldBe listOf(null, AlertEvent.FIRING, null, AlertEvent.RESOLVED)
+        r.notified.size shouldBe 2
+        runs.last().summary shouldContain "bad for"
+    }
+
+    test("confirmRuns 2 fires on the second bad run, not the first") {
+        val r = rig()
+        val runs = run(r, check(r, confirmRuns = 2).id, "95", "95")
+        runs[0].summary shouldStartWith "Check steady: bad 1/2"
+        runs[1].summary shouldStartWith "Alert firing: disk"
+    }
+
+    test("a skipped run between two bad ones doesn't break the count") {
+        val r = rig()
+        val id = check(r, confirmRuns = 2).id
+        run(r, id, "95")
+        r.runLog.append(RunRecord(id, 1, 2, RunOutcome.Skipped("paused"), ""))
+        run(r, id, "95").single().summary shouldStartWith "Alert firing"
+    }
+
+    test("five bad runs send one firing alert and the recovery one resolved") {
+        val r = rig()
+        run(r, check(r).id, "95", "95", "95", "95", "95", "10")
+        r.notified.map { it.summary.substringBefore(":") } shouldBe listOf("Alert firing", "Alert resolved")
+    }
+
+    test("a firing check is Succeeded and never pauses the task") {
+        val r = rig()
+        val id = check(r).id
+        run(r, id, "95", "95", "95", "95").map { it.outcome } shouldBe List(4) { RunOutcome.Succeeded }
+        r.store.get(id)!!.let { it.enabled shouldBe true; it.pausedReason.shouldBeNull() }
+    }
+
+    test("a steady run is logged but never notified") {
+        val r = rig()
+        val id = check(r).id
+        val rec = run(r, id, "72").single()
+        rec.isQuiet() shouldBe true
+        r.notified.size shouldBe 0
+        r.runLog.forTask(id).size shouldBe 1
+    }
+
+    test("a missing bash tool or a cwd that isn't a directory is Failed") {
+        val none = rig(withBash = false)
+        runBlocking { none.engine.runNow(check(none).id) }!!.outcome shouldBe RunOutcome.Failed("bash is not available to the scheduler")
+        val r = rig()
+        (runBlocking { r.engine.runNow(check(r, cwd = "/no/such/dir").id) }!!.outcome as RunOutcome.Failed).error shouldBe "cwd /no/such/dir is not a directory"
+    }
+
+    test("a bash call denied by a rule is Skipped, notified once in a row") {
+        val r = rig(rules = PermissionRules(listOf(PermissionRule(effect = Effect.DENY, kind = EffectKind.PROCESS, unattended = true)),
+            emptyList(), null, null, emptySet()))
+        val id = check(r).id
+        val runs = (1..2).map { runBlocking { r.engine.runNow(id) }!! }
+        runs.forEach { (it.outcome as RunOutcome.Skipped).reason shouldStartWith "bash: " }
+        r.notified.size shouldBe 1
+        r.bash.seen.size shouldBe 0
+    }
+
+    test("the command runs cd'd into the task's cwd") {
+        val r = rig()
+        val dir = tempdir().absolutePath
+        run(r, check(r, cwd = dir).id, "1")
+        command(r) shouldContain "cd '$dir' && cat x"
+    }
+
+    test("a cwd with a single quote is quoted safely") {
+        val dir = tempdir().resolve("bob's api").also { it.mkdirs() }.absolutePath
+        val r = rig()
+        run(r, check(r, cwd = dir).id, "1")
+        command(r) shouldContain "cd '${dir.replace("'", "'\\''")}' && "
+        shellQuote("a'b") shouldBe "'a'\\''b'"
+    }
+
+    test("an HTTP check probes through check_probe and audits it") {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/") { ex -> ex.sendResponseHeaders(500, -1); ex.close() }; start()
+        }
+        try {
+            val r = rig()
+            val id = check(r, Probe.Http("http://127.0.0.1:${server.address.port}/"), grants = setOf("check_probe")).id
+            val rec = runBlocking { r.engine.runNow(id) }!!
+            rec.outcome shouldBe RunOutcome.Succeeded
+            rec.check!!.state shouldBe CheckState.BAD
+            rec.summary shouldStartWith "Alert firing: disk"
+            audited.single().tool shouldBe "check_probe"
+            io.mockk.coVerify(exactly = 0) { r.provider.complete(any()) }
+        } finally { server.stop(0) }
+    }
+
+    test("testCheck probes and reports the would-be event without writing or sending") {
+        val r = rig()
+        val id = check(r).id
+        r.bash.outputs += "95"
+        runBlocking { r.engine.testCheck(id) }!!.event shouldBe AlertEvent.FIRING
+        r.runLog.forTask(id).size shouldBe 0
+        r.notified.size shouldBe 0
+    }
+
+    test("checkStatus labels ok, bad n of m and firing since") {
+        val utc = ZoneId.of("UTC")
+        val t = ScheduledTask(id = "c", name = "disk", trigger = Trigger.Manual, prompt = "p",
+            mode = TaskMode.Check(Probe.Command("x"), over90, confirmRuns = 2, explain = false))
+        fun rec(at: String, state: CheckState, event: AlertEvent? = null) = RunRecord("c",
+            java.time.Instant.parse("2026-12-19T${at}:00Z").toEpochMilli(), 0, RunOutcome.Succeeded, "",
+            check = CheckReading(state, null, "d", event))
+        checkStatus(t, emptyList()).shouldBeNull()
+        checkStatus(t, listOf(rec("10:00", CheckState.OK)))!!.label(utc) shouldBe "ok"
+        checkStatus(t, listOf(rec("10:00", CheckState.OK), rec("10:05", CheckState.BAD)))!!.label(utc) shouldBe "bad 1/2"
+        checkStatus(t, listOf(rec("10:00", CheckState.OK), rec("10:05", CheckState.BAD), rec("10:55", CheckState.BAD, AlertEvent.FIRING)))!!
+            .label(utc) shouldBe "firing since 10:55"
+    }
+})

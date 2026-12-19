@@ -29,6 +29,8 @@ import dev.sophi.core.tools.ToolRegistry
 import dev.sophi.extensions.HookContext
 import dev.sophi.extensions.HookPoint
 import dev.sophi.extensions.PluginRegistry
+import dev.sophi.schedule.model.CheckReading
+import dev.sophi.schedule.model.Probe
 import dev.sophi.schedule.model.RunOutcome
 import dev.sophi.schedule.model.RunRecord
 import dev.sophi.schedule.model.ScheduledTask
@@ -46,6 +48,12 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import dev.sophi.schedule.tools.CHECK_PROBE
+import dev.sophi.schedule.tools.CheckProbeTool
 import kotlin.time.Duration.Companion.seconds
 
 /** Env kill switch for the ToT replan search — see [planSearchTemperatures] (ADR-024). */
@@ -119,12 +127,12 @@ internal fun quietSummary(reply: String): String? {
 }
 
 /**
- * A run with nothing to tell the owner (a model's [NOTHING_TO_REPORT], a watch's [WATCH_UNCHANGED]): logged, never
+ * A run with nothing to tell the owner (a model's [NOTHING_TO_REPORT], a watch's [WATCH_UNCHANGED], a check's [CHECK_STEADY]): logged, never
  * notified or briefed. Only a finished run can be quiet: an exhausted goal never verified its answer.
  */
 fun RunRecord.isQuiet(): Boolean =
     (outcome == RunOutcome.Succeeded || outcome == RunOutcome.GoalMet) && summary.lineSequence().first() == NOTHING_TO_REPORT ||
-        (outcome == RunOutcome.Succeeded && summary.startsWith(WATCH_UNCHANGED))
+        (outcome == RunOutcome.Succeeded && (summary.startsWith(WATCH_UNCHANGED) || summary.startsWith(CHECK_STEADY)))
 
 class ScheduleEngine(
     private val taskStore: TaskStore,
@@ -177,10 +185,10 @@ class ScheduleEngine(
     /** Snapshots the workspace before a round that changes files, so a scheduled run can be undone like a chat turn. */
     private val checkpoints: dev.sophi.core.undo.CheckpointStore? = null,
 ) {
-    suspend fun tickOnce(nowMs: Long = System.currentTimeMillis()) {
+    suspend fun tickOnce(nowMs: Long = System.currentTimeMillis()): List<RunRecord> {
         val due = taskStore.list().filter { it.enabled && it.nextRunAtMs != null && it.nextRunAtMs <= nowMs }
         val semaphore = Semaphore(maxConcurrentTasks)
-        coroutineScope {
+        return coroutineScope {
             due.map { task -> async { semaphore.withPermit { runTask(task) } } }.awaitAll()
         }
     }
@@ -208,6 +216,7 @@ class ScheduleEngine(
             withTimeout(taskTimeoutMs) {
                 task.changePlanId?.let { return@withTimeout replayChangePlan(task, it, startedAtMs) }
                 (task.mode as? TaskMode.Watch)?.let { return@withTimeout checkPage(task, it.url, startedAtMs) }
+                (task.mode as? TaskMode.Check)?.let { return@withTimeout runCheck(task, it, startedAtMs) }
                 task.mcpServers?.firstOrNull { s -> fullRegistry.names().none { it.startsWith(s + PLAN_TOOL_SERVER_SEPARATOR) } }?.let {
                     // ponytail: "no tools from it" = gone; a connected server that lists zero tools reads the same.
                     error("MCP server '$it' chosen for this task is not connected (removed from mcp.json, or signed out)")
@@ -315,8 +324,8 @@ class ScheduleEngine(
                 RunOutcome.Failed(e.message ?: "unknown error"), "", sessionId = sessionId)
         }
 
-        // A watch blocked by a rule stays blocked every run: say so on the first skip in a row only.
-        val repeatSkip = task.mode is TaskMode.Watch && record.outcome is RunOutcome.Skipped &&
+        // A task blocked by a rule stays blocked every run: say so on the first skip in a row only.
+        val repeatSkip = record.outcome is RunOutcome.Skipped &&
             runLog.forTask(task.id).lastOrNull()?.outcome is RunOutcome.Skipped
         val pauseFor = (record.outcome as? RunOutcome.Failed)?.error?.takeIf { failingTheSameWay(task.id, it) }
             ?.lineSequence()?.first()
@@ -347,7 +356,7 @@ class ScheduleEngine(
     )
 
     /**
-     * A watch run: fetch_url through the same pipeline as an unattended model call (hooks, rules, grants, guardian,
+     * A watch run: fetch_url through the same pipeline as an unattended model call (hooks, rules, grants,
      * audit; AgentLoop.callTool), then a plain text compare with the snapshot under the run log's `watch/` dir.
      * No model sees the page.
      */
@@ -371,6 +380,66 @@ class ScheduleEngine(
         java.nio.file.Files.writeString(snapshot, page)
         return if (old == null) record(RunOutcome.Succeeded, "$WATCH_UNCHANGED: $url (first check, snapshot saved)")
             else record(RunOutcome.Succeeded, pageChange(url, old, page))
+    }
+
+    private val probeRegistry = ToolRegistry().register(CheckProbeTool())
+
+    /** Probes [task] once: a reading, or the outcome (Failed or Skipped) that stopped the probe. */
+    private suspend fun probeCheck(task: ScheduledTask, mode: TaskMode.Check): Pair<CheckReading?, RunOutcome?> {
+        val cwd = task.cwd
+        if (cwd != null && !java.nio.file.Files.isDirectory(java.nio.file.Path.of(cwd))) return null to RunOutcome.Failed("cwd $cwd is not a directory")
+        val session = dev.sophi.core.session.AgentSession("schedule:${task.id}")
+        val probe = mode.probe
+        val (name, registry, args, subject) = when (probe) {
+            is Probe.Http -> CheckCall(CHECK_PROBE, probeRegistry, buildJsonObject {
+                put("kind", "http"); put("url", probe.url)
+                probe.maxLatencyMs?.let { put("max_latency_ms", it) }; probe.contains?.let { put("contains", it) }
+                mode.alertWhen?.let { put("alert_when", "${it.op} ${it.value}") }
+            }.toString(), "check_probe ${probe.url}")
+            is Probe.LogScan -> {
+                // Creation already resolves a relative log path; this only matters for a hand-edited tasks file.
+                val file = if (cwd != null && !java.nio.file.Path.of(probe.file).isAbsolute) java.nio.file.Path.of(cwd).resolve(probe.file).toString() else probe.file
+                CheckCall(CHECK_PROBE, probeRegistry, buildJsonObject {
+                    put("kind", "log"); put("file", file); put("pattern", probe.pattern); put("last_lines", probe.lastLines)
+                    mode.alertWhen?.let { put("alert_when", "${it.op} ${it.value}") }
+                }.toString(), "check_probe $file")
+            }
+            is Probe.Command -> {
+                if (fullRegistry.getOrNull("bash") == null) return null to RunOutcome.Failed("bash is not available to the scheduler")
+                CheckCall("bash", fullRegistry, buildJsonObject {
+                    put("command", (cwd?.let { "cd ${shellQuote(it)} && " } ?: "") + probe.command)
+                }.toString(), "bash")
+            }
+        }
+        val (result, denied) = withContext(dev.sophi.core.tools.Unattended) { loopFor(task, registry).callTool(session, name, args) }
+        if (denied) return null to RunOutcome.Skipped("$subject: ${result.removePrefix("Error: ")}")
+        if (probe is Probe.Command) return commandReading(result, mode.alertWhen).let { r ->
+            if (result.startsWith("Error: ") && r.detail != "timeout") null to RunOutcome.Failed(result.removePrefix("Error: ").lineSequence().first()) else r to null
+        }
+        if (result.startsWith("Error: ")) return null to RunOutcome.Failed(result.removePrefix("Error: "))
+        return try { Json { ignoreUnknownKeys = true }.decodeFromString<CheckReading>(result) to null }
+        catch (e: kotlinx.serialization.SerializationException) { null to RunOutcome.Failed("unreadable probe result") }
+    }
+
+    private data class CheckCall(val name: String, val registry: ToolRegistry, val args: String, val subject: String)
+
+    /** A check run: one probe, a pure comparison, an alert only when the state changes. No model call. */
+    private suspend fun runCheck(task: ScheduledTask, mode: TaskMode.Check, startedAtMs: Long): RunRecord {
+        val (reading, stopped) = probeCheck(task, mode)
+        if (reading == null) return RunRecord(task.id, startedAtMs, System.currentTimeMillis(), stopped!!, "")
+        val past = runLog.forTask(task.id)
+        val event = alertEvent(past, reading.state, mode.confirmRuns)
+        val now = System.currentTimeMillis()
+        return RunRecord(task.id, startedAtMs, now, RunOutcome.Succeeded,
+            checkSummary(task.name, reading, event, past, mode.confirmRuns, startedAtMs), check = reading.copy(event = event))
+    }
+
+    /** Probes once and reports what the run would see, event included; writes and sends nothing. */
+    suspend fun testCheck(taskId: String): CheckReading? {
+        val task = taskStore.get(taskId) ?: return null
+        val mode = task.mode as? TaskMode.Check ?: return null
+        val reading = withTimeout(taskTimeoutMs) { probeCheck(task, mode).first } ?: return null
+        return reading.copy(event = alertEvent(runLog.forTask(task.id), reading.state, mode.confirmRuns))
     }
 
     private suspend fun replayChangePlan(task: ScheduledTask, planId: String, startedAtMs: Long): RunRecord {
