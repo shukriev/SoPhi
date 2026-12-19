@@ -11,6 +11,7 @@ import kotlin.io.path.createDirectories
 import kotlin.io.path.createTempDirectory
 import kotlin.io.path.exists
 import kotlin.io.path.readText
+import kotlin.io.path.writeBytes
 import kotlin.io.path.writeText
 
 private fun sh(dir: Path, vararg cmd: String): String {
@@ -26,6 +27,32 @@ class CheckpointStoreTest : FunSpec({
         val warnings = mutableListOf<String>()
         val store = CheckpointStore(root, createTempDirectory("ckpt-home"), maxFileBytes, git, timeout) { warnings += it }
         return Triple(root, store, warnings)
+    }
+
+    test("numstat: edited, new, deleted, binary, renamed and spaced paths") {
+        val (root, store) = fixture()
+        root.resolve("a.txt").writeText("1\n2\n3\n"); root.resolve("gone.txt").writeText("x\n"); root.resolve("old name.txt").writeText("r\n")
+        val from = store.snapshot()!!
+        root.resolve("a.txt").writeText("1\nTWO\n3\n4\n"); root.resolve("gone.txt").toFile().delete()
+        root.resolve("new file.txt").writeText("n\n"); root.resolve("b.bin").writeBytes(byteArrayOf(0, 1, 2, 0))
+        root.resolve("old name.txt").toFile().renameTo(root.resolve("renamed.txt").toFile())
+        store.numstat(from).sortedBy { it.path } shouldBe listOf(
+            FileStat("a.txt", 2, 1, null), FileStat("b.bin", 0, 0, "new"), FileStat("gone.txt", 0, 1, "deleted"),
+            FileStat("new file.txt", 1, 0, "new"), FileStat("old name.txt", 0, 1, "deleted"), FileStat("renamed.txt", 1, 0, "new"),
+        )
+    }
+
+    test("numstat keeps non-ASCII paths verbatim") {
+        val (root, store) = fixture()
+        val from = store.snapshot()!!
+        root.resolve("ü.txt").writeText("n\n")
+        store.numstat(from) shouldBe listOf(FileStat("ü.txt", 1, 0, "new"))
+    }
+
+    test("numstat is empty when nothing changed or the sha is unknown") {
+        val (_, store) = fixture()
+        store.numstat(store.snapshot()!!) shouldBe emptyList()
+        store.numstat("deadbeef") shouldBe emptyList()
     }
 
     test("restore brings back edited, deleted and created files in a non-git directory") {

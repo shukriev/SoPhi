@@ -26,6 +26,9 @@ private fun anchored(path: String) = "/" + path.replace(Regex("""([\\*?\[!#\s])"
 
 private fun nulSplit(out: String) = out.split('\u0000').filter { it.isNotEmpty() }
 
+/** One file's change between two snapshots; [kind] is "new", "deleted" or null (edited). Binary files count 0/0. */
+data class FileStat(val path: String, val added: Int, val removed: Int, val kind: String?)
+
 /**
  * Snapshots the workspace into a shadow git repo (outside the project) so file changes can be undone.
  * Every git call that writes pins `--git-dir`/`--work-tree`, so the user's own `.git` is never touched.
@@ -180,6 +183,19 @@ class CheckpointStore(
     fun diffStat(to: String): String {
         val now = snapshot() ?: return ""
         return run("diff", "--stat", "--summary", now, to).takeIf { it.ok }?.out?.trim().orEmpty()
+    }
+
+    /** Per-file changes from snapshot [from] to the workspace now (a rename is a delete plus a new file); empty when nothing changed or git fails. */
+    fun numstat(from: String): List<FileStat> {
+        val now = snapshot() ?: return emptyList()
+        if (now == from) return emptyList()
+        val stat = run("diff", "--numstat", "-z", "--no-renames", from, now).takeIf { it.ok } ?: return emptyList()
+        val kinds = run("diff", "--name-status", "-z", "--no-renames", from, now).takeIf { it.ok }?.out?.let(::nulSplit).orEmpty()
+            .chunked(2).filter { it.size == 2 }.associate { (s, p) -> p to if (s == "A") "new" else if (s == "D") "deleted" else null }
+        return nulSplit(stat.out).mapNotNull {
+            val (a, r, path) = it.split('\t', limit = 3).takeIf { p -> p.size == 3 } ?: return@mapNotNull null
+            FileStat(path, a.toIntOrNull() ?: 0, r.toIntOrNull() ?: 0, kinds[path])
+        }
     }
 
     /**
