@@ -40,6 +40,11 @@ class EmbedderCalibrationTest : FunSpec({
         val palace = JanesPalace(JanesPalaceConfig(home = tempdir().toPath(), sessionModel = "m"), null, spy,
             "multilingual-e5-large-instruct")
         runBlocking {
+            palace.rememberCommitment("Book the offsite venue", "s", 500L)
+            val stored = sent.toList()
+            stored.isEmpty() shouldBe false
+            stored.forEach { it.startsWith("Instruct:") shouldBe false }
+            sent.clear()
             palace.recall(RecallQuery("s", "where is the offsite", 1_000L))
             palace.search("parking permit", 3)
         }

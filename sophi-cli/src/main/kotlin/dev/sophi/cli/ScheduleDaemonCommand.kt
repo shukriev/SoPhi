@@ -56,10 +56,10 @@ class ScheduleDaemonCommand : CliktCommand(
         "--embedding-base-url",
         help = "Embeddings endpoint base URL (defaults to --base-url; e.g. http://localhost:11434/v1)"
     )
-    private val embeddingDimensions: Int by option(
+    private val embeddingDimensions: Int? by option(
         "--embedding-dimensions",
-        help = "Embedding vector dimensions (768 for nomic-embed-text, 1536 for text-embedding-3-small)"
-    ).int().default(1536)
+        help = "Embedding vector dimensions (default: 1024 for multilingual-e5-large-instruct, 768 for nomic-embed, else 1536)"
+    ).int()
 
     override fun run() = runBlocking {
         val resolved = provider.resolveAndWarn()
@@ -72,7 +72,7 @@ class ScheduleDaemonCommand : CliktCommand(
                 embeddingModel = embeddingModel,
                 embeddingBaseUrl = embeddingBaseUrl ?: resolved.baseUrl,
                 embeddingApiKey = provider.apiKey,
-                embeddingDimensions = embeddingDimensions,
+                embeddingDimensions = embeddingDimensions ?: defaultEmbeddingDimensions(embeddingModel),
                 onWarning = { echo(it) },
                 llmTimeoutSeconds = provider.timeoutSeconds, llmMaxRetries = provider.maxRetries,
                 mcpConfigPath = defaultScheduleMcpConfig(),

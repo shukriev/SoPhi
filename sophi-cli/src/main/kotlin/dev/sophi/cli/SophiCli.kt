@@ -64,13 +64,21 @@ internal data class EmbeddingChoice(val model: String?, val baseUrl: String?, va
  * --embedding-base-url was passed, the embedding model the local server already has: multilingual-e5-large-instruct
  * (1024 dims) when loaded, else nomic-embed (768 dims).
  */
+/** --embedding-dimensions when not given: what the named embedding model returns, 1536 (OpenAI's) when unknown. */
+internal fun defaultEmbeddingDimensions(model: String?): Int = when {
+    model == null -> 1536
+    model.contains("multilingual-e5-large-instruct", ignoreCase = true) -> 1024
+    model.contains("nomic-embed", ignoreCase = true) -> 768
+    else -> 1536
+}
+
 internal fun chooseEmbedding(
     memoryEnabled: Boolean, model: String?, baseUrl: String?, dimensions: Int?, resolved: ResolvedProvider
 ): EmbeddingChoice =
     if (memoryEnabled && model == null && baseUrl == null && resolved.embeddingModel != null)
         EmbeddingChoice(resolved.embeddingModel, resolved.baseUrl,
-            dimensions ?: if ("multilingual-e5-large-instruct" in resolved.embeddingModel) 1024 else 768)
-    else EmbeddingChoice(model, baseUrl, dimensions ?: 1536)
+            dimensions ?: defaultEmbeddingDimensions(resolved.embeddingModel))
+    else EmbeddingChoice(model, baseUrl, dimensions ?: defaultEmbeddingDimensions(model))
 
 /** The release version stamped into the jar manifest; "dev" when run from classes. */
 internal fun sophiVersion(): String = SophiCli::class.java.`package`?.implementationVersion ?: "dev"
@@ -136,7 +144,7 @@ class SophiCli(
     private val embeddingDimensions: Int? by option(
         "--embedding-dimensions",
         help = "Embedding vector dimensions (768 for nomic-embed-text, 1536 for text-embedding-3-small; " +
-            "default 1536, or 768 when the local server's nomic-embed model is picked for you)"
+            "default: 1024 for multilingual-e5-large-instruct, 768 for nomic-embed, else 1536)"
     ).int()
     private val tokenViewKey: String by option(
         "--token-view-key",

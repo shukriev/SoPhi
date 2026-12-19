@@ -192,4 +192,13 @@ class ProviderOptionsTest : FunSpec({
         chooseEmbedding(true, "my-embed", null, 512, resolved) shouldBe EmbeddingChoice("my-embed", null, 512)
         chooseEmbedding(false, null, null, null, resolved) shouldBe EmbeddingChoice(null, null, 1536)
     }
+    test("e5 gets 1024 dimensions by default however it is chosen, in any letter case") {
+        defaultEmbeddingDimensions("text-embedding-multilingual-e5-large-instruct") shouldBe 1024
+        defaultEmbeddingDimensions("Multilingual-E5-Large-Instruct-Q8_0") shouldBe 1024
+        defaultEmbeddingDimensions("nomic-embed-text") shouldBe 768
+        defaultEmbeddingDimensions("text-embedding-3-small") shouldBe 1536
+        defaultEmbeddingDimensions(null) shouldBe 1536
+        val resolved = ResolvedProvider("local", "http://x/v1", "chat", 4096, null, emptyList())
+        chooseEmbedding(true, "multilingual-e5-large-instruct", null, null, resolved).dimensions shouldBe 1024
+    }
 })
