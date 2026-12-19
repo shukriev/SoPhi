@@ -110,7 +110,7 @@ internal fun plainWidth(s: String): Int = s.replace(ANSI, "").replace(DSL_MARK, 
 
 internal fun cut(s: String, n: Int): String = if (s.length <= n) s else if (n <= 1) s.take(n) else s.take(n - 1) + "…"
 
-private fun sanitize(s: String): String = dev.sophi.core.tools.sanitize(s)
+private fun sanitize(s: String): String = dev.sophi.core.tools.sanitizeTerminalText(s)
 
 internal fun modelLine(s: String): String = dev.sophi.core.tools.modelLine(s)
 

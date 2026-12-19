@@ -90,8 +90,9 @@ internal fun humanSpan(ms: Long): String {
 }
 
 /** The summary of a run whose reading is [reading]; [past] is the task's log before it. */
-internal fun checkSummary(name: String, reading: CheckReading, event: AlertEvent?, past: List<RunRecord>, confirmRuns: Int, nowMs: Long): String =
-    when {
+internal fun checkSummary(rawName: String, reading: CheckReading, event: AlertEvent?, past: List<RunRecord>, confirmRuns: Int, nowMs: Long): String {
+    val name = oneLine(rawName)
+    return when {
         event == AlertEvent.FIRING -> "$ALERT_FIRING: $name · ${reading.detail}"
         event == AlertEvent.RESOLVED -> {
             val since = trailingBad(readingRuns(past)).firstOrNull()?.startedAtMs ?: nowMs
@@ -101,6 +102,7 @@ internal fun checkSummary(name: String, reading: CheckReading, event: AlertEvent
         // Streak is uncapped while an alert is already firing: "bad 2/1".
         else -> "$CHECK_STEADY: bad ${trailingBad(readingRuns(past)).size + 1}/$confirmRuns · ${reading.detail}"
     }
+}
 
 /** Where a check stands, for the briefing and the task list. [sinceMs] is the first bad run of the streak, the same start as the resolved alert's "bad for". */
 data class CheckStatus(val firing: Boolean, val badRuns: Int, val confirmRuns: Int, val sinceMs: Long?, val detail: String) {

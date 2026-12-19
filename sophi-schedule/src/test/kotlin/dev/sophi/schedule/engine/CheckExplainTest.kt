@@ -181,7 +181,7 @@ class CheckExplainTest : FunSpec({
     }
 
     // runTask's generic catch turns a stray CancellationException into a Failed run; what matters is it never becomes "runbook: failed".
-    test("a cancelled runbook propagates out of runCheck, not into the alert line") {
+    test("a stray CancellationException from a runbook fails the run without reading as runbook failed") {
         val r = rig(runbookAnswer = { throw kotlinx.coroutines.CancellationException("stop") }); val id = check(r, explain = false, runbook = "restart-db").id
         r.bash.outputs += "x\n__sophi_check_exit=2\n"
         val rec = runBlocking { r.engine.runNow(id)!! }
@@ -198,13 +198,22 @@ class CheckExplainTest : FunSpec({
     }
 
     test("cancelling the job running a check writes no record and the job ends cancelled") {
-        val r = rig(runbookAnswer = { delay(5_000); "never" }); val id = check(r, explain = false, runbook = "restart-db").id
+        val started = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val r = rig(runbookAnswer = { started.complete(Unit); delay(5_000); "never" }); val id = check(r, explain = false, runbook = "restart-db").id
         r.bash.outputs += "x\n__sophi_check_exit=2\n"
         runBlocking {
             val job = launch(kotlinx.coroutines.Dispatchers.Default) { r.engine.runNow(id) }
-            delay(30); job.cancelAndJoin()
+            started.await(); job.cancelAndJoin()
             job.isCancelled shouldBe true
         }
         r.runLog.forTask(id).size shouldBe 0
+    }
+
+    test("a task name with an escape sequence is clean in the alert") {
+        val past = emptyList<RunRecord>()
+        val rd = CheckReading(CheckState.BAD, null, "exit 2")
+        val n = "db\u001b]52;c;eA==\u0007\u001b[31m!"
+        checkSummary(n, rd, dev.sophi.schedule.model.AlertEvent.FIRING, past, 1, 0L) shouldBe "Alert firing: db! · exit 2"
+        checkSummary(n, rd.copy(state = CheckState.OK), dev.sophi.schedule.model.AlertEvent.RESOLVED, past, 1, 0L) shouldContain "Alert resolved: db! ·"
     }
 })

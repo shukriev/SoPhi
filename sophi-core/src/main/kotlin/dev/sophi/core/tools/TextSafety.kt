@@ -10,10 +10,10 @@ private val SPACES = Regex("\\s+")
 private fun noEscapes(s: String) = s.replace(CSI, "").replace(OSC, "").replace(CHARSET, "").replace(BARE_ESC, "")
 
 /** One printable line, nothing else changed: terminal escapes gone, tabs as spaces, CR and other controls dropped (a newline stays). */
-fun sanitize(s: String): String = noEscapes(s).replace('\t', ' ').replace("\r", "").replace(CTRL, "")
+fun sanitizeTerminalText(s: String): String = noEscapes(s).replace('\t', ' ').replace("\r", "").replace(CTRL, "")
 
 /** Model- or service-supplied text on one row: a newline becomes a space, control codes go, spacing is kept. */
-fun modelLine(s: String): String = sanitize(s.replace("\r\n", " ").replace('\n', ' '))
+fun modelLine(s: String): String = sanitizeTerminalText(s.replace("\r\n", " ").replace('\n', ' '))
 
-/** [sanitize] plus whitespace runs (a newline too) collapsed to one space, trimmed. */
-fun oneLine(s: String): String = noEscapes(s).replace('\t', ' ').replace("\r", "").replace(SPACES, " ").replace(CTRL, "").trim()
+/** [modelLine] plus whitespace runs collapsed to one space, trimmed. */
+fun oneLine(s: String): String = modelLine(s).replace(SPACES, " ").trim()

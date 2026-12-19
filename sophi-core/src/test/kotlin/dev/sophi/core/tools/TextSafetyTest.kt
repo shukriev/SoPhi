@@ -20,6 +20,9 @@ class TextSafetyTest : FunSpec({
     test("a bare ESC takes the character after it (ESC c, ESC =)") {
         modelLine("a\u001bcb") shouldBe "ab"; oneLine("a\u001b=b") shouldBe "ab"
     }
+    test("a bare ESC before an emoji takes the whole code point") {
+        modelLine("a\u001b\uD83D\uDE00b") shouldBe "ab"
+    }
     test("modelLine keeps spacing, oneLine collapses it") {
         modelLine("a  b\nc\r\nd\te") shouldBe "a  b c d e"
         oneLine("  a  b\nc\r\nd\te ") shouldBe "a b c d e"
