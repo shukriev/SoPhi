@@ -9,6 +9,8 @@ import dev.sophi.schedule.model.ScheduledTask
 import dev.sophi.schedule.model.TaskMode
 import dev.sophi.schedule.model.Threshold
 import dev.sophi.schedule.tools.EVIDENCE_CAP
+import dev.sophi.core.tools.fenceAsData
+import dev.sophi.schedule.tools.CHECK_PROBE
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -116,4 +118,21 @@ fun checkStatus(task: ScheduledTask, past: List<RunRecord>): CheckStatus? {
     val firing = isFiring(runs)
     return CheckStatus(firing, trailingBad(runs).size, mode.confirmRuns,
         if (firing) (trailingBad(runs).firstOrNull() ?: runs.last { it.check!!.event == AlertEvent.FIRING }).startedAtMs else null, last.check!!.detail)
+}
+
+internal const val EXPLAIN_READINGS = 5
+private const val EXPLAIN_ASK = "In at most 2 short sentences: the likely cause, and the first thing to check. Plain text."
+private val ESCAPES = Regex("\u001b\\[[0-9;?]*[ -/]*[@-~]|\u001b\\][^\u0007\u001b]*(\u0007|\u001b\\\\)?|\u001b[()][0-9A-Za-z]")
+private val CONTROL = Regex("[\u0000-\u001f\u007f]")
+
+/** Model text as one printable line: terminal escapes and control characters gone, lines joined, spaces collapsed. */
+// ponytail: a copy of the CLI's modelLine rules (sophi-schedule can't depend on sophi-cli); one shared helper if a third caller appears.
+internal fun oneModelLine(s: String): String =
+    s.replace(ESCAPES, "").replace(Regex("\\s+"), " ").replace(CONTROL, "").trim()
+
+/** The explanation request's user message. Evidence and readings come from the probed service, so they stay inside the fence. */
+internal fun explainPrompt(task: ScheduledTask, mode: TaskMode.Check, last: List<CheckReading>, evidence: String?): String {
+    val readings = last.takeLast(EXPLAIN_READINGS).joinToString("\n") { "${it.state}: ${it.detail}" }
+    val data = "Readings, oldest first:\n$readings" + (evidence?.let { "\n\nEvidence:\n$it" } ?: "")
+    return "The check \"${task.name}\" is failing.\n\n${fenceAsData(CHECK_PROBE, data)}\n\n$EXPLAIN_ASK"
 }

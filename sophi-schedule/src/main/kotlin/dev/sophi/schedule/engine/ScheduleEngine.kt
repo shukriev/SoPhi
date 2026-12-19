@@ -9,7 +9,13 @@ import dev.sophi.core.dryrun.replayReport
 import kotlin.coroutines.EmptyCoroutineContext
 import dev.sophi.core.tools.DenialLimit
 
+import dev.sophi.ai.api.CompletionRequest
 import dev.sophi.ai.api.LLMProvider
+import dev.sophi.ai.api.LLMResponse
+import dev.sophi.ai.api.Message
+import dev.sophi.ai.api.MessageRole
+import dev.sophi.schedule.model.AlertEvent
+import kotlinx.coroutines.withTimeoutOrNull
 import dev.sophi.core.agent.AgentConfig
 import dev.sophi.core.agent.AgentDefinition
 import dev.sophi.core.agent.AgentLoop
@@ -54,6 +60,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import dev.sophi.schedule.tools.CHECK_PROBE
 import dev.sophi.schedule.tools.CheckProbeTool
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
 /** Env kill switch for the ToT replan search — see [planSearchTemperatures] (ADR-024). */
@@ -184,6 +191,10 @@ class ScheduleEngine(
     private val savePendingPlan: ((ChangePlan) -> Unit)? = null,
     /** Snapshots the workspace before a round that changes files, so a scheduled run can be undone like a chat turn. */
     private val checkpoints: dev.sophi.core.undo.CheckpointStore? = null,
+    /** Runs a firing check's runbook (a skill) and returns a one-line result; null = this scheduler can't. */
+    private val runRunbook: (suspend (name: String, task: ScheduledTask, reading: CheckReading) -> String)? = null,
+    /** Cap on the one explanation call; a plain parameter so a test can shorten it. */
+    private val explainTimeout: Duration = 60.seconds,
 ) {
     suspend fun tickOnce(nowMs: Long = System.currentTimeMillis()): List<RunRecord> {
         val due = taskStore.list().filter { it.enabled && it.nextRunAtMs != null && it.nextRunAtMs <= nowMs }
@@ -431,10 +442,33 @@ class ScheduleEngine(
         if (reading == null) return RunRecord(task.id, startedAtMs, System.currentTimeMillis(), stopped!!, "")
         val past = runLog.forTask(task.id)
         val event = alertEvent(past, reading.state, mode.confirmRuns)
+        var out = reading.copy(event = event)
+        val extra = mutableListOf<String>()
+        if (event == AlertEvent.FIRING) {
+            if (mode.explain) {
+                val last = (past.filter { it.outcome !is RunOutcome.Skipped }.mapNotNull { it.check } + reading).takeLast(EXPLAIN_READINGS)
+                explain(task, mode, last, reading.evidence)?.let { out = out.copy(explanation = it); extra += it }
+            }
+            mode.runbook?.let { name ->
+                val line = runRunbook?.let { run ->
+                    try { oneModelLine(run(name, task, out)) } catch (e: CancellationException) { throw e } catch (e: Exception) { "failed: ${e.message ?: e::class.simpleName}" }
+                } ?: "not available"
+                extra += "runbook $name: $line"
+            }
+        }
         val now = System.currentTimeMillis()
         return RunRecord(task.id, startedAtMs, now, RunOutcome.Succeeded,
-            checkSummary(task.name, reading, event, past, mode.confirmRuns, startedAtMs), check = reading.copy(event = event))
+            (listOf(checkSummary(task.name, reading, event, past, mode.confirmRuns, startedAtMs)) + extra).joinToString("\n"), check = out)
     }
+
+    /** One model call, no tools; null when it errors, times out or says nothing (the alert goes out without the line). */
+    private suspend fun explain(task: ScheduledTask, mode: TaskMode.Check, last: List<CheckReading>, evidence: String?): String? = try {
+        withTimeoutOrNull(explainTimeout) {
+            provider.complete(CompletionRequest(
+                messages = listOf(Message(MessageRole.USER, explainPrompt(task, mode, last, evidence))),
+                model = model, maxTokens = 200, temperature = 0.2, reasoningEffort = "none"))
+        }.let { (it as? LLMResponse.Text)?.content }?.let(::oneModelLine)?.ifBlank { null }
+    } catch (e: CancellationException) { throw e } catch (e: Exception) { null }
 
     /** Probes once and reports what the run would see, event included; writes and sends nothing. */
     suspend fun testCheck(taskId: String): CheckReading? {
