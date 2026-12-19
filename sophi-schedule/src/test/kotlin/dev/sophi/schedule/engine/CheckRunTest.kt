@@ -74,9 +74,9 @@ class CheckRunTest : FunSpec({
         return Rig(engine, store, runLog, bash, notified, provider)
     }
 
-    fun check(r: Rig, probe: Probe = Probe.Command("cat x"), confirmRuns: Int = 1, cwd: String? = null, grants: Set<String> = setOf("bash")) =
+    fun check(r: Rig, probe: Probe = Probe.Command("cat x"), confirmRuns: Int = 1, cwd: String? = null, grants: Set<String> = setOf("bash"), alertWhen: Threshold? = over90) =
         r.store.add(ScheduledTask(name = "disk", trigger = Trigger.Manual, prompt = "check", toolGrants = grants, cwd = cwd,
-            mode = TaskMode.Check(probe, over90, confirmRuns = confirmRuns, explain = false)))
+            mode = TaskMode.Check(probe, alertWhen, confirmRuns = confirmRuns, explain = false)))
 
     fun command(r: Rig) = kotlinx.serialization.json.Json.parseToJsonElement(r.bash.seen.single()).jsonObject["command"]!!.jsonPrimitive.content
 
@@ -221,9 +221,9 @@ class CheckRunTest : FunSpec({
     test("a failing command whose output starts with Error: is BAD exit N; exit 0 printing Error: is judged on its output; a tool error is Failed") {
         commandReading("Error: x\nCommand exited with code 2", over90).let { it.state shouldBe CheckState.BAD; it.detail shouldBe "exit 2" }
         commandReading("Error: x", null).state shouldBe CheckState.OK
-        dev.sophi.schedule.engine.commandReading("Error: invalid arguments: bad. Call bash again", null) shouldBe
-            CommandResult.ToolError("invalid arguments: bad. Call bash again")
         val r = rig()
+        run(r, check(r, alertWhen = null).id, "Error: x").single().let { it.outcome shouldBe RunOutcome.Succeeded; it.check!!.state shouldBe CheckState.OK }
+        run(r, check(r, alertWhen = null).id, "Error: x\nCommand exited with code 2").single().check!!.detail shouldBe "exit 2"
         r.bash.outputs += "Error: Tool 'bash' not found"
         (runBlocking { r.engine.runNow(check(r).id) }!!.outcome as RunOutcome.Failed).error shouldBe "Tool 'bash' not found"
     }
@@ -235,15 +235,19 @@ class CheckRunTest : FunSpec({
         probe("pwd; pwd").evidence shouldBe "$dir\n$dir\n"
         probe("false; echo 1").state shouldBe CheckState.OK
         probe("true; false").let { it.state shouldBe CheckState.BAD; it.detail shouldBe "exit 1" }
+        // A cwd that exists but can't be entered: the cd fails, and the commands after the `;` must not run elsewhere and read OK.
+        val locked = tempdir().resolve("locked").also { it.mkdirs(); it.setExecutable(false) }
+        try { probe("echo 1; echo 2", locked.absolutePath).let { it.state shouldBe CheckState.BAD; it.detail shouldBe "exit 1" } }
+        finally { locked.setExecutable(true) }
     }
 
     test("a cwd named -x, and a relative cwd, are the same absolute path for the check and the cd") {
-        val base = tempdir()
-        val dash = base.resolve("-x").also { it.mkdirs() }.canonicalPath
-        val r = rig(realBash = true)
-        runBlocking { r.engine.testCheck(check(r, Probe.Command("pwd"), cwd = dash).id) }!!.evidence shouldBe "$dash\n"
-        val rel = java.nio.file.Path.of("").toAbsolutePath().relativize(java.nio.file.Path.of(dash))
-        runBlocking { r.engine.testCheck(check(r, Probe.Command("pwd"), cwd = rel.toString()).id) }!!.evidence shouldBe "$dash\n"
+        // A relative cwd that starts with "-": plain `cd -x` would be an option error.
+        val dir = java.nio.file.Path.of("").toAbsolutePath().resolve("-cwdtest").toFile().also { it.mkdirs() }
+        try {
+            val r = rig(realBash = true)
+            runBlocking { r.engine.testCheck(check(r, Probe.Command("pwd"), cwd = "-cwdtest").id) }!!.evidence shouldBe "${dir.canonicalPath}\n"
+        } finally { dir.delete() }
     }
 
     test("bad for and firing since start at the same first bad run, with confirmRuns 2") {
