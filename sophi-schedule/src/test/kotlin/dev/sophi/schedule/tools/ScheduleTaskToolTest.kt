@@ -601,4 +601,35 @@ class ScheduleTaskToolTest : FunSpec({
         runBlocking { ht.execute("""{"action":"update","task_id":"$hid","target":"http://y.test"}""") }
         check(h).probe shouldBe Probe.Http("http://y.test", maxLatencyMs = 99)
     }
+
+    test("an update can't change a task's mode, but may restate it") {
+        val s = store()
+        val tool = ScheduleTaskTool(s, runLog())
+        val id = s.add(ScheduledTask(name = "n", trigger = Trigger.Manual, mode = TaskMode.Recurring, prompt = "p")).id
+        runBlocking { tool.execute("""{"action":"update","task_id":"$id","mode":"check"}""") } shouldBe "Error: an update can't change a task's mode"
+        runBlocking { tool.execute("""{"action":"update","task_id":"$id","mode":"recurring","name":"m"}""") } shouldBe "Updated $id"
+    }
+
+    test("a check_type swap on update gives exactly the one implied grant") {
+        val s = store()
+        val tool = ScheduleTaskTool(s, runLog())
+        create(tool, """"check_type":"command","target":"echo 1"""")
+        val id = s.list().single().id
+        runBlocking { tool.execute("""{"action":"update","task_id":"$id","check_type":"http","target":"http://x.test"}""") }
+        s.list().single().toolGrants shouldBe setOf("check_probe")
+        runBlocking { tool.execute("""{"action":"update","task_id":"$id","check_type":"command","target":"echo 2"}""") }
+        s.list().single().toolGrants shouldBe setOf("bash")
+    }
+
+    test("a check takes no mcp_servers on create or update") {
+        val s = store()
+        val tool = ScheduleTaskTool(s, runLog())
+        val msg = "Error: checks take no mcp_servers (an explanation runs with no tools)"
+        create(tool, """"check_type":"http","target":"http://x.test","mcp_servers":["github-work"]""") shouldBe msg
+        s.list().size shouldBe 0
+        create(tool, """"check_type":"http","target":"http://x.test"""")
+        val id = s.list().single().id
+        runBlocking { tool.execute("""{"action":"update","task_id":"$id","mcp_servers":["github-work"]}""") } shouldBe msg
+        s.list().single().mcpServers shouldBe null
+    }
 })

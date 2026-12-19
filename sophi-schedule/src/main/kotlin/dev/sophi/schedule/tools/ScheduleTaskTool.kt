@@ -72,6 +72,12 @@ private const val DEFAULT_USD_PER_WINDOW = 0.10
 
 private const val NO_CHECK_GRANTS = "Error: checks take no tool_grants (the check type decides them)"
 
+private const val NO_CHECK_MCP = "Error: checks take no mcp_servers (an explanation runs with no tools)"
+
+private fun modeName(m: TaskMode) = when (m) {
+    TaskMode.Recurring -> "recurring"; is TaskMode.Goal -> "goal"; is TaskMode.Watch -> "watch"; is TaskMode.Check -> "check"
+}
+
 private fun impliedGrant(type: String) = if (type == "command") "bash" else CHECK_PROBE
 
 class ScheduleTaskTool(
@@ -125,7 +131,7 @@ class ScheduleTaskTool(
           "confirm_runs":{"type":"integer"},"cwd":{"type":"string","description":"dir for the command or a relative log"},
           "alert_via":{"type":"array","items":{"type":"string"},"description":"hub, desktop, discord, telegram"},
           "explain":{"type":"boolean"},"runbook":{"type":"string"},
-          "url":{"type":"string","description":"mode=watch: the page"},
+          "url":{"type":"string","description":"Required for mode=watch; on update, the watch's new page"},
           "stop_condition_type":{"type":"string","enum":["llm_judged","shell_check"],"description":"Required when mode=goal"},
           "shell_command":{"type":"string","description":"Required when stop_condition_type=shell_check"},
           "max_iterations":{"type":"integer","description":"Required when mode=goal"},
@@ -212,6 +218,7 @@ class ScheduleTaskTool(
         val name = args.name ?: return "Error: 'name' is required for action=create"
         if (args.mode != "check" && args.hasCheckFields) return "Error: check_type, target, pattern, alert_when, confirm_runs, cwd, alert_via, explain, runbook are for mode=check only"
         if (args.mode == "check" && !args.toolGrants.isNullOrEmpty()) return NO_CHECK_GRANTS
+        if (args.mode == "check" && args.mcpServers != null) return NO_CHECK_MCP
         val cwd = if (args.mode == "check") args.cwd?.let { checkCwd(it) } else null
         val prompt = args.prompt ?: (if (args.mode == "watch") "Watch ${args.url} for changes" else null)
             ?: (if (args.mode == "check") "Check ${oneLine(args.target.orEmpty()).take(200)}" else null)
@@ -280,7 +287,9 @@ class ScheduleTaskTool(
         val current = store.get(id) ?: return "Error: no task found with id $id"
         val curCheck = current.mode as? TaskMode.Check
         if (curCheck == null && args.hasCheckFields) return "Error: check fields can change only a mode=check task"
+        if (args.mode != null && args.mode != modeName(current.mode)) return "Error: an update can't change a task's mode"
         if (curCheck != null && !args.toolGrants.isNullOrEmpty()) return NO_CHECK_GRANTS
+        if (curCheck != null && args.mcpServers != null) return NO_CHECK_MCP
         val newCwd = args.cwd?.let { checkCwd(it) }
         val newCheck = curCheck?.let { buildCheck(args, it, newCwd ?: current.cwd) }
         val newVia = args.alertVia?.let { checkAlertVia(it) }
