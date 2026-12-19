@@ -198,7 +198,7 @@ internal suspend fun buildCliRuntime(
         systemPrompt = opts.systemPrompt
         toolRegistry(registry)
         builtinTools(root = Path.of("").toAbsolutePath(), braveApiKey = opts.braveApiKey)
-        checkpoints()
+        checkpoints(onWarning = onWarning)
         auditLog(onWarning = onWarning)
         permissions(permissionRules)
         context(contextEngine) { _ -> contextEngine.projectContaining(cwd)?.id }

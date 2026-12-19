@@ -13,6 +13,7 @@ The interactive console prints through one palette and a fixed set of screens. E
 | plan-first review + results | PlanFirst | `plan-first.dsl` | `PlanReview` (playbook `console-2`) |
 | goal checklist | Goal | `goal-progress.dsl` | `GoalRenderer.checklist` |
 | settings menu | Settings | `settings.dsl` | `SettingsMenu.render` |
+| end-of-turn changed files | Coding | `changed-files.dsl` | `changedFiles` |
 | status bar, three states | all (footer) | `status-bar.dsl` | `StatusBar` |
 | ask_user | Coding (`Commit this?`) | `ask-user.dsl` | `TerminalUserAsker` |
 | changed-files summary | Coding (end of turn) | lands in phase 7 | `TurnController` |

@@ -225,6 +225,37 @@ fun todoLines(items: List<dev.sophi.core.tools.TodoItem>): String =
         }
     }
 
+/** 2 to 10 as words, else digits. */
+internal fun countWord(n: Int): String =
+    listOf("two", "three", "four", "five", "six", "seven", "eight", "nine", "ten").getOrNull(n - 2) ?: n.toString()
+
+/** The command that undoes a turn's file changes: /undo for one round, /revert <first id> for several. */
+internal fun undoHint(roundIds: List<String>, files: Int): String =
+    (if (roundIds.size == 1) "/undo" else "/revert ${roundIds.first()}") + if (files == 1) " reverts it" else " reverts all ${countWord(files)}"
+
+/** The end-of-turn file list: a Changed line, one row per file (path cut on its left to fit), then the hint. */
+internal fun changedFiles(stats: List<dev.sophi.core.undo.FileStat>, hint: String, width: Int): String {
+    val w = consoleWidth(width).coerceAtLeast(1)
+    val counts = stats.map { st -> listOfNotNull(st.added.takeIf { it > 0 }?.let { "+$it" }, st.removed.takeIf { it > 0 }?.let { "-$it" }, st.kind) }
+    val statW = counts.maxOf { it.joinToString(" ").length }
+    val pathW = minOf(stats.maxOf { it.path.length }, maxOf(1, w - 4 - statW))
+    fun left(p: String) = if (p.length <= pathW) p else "…" + p.takeLast(pathW - 1)
+    val rows = stats.indices.map { i ->
+        val st = stats[i]; val path = left(st.path).padEnd(pathW)
+        val plain = "  $path  " + counts[i].joinToString(" ")
+        if (plain.length > w) paint(Role.F, cut(plain, w))
+        else paint(Role.F, "  $path  ") + listOfNotNull(
+            st.added.takeIf { it > 0 }?.let { paint(Role.ADD, "+$it") },
+            st.removed.takeIf { it > 0 }?.let { paint(Role.RM, "-$it") },
+            st.kind?.let { paint(Role.F, it) },
+        ).joinToString(" ")
+    }
+    val line = "  $hint"
+    val code = Regex("^/(undo|revert \\S+)").find(hint)?.value
+    val hintRow = if (line.length > w || code == null) paint(Role.F, cut(line, w)) else paint(Role.F, "  ") + paint(Role.CODE, code) + paint(Role.F, hint.removePrefix(code))
+    return (listOf(paint(Role.F, cut("Changed", w))) + rows + hintRow).joinToString("\n")
+}
+
 data class Option(val key: Char, val label: String, val note: String? = null)
 
 /** The shared "a person must decide" block: heading, bar-framed body, lettered options, a hint. */

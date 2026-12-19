@@ -49,6 +49,15 @@ class TurnController(
         if (settled.branch().lastOrNull()?.metadata?.get("stopReason") == TurnStopReason.BudgetExceeded.name) output(paint(Role.F, BUDGET_HINT))
     }
 
+    /** The files this turn's undoable rounds changed, with the command that undoes them; nothing when none did. */
+    private fun printChanged(settled: AgentSession, idsBefore: Set<String>) {
+        val store = runtime.checkpointStore ?: return
+        val undoable = settled.branch().filter { it.id !in idsBefore && ("checkpoint" in it.metadata || "moves" in it.metadata) }
+        val from = undoable.firstNotNullOfOrNull { it.metadata["checkpoint"] } ?: return
+        val stats = store.numstat(from).takeIf { it.isNotEmpty() } ?: return
+        output(changedFiles(stats, undoHint(undoable.map { it.id }, stats.size), liveRegion.columns()))
+    }
+
     private var draft = ""
 
     /** The reasoning of the last turn, for Ctrl+O; null when it had none. */
@@ -70,6 +79,7 @@ class TurnController(
             val rounds = mutableListOf<TurnEvent.RoundUsage>()
             val usdBefore = runtime.costMeter.totalUsd
             val todosBefore = currentTodos(session)
+            val idsBefore = session.branch().map { it.id }.toSet()
 
             fun render() {
                 val queue = editor.render()
@@ -162,6 +172,7 @@ class TurnController(
                         session
                     } else {
                         output(ResponseRenderer.renderText(presenter.finalText()))
+                        printChanged(result, idsBefore)
                         printUsage(rounds, usdBefore, result)
                         currentTodos(result)?.takeIf { it != todosBefore }?.let { output(todoLines(it)) }
                         result

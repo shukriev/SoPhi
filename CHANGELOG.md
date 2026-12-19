@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- A turn that changed files ends with a `Changed` list of those files (lines added and removed, `new`, `deleted`) and the `/undo` or `/revert <id>` command that reverts them.
 - `StructuredCall` and `SophiJava.structured`: a one-shot completion that returns JSON checked against a JSON Schema, with one retry that shows the model the validation errors. It uses no session or transcript and writes no files; its optional `StructuredAudit` receives only model, token counts, latency, attempts and validity, never prompt or response text.
 - `/settings` is grouped (Model, Safety, Tools, Memory, Display, Connections) with readable labels and a label, value and flag column; the origin of the selected value is in the help line.
 - `/goal` shows a live checklist: a progress bar, one row per step with its mark and time, the running tool, retry notes and replans. Esc still stops the goal.
