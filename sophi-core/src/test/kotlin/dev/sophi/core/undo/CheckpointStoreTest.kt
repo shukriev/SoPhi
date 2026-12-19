@@ -55,6 +55,24 @@ class CheckpointStoreTest : FunSpec({
         store.numstat("deadbeef") shouldBe emptyList()
     }
 
+    test("numstat is empty when the name-status call fails") {
+        val script = createTempDirectory("ckpt-fake").resolve("git")
+        script.writeText("#!/bin/sh\nfor a in \"\$@\"; do [ \"\$a\" = --name-status ] && exit 1; done\nexec git \"\$@\"\n")
+        script.toFile().setExecutable(true)
+        val (root, store) = fixture(git = script.toString())
+        val from = store.snapshot()!!
+        root.resolve("n.txt").writeText("n\n")
+        store.numstat(from) shouldBe emptyList()
+    }
+
+    test("numstat leaves out ignored files and files over maxFileBytes") {
+        val (root, store) = fixture(maxFileBytes = 10)
+        root.resolve(".gitignore").writeText("ignored.txt\n")
+        val from = store.snapshot()!!
+        root.resolve("ignored.txt").writeText("i\n"); root.resolve("big.txt").writeText("x".repeat(50)); root.resolve("ok.txt").writeText("o\n")
+        store.numstat(from).map { it.path } shouldBe listOf("ok.txt")
+    }
+
     test("restore brings back edited, deleted and created files in a non-git directory") {
         val (root, store) = fixture()
         root.resolve("a.txt").writeText("a")

@@ -26,7 +26,7 @@ private fun anchored(path: String) = "/" + path.replace(Regex("""([\\*?\[!#\s])"
 
 private fun nulSplit(out: String) = out.split('\u0000').filter { it.isNotEmpty() }
 
-/** One file's change between two snapshots; [kind] is "new", "deleted" or null (edited). Binary files count 0/0. */
+/** One file's change between two snapshots. [kind]: "new" for added, "deleted" for removed, null for edits and type changes. Binary files count 0/0. */
 data class FileStat(val path: String, val added: Int, val removed: Int, val kind: String?)
 
 /**
@@ -190,7 +190,8 @@ class CheckpointStore(
         val now = snapshot() ?: return emptyList()
         if (now == from) return emptyList()
         val stat = run("diff", "--numstat", "-z", "--no-renames", from, now).takeIf { it.ok } ?: return emptyList()
-        val kinds = run("diff", "--name-status", "-z", "--no-renames", from, now).takeIf { it.ok }?.out?.let(::nulSplit).orEmpty()
+        val status = run("diff", "--name-status", "-z", "--no-renames", from, now).takeIf { it.ok } ?: return emptyList()
+        val kinds = nulSplit(status.out)
             .chunked(2).filter { it.size == 2 }.associate { (s, p) -> p to if (s == "A") "new" else if (s == "D") "deleted" else null }
         return nulSplit(stat.out).mapNotNull {
             val (a, r, path) = it.split('\t', limit = 3).takeIf { p -> p.size == 3 } ?: return@mapNotNull null
