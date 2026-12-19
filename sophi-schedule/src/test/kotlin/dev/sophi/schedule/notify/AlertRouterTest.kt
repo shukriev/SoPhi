@@ -51,10 +51,15 @@ class AlertRouterTest : FunSpec({
         errs.last() shouldBe "alert fallback failed for t1: osascript missing"
     }
 
-    test("duplicate names send once and a name with control codes is logged on one line") {
-        val log = mutableListOf<String>(); val errs = mutableListOf<String>()
-        AlertRouter(mapOf("discord" to rec(log, "d")), rec(log, "fallback"), { errs += it }).notify(task("discord", "discord", "x\ny\u001b[31m"), run)
+    test("duplicate names send once") {
+        val log = mutableListOf<String>()
+        AlertRouter(mapOf("discord" to rec(log, "d")), rec(log, "fallback"), {}).notify(task("discord", "discord"), run)
         log shouldBe listOf("d")
+    }
+
+    test("a channel name with control codes is logged on one line") {
+        val log = mutableListOf<String>(); val errs = mutableListOf<String>()
+        AlertRouter(emptyMap(), rec(log, "fallback"), { errs += it }).notify(task("x\ny\u001b[31m"), run)
         errs.single() shouldBe "alert via x y failed for t1: no such channel"
     }
 
