@@ -55,7 +55,7 @@ class ConsoleGoldenTest : FunSpec({
     }
 
     test("every non-ASCII glyph in a golden is on the allowed list (docs/cli-console.md), and none is an emoji") {
-        val allowed = "✓✗→●┃◇◉○↻↑⤷↪▰▱›─…·".codePoints().toArray().toSet()
+        val allowed = "✓✗→●┃◇◉○↻↑↓⤷↪▰▱›─…·".codePoints().toArray().toSet()
         val bad = File("src/test/resources/console").listFiles { f -> f.extension == "dsl" }.orEmpty().flatMap { f ->
             f.readText().codePoints().toArray()
                 .filter { it > 127 && it !in allowed && it !in 0xE000..0xE002 && it !in 0x2800..0x28FF } // DSL markers, braille spinner
@@ -137,6 +137,18 @@ class ConsoleGoldenTest : FunSpec({
             steps.forEach { out += resultLine(plan, dev.sophi.core.dryrun.StepResult(it.n, "ok", "done")) }
             out += planSummary(plan.copy(results = steps.map { dev.sophi.core.dryrun.StepResult(it.n, "ok", "done") }))
             assertGolden("plan-first", out.joinToString("\n"))
+        }
+    }
+
+    test("settings") {
+        withDslPalette {
+            val home = java.nio.file.Files.createTempDirectory("g")
+            val store = CliSettingsStore(home.resolve(".sophi/settings.json")) {}
+            val ctl = SettingsController(store, emptyList(), mapOf("context-window-tokens" to "32768", "goal-escalation-model" to "qwen3-30b-a3b"), emptyMap(), null, null)
+            val menu = SettingsMenu(ctl, home = home.toString())
+            val idx = ctl.settings.indexOfFirst { it.key == "context-window-tokens" }
+            kotlinx.coroutines.runBlocking { repeat(idx) { menu.onKey(TurnKey.Down) } }
+            assertGolden("settings", menu.render())
         }
     }
 })

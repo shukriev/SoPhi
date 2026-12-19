@@ -454,7 +454,7 @@ class SlashHandler(
         val ctl = settings ?: return output("Settings are not available in this session.")
         val parts = arg?.split(" ", limit = 2)?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
         if (parts.isEmpty()) {
-            if (ctl.interactive) runSettingsMenu(SettingsMenu(ctl) { liveRegion.update(it) }, input, liveRegion)
+            if (ctl.interactive) runSettingsMenu(SettingsMenu(ctl, { liveRegion.columns() }, { liveRegion.rows() }) { liveRegion.update(it) }, input, liveRegion)
             else ctl.settings.forEach { output(ctl.row(it)) }
             return
         }
@@ -463,7 +463,7 @@ class SlashHandler(
         val value = parts.getOrNull(1) ?: return output(ctl.row(setting))
         if (ctl.startsContainer(setting, value)) output("Starting a container (the first run pulls the image)…")
         val reason = ctl.commit(setting, value)
-        output(if (reason != null) "✗ ${setting.key} unchanged: $reason" else ctl.row(setting))
+        output(if (reason != null) paint(Role.DEL, "✗ ${setting.key} unchanged: $reason") else ctl.row(setting))
     }
 
     /** `/model` shows the model turns run with; `/model <id>` switches to it, as `/settings model <id>` does. */

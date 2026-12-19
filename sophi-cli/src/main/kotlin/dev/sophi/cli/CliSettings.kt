@@ -31,52 +31,58 @@ sealed interface SettingKind {
 }
 
 /** One `sophi` start flag (its long name without `--`); [live] ones change the running session, the rest apply next start. */
-data class Setting(val key: String, val kind: SettingKind, val live: Boolean = false)
+data class Setting(val key: String, val kind: SettingKind, val live: Boolean = false, val group: String, val label: String = defaultLabel(key))
 
-private fun live(key: String, kind: SettingKind) = Setting(key, kind, live = true)
-private fun next(key: String, kind: SettingKind) = Setting(key, kind)
+/** `auto-exit-token-view` → `Auto exit token view`. */
+internal fun defaultLabel(key: String): String = key.replace('-', ' ').replaceFirstChar { it.uppercase() }
 
-/** Every `sophi` start flag, in menu order: the ones that change the running session first. */
+/** The menu's sections, in order. */
+val SETTING_GROUPS = listOf("MODEL", "SAFETY", "TOOLS", "MEMORY", "DISPLAY", "CONNECTIONS")
+
+private fun live(key: String, kind: SettingKind, group: String, label: String = defaultLabel(key)) = Setting(key, kind, live = true, group = group, label = label)
+private fun next(key: String, kind: SettingKind, group: String, label: String = defaultLabel(key)) = Setting(key, kind, group = group, label = label)
+
+/** Every `sophi` start flag, in menu order: by group, the ones that change the running session first within it. */
 val CLI_SETTINGS: List<Setting> = listOf(
-    live("sandbox", SettingKind.Choice(listOf("off", "seatbelt", "docker"))),
-    live("network", SettingKind.Bool),
-    live("docker-image", SettingKind.Text),
-    live("auto", SettingKind.Bool),
-    live("model", SettingKind.Text),
-    live("max-cost-usd", SettingKind.Decimal),
-    live("status-bar", SettingKind.Bool),
-    next("provider", SettingKind.Choice(listOf("local", "openai-compat", "claude"))),
-    next("base-url", SettingKind.Text),
-    next("fallback-models", SettingKind.Text),
-    next("context-window-tokens", SettingKind.Int),
-    next("max-tokens", SettingKind.Int),
-    next("llm-timeout-seconds", SettingKind.Int),
-    next("llm-max-retries", SettingKind.Int),
-    next("system", SettingKind.Text),
-    next("guardian", SettingKind.Bool),
-    next("guardian-model", SettingKind.Text),
-    next("read-check", SettingKind.Choice(listOf("off", "shadow", "hold"))),
-    next("goal-escalation-model", SettingKind.Text),
-    next("plan-first", SettingKind.Choice(listOf("outside", "every", "off"))),
-    next("trust-read-only-hints", SettingKind.Bool),
-    next("other-agent-skills", SettingKind.Bool),
-    next("subagent-worktrees", SettingKind.Bool),
-    next("code-mode", SettingKind.Bool),
-    next("result-page-chars", SettingKind.Int),
-    next("memory", SettingKind.Bool),
-    next("embedding-model", SettingKind.Text),
-    next("embedding-base-url", SettingKind.Text),
-    next("embedding-dimensions", SettingKind.Int),
-    next("token-view-key", SettingKind.Text),
-    next("auto-exit-token-view", SettingKind.Bool),
-    next("mcp-config", SettingKind.Text),
-    next("sessions-dir", SettingKind.Text),
-    next("agents-dir", SettingKind.Text),
-    next("schedule-dir", SettingKind.Text),
-    next("plans-dir", SettingKind.Text),
-    next("hub-port", SettingKind.Int),
-    next("no-remote", SettingKind.Bool),
-    next("catalog-refresh", SettingKind.Bool),
+    live("model", SettingKind.Text, "MODEL"),
+    next("provider", SettingKind.Choice(listOf("local", "openai-compat", "claude")), "MODEL"),
+    next("base-url", SettingKind.Text, "MODEL", "Base URL"),
+    next("fallback-models", SettingKind.Text, "MODEL"),
+    next("context-window-tokens", SettingKind.Int, "MODEL", "Context window"),
+    next("max-tokens", SettingKind.Int, "MODEL"),
+    next("llm-timeout-seconds", SettingKind.Int, "MODEL", "LLM timeout (s)"),
+    next("llm-max-retries", SettingKind.Int, "MODEL", "LLM retries"),
+    next("system", SettingKind.Text, "MODEL"),
+    next("goal-escalation-model", SettingKind.Text, "MODEL", "Goal escalation"),
+    next("catalog-refresh", SettingKind.Bool, "MODEL"),
+    live("sandbox", SettingKind.Choice(listOf("off", "seatbelt", "docker")), "SAFETY"),
+    live("network", SettingKind.Bool, "SAFETY"),
+    live("docker-image", SettingKind.Text, "SAFETY"),
+    live("auto", SettingKind.Bool, "SAFETY"),
+    live("max-cost-usd", SettingKind.Decimal, "SAFETY", "Max cost per session"),
+    next("guardian", SettingKind.Bool, "SAFETY"),
+    next("guardian-model", SettingKind.Text, "SAFETY"),
+    next("read-check", SettingKind.Choice(listOf("off", "shadow", "hold")), "SAFETY"),
+    next("plan-first", SettingKind.Choice(listOf("outside", "every", "off")), "SAFETY"),
+    next("trust-read-only-hints", SettingKind.Bool, "SAFETY"),
+    next("other-agent-skills", SettingKind.Bool, "TOOLS"),
+    next("subagent-worktrees", SettingKind.Bool, "TOOLS"),
+    next("code-mode", SettingKind.Bool, "TOOLS"),
+    next("result-page-chars", SettingKind.Int, "TOOLS", "Result page size"),
+    next("agents-dir", SettingKind.Text, "TOOLS"),
+    next("schedule-dir", SettingKind.Text, "TOOLS"),
+    next("plans-dir", SettingKind.Text, "TOOLS"),
+    next("memory", SettingKind.Bool, "MEMORY"),
+    next("embedding-model", SettingKind.Text, "MEMORY"),
+    next("embedding-base-url", SettingKind.Text, "MEMORY", "Embedding base URL"),
+    next("embedding-dimensions", SettingKind.Int, "MEMORY"),
+    next("sessions-dir", SettingKind.Text, "MEMORY"),
+    live("status-bar", SettingKind.Bool, "DISPLAY"),
+    next("token-view-key", SettingKind.Text, "DISPLAY"),
+    next("auto-exit-token-view", SettingKind.Bool, "DISPLAY"),
+    next("mcp-config", SettingKind.Text, "CONNECTIONS", "MCP config"),
+    next("hub-port", SettingKind.Int, "CONNECTIONS"),
+    next("no-remote", SettingKind.Bool, "CONNECTIONS"),
 )
 
 /**
@@ -88,7 +94,7 @@ val EXCLUDED_FROM_SETTINGS = setOf("session", "api-key", "brave-api-key", "god-m
 /** `~/.sophi/settings.json`: a flat object from setting key to string value. Keys it doesn't know are kept. */
 class CliSettingsStore(val file: Path = DEFAULT_SETTINGS_FILE, private val onWarning: (String) -> Unit) {
     /** The last parse, kept while the file's time and size are unchanged: the menu reads it for every row. */
-    private class Parsed(val stamp: Pair<Long, Long>, val values: Map<String, String>, val broken: Boolean)
+    private class Parsed(val stamp: Pair<Long, Long>, val values: Map<String, String>, val broken: Boolean, val raw: JsonObject = JsonObject(emptyMap()))
     private var parsed: Parsed? = null
 
     fun saved(): Map<String, String> = parse().values
@@ -98,8 +104,8 @@ class CliSettingsStore(val file: Path = DEFAULT_SETTINGS_FILE, private val onWar
         val stamp = Files.getLastModifiedTime(file).toMillis() to Files.size(file)
         parsed?.takeIf { it.stamp == stamp }?.let { return it }
         return runCatching {
-            Parsed(stamp, Json.parseToJsonElement(file.readText()).jsonObject
-                .mapNotNull { (k, v) -> (v as? JsonPrimitive)?.takeUnless { it is JsonNull }?.let { k to it.content } }.toMap(), broken = false)
+            val raw = Json.parseToJsonElement(file.readText()).jsonObject
+            Parsed(stamp, raw.mapNotNull { (k, v) -> (v as? JsonPrimitive)?.takeUnless { it is JsonNull }?.let { k to it.content } }.toMap(), broken = false, raw = raw)
         }.getOrElse {
             onWarning("settings: $file isn't valid JSON (${it.message?.lineSequence()?.first()}) — using defaults")
             Parsed(stamp, emptyMap(), broken = true)
@@ -130,8 +136,13 @@ class CliSettingsStore(val file: Path = DEFAULT_SETTINGS_FILE, private val onWar
     fun validate(setting: Setting, value: String): String? = when (val kind = setting.kind) {
         SettingKind.Bool -> if (value.lowercase() in BOOLS) null else "${setting.key} is on or off"
         is SettingKind.Choice -> if (value in kind.values) null else "${setting.key} is one of ${kind.values.joinToString("|")}"
-        SettingKind.Int -> if ((value.toIntOrNull() ?: -1) >= 0) null else "${setting.key} is a whole number"
-        SettingKind.Decimal -> if ((value.toDoubleOrNull() ?: -1.0) >= 0) null else "${setting.key} is a number, 0 or more"
+        SettingKind.Int -> when {
+            value.toIntOrNull() == null -> if (value.isNotEmpty() && value.all { it.isDigit() }) "${setting.key} is too large" else "${setting.key} is a whole number"
+            value.toInt() < 0 -> "${setting.key} is a whole number"
+            setting.key == "hub-port" && value.toInt() !in 1..65535 -> "hub-port is 1 to 65535"
+            else -> null
+        }
+        SettingKind.Decimal -> if (value.toDoubleOrNull()?.let { it.isFinite() && it >= 0 } == true) null else "${setting.key} is a number, 0 or more"
         SettingKind.Text -> null
     }
 
@@ -140,13 +151,15 @@ class CliSettingsStore(val file: Path = DEFAULT_SETTINGS_FILE, private val onWar
         if (setting.kind == SettingKind.Bool) (value.lowercase() in TRUE).toString() else value
 
     /** Null when saved, otherwise [cannotSave]'s reason. */
-    fun save(key: String, value: String): String? = cannotSave() ?: null.also { write(saved() + (key to value)) }
-    fun reset(key: String): String? = cannotSave() ?: null.also { write(saved() - key) }
+    fun save(key: String, value: String): String? = cannotSave() ?: null.also { write(JsonObject(parse().raw + (key to JsonPrimitive(value)))) }
+    fun reset(key: String): String? = cannotSave() ?: null.also { write(JsonObject(parse().raw - key)) }
 
-    private fun write(values: Map<String, String>) {
+    /** Writes [values] whole: keys this store doesn't edit keep their JSON, whatever its type. */
+    private fun write(values: JsonObject) {
+        parsed = null // the file is rewritten: never serve the old parse, even if time and size happen to match
         Files.createDirectories(file.parent)
         val tmp = Files.createTempFile(file.parent, "settings", ".json")
-        tmp.writeText(Json { prettyPrint = true }.encodeToString(JsonObject.serializer(), JsonObject(values.mapValues { JsonPrimitive(it.value) })))
+        tmp.writeText(Json { prettyPrint = true }.encodeToString(JsonObject.serializer(), values))
         Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
     }
 

@@ -67,15 +67,57 @@ class CliSettingsTest : FunSpec({
     }
 
     test("subagent-worktrees is an on/off setting for the next start, off by default") {
-        CLI_SETTINGS.single { it.key == "subagent-worktrees" } shouldBe Setting("subagent-worktrees", SettingKind.Bool, live = false)
+        CLI_SETTINGS.single { it.key == "subagent-worktrees" } shouldBe Setting("subagent-worktrees", SettingKind.Bool, live = false, group = "TOOLS")
         SophiCli(Path.of("/nonexistent/settings.json")).registeredOptions().single { "--subagent-worktrees" in it.names }
             .secondaryNames shouldBe setOf("--no-subagent-worktrees")
     }
 
     test("status-bar is a live on/off setting with --no-status-bar") {
-        CLI_SETTINGS.single { it.key == "status-bar" } shouldBe Setting("status-bar", SettingKind.Bool, live = true)
+        CLI_SETTINGS.single { it.key == "status-bar" } shouldBe Setting("status-bar", SettingKind.Bool, live = true, group = "DISPLAY")
         SophiCli(Path.of("/nonexistent/settings.json")).registeredOptions().single { "--status-bar" in it.names }
             .secondaryNames shouldBe setOf("--no-status-bar")
+    }
+
+    test("labels default from the key; every setting has a known group and the list is grouped") {
+        defaultLabel("auto-exit-token-view") shouldBe "Auto exit token view"
+        CLI_SETTINGS.all { it.group in SETTING_GROUPS } shouldBe true
+        CLI_SETTINGS.map { it.group } shouldBe CLI_SETTINGS.map { it.group }.sortedBy { SETTING_GROUPS.indexOf(it) }
+        CLI_SETTINGS.single { it.key == "max-cost-usd" }.label shouldBe "Max cost per session"
+    }
+
+    test("numbers must be finite, whole numbers must fit, and hub-port is a port") {
+        val st = store()
+        val cost = CLI_SETTINGS.single { it.key == "max-cost-usd" }
+        listOf("Infinity", "1e999", "NaN", "-1").forEach { st.validate(cost, it) shouldNotBe null }
+        st.validate(cost, "0.5") shouldBe null
+        val tokens = CLI_SETTINGS.single { it.key == "max-tokens" }
+        st.validate(tokens, "99999999999") shouldBe "max-tokens is too large"
+        st.validate(tokens, "abc") shouldBe "max-tokens is a whole number"
+        val port = CLI_SETTINGS.single { it.key == "hub-port" }
+        listOf("0", "65536").forEach { st.validate(port, it) shouldNotBe null }
+        listOf("1", "8765", "65535").forEach { st.validate(port, it) shouldBe null }
+        store("""{"max-cost-usd":"Infinity"}""").usable() shouldBe emptyMap()
+    }
+
+    test("a save keeps values the menu doesn't edit, whatever their JSON type") {
+        val st = store("""{"future":{"a":[1,2]},"gone":null,"list":[1],"max-tokens":"5"}""")
+        st.save("auto", "true") shouldBe null
+        st.reset("max-tokens") shouldBe null
+        val text = st.file.readText()
+        text shouldContain """"future""""
+        text shouldContain """"a""""
+        text shouldContain """"gone": null"""
+        text shouldContain """"list""""
+        st.saved() shouldBe mapOf("auto" to "true")
+    }
+
+    test("two saves of the same size back to back both land") {
+        val st = store("""{"max-tokens":"11"}""")
+        st.saved() // warm the cache
+        st.save("max-tokens", "12") shouldBe null
+        st.save("max-tokens", "13") shouldBe null
+        st.save("hub-port", "11") shouldBe null
+        st.saved() shouldBe mapOf("max-tokens" to "13", "hub-port" to "11")
     }
 
     test("god mode is never a saved setting") {
@@ -168,7 +210,7 @@ class CliSettingsTest : FunSpec({
     }
 
     test("result-page-chars is a number setting, read at the next start") {
-        CLI_SETTINGS.single { it.key == "result-page-chars" } shouldBe Setting("result-page-chars", SettingKind.Int, live = false)
+        CLI_SETTINGS.single { it.key == "result-page-chars" } shouldBe Setting("result-page-chars", SettingKind.Int, live = false, group = "TOOLS", label = "Result page size")
     }
 
     test("code-mode is an on/off setting, read at the next start") {

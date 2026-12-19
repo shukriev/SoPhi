@@ -12,7 +12,7 @@ The interactive console prints through one palette and a fixed set of screens. E
 | permission, batch with diff | Coding (start) | `permission-batch.dsl` | `TerminalConfirmationPolicy` |
 | plan-first review + results | PlanFirst | `plan-first.dsl` | `PlanReview` (playbook `console-2`) |
 | goal checklist | Goal | `goal-progress.dsl` | `GoalRenderer.checklist` |
-| settings menu | Settings | lands in phase 6 | `SettingsMenu` |
+| settings menu | Settings | `settings.dsl` | `SettingsMenu.render` |
 | status bar, three states | all (footer) | `status-bar.dsl` | `StatusBar` |
 | ask_user | Coding (`Commit this?`) | `ask-user.dsl` | `TerminalUserAsker` |
 | changed-files summary | Coding (end of turn) | lands in phase 7 | `TurnController` |
@@ -43,7 +43,7 @@ Roles are the `Role` enum in `Console.kt`. Colours are tuned for a dark backgrou
 | `key` | `#e8d4f8` bold on `#3b3b8f` | reverse | reverse | in brackets |
 | `keyon` | `#14144a` bold on `#c9a0e8` | reverse bold | reverse bold | in brackets |
 
-Glyphs are single-width and none is an emoji. The set is `✓ ✗ → ● ┃ ◇ ◉ ○ ↻ ↑ ⤷ ↪ ▰ ▱ › ─`, the `·` separator, the `…` that marks every cut, and the braille spinner (the `—` in some messages is punctuation, not a glyph); `ConsoleGoldenTest` fails on any other.
+Glyphs are single-width and none is an emoji. The set is `✓ ✗ → ● ┃ ◇ ◉ ○ ↻ ↑ ↓ ⤷ ↪ ▰ ▱ › ─`, the `·` separator, the `…` that marks every cut, and the braille spinner (the `—` in some messages is punctuation, not a glyph); `ConsoleGoldenTest` fails on any other.
 
 ## Prompt grammar
 

@@ -10,10 +10,12 @@ import dev.sophi.core.tools.ToggleableConfirmationPolicy
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import io.mockk.mockk
 import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
 import java.nio.file.Path
@@ -42,11 +44,69 @@ class SettingsMenuTest : FunSpec({
 
     test("Down moves the cursor, render marks it and shows its help") {
         val f = Fixture()
-        f.menu.render().lines().first { it.startsWith(">") } shouldContain "sandbox"
+        f.menu.render().lines().first { it.startsWith("  › ") } shouldContain "Sandbox"
         f.keys(TurnKey.Down)
         val text = f.menu.render()
-        text.lines().first { it.startsWith(">") } shouldContain "network"
+        text.lines().first { it.startsWith("  › ") } shouldContain "Network"
         text shouldContain "Let sandboxed bash use the network"
+    }
+
+    test("the menu is grouped: title with the file, group headers, label value key columns, help with origin, footer") {
+        val f = SettingsController(CliSettingsStore(Path.of("/x/settings.json")) {}, emptyList(), mapOf("max-tokens" to "4096"), emptyMap(), null, null)
+        val menu = SettingsMenu(f)
+        val lines = menu.render().lines()
+        lines[0] shouldBe "Settings  " + f.store.file
+        lines[1] shouldBe ""
+        lines[2] shouldBe "  MODEL"
+        lines[3] shouldContain "  › Model"
+        lines.indexOf("  SAFETY") shouldBe lines.indexOfFirst { it.startsWith("    Sandbox") } - 1
+        lines.last() shouldBe "↑↓ move · Enter change · d reset · Esc close · changes apply from the next turn"
+        lines.single { "[default]" in it } shouldBe "  model · [default]"
+        lines.filter { it.startsWith("    ") && "Provider" in it }.single().let { it.indexOf("Provider") shouldBe 4; it shouldContain "provider" }
+        lines.none { it.length > 112 } shouldBe true
+    }
+
+    test("the menu never throws or overflows at 1 to 40 columns, browsing or editing") {
+        val ctl = SettingsController(CliSettingsStore(Path.of("/x/settings.json")) {}, emptyList(), emptyMap(), emptyMap(), null, null)
+        for (w in 1..40) runBlocking {
+            val menu = SettingsMenu(ctl, { w })
+            menu.render().lines().forEach { (plainWidth(it) <= w) shouldBe true }
+            repeat(4) { menu.onKey(TurnKey.Down) } // context-window-tokens-ish: an editable row
+            menu.onKey(TurnKey.Enter)
+            "abcdefghijklmnopqrstuvwxyz0123456789".forEach { menu.onKey(TurnKey.Text(it)) }
+            menu.render().lines().forEach { (plainWidth(it) <= w) shouldBe true }
+        }
+    }
+
+    test("editing keeps the cursor and the newest characters visible at 24 columns") {
+        val ctl = SettingsController(CliSettingsStore(Path.of("/x/settings.json")) {}, emptyList(), emptyMap(), emptyMap(), null, null)
+        val menu = SettingsMenu(ctl, { 24 })
+        runBlocking {
+            menu.onKey(TurnKey.Enter) // model: text
+            ('a'..'z').forEach { menu.onKey(TurnKey.Text(it)) }
+            "0123456789ABCD".forEach { menu.onKey(TurnKey.Text(it)) }
+        }
+        val row = menu.render().lines().first { it.startsWith("  › ") }
+        row.endsWith("_") shouldBe true
+        row shouldContain "…"
+        row shouldContain "ABCD_"
+        (row.length <= 24) shouldBe true
+    }
+
+    test("label, value and key columns line up on every setting row, the cursor row and on/off values included") {
+        val ctl = SettingsController(CliSettingsStore(Path.of("/x/settings.json")) {}, emptyList(), mapOf("max-tokens" to "4096", "guardian" to "true", "trust-read-only-hints" to "false"), emptyMap(), null, null)
+        val menu = SettingsMenu(ctl)
+        runBlocking { repeat(CLI_SETTINGS.indexOfFirst { it.key == "trust-read-only-hints" } - 1) { menu.onKey(TurnKey.Down) } } // guardian is on screen, off the cursor
+        val rows = menu.render().lines().drop(2).filter { l -> CLI_SETTINGS.any { l.endsWith(it.key) && (l.startsWith("    ") || l.startsWith("  › ")) && !l.startsWith("    ·") } }
+        (rows.size >= 10) shouldBe true
+        rows.forEach { r ->
+            val s = CLI_SETTINGS.filter { r.endsWith(it.key) }.maxBy { it.key.length }
+            r.substring(4, 28).trimEnd() shouldBe s.label
+            r.substring(28, 50).trimEnd() shouldBe ctl.shown(s).ifEmpty { "(unset)" }
+            r.substring(50) shouldBe s.key
+        }
+        rows.any { it.substring(28, 50).trimEnd() == "on" } shouldBe true
+        rows.any { it.startsWith("  › ") } shouldBe true
     }
 
     test("Enter on a Bool flips it, applies it live and saves it") {
@@ -54,7 +114,7 @@ class SettingsMenuTest : FunSpec({
         runBlocking { f.keys(TurnKey.Down, TurnKey.Enter) }
         f.sandbox.network shouldBe false
         f.store.saved() shouldBe mapOf("network" to "false")
-        f.menu.render() shouldContain "network"
+        f.menu.render() shouldContain "Network"
     }
 
     test("Enter on a Choice cycles to the next value") {
@@ -74,7 +134,7 @@ class SettingsMenuTest : FunSpec({
             f.keys(TurnKey.Backspace, TurnKey.Backspace, TurnKey.Backspace, TurnKey.Backspace, TurnKey.Text('4'), TurnKey.Text('2'), TurnKey.Enter)
         }
         f.store.saved() shouldBe mapOf("max-tokens" to "42")
-        f.menu.render().lines().first { it.startsWith(">") } shouldContain "(next start)"
+        f.menu.render() shouldContain "[saved]"
     }
 
     test("a bad Int shows the error and saves nothing") {
@@ -255,5 +315,130 @@ class SettingsMenuTest : FunSpec({
         out.first() shouldContain "model: a (32000 tokens)"
         f.switched shouldBe listOf("b")
         out.last() shouldContain "model: b (16000 tokens)"
+    }
+
+    fun bare(json: String? = null, thisRun: Map<String, String> = emptyMap()): SettingsController {
+        val file = tempdir().toPath().resolve("settings.json")
+        json?.let { file.toFile().writeText(it) }
+        return SettingsController(CliSettingsStore(file) {}, emptyList(), thisRun, emptyMap(), null, null)
+    }
+
+    test("the menu fits the terminal height: at 16 rows at most 15 lines for every cursor position, and 3..24 never throws") {
+        for (h in 3..24) {
+            val menu = SettingsMenu(bare(), { 80 }, { h })
+            runBlocking {
+                repeat(CLI_SETTINGS.size) {
+                    val lines = menu.render().lines()
+                    lines.count { it.startsWith("  › ") } shouldBe 1
+                    (lines.size <= maxOf(h - 1, 5)) shouldBe true
+                    if (h == 16) (lines.size <= 15) shouldBe true
+                    menu.onKey(TurnKey.Down)
+                }
+            }
+        }
+    }
+
+    test("a newline typed or pasted while editing is dropped") {
+        val ctl = bare()
+        val menu = SettingsMenu(ctl)
+        runBlocking {
+            repeat(CLI_SETTINGS.indexOfFirst { it.key == "base-url" }) { menu.onKey(TurnKey.Down) }
+            menu.onKey(TurnKey.Enter)
+            listOf('a', '\n', '\r', 'b').forEach { menu.onKey(TurnKey.Text(it)) }
+            menu.onKey(TurnKey.Enter)
+        }
+        ctl.store.saved()["base-url"] shouldBe "ab"
+        runBlocking { ctl.commit(CLI_SETTINGS.single { it.key == "base-url" }, "  http://x \n") } shouldBe null
+        ctl.store.saved()["base-url"] shouldBe "http://x"
+    }
+
+    test("a saved value that fails validation is shown as ignored, with the reason in the help line") {
+        val ctl = bare("""{"context-window-tokens":"abc"}""")
+        val menu = SettingsMenu(ctl)
+        runBlocking { repeat(CLI_SETTINGS.indexOfFirst { it.key == "context-window-tokens" }) { menu.onKey(TurnKey.Down) } }
+        val lines = menu.render().lines()
+        lines.first { it.startsWith("  › ") } shouldContain "abc (ignored)"
+        lines.first { "[saved, ignored: " in it } shouldContain "context-window-tokens is a whole number"
+    }
+
+    test("Enter on an empty number resets it like an empty text") {
+        val ctl = bare("""{"max-tokens":"5","max-cost-usd":"2"}""")
+        val tokens = CLI_SETTINGS.single { it.key == "max-tokens" }
+        runBlocking { ctl.commit(tokens, "") } shouldBe null
+        ctl.store.saved() shouldBe mapOf("max-cost-usd" to "2")
+        runBlocking { ctl.commit(tokens, "99999999999") } shouldBe "max-tokens is too large"
+        runBlocking { ctl.commit(CLI_SETTINGS.single { it.key == "hub-port" }, "70000") } shouldNotBe null
+    }
+
+    test("only the cursor row gets the marker, at every width, below 4 columns too") {
+        for (w in 1..4) {
+            val rows = SettingsMenu(bare(), { w }).render().lines().filter { it.contains("›") || it.isNotBlank() }
+            rows.count { it.contains("›") } shouldBe (if (w >= 3) 1 else 0)
+        }
+        SettingsMenu(bare(), { 4 }).render().lines().filter { it.startsWith(" ") && !it.startsWith("  ›") && it.isNotBlank() }.none { "›" in it } shouldBe true
+    }
+
+    test("d on network in Docker mode says a container starts, like Enter does") {
+        val root = tempdir().toPath()
+        val sb = BashSandbox(root)
+        val store = CliSettingsStore(tempdir().toPath().resolve("settings.json")) {}
+        val ctl = SettingsController(store, emptyList(), emptyMap(), emptyMap(), sb, null)
+        val shown = mutableListOf<String>()
+        val menu = SettingsMenu(ctl) { shown += it }
+        // Docker may be missing: only the message before the reset is under test
+        runBlocking {
+            repeat(CLI_SETTINGS.indexOfFirst { it.key == "network" }) { menu.onKey(TurnKey.Down) }
+            sb.set(SandboxMode.DOCKER)
+            menu.onKey(TurnKey.Text('d'))
+        }
+        shown.firstOrNull().orEmpty() shouldContain "Starting a container"
+    }
+
+    test("the menu redraws on its own when the terminal is resized") {
+        val width = java.util.concurrent.atomic.AtomicInteger(60)
+        val out = StringBuffer()
+        val region = LiveRegion(out, { 30 }) { width.get() }
+        val input = ScriptedInputSource(emptyList())
+        runBlocking {
+            val job = launch(kotlinx.coroutines.Dispatchers.Default) { runSettingsMenu(SettingsMenu(bare(), { region.columns() }, { region.rows() }), input, region) }
+            kotlinx.coroutines.withTimeout(5000) {
+                while ("Settings" !in out) kotlinx.coroutines.delay(20)
+                val before = out.split("Settings").size
+                width.set(40)
+                while (out.split("Settings").size == before) kotlinx.coroutines.delay(20)
+            }
+            input.signalEsc()
+            job.join()
+        }
+    }
+
+    test("with a message showing, heights 3..24 still stay within the five-line floor") {
+        for (h in 3..24) {
+            val menu = SettingsMenu(bare(), { 80 }, { h })
+            runBlocking {
+                repeat(CLI_SETTINGS.indexOfFirst { it.key == "context-window-tokens" }) { menu.onKey(TurnKey.Down) }
+                listOf(TurnKey.Enter, TurnKey.Text('x'), TurnKey.Enter).forEach { menu.onKey(it) }
+            }
+            val lines = menu.render().lines()
+            lines.any { "✗" in it } shouldBe true
+            (lines.size <= maxOf(h - 1, 5)) shouldBe true
+        }
+    }
+
+    test("a 20-character invalid saved value still shows the ignored marker inside the value column") {
+        val ctl = bare("""{"context-window-tokens":"abcdefghijklmnopqrst"}""")
+        val menu = SettingsMenu(ctl)
+        runBlocking { repeat(CLI_SETTINGS.indexOfFirst { it.key == "context-window-tokens" }) { menu.onKey(TurnKey.Down) } }
+        val row = menu.render().lines().first { it.startsWith("  › ") }
+        row.substring(28, 50) shouldContain "(ignored)"
+        row.substring(50) shouldBe "context-window-tokens"
+    }
+
+    test("a live setting with an invalid saved value shows the saved value as ignored, not the running one") {
+        val ctl = SettingsController(CliSettingsStore(tempdir().toPath().resolve("settings.json").also { it.toFile().writeText("""{"sandbox":"bogus"}""") }) {},
+            emptyList(), emptyMap(), emptyMap(), BashSandbox(tempdir().toPath()), null)
+        val row = SettingsMenu(ctl).render().lines().first { it.startsWith("    Sandbox") || "Sandbox" in it }
+        row shouldContain "bogus (ignored)"
+        row shouldNotContain "off"
     }
 })
