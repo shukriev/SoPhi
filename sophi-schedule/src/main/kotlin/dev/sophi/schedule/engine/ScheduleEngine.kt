@@ -289,7 +289,9 @@ class ScheduleEngine(
                         val result = withContext(SessionIdContext(session.id) + dev.sophi.core.tools.Unattended + (recorder ?: EmptyCoroutineContext)) {
                             loop.turn(session, task.prompt, effectiveConfig)
                         }
-                        RunOutcome.Succeeded to (result.tip?.content ?: "")
+                        // A turn the loop stopped for budget didn't finish: not a success (modelStop gives the reason).
+                        val budgetStop = result.tip?.metadata?.get("stopReason") == dev.sophi.core.agent.TurnStopReason.BudgetExceeded.name
+                        (if (budgetStop) RunOutcome.Skipped(result.tip?.content ?: "budget spent") else RunOutcome.Succeeded) to (result.tip?.content ?: "")
                     }
                     is TaskMode.Goal -> {
                         val planner = TreePlanner(
@@ -324,8 +326,9 @@ class ScheduleEngine(
                     if (limit?.tripped != true) throw e
                     null
                 }
-                // Planners, critics and the plan runner swallow model errors, so what stopped the model comes from the tally.
-                val (outcome, ranSummary) = modelStop(task, tally)?.let { it to "" }
+                // Planners, critics and the plan runner swallow model errors, so what stopped the model comes from the tally;
+                // never over a real success (a fail-open critic refused after a met shell check).
+                val (outcome, ranSummary) = modelStop(task, tally)?.takeIf { ran?.first != RunOutcome.GoalMet && ran?.first != RunOutcome.Succeeded }?.let { it to "" }
                     ?: limit?.takeIf { it.tripped }?.reason()?.let { RunOutcome.Failed(it) to it } ?: ran!!
                 val pending = recorder?.takeIf { it.steps.isNotEmpty() }?.toPlan(task.prompt, session.id)
                     ?.also { savePendingPlan?.invoke(it) }
@@ -363,8 +366,8 @@ class ScheduleEngine(
                 stop ?: RunOutcome.Failed(e.message ?: "unknown error"), "", sessionId = sessionId)
         }
 
-        // A task blocked by a rule stays blocked every run: say so on the first skip in a row only.
-        val repeatSkip = record.outcome is RunOutcome.Skipped &&
+        // A task blocked by a rule stays blocked every run: say so on the first skip in a row only. A pending plan is always news.
+        val repeatSkip = record.outcome is RunOutcome.Skipped && record.pendingPlanId == null &&
             runLog.forTask(task.id).lastOrNull()?.outcome is RunOutcome.Skipped
         val pauseFor = (record.outcome as? RunOutcome.Failed)?.error?.takeIf { failingTheSameWay(task.id, it) }
             ?.lineSequence()?.first()
@@ -540,7 +543,7 @@ class ScheduleEngine(
             inWindow.sumOf { it.tokens ?: 0L }, inWindow.sumOf { it.costUsd ?: 0.0 })
     }
 
-    private fun inWindow(task: ScheduledTask) = " in the last ${task.wallClockWindowMs / 3_600_000}h"
+    private fun inWindow(task: ScheduledTask) = (task.wallClockWindowMs / 60_000).let { m -> if (m < 60) " in the last ${m}m" else " in the last ${m / 60}h" }
 
     /** Skipped when the model stopped this run: no server, or the tally refused a request (a cap reached mid-run). */
     private fun modelStop(task: ScheduledTask, tally: UsageTally): RunOutcome.Skipped? =

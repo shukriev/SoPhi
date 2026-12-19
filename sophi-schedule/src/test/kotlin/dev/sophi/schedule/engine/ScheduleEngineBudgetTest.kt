@@ -57,7 +57,8 @@ class ScheduleEngineBudgetTest : FunSpec({
 
     class Rig(val engine: ScheduleEngine, val store: TaskStore, val runLog: RunLog, val bash: FakeBash, val notified: MutableList<RunRecord>)
 
-    fun rig(provider: LLMProvider, price: ((String, TokenUsage) -> Double)? = null, extra: Tool? = null): Rig {
+    fun rig(provider: LLMProvider, price: ((String, TokenUsage) -> Double)? = null, extra: Tool? = null,
+            savePendingPlan: ((dev.sophi.core.dryrun.ChangePlan) -> Unit)? = null): Rig {
         val home = tempdir().toPath()
         val store = TaskStore(home.resolve("tasks.json"))
         val runLog = RunLog(home.resolve("runs.jsonl"))
@@ -65,7 +66,9 @@ class ScheduleEngineBudgetTest : FunSpec({
         val notified = mutableListOf<RunRecord>()
         val registry = ToolRegistry().apply { register(bash); extra?.let { register(it) } }
         val engine = ScheduleEngine(store, runLog, provider, registry, FileSessionManager(createTempDirectory("budget-test")),
-            Notifier { _, r -> synchronized(notified) { notified += r } }, model = "m", contextWindowTokens = 100_000, price = price)
+            Notifier { _, r -> synchronized(notified) { notified += r } }, model = "m", contextWindowTokens = 100_000, price = price,
+            planFirst = if (savePendingPlan != null) dev.sophi.core.dryrun.PlanFirst.OUTSIDE else dev.sophi.core.dryrun.PlanFirst.OFF,
+            savePendingPlan = savePendingPlan)
         return Rig(engine, store, runLog, bash, notified)
     }
 
@@ -78,8 +81,8 @@ class ScheduleEngineBudgetTest : FunSpec({
         r.store.add(ScheduledTask(name = "r", trigger = trigger, mode = TaskMode.Recurring, prompt = "p",
             maxTokensPerWindow = cap, wallClockWindowMs = windowMs, toolGrants = grants))
 
-    fun goal(r: Rig, cap: Long? = null, windowMs: Long = 86_400_000L, trigger: Trigger = Trigger.Manual) =
-        r.store.add(ScheduledTask(name = "g", trigger = trigger, mode = TaskMode.Goal(StopCondition.LlmJudged, maxIterations = 3),
+    fun goal(r: Rig, cap: Long? = null, windowMs: Long = 86_400_000L, trigger: Trigger = Trigger.Manual, stop: StopCondition = StopCondition.LlmJudged) =
+        r.store.add(ScheduledTask(name = "g", trigger = trigger, mode = TaskMode.Goal(stop, maxIterations = 3),
             prompt = "p", maxTokensPerWindow = cap, wallClockWindowMs = windowMs))
 
     fun check(r: Rig, cap: Long? = null, trigger: Trigger = Trigger.Manual) =
@@ -152,17 +155,23 @@ class ScheduleEngineBudgetTest : FunSpec({
 
     test("a Goal run whose planner hits the cap mid-run is Skipped, and three in a row don't pause") {
         val p = mockk<LLMProvider>()
+        val calls = AtomicInteger()
         coEvery { p.complete(any()) } answers {
+            calls.incrementAndGet()
             val req = firstArg<CompletionRequest>()
             LLMResponse.Text(if (req.messages.any { "Break the following goal" in it.content }) plan else "1.0", TokenUsage(15_000, 0))
         }
-        every { p.stream(any()) } returns flowOf(StreamEvent.Content("done"), StreamEvent.Usage(TokenUsage(15_000, 0)))
+        every { p.stream(any()) } answers { calls.incrementAndGet(); flowOf(StreamEvent.Content("done"), StreamEvent.Usage(TokenUsage(15_000, 0))) }
         val r = rig(p)
-        // A 1 ms window and a pause between runs: each run starts with nothing used, so each one runs out mid-run.
-        val t = goal(r, cap = 20_000, windowMs = 1)
-        val recs = runBlocking { (1..3).map { kotlinx.coroutines.delay(5); r.engine.runNow(t.id)!! } }
-        recs.forEach { (it.outcome as RunOutcome.Skipped).reason shouldStartWith "token budget spent mid-run: " }
-        recs.first().tokens shouldBe 30_000L
+        val t = goal(r, cap = 20_000)
+        val first = runBlocking { r.engine.runNow(t.id)!! }
+        first.outcome shouldBe RunOutcome.Skipped("token budget spent mid-run: 30000 of 20000 tokens in the last 24h")
+        first.tokens shouldBe 30_000L
+        // Once the window is spent, later runs skip up front with no model call.
+        val before = calls.get()
+        val rest = runBlocking { (2..3).map { r.engine.runNow(t.id)!! } }
+        rest.forEach { it.outcome shouldBe RunOutcome.Skipped("token budget spent: 30000 of 20000 tokens in the last 24h") }
+        calls.get() shouldBe before
         r.store.get(t.id)!!.enabled shouldBe true
         r.store.get(t.id)!!.pausedReason shouldBe null
     }
@@ -214,11 +223,14 @@ class ScheduleEngineBudgetTest : FunSpec({
     }
 
     test("two tasks run at once each count only their own tokens") {
+        val started = AtomicInteger(); val bothStarted = kotlinx.coroutines.CompletableDeferred<Unit>()
         val p = mockk<LLMProvider>()
         every { p.stream(any()) } answers {
             val sys = firstArg<CompletionRequest>().messages.joinToString { it.content }
             val n = if ("task-a" in sys) 100 else 7
-            flow { kotlinx.coroutines.delay(50); emit(StreamEvent.Content("ok")); emit(StreamEvent.Usage(TokenUsage(n, 0))) }
+            // Each stream waits until both have started, so the two runs overlap for certain.
+            flow { if (started.incrementAndGet() == 2) bothStarted.complete(Unit); bothStarted.await()
+                emit(StreamEvent.Content("ok")); emit(StreamEvent.Usage(TokenUsage(n, 0))) }
         }
         val r = rig(p)
         val a = r.store.add(ScheduledTask(name = "a", trigger = Trigger.Interval(60), mode = TaskMode.Recurring, prompt = "task-a"))
@@ -227,5 +239,58 @@ class ScheduleEngineBudgetTest : FunSpec({
         recs.single { it.taskId == a.id }.tokens shouldBe 100L
         recs.single { it.taskId == b.id }.tokens shouldBe 7L
         recs.forEach { it.outcome.shouldBeInstanceOf<RunOutcome.Succeeded>() }
+    }
+
+    test("a window under an hour is printed in minutes") {
+        val p = mockk<LLMProvider>()
+        val r = rig(p)
+        val t = recurring(r, cap = 20_000, windowMs = 30 * 60_000L)
+        val at = System.currentTimeMillis() - 60_000
+        r.runLog.append(RunRecord(t.id, at, at + 1_000, RunOutcome.Succeeded, "earlier", tokens = 25_000, costUsd = 0.0))
+        runBlocking { r.engine.runNow(t.id)!! }.outcome shouldBe RunOutcome.Skipped("token budget spent: 25000 of 20000 tokens in the last 30m")
+    }
+
+    test("a Goal that met its shell check stays GoalMet when a later critic call is refused") {
+        val p = mockk<LLMProvider>()
+        val completes = AtomicInteger()
+        coEvery { p.complete(any()) } answers {
+            completes.incrementAndGet()
+            LLMResponse.Text(if (firstArg<CompletionRequest>().messages.any { "Break the following goal" in it.content }) plan else "1.0", TokenUsage(15_000, 0))
+        }
+        every { p.stream(any()) } returns flowOf(StreamEvent.Content("all done"), StreamEvent.Usage(TokenUsage(5_000, 0)))
+        val r = rig(p)
+        // Planner 15k + step 5k reach the 20k cap: the step critic is refused (it fails open), the shell check needs no model.
+        val t = goal(r, cap = 20_000, stop = StopCondition.ShellCheck("true"))
+        val rec = runBlocking { r.engine.runNow(t.id)!! }
+        completes.get() shouldBe 1
+        rec.outcome shouldBe RunOutcome.GoalMet
+        rec.summary shouldBe "all done"
+    }
+
+    test("a run skipped mid-run that saved a pending plan is notified even after a skip") {
+        val okta = object : Tool {
+            override val name = "okta__deactivate_user"
+            override val description = "fake"
+            override val parametersJson = "{}"
+            override fun riskLevel(argumentsJson: String) = RiskLevel.DESTRUCTIVE
+            override fun reach(argumentsJson: String) = dev.sophi.core.tools.Reach.OUTSIDE_CHANGE
+            override suspend fun execute(argumentsJson: String) = "done"
+        }
+        val p = mockk<LLMProvider>()
+        every { p.stream(any()) } returnsMany listOf(
+            flowOf(StreamEvent.ToolCallsReady(listOf(ToolCall("c1", "okta__deactivate_user", "{}"))), StreamEvent.Usage(TokenUsage(1_500, 0))),
+            flowOf(StreamEvent.Content("never"), StreamEvent.Usage(TokenUsage(1, 1))),
+        )
+        val saved = mutableListOf<dev.sophi.core.dryrun.ChangePlan>()
+        val r = rig(p, extra = okta, savePendingPlan = { saved += it })
+        val t = recurring(r, cap = 1_000, grants = setOf("okta__deactivate_user"))
+        // The run before was skipped too, which would normally keep this one quiet.
+        val at = System.currentTimeMillis() - 2 * 86_400_000L
+        r.runLog.append(RunRecord(t.id, at, at, RunOutcome.Skipped("earlier"), "", tokens = 0, costUsd = 0.0))
+        val rec = runBlocking { r.engine.runNow(t.id)!! }
+        (rec.outcome as RunOutcome.Skipped).reason shouldStartWith "token budget spent mid-run: "
+        rec.pendingPlanId shouldBe saved.single().id
+        rec.summary shouldStartWith "Plan waiting for your approval"
+        r.notified.single().pendingPlanId shouldBe saved.single().id
     }
 })

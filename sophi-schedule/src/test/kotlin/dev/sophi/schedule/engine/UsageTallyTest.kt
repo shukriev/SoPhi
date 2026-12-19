@@ -96,4 +96,14 @@ class UsageTallyTest : FunSpec({
         runBlocking(kotlinx.coroutines.Dispatchers.Default) { (1..500).map { async { t.complete(req) } }.awaitAll() }
         t.tokens shouldBe 1_000L
     }
+
+    test("an exception from the collector does not set unavailable") {
+        val p = mockk<LLMProvider>()
+        every { p.stream(any()) } returns flowOf(StreamEvent.Content("x"), StreamEvent.Usage(TokenUsage(3, 4)))
+        val t = tally(p)
+        shouldThrow<IllegalStateException> {
+            runBlocking { t.stream(req).collect { throw IllegalStateException("collector", ModelUnavailableException("not the delegate")) } }
+        }
+        t.unavailable shouldBe null
+    }
 })

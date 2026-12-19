@@ -8,7 +8,11 @@ import dev.sophi.ai.api.ModelUnavailableException
 import dev.sophi.ai.api.StreamEvent
 import dev.sophi.ai.api.TokenUsage
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.onCompletion
+import kotlinx.coroutines.flow.onEach
 import java.util.Locale
 
 /**
@@ -55,6 +59,7 @@ class UsageTally(
         }
     }
 
+    // ponytail: soft cap: check, then send, with nothing reserved; parallel plan steps can each pass and overshoot by up to one request each. Reserve per request if a hard cap matters.
     private fun admit() = overCap()?.let { spent = it; throw BudgetExceededException(it) }
 
     @Synchronized
@@ -79,16 +84,15 @@ class UsageTally(
         return r
     }
 
-    /** A stream reports usage once per request; the last [StreamEvent.Usage] is the request's total. */
-    override fun stream(request: CompletionRequest): Flow<StreamEvent> = flow {
-        admit()
+    /**
+     * A stream reports usage once per request; the last [StreamEvent.Usage] is the request's total, added even when the
+     * stream fails or is cancelled. Only the delegate's own failure can set [unavailable]: `catch` sits upstream of the collector.
+     */
+    override fun stream(request: CompletionRequest): Flow<StreamEvent> {
         var last: TokenUsage? = null
-        try {
-            delegate.stream(request).collect { if (it is StreamEvent.Usage) last = it.usage; emit(it) }
-        } catch (e: Exception) {
-            note(e); throw e
-        } finally {
-            last?.let { add(request.model, it) }
-        }
+        return flow { admit(); emitAll(delegate.stream(request)) }
+            .catch { note(it); throw it }
+            .onEach { if (it is StreamEvent.Usage) last = it.usage }
+            .onCompletion { last?.let { add(request.model, it) } }
     }
 }
