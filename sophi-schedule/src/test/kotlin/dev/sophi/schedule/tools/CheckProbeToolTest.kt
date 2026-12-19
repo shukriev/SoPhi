@@ -8,6 +8,8 @@ import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldEndWith
+import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import io.kotest.matchers.string.shouldMatch
 import io.kotest.matchers.string.shouldNotStartWith
 import io.kotest.matchers.string.shouldStartWith
@@ -140,9 +142,9 @@ class CheckProbeToolTest : FunSpec({
     fun logJson(file: String, extra: String = "") = """{"kind":"log","file":"$file","pattern":"ERROR"$extra}"""
 
     test("counts matching lines in the last N lines") {
+        // 4 ERRORs before the last 1000 lines, 8 inside them
         val lines = (1..1200).map { i -> if (i <= 4 || i in 1001..1008) "ERROR line $i" else "ok line $i" }
-        // 4 ERRORs before the last 1000 lines (1..200), 8 inside
-        val f = log("a.log", (lines.take(200).map { "ok" }.let { l -> l.toMutableList().also { m -> repeat(4) { m[it] = "ERROR early" } } } + lines.drop(200)).joinToString("\n", postfix = "\n").toByteArray())
+        val f = log("a.log", lines.joinToString("\n", postfix = "\n").toByteArray())
         val r = read(probe(CheckProbeTool(), logJson(f, ""","alert_when":"> 5"""")))
         r.value shouldBe 8.0
         r.state shouldBe CheckState.BAD
@@ -175,5 +177,65 @@ class CheckProbeToolTest : FunSpec({
         t.effects("{}") shouldBe emptySet()
         t.permissionSubjects(http("http://h/x"))!!.map { it.text } shouldBe listOf("http://h/x")
         t.permissionSubjects(logJson("/v/l.log"))!!.map { it.text } shouldBe listOf("/v/l.log")
+    }
+
+    test("a mismatched call is judged by the field of its kind") {
+        val t = CheckProbeTool()
+        val mixed = """{"kind":"log","url":"http://allowed/","file":"/etc/passwd","pattern":"x"}"""
+        t.permissionSubjects(mixed)!!.map { it.text } shouldBe listOf("/etc/passwd")
+        t.permissionSubjects("""{"kind":"log","url":"http://allowed/","pattern":"x"}""") shouldBe emptyList()
+        t.permissionSubjects("""{"kind":"http","file":"/etc/passwd"}""") shouldBe emptyList()
+        // execute ignores the url of a log call: no url is fetched, the missing file is the error
+        probe(t, mixed.replace("/etc/passwd", "${dir.path}/none.log")) shouldStartWith "Error: cannot read"
+    }
+
+    test("a body aborted mid-stream is a BAD reading") {
+        val s = serve { it.sendResponseHeaders(200, 100_000); it.responseBody.write("x".toByteArray()); it.responseBody.flush(); it.close() }
+        try {
+            val r = read(probe(CheckProbeTool(), http(s.url(), ""","contains":"never""""))).also { }
+            r.state shouldBe CheckState.BAD
+            r.detail shouldStartWith "request failed: "
+        } finally { s.stop(0) }
+    }
+
+    test("a 20 MB log without newlines is scanned partially") {
+        val f = java.io.File(dir, "big.log").apply { outputStream().use { o -> val c = ByteArray(1 shl 20) { 'a'.code.toByte() }; repeat(20) { o.write(c) } } }.path
+        val r = read(probe(CheckProbeTool(), logJson(f, ""","last_lines":2000000000""")))
+        r.detail shouldContain "partial"
+        r.state shouldBe CheckState.OK
+    }
+
+    test("a complete small log is not partial") {
+        read(probe(CheckProbeTool(), logJson(log("e.log", "ERROR\n".toByteArray())))).detail shouldNotContain "partial"
+    }
+
+    test("link-local addresses are refused, localhost is not") {
+        probe(CheckProbeTool(), http("http://169.254.169.254/latest/meta-data/")) shouldBe "Error: link-local addresses are not allowed"
+        probe(CheckProbeTool(), http("http://[fe80::1]/")) shouldBe "Error: link-local addresses are not allowed"
+        val s = serve { reply(it, 200, "ok") }
+        try { read(probe(CheckProbeTool(), http(s.url()))).state shouldBe CheckState.OK } finally { s.stop(0) }
+    }
+
+    test("an absolute log path is allowed") {
+        read(probe(CheckProbeTool(), logJson(log("f.log", "ok\n".toByteArray())))).value shouldBe 0.0
+    }
+
+    test("a file scheme is an Error") {
+        probe(CheckProbeTool(), http("file:///etc/passwd")) shouldStartWith "Error: "
+    }
+
+    test("an unknown host reads unknown host, not connection refused") {
+        read(probe(CheckProbeTool(), http("http://no-such-host.invalid/"))).detail shouldBe "unknown host"
+    }
+
+    test("an interrupt is restored and read as BAD interrupted") {
+        val s = serve { Thread.sleep(5_000); reply(it, 200, "late") }
+        try {
+            var out = ""; var flag = false
+            val th = Thread { out = CheckProbeTool().probeBlocking(http(s.url())); flag = Thread.currentThread().isInterrupted }
+            th.start(); Thread.sleep(500); th.interrupt(); th.join(4_000)
+            read(out).detail shouldBe "interrupted"
+            flag shouldBe true
+        } finally { s.stop(0) }
     }
 })
