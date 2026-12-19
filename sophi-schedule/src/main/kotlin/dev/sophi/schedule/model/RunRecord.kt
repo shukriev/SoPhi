@@ -37,4 +37,8 @@ data class RunRecord(
     val planId: String? = null,
     /** The change plan this run left waiting for the user's approval (plan-first), or null when it left none. */
     val pendingPlanId: String? = null,
+    /** What a check run saw; null for every other run. */
+    val check: CheckReading? = null,
+    val tokens: Long? = null,
+    val costUsd: Double? = null,
 )

@@ -283,6 +283,7 @@ class ScheduleEngine(
                             result.finalOutput
                     }
                     is TaskMode.Watch -> error("watch runs return before a session is created")
+                    is TaskMode.Check -> error("check runs return before a session is created")
                 } } }
                 } catch (e: CancellationException) {
                     if (limit?.tripped != true) throw e

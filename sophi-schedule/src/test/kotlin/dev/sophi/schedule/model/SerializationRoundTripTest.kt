@@ -3,6 +3,7 @@ package dev.sophi.schedule.model
 import dev.sophi.core.agent.plan.StopCondition
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.Json
@@ -108,5 +109,39 @@ class SerializationRoundTripTest : FunSpec({
         decoded.toolGrants shouldBe emptySet()
         decoded.pausedReason shouldBe null
         decoded.mcpServers shouldBe null
+    }
+
+    test("a check task round-trips with each probe") {
+        listOf(
+            Probe.Http("https://x.test/health", 500, "ok"),
+            Probe.Command("df -h"),
+            Probe.LogScan("/var/log/a.log", "ERROR", 50),
+        ).forEach { probe ->
+            val task = ScheduledTask(
+                id = "t", name = "c", trigger = Trigger.Interval(60), prompt = "p", createdAtMs = 1L,
+                mode = TaskMode.Check(probe, Threshold(">", 1.0), 2, false, "restart it"),
+                cwd = "/tmp", alertVia = listOf("hub", "discord"), maxTokensPerWindow = 5L, maxUsdPerWindow = 0.5,
+            )
+            val encoded = json.encodeToString(task)
+            json.decodeFromString<ScheduledTask>(encoded) shouldBe task
+        }
+        json.encodeToString(TaskMode.Check(Probe.Http("u")) as TaskMode) shouldContain "\"type\":\"http\""
+    }
+
+    test("an old tasks.json and runs.jsonl line without the new fields still read") {
+        val old = Json { ignoreUnknownKeys = true }
+        val task = old.decodeFromString<ScheduledTask>("""
+            {"id": "task_1", "name": "Disk usage alarm", "trigger": {"type": "dev.sophi.schedule.model.Trigger.Interval", "everySeconds": 900},
+             "mode": {"type": "dev.sophi.schedule.model.TaskMode.Recurring"}, "enabled": true,
+             "prompt": "Read /x/metrics/disk-usage.txt; notify the user only if the percentage is above 90."}
+        """)
+        task.alertVia shouldBe listOf("hub")
+        task.cwd shouldBe null
+        task.maxTokensPerWindow shouldBe null
+        val rec = old.decodeFromString<RunRecord>(
+            """{"taskId":"t","startedAtMs":1,"finishedAtMs":2,"outcome":{"type":"dev.sophi.schedule.model.RunOutcome.Succeeded"},"summary":"s"}""")
+        rec.check shouldBe null
+        rec.tokens shouldBe null
+        rec.costUsd shouldBe null
     }
 })
