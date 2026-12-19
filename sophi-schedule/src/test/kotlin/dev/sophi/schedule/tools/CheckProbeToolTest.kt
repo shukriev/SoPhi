@@ -183,8 +183,8 @@ class CheckProbeToolTest : FunSpec({
         val t = CheckProbeTool()
         val mixed = """{"kind":"log","url":"http://allowed/","file":"/etc/passwd","pattern":"x"}"""
         t.permissionSubjects(mixed)!!.map { it.text } shouldBe listOf("/etc/passwd")
-        t.permissionSubjects("""{"kind":"log","url":"http://allowed/","pattern":"x"}""") shouldBe emptyList()
-        t.permissionSubjects("""{"kind":"http","file":"/etc/passwd"}""") shouldBe emptyList()
+        t.permissionSubjects("""{"kind":"log","url":"http://allowed/","pattern":"x"}""") shouldBe null
+        t.permissionSubjects("""{"kind":"http","file":"/etc/passwd"}""") shouldBe null
         // execute ignores the url of a log call: no url is fetched, the missing file is the error
         probe(t, mixed.replace("/etc/passwd", "${dir.path}/none.log")) shouldStartWith "Error: cannot read"
     }

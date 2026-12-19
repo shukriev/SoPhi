@@ -62,7 +62,7 @@ class CheckProbeTool(
     override fun permissionSubjects(argumentsJson: String): List<PermissionSubject>? {
         val a = args(argumentsJson) ?: return null
         val field = when (a.str("kind")) { "http" -> "url"; "log" -> "file"; else -> return null }
-        return listOfNotNull(a.str(field)).map { PermissionSubject(it) }
+        return a.str(field)?.let { listOf(PermissionSubject(it)) }
     }
 
     override suspend fun execute(argumentsJson: String): String = withContext(Dispatchers.IO) { probeBlocking(argumentsJson) }
