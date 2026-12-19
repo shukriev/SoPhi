@@ -184,6 +184,19 @@ class TurnControllerTest : FunSpec({
         (usage > changed) shouldBe true
     }
 
+    test("a turn that errors after changing files still prints Changed") {
+        val (rt, root) = checkpointed()
+        var round = 0
+        every { provider.stream(any()) } answers {
+            if (round++ == 0) flowOf(StreamEvent.ToolCallsReady(listOf(ToolCall("c1", "write_file", """{"path":"${root.resolve("e.txt")}","content":"a"}"""))))
+            else flow { throw RuntimeException("boom") }
+        }
+        val rendered = mutableListOf<String>()
+        TurnController(rt, ScriptedInputSource(emptyList()), LiveRegion(StringBuilder()) { 80 }) { rendered.add(it) }.runTurn(AgentSession(id = "s1"), "write")
+        rendered.any { it.contains("[error:") } shouldBe true
+        rendered.any { it.startsWith("Changed") && it.contains("e.txt") } shouldBe true
+    }
+
     test("a turn with no tool calls prints no Changed") {
         val (rt, _) = checkpointed()
         every { provider.stream(any()) } returns flowOf(StreamEvent.Content("hi"))

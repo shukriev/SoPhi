@@ -44,6 +44,7 @@ class GoalController(
             return GoalRunResult.Declined(session)
         }
 
+        val idsBefore = session.branch().map { it.id }.toSet()
         output("Planning…")
         lateinit var renderer: GoalRenderer
         val approved = CompletableDeferred<Unit>()
@@ -94,7 +95,7 @@ class GoalController(
             }
         } } finally {
             // The live region goes even when the run throws; the final checklist stays in scrollback once, piped runs too (it is their only outcome summary).
-            if (approved.isCompleted) { liveRegion.clear(); output(renderer.checklist(null, final = true)) }
+            if (approved.isCompleted) { liveRegion.clear(); output(renderer.checklist(null, final = true)); dev.sophi.cli.changedBlock(runtime.checkpointStore, session, idsBefore, liveRegion.columns())?.let(output) }
         }
 
         when {

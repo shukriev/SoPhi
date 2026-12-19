@@ -49,16 +49,6 @@ class TurnController(
         if (settled.branch().lastOrNull()?.metadata?.get("stopReason") == TurnStopReason.BudgetExceeded.name) output(paint(Role.F, BUDGET_HINT))
     }
 
-    /** The files this turn's undoable rounds changed, with the command that undoes them; nothing when none did. */
-    private fun printChanged(settled: AgentSession, idsBefore: Set<String>) {
-        val store = runtime.checkpointStore ?: return
-        // "moves": a move/delete round may carry no checkpoint of its own; it still counts as undoable (and makes the file count unknown below)
-        val undoable = settled.branch().filter { it.id !in idsBefore && ("checkpoint" in it.metadata || "moves" in it.metadata) }
-        val from = undoable.firstNotNullOfOrNull { it.metadata["checkpoint"] } ?: return
-        val stats = store.numstat(from).takeIf { it.isNotEmpty() } ?: return
-        output(changedFiles(stats, undoHint(undoable.map { it.id }, stats.size.takeIf { "checkpoint" in undoable.first().metadata }), liveRegion.columns()))
-    }
-
     private var draft = ""
 
     /** The reasoning of the last turn, for Ctrl+O; null when it had none. */
@@ -166,14 +156,17 @@ class TurnController(
                 turnDeferred.onAwait { (result, error) ->
                     animationJob.cancel()
                     controlKeysDeferred.cancel()
+                    // Before the spinner goes: a slow snapshot shouldn't leave a blank terminal. On an error `session` already holds the rounds that ran.
+                    val changed = changedBlock(runtime.checkpointStore, result, idsBefore, liveRegion.columns())
                     liveRegion.clear()
                     outputReasoningIfAny()
                     if (error != null) {
                         output(ResponseRenderer.renderText(presenter.finalText()) + " [error: ${error.message}]")
+                        changed?.let(output)
                         session
                     } else {
                         output(ResponseRenderer.renderText(presenter.finalText()))
-                        printChanged(result, idsBefore)
+                        changed?.let(output)
                         printUsage(rounds, usdBefore, result)
                         currentTodos(result)?.takeIf { it != todosBefore }?.let { output(todoLines(it)) }
                         result

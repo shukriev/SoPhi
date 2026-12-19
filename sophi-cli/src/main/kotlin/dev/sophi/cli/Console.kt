@@ -234,10 +234,14 @@ internal fun undoHint(roundIds: List<String>, files: Int?): String =
     (if (roundIds.size == 1) "/undo" else "/revert ${roundIds.first()}") +
         when (files) { null -> " reverts this turn"; 1 -> " reverts it"; else -> " reverts all ${countWord(files)}" }
 
-/** The end-of-turn file list: a Changed line, one row per file (path cut on its left to fit), then the hint. */
-internal fun changedFiles(stats: List<dev.sophi.core.undo.FileStat>, hint: String, width: Int): String {
+private const val CHANGED_ROWS = 10
+
+/** The end-of-turn file list: a Changed line, up to [CHANGED_ROWS] rows (path cut on its left to fit), `… N more`, then the hint. */
+internal fun changedFiles(all: List<dev.sophi.core.undo.FileStat>, hint: String, width: Int): String {
     val w = consoleWidth(width).coerceAtLeast(1)
-    val counts = stats.map { st -> listOfNotNull(st.added.takeIf { it > 0 }?.let { "+$it" }, st.removed.takeIf { it > 0 }?.let { "-$it" }, st.kind) }
+    val stats = all.take(CHANGED_ROWS).map { it.copy(path = modelLine(it.path)) }
+    // a mode-only change or a modified binary has no counts and no kind
+    val counts = stats.map { st -> listOfNotNull(st.added.takeIf { it > 0 }?.let { "+$it" }, st.removed.takeIf { it > 0 }?.let { "-$it" }, st.kind).ifEmpty { listOf("changed") } }
     val statW = counts.maxOf { it.joinToString(" ").length }
     val pathW = minOf(stats.maxOf { it.path.length }, maxOf(1, w - 4 - statW))
     fun left(p: String) = if (p.length <= pathW) p else "…" + p.takeLast(pathW - 1)
@@ -249,12 +253,31 @@ internal fun changedFiles(stats: List<dev.sophi.core.undo.FileStat>, hint: Strin
             st.added.takeIf { it > 0 }?.let { paint(Role.ADD, "+$it") },
             st.removed.takeIf { it > 0 }?.let { paint(Role.RM, "-$it") },
             st.kind?.let { paint(Role.F, it) },
-        ).joinToString(" ")
+        ).ifEmpty { listOf(paint(Role.F, "changed")) }.joinToString(" ")
     }
+    val more = if (all.size > CHANGED_ROWS) listOf(paint(Role.F, cut("  … ${all.size - CHANGED_ROWS} more", w))) else emptyList()
     val line = "  $hint"
     val code = Regex("^/(undo|revert \\S+)").find(hint)?.value
-    val hintRow = if (line.length > w || code == null) paint(Role.F, cut(line, w)) else paint(Role.F, "  ") + paint(Role.CODE, code) + paint(Role.F, hint.removePrefix(code))
-    return (listOf(paint(Role.F, cut("Changed", w))) + rows + hintRow).joinToString("\n")
+    val hintRow = when {
+        code == null -> paint(Role.F, cut(line, w))
+        line.length <= w -> paint(Role.F, "  ") + paint(Role.CODE, code) + paint(Role.F, hint.removePrefix(code))
+        code.length + 2 <= w -> paint(Role.F, "  ") + paint(Role.CODE, code)
+        else -> paint(Role.F, cut(line, w))
+    }
+    return (listOf(paint(Role.F, cut("Changed", w))) + rows + more + hintRow).joinToString("\n")
+}
+
+/**
+ * The block for the undoable rounds [session] gained since [idsBefore] (null when none changed files): the first checkpoint against now.
+ * A moves-only first round leaves the count unknown, as a later checkpoint could undercount.
+ */
+internal fun changedBlock(store: dev.sophi.core.undo.CheckpointStore?, session: dev.sophi.core.session.AgentSession, idsBefore: Set<String>, width: Int): String? {
+    store ?: return null
+    // "moves": a move/delete round may carry no checkpoint of its own; it still counts as undoable
+    val undoable = session.branch().filter { it.id !in idsBefore && ("checkpoint" in it.metadata || "moves" in it.metadata) }
+    val from = undoable.firstNotNullOfOrNull { it.metadata["checkpoint"] } ?: return null
+    val stats = store.numstat(from).takeIf { it.isNotEmpty() } ?: return null
+    return changedFiles(stats, undoHint(undoable.map { it.id }, stats.size.takeIf { "checkpoint" in undoable.first().metadata }), width)
 }
 
 data class Option(val key: Char, val label: String, val note: String? = null)

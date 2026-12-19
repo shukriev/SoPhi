@@ -331,6 +331,23 @@ class GoalControllerTest : FunSpec({
         root.resolve("chat.txt").exists() shouldBe true
     }
 
+    test("a /goal run that changed files ends with one Changed block, after the final checklist") {
+        val root = tempdir().toPath()
+        val provider = mockk<LLMProvider>()
+        every { provider.stream(any()) } returnsMany listOf(
+            flowOf(StreamEvent.ToolCallsReady(listOf(dev.sophi.ai.api.ToolCall("c1", "write_file", """{"path":"x.txt","content":"hi\n"}""")))),
+            flowOf(StreamEvent.Content("done"))
+        )
+        provider.completes("YES")
+        val (gc, out) = controller(runtime(provider) { builtinTools(root); checkpoints(home = tempdir().toPath()) })
+
+        runBlocking { gc.run(AgentSession(id = "s1"), "write x") }
+
+        out.count { it.startsWith("Changed") } shouldBe 1
+        out.indexOfFirst { it.startsWith("Changed") } shouldBe out.indexOfFirst { it.contains("Plan · ") } + 1
+        out.single { it.startsWith("Changed") } shouldContain "x.txt"
+    }
+
     test("a goal step's bash command that reaches outside the workspace shows up in /undo's warnings") {
         val root = tempdir().toPath()
         val provider = mockk<LLMProvider>()

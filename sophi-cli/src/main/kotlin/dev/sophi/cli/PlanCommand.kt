@@ -56,7 +56,9 @@ class PlanCommand(
 ) {
     suspend fun run(goal: String, session: AgentSession): AgentSession {
         var recorded: dev.sophi.core.dryrun.ChangePlan? = null
+        val idsBefore = session.branch().map { it.id }.toSet()
         val result = runPlan(goal, session) { recorded = it }
+        changedBlock(checkpoints, result, idsBefore, liveRegion.columns())?.let(echo)
         recorded?.let { planFirst?.review(it, result) }
         return result
     }

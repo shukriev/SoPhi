@@ -25,4 +25,31 @@ class ChangedFilesTest : FunSpec({
         for (w in 1..40) changedFiles(stats, "/revert e1 reverts all 12", w).lines().forEach { plainWidth(it) shouldBeLessThanOrEqual w }
         changedFiles(stats, "/undo reverts all two", 30).lines()[1].startsWith("  …") shouldBe true
     }
+
+    test("changedFiles caps the rows at 10 and counts the rest; columns follow the shown rows, the hint keeps the total") {
+        val stats = (1..25).map { FileStat("f$it.kt", 1, 0, null) } + FileStat("x".repeat(60), 1, 0, null)
+        val lines = changedFiles(stats, "/revert e1 reverts all 26", 112).lines()
+        lines.size shouldBe 1 + 10 + 1 + 1
+        lines[11] shouldBe "  … 16 more"
+        lines[1] shouldBe "  f1.kt   +1"
+        lines.last() shouldBe "  /revert e1 reverts all 26"
+    }
+
+    test("changedFiles strips control sequences and newlines from paths, one row per file") {
+        val out = changedFiles(listOf(FileStat("a\u001b]0;x\u0007b\nc.kt", 1, 0, null), FileStat("d.kt", 1, 0, null)), "/undo reverts all two", 112)
+        out.contains('\u001b') shouldBe false
+        out.lines().size shouldBe 4
+    }
+
+    test("a change with no counts and no kind reads changed") {
+        changedFiles(listOf(FileStat("run.sh", 0, 0, null)), "/undo reverts it", 112).lines()[1] shouldBe "  run.sh  changed"
+    }
+
+    test("when the whole hint doesn't fit but the command does, the tail goes and the command stays whole and painted") {
+        withDslPalette {
+            val last = changedFiles(listOf(FileStat("a.kt", 1, 0, null)), "/revert e1 reverts all 12", 15).lines().last()
+            last shouldBe paint(Role.F, "  ") + paint(Role.CODE, "/revert e1")
+            plainWidth(last) shouldBeLessThanOrEqual 15
+        }
+    }
 })
