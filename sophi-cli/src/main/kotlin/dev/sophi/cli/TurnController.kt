@@ -9,7 +9,9 @@ import dev.sophi.core.agent.TurnInbox
 import dev.sophi.core.agent.TurnStopReason
 import dev.sophi.core.session.AgentSession
 import dev.sophi.core.session.SessionIdContext
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -70,6 +72,7 @@ class TurnController(
             val rounds = mutableListOf<TurnEvent.RoundUsage>()
             val usdBefore = runtime.costMeter.totalUsd
             val todosBefore = currentTodos(session)
+            val idsBefore = session.branch().map { it.id }.toSet()
 
             fun render() {
                 val queue = editor.render()
@@ -153,15 +156,19 @@ class TurnController(
 
             select<AgentSession> {
                 turnDeferred.onAwait { (result, error) ->
+                    // Off the main thread, spinner still animating: a slow snapshot shouldn't freeze the terminal. On an error `session` already holds the rounds that ran.
+                    val changed = withContext(Dispatchers.IO) { changedBlock(runtime.checkpointStore, result, idsBefore, liveRegion.columns()) }
                     animationJob.cancel()
                     controlKeysDeferred.cancel()
                     liveRegion.clear()
                     outputReasoningIfAny()
                     if (error != null) {
                         output(ResponseRenderer.renderText(presenter.finalText()) + " [error: ${error.message}]")
+                        changed?.let(output)
                         session
                     } else {
                         output(ResponseRenderer.renderText(presenter.finalText()))
+                        changed?.let(output)
                         printUsage(rounds, usdBefore, result)
                         currentTodos(result)?.takeIf { it != todosBefore }?.let { output(todoLines(it)) }
                         result

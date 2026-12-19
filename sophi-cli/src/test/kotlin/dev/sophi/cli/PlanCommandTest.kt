@@ -227,6 +227,59 @@ class PlanCommandTest : FunSpec({
         output.single() shouldBe "Planning is not available (no tools configured)."
     }
 
+    test("a /plan run that changed files prints one Changed block with the undo hint") {
+        val root = tempdir().toPath()
+        val store = dev.sophi.core.undo.CheckpointStore(root, tempdir().toPath()) {}
+        val provider = mockk<LLMProvider>()
+        every { provider.stream(any()) } returns flowOf(StreamEvent.Content("all done"))
+        var calls = 0
+        coEvery { provider.complete(any()) } answers {
+            if (calls++ == 0) {
+                root.resolve("x.txt").toFile().writeText("x\n")
+                LLMResponse.Text("""{"steps":[{"id":"s1","instruction":"do it"}]}""", TokenUsage(1, 1))
+            } else LLMResponse.Text(if (calls == 2) "1.0" else "YES", TokenUsage(1, 1))
+        }
+        val sm = FileSessionManager(tempdir().toPath())
+        val cmd = PlanCommand(
+            provider = provider, registry = ToolRegistry(), sessionManager = sm,
+            config = AgentConfig(model = "test-model"), contextWindowTokens = TEST_CONTEXT_WINDOW,
+            confirmationPolicy = ConfirmationPolicy.ALLOW_ALL, planLog = null,
+            checkpoints = store, echo = { output.add(it) }
+        )
+
+        runBlocking { cmd.run("ship it", AgentSession(id = "s1")) }
+
+        output.count { it.startsWith("Changed") } shouldBe 1
+        output.single { it.startsWith("Changed") } shouldContain "x.txt"
+        output.single { it.startsWith("Changed") } shouldContain "/undo reverts it"
+    }
+
+    test("a /plan run that throws after a round still prints the Changed block") {
+        val root = tempdir().toPath()
+        val store = dev.sophi.core.undo.CheckpointStore(root, tempdir().toPath()) {}
+        val provider = mockk<LLMProvider>()
+        every { provider.stream(any()) } returns flowOf(StreamEvent.Content("done"))
+        coEvery { provider.complete(any()) } answers {
+            root.resolve("x.txt").toFile().writeText("x\n")
+            LLMResponse.Text("""{"steps":[{"id":"s1","instruction":"do it"}]}""", TokenUsage(1, 1))
+        }
+        val plansDir = tempdir().toPath()
+        val brokenLog = dev.sophi.core.agent.plan.PlanLog(plansDir)
+        plansDir.toFile().delete()
+        plansDir.toFile().writeText("not a dir")
+        val sm = FileSessionManager(tempdir().toPath())
+        val cmd = PlanCommand(
+            provider = provider, registry = ToolRegistry(), sessionManager = sm,
+            config = AgentConfig(model = "test-model"), contextWindowTokens = TEST_CONTEXT_WINDOW,
+            confirmationPolicy = ConfirmationPolicy.ALLOW_ALL, planLog = brokenLog,
+            checkpoints = store, echo = { output.add(it) }
+        )
+
+        runCatching { runBlocking { cmd.run("ship it", AgentSession(id = "s1")) } }.isFailure shouldBe true
+
+        output.single { it.startsWith("Changed") } shouldContain "x.txt"
+    }
+
     test("a run that throws still saves the session with its undo round") {
         val root = tempdir().toPath()
         val store = dev.sophi.core.undo.CheckpointStore(root, tempdir().toPath()) {}

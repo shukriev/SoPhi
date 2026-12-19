@@ -5,6 +5,7 @@ import dev.sophi.ai.api.LLMProvider
 import dev.sophi.ai.api.Message
 import dev.sophi.ai.api.MessageRole
 import dev.sophi.ai.api.StreamEvent
+import dev.sophi.ai.api.TokenUsage
 import dev.sophi.ai.api.ToolCall
 import dev.sophi.core.session.AgentSession
 import dev.sophi.core.tools.ConfirmationPolicy
@@ -133,6 +134,88 @@ class TurnControllerTest : FunSpec({
             toolRow("ping", "{}", "pong", false, 0, width = 80),
             ResponseRenderer.renderText("done")
         )
+    }
+
+    fun checkpointed(): Pair<SophiRuntime, java.nio.file.Path> {
+        val root = tempdir().toPath()
+        val rt = Sophi.runtime {
+            this.provider = provider
+            model = "test-model"
+            contextWindowTokens(TEST_CONTEXT_WINDOW)
+            sessionsDir = tempdir().toPath()
+            confirmationPolicy(ConfirmationPolicy.ALLOW_ALL)
+            builtinTools(root = root)
+            checkpoints(home = tempdir().toPath())
+        }
+        return rt to root
+    }
+
+    test("a turn that wrote a file prints Changed with that file and the undo hint") {
+        val (rt, root) = checkpointed()
+        var round = 0
+        every { provider.stream(any()) } answers {
+            if (round++ == 0) flowOf(StreamEvent.ToolCallsReady(listOf(ToolCall("c1", "write_file", """{"path":"${root.resolve("notes.txt")}","content":"a\nb\n"}"""))))
+            else flowOf(StreamEvent.Content("done"))
+        }
+        val rendered = mutableListOf<String>()
+        val controller = TurnController(rt, ScriptedInputSource(emptyList()), LiveRegion(StringBuilder()) { 80 }) { rendered.add(it) }
+
+        controller.runTurn(AgentSession(id = "s1"), "write")
+
+        val i = rendered.indexOfFirst { it.startsWith("Changed") }
+        (i >= 0) shouldBe true
+        rendered[i] shouldContain "notes.txt"
+        rendered[i] shouldContain "+2 new"
+        rendered[i] shouldContain "/undo reverts it"
+    }
+
+    test("Changed is printed before the usage line") {
+        val (rt, root) = checkpointed()
+        var round = 0
+        every { provider.stream(any()) } answers {
+            if (round++ == 0) flowOf(StreamEvent.ToolCallsReady(listOf(ToolCall("c1", "write_file", """{"path":"${root.resolve("u.txt")}","content":"a"}"""))), StreamEvent.Usage(TokenUsage(1000, 20)))
+            else flowOf(StreamEvent.Content("done"), StreamEvent.Usage(TokenUsage(1200, 30)))
+        }
+        val rendered = mutableListOf<String>()
+        TurnController(rt, ScriptedInputSource(emptyList()), LiveRegion(StringBuilder()) { 80 }, usageLine = true) { rendered.add(it) }.runTurn(AgentSession(id = "s1"), "write")
+        val changed = rendered.indexOfFirst { it.startsWith("Changed") }
+        val usage = rendered.indexOfFirst { it.contains("1.2k in") || it.contains(" in ·") || it.contains("out") }
+        (changed >= 0) shouldBe true
+        (usage > changed) shouldBe true
+    }
+
+    test("a turn that errors after changing files still prints Changed") {
+        val (rt, root) = checkpointed()
+        var round = 0
+        every { provider.stream(any()) } answers {
+            if (round++ == 0) flowOf(StreamEvent.ToolCallsReady(listOf(ToolCall("c1", "write_file", """{"path":"${root.resolve("e.txt")}","content":"a"}"""))))
+            else flow { throw RuntimeException("boom") }
+        }
+        val rendered = mutableListOf<String>()
+        TurnController(rt, ScriptedInputSource(emptyList()), LiveRegion(StringBuilder()) { 80 }) { rendered.add(it) }.runTurn(AgentSession(id = "s1"), "write")
+        rendered.any { it.contains("[error:") } shouldBe true
+        rendered.any { it.startsWith("Changed") && it.contains("e.txt") } shouldBe true
+    }
+
+    test("a turn with no tool calls prints no Changed") {
+        val (rt, _) = checkpointed()
+        every { provider.stream(any()) } returns flowOf(StreamEvent.Content("hi"))
+        val rendered = mutableListOf<String>()
+        TurnController(rt, ScriptedInputSource(emptyList()), LiveRegion(StringBuilder()) { 80 }) { rendered.add(it) }.runTurn(AgentSession(id = "s1"), "hi")
+        rendered.none { it.startsWith("Changed") } shouldBe true
+    }
+
+    test("an interrupted turn prints no Changed") {
+        val (rt, root) = checkpointed()
+        val input = ScriptedInputSource(emptyList())
+        var round = 0
+        every { provider.stream(any()) } answers {
+            if (round++ == 0) flowOf(StreamEvent.ToolCallsReady(listOf(ToolCall("c1", "write_file", """{"path":"${root.resolve("n.txt")}","content":"a"}"""))))
+            else flow { input.signalEsc(); awaitCancellation() }
+        }
+        val rendered = mutableListOf<String>()
+        TurnController(rt, input, LiveRegion(StringBuilder()) { 80 }) { rendered.add(it) }.runTurn(AgentSession(id = "s1"), "write")
+        rendered.none { it.startsWith("Changed") } shouldBe true
     }
 
     test("a paused turn ends with the keep-going hint, even with the usage line off") {

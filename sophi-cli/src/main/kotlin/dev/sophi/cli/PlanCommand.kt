@@ -56,7 +56,11 @@ class PlanCommand(
 ) {
     suspend fun run(goal: String, session: AgentSession): AgentSession {
         var recorded: dev.sophi.core.dryrun.ChangePlan? = null
-        val result = runPlan(goal, session) { recorded = it }
+        val idsBefore = session.branch().map { it.id }.toSet()
+        // finally: a run that throws after a round still tells what that round changed
+        val result = try { runPlan(goal, session) { recorded = it } } finally {
+            changedBlock(checkpoints, session, idsBefore, liveRegion.columns())?.let(echo)
+        }
         recorded?.let { planFirst?.review(it, result) }
         return result
     }
