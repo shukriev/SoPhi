@@ -5,7 +5,11 @@ import dev.sophi.artifacts.ArtifactStore
 import dev.sophi.artifacts.Author
 import dev.sophi.artifacts.Kind
 import dev.sophi.artifacts.SaveResult
+import dev.sophi.artifacts.kinds.CellValue
 import dev.sophi.artifacts.kinds.Checked
+import dev.sophi.artifacts.kinds.Formula
+import dev.sophi.artifacts.kinds.Sheet
+import dev.sophi.artifacts.kinds.columnLetters
 import dev.sophi.artifacts.kinds.Kinds
 import dev.sophi.artifacts.kinds.Patches
 import dev.sophi.core.session.SessionIdContext
@@ -14,7 +18,10 @@ import dev.sophi.core.tools.Tool
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -22,6 +29,7 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import kotlin.math.abs
 
 /** Told when an artifact was created or changed, so the surface can show it. */
 fun interface ArtifactListener { suspend fun shown(meta: ArtifactMeta, created: Boolean) }
@@ -61,7 +69,9 @@ private const val KINDS_HELP =
         "\"label\":\"DB\",\"shape\":\"cylinder\"}], edges [{\"from\":\"api\",\"to\":\"db\"}], groups [{\"id\":\"cloud\"," +
         "\"label\":\"Cloud\",\"nodes\":[\"api\",\"db\"]}]; a node sits in one group. " +
         "mindmap: ideas around one root. deck: slides; set theme (light or dark) as asked; a diagram slide uses the id " +
-        "returned by an earlier artifact_create. page: free HTML when neither fits (no network)."
+        "returned by an earlier artifact_create. sheet: a table; rows hold cell text, one per column; a formula starts " +
+        "with =, e.g. =SUM(B2:B9) or =B2*C2 (row 1 is the column names, data starts at row 2; SUM AVERAGE MIN MAX " +
+        "COUNT COUNTA ROUND IF ABS). page: free HTML when nothing else fits (no network)."
 
 // Kept short: every request carries these schemas (ToolPrefixSizeTest). Kinds.check enforces the limits and its
 // errors teach the rest.
@@ -89,16 +99,23 @@ private const val DECK_SCHEMA = """{"type":"object","properties":{
     "notes":{"type":"string"}},"required":["id","layout"]}}},
   "required":["theme","slides"]}"""
 
+private const val SHEET_SCHEMA = """{"type":"object","properties":{
+  "columns":{"type":"array","items":{"type":"object","properties":{
+    "name":{"type":"string"},"type":{"type":"string","enum":["auto","number","text","date","currency"]}},"required":["name"]}},
+  "rows":{"type":"array","items":{"type":"array","items":{"type":"string"}}}},
+  "required":["columns","rows"]}"""
+
 class CreateArtifactTool(private val store: ArtifactStore, private val listener: ArtifactListener) : Tool {
     override val name = "artifact_create"
     override val description =
         "Make something the user sees right away when a picture or slides say more than text. $KINDS_HELP " +
             "Fill the property named after the kind (page: html)."
     override val parametersJson = """{"type":"object","properties":{
-      "kind":{"type":"string","enum":["diagram","deck","page"]},
+      "kind":{"type":"string","enum":["diagram","deck","sheet","page"]},
       "title":{"type":"string"},
       "diagram":$DIAGRAM_SCHEMA,
       "deck":$DECK_SCHEMA,
+      "sheet":$SHEET_SCHEMA,
       "html":{"type":"string"}},
       "required":["kind","title"]}"""
 
@@ -106,7 +123,7 @@ class CreateArtifactTool(private val store: ArtifactStore, private val listener:
 
     override suspend fun execute(argumentsJson: String): String {
         val a = args(argumentsJson)
-        val kind = Kind.parse(a.str("kind")) ?: return "Error: kind must be diagram, deck or page"
+        val kind = Kind.parse(a.str("kind")) ?: return "Error: kind must be ${Kind.entries.joinToString { it.wire }}"
         val title = a.str("title")?.trim()?.takeIf { it.isNotEmpty() } ?: return "Error: title is required"
         val (canonical, error) = source(store, kind, a)
         if (canonical == null) return error!!
@@ -130,6 +147,7 @@ class UpdateArtifactTool(private val store: ArtifactStore, private val listener:
       "title":{"type":"string"},
       "diagram":{"type":"object"},
       "deck":{"type":"object"},
+      "sheet":{"type":"object"},
       "html":{"type":"string"},
       "patch":{"type":"object"}},
       "required":["id","base"]}"""
@@ -170,6 +188,27 @@ class UpdateArtifactTool(private val store: ArtifactStore, private val listener:
     }
 }
 
+private fun CellValue.json(): JsonElement = when (this) {
+    is CellValue.Num -> if (v % 1.0 == 0.0 && abs(v) < 1e15) JsonPrimitive(v.toLong()) else JsonPrimitive(v)
+    is CellValue.Text -> JsonPrimitive(v)
+    is CellValue.Bool -> JsonPrimitive(v)
+    is CellValue.Err -> JsonPrimitive(code)
+    CellValue.Empty -> JsonNull
+}
+
+/** What the formulas came to, so SoPhi reads results, not only formulas; and the cells that show an error. */
+private fun JsonObjectBuilder.sheetValues(sheet: Sheet) {
+    val values = Formula.evaluate(sheet)
+    put("values", JsonArray(values.map { row -> JsonArray(row.map { it.json() }) }))
+    val errors = values.flatMapIndexed { r, row ->
+        row.mapIndexedNotNull { c, v -> (v as? CellValue.Err)?.let { "${columnLetters(c)}${r + 2}" to it.code } }
+    }
+    if (errors.isEmpty()) return
+    put("errors", JsonObject(errors.associate { (cell, code) -> cell to JsonPrimitive(code) }))
+    val cycle = errors.filter { it.second == "#CYCLE" }.map { it.first }
+    if (cycle.isNotEmpty()) put("note", "#CYCLE: ${cycle.joinToString()} refer back to themselves through their formulas; change one of them to break the loop.")
+}
+
 class ReadArtifactTool(private val store: ArtifactStore) : Tool {
     override val name = "artifact_read"
     override val description =
@@ -190,6 +229,7 @@ class ReadArtifactTool(private val store: ArtifactStore) : Tool {
             return buildJsonObject {
                 put("id", meta.id); put("kind", meta.kind.wire); put("title", meta.title); put("version", v.n)
                 put("source", source)
+                if (meta.kind == Kind.SHEET) sheetValues(Kinds.sheet(v.source))
             }.toString()
         }
         val session = currentCoroutineContext()[SessionIdContext]?.sessionId

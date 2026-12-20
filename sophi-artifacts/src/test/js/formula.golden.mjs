@@ -44,6 +44,24 @@ const rows = Array.from({ length: 2000 }, (_, i) => [i === 1999 ? '1' : `=A${i +
 const deep = engine.evaluate({ columns: [{ name: 'n' }], rows });
 if (deep[0][0]?.v !== '#DEPTH' || deep[1999][0]?.v !== 1) failures.push(`depth: got ${JSON.stringify(deep[0][0])}`);
 
+// Refs move with rows and columns put in or taken out (the page's editor; SoPhi sends whole sheets).
+const shifts = [
+  ['=SUM(B2:B9)+B10', 'row', 5, 1, '=SUM(B2:B10)+B11'],
+  ['=SUM(B2:B9)+B10', 'row', 5, -1, '=SUM(B2:B8)+B9'],
+  ['=B5*2', 'row', 5, -1, '=A0*2'],
+  ['=SUM(B5:B5)', 'row', 5, -1, '=SUM(A0:A0)'],
+  ['=SUM(B2:B5)', 'row', 5, -1, '=SUM(B2:B4)'],
+  ['=SUM(B2:B5)', 'row', 2, -1, '=SUM(B2:B4)'],
+  ['=C2&"C2"', 'col', 1, 1, '=D2&"C2"'],
+  ['=$C$2+A2', 'col', 2, -1, '=A0+A2'],
+  ['=ROUND(C2,1)', 'col', 0, -1, '=ROUND(B2,1)'],
+  ['plain C2', 'col', 0, -1, 'plain C2'],
+];
+for (const [f, axis, at, by, want] of shifts) {
+  const got = engine.shiftRefs(f, axis, at, by);
+  if (got !== want) failures.push(`shiftRefs(${f}, ${axis}, ${at}, ${by}): got ${got}, want ${want}`);
+}
+
 if (failures.length) {
   console.log(failures.join('\n'));
   process.exit(1);

@@ -101,6 +101,9 @@ val STATIC_FILES: Map<String, String> = mapOf(
     "export.js" to "text/javascript; charset=utf-8",
     "edit-diagram.js" to "text/javascript; charset=utf-8",
     "edit-deck.js" to "text/javascript; charset=utf-8",
+    "formula.js" to "text/javascript; charset=utf-8",
+    "sheet.js" to "text/javascript; charset=utf-8",
+    "edit-sheet.js" to "text/javascript; charset=utf-8",
     "vendor/dagre.min.js" to "text/javascript; charset=utf-8",
 )
 

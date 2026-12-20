@@ -334,3 +334,51 @@ export function evaluate(sheet) {
 
   return rows.map((_, r) => columns.map((__, c) => cell(c, r + 2)));
 }
+
+/**
+ * [formula] with its cell refs moved for a row or column put in or taken out of the sheet, as a spreadsheet does.
+ * [axis] 'row' (sheet row numbers) or 'col' (0-based); [at] where; [by] +1 for one put in before [at], -1 for [at]
+ * taken out. A ref to a cell taken out becomes A0 (it shows #REF); a range shrinks, or becomes A0:A0 when all gone.
+ */
+export function shiftRefs(formula, axis, at, by) {
+  if (!formula.startsWith('=')) return formula;
+  const move = (n) => (n >= at + (by < 0 ? 1 : 0) ? n + by : n);
+  const pos = (r) => (axis === 'row' ? r.row : r.col);
+  const write = (r, n) => (axis === 'row' ? { ...r, row: n } : { ...r, col: n });
+  const text = (r) => `${columnLetters(r.col)}${r.row}`;
+  const REF = /\$?[A-Za-z]{1,3}\$?\d+(\s*:\s*\$?[A-Za-z]{1,3}\$?\d+)?/y;
+  let out = '';
+  let i = 0;
+  while (i < formula.length) {
+    const ch = formula[i];
+    if (ch === '"') {
+      const end = formula.indexOf('"', i + 1);
+      let j = end < 0 ? formula.length : end + 1;
+      while (j < formula.length && formula[j] === '"') { const k = formula.indexOf('"', j + 1); j = k < 0 ? formula.length : k + 1; }
+      out += formula.slice(i, j);
+      i = j;
+      continue;
+    }
+    REF.lastIndex = i;
+    const m = /[$A-Za-z0-9_.]/.test(formula[i - 1] || '') ? null : REF.exec(formula);
+    if (!m || /^\s*\(/.test(formula.slice(i + m[0].length))) {
+      const w = /^[$A-Za-z0-9_.]+/.exec(formula.slice(i));
+      const take = w ? w[0].length : 1;
+      out += formula.slice(i, i + take);
+      i += take;
+      continue;
+    }
+    const [a, b] = m[0].split(':').map((p) => cellAt(p.trim()));
+    if (!b) {
+      out += by < 0 && pos(a) === at ? 'A0' : text(write(a, move(pos(a))));
+    } else {
+      const lo = Math.min(pos(a), pos(b));
+      const hi = Math.max(pos(a), pos(b));
+      const nlo = by < 0 && lo === at ? lo : move(lo);
+      const nhi = by < 0 && hi === at ? hi - 1 : move(hi);
+      out += nhi < nlo ? 'A0:A0' : `${text(write(a, nlo))}:${text(write(b, nhi))}`;
+    }
+    i += m[0].length;
+  }
+  return out;
+}

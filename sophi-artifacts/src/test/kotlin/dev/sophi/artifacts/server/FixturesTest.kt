@@ -29,7 +29,9 @@ private fun loadFixtures(store: ArtifactStore): List<Pair<String, String>> {
     val page = add(Kind.PAGE, "Counter page", fixture("page.html"))
     val hostile = add(Kind.DIAGRAM, HOSTILE_TITLE, fixture("hostile.json"))
     val hostileDeck = add(Kind.DECK, HOSTILE_TITLE, fixture("hostile-deck.json").replace("@HOSTILE@", hostile))
-    return listOf("flowchart" to flow, "architecture" to arch, "mindmap" to mind, "deck" to deck, "page" to page,
+    val sheet = add(Kind.SHEET, "Household budget", fixture("budget.json"))
+    val hostileSheet = add(Kind.SHEET, HOSTILE_TITLE, fixture("hostile-sheet.json"))
+    return listOf("sheet" to sheet, "hostile-sheet" to hostileSheet, "flowchart" to flow, "architecture" to arch, "mindmap" to mind, "deck" to deck, "page" to page,
         "hostile" to hostile, "hostile-deck" to hostileDeck)
 }
 

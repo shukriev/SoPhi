@@ -79,6 +79,35 @@ svg.diagram .edge-label text { font-size: 12px; fill: var(--muted); }
 }
 .deck .counter { position: absolute; right: 16px; bottom: 12px; font-size: 13px; color: #8a8a92; font-variant-numeric: tabular-nums; }
 
+/* Sheet */
+.sheet { position: absolute; inset: 0; display: flex; flex-direction: column; font: 14px var(--font); }
+.sheet .formula-bar { flex: none; display: flex; gap: 8px; align-items: center; padding: 10px 12px; padding-right: 320px; border-bottom: 1px solid var(--group-stroke); }
+.sheet .cell-name { min-width: 48px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.sheet .formula { flex: 1; font: 14px ui-monospace, Menlo, Consolas, monospace; padding: 4px 6px; color: var(--fg); background: var(--node); border: 1px solid var(--group-stroke); border-radius: 4px; }
+.sheet .formula[readonly] { background: transparent; border-color: transparent; }
+.sheet .grid { flex: 1; overflow: auto; }
+.sheet table { border-collapse: collapse; }
+.sheet th, .sheet td { border: 1px solid var(--group-stroke); padding: 4px 8px; height: 28px; white-space: nowrap; max-width: 320px; overflow: hidden; text-overflow: ellipsis; }
+.sheet thead th, .sheet tbody th { position: sticky; background: var(--bg); color: var(--muted); font-weight: 400; font-variant-numeric: tabular-nums; }
+.sheet thead th { top: 0; z-index: 2; }
+.sheet tbody th { left: 0; z-index: 1; text-align: right; }
+.sheet thead th.corner { left: 0; z-index: 3; }
+.sheet td { min-width: 96px; background: var(--node); cursor: cell; }
+.sheet tr.names td { font-weight: 600; }
+.sheet td.num { text-align: right; font-variant-numeric: tabular-nums; }
+.sheet td.bool { text-align: center; }
+.sheet td.err { color: #c0392b; cursor: help; }
+.sheet td.selected { outline: 2px solid var(--accent); outline-offset: -2px; }
+.sheet .cell-input { font: 14px var(--font); border-radius: 0; resize: none; }
+.sheet-menu {
+  position: absolute; z-index: 40; display: flex; flex-direction: column; min-width: 180px; padding: 4px; border-radius: 6px;
+  background: var(--node); border: 1px solid var(--group-stroke); box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18); font: 13px var(--font);
+}
+.sheet-menu button { font: inherit; color: var(--fg); text-align: left; background: transparent; border: 0; border-radius: 4px; padding: 6px 8px; cursor: pointer; }
+.sheet-menu button:hover { background: var(--group); color: var(--accent); }
+.sheet-menu label { padding: 6px 8px; color: var(--muted); }
+@media (prefers-color-scheme: dark) { .sheet td.err { color: #ff8a7a; } }
+
 /* Toolbar */
 #toolbar {
   position: fixed; top: 10px; right: 10px; z-index: 20; display: flex; flex-wrap: wrap; align-items: center; gap: 6px;

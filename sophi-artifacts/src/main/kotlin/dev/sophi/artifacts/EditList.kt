@@ -3,7 +3,9 @@ package dev.sophi.artifacts
 import dev.sophi.artifacts.kinds.Deck
 import dev.sophi.artifacts.kinds.Diagram
 import dev.sophi.artifacts.kinds.Kinds
+import dev.sophi.artifacts.kinds.Sheet
 import dev.sophi.artifacts.kinds.Slide
+import dev.sophi.artifacts.kinds.columnLetters
 
 /** Plain-language lines for what changed between two versions. Items match by id; labels come from the newer one. */
 object EditList {
@@ -15,7 +17,7 @@ object EditList {
                 Kind.DIAGRAM -> diagram(Kinds.diagram(before), Kinds.diagram(after))
                 Kind.DECK -> deck(Kinds.deck(before), Kinds.deck(after))
                 Kind.PAGE -> listOf("changed the page")
-                Kind.SHEET -> listOf("changed the sheet")
+                Kind.SHEET -> sheet(Kinds.sheet(before), Kinds.sheet(after))
             }
         }.getOrElse { listOf("changed the ${kind.wire}") }
         return if (lines.size <= MAX_LINES) lines else lines.take(MAX_LINES) + "…and ${lines.size - MAX_LINES} more changes"
@@ -90,6 +92,71 @@ object EditList {
             val other = old.copy(layout = s.layout, title = s.title, bullets = s.bullets, notes = s.notes) != s
             if (other) add("changed slide $n ${q(s.name())}")
         }
+    }
+
+    /**
+     * Columns match by name; an unmatched new column where an unmatched old one stood is a rename. Rows have no ids:
+     * unchanged rows match in order, and between them old and new rows pair up as edited, the rest added or removed.
+     */
+    private fun sheet(a: Sheet, b: Sheet): List<String> = buildList {
+        val byName = a.columns.withIndex().associate { it.value.name to it.index }
+        val oldOf = IntArray(b.columns.size) { byName[b.columns[it].name] ?: -1 }
+        val matched = oldOf.filter { it >= 0 }.toMutableSet()
+        b.columns.forEachIndexed { i, c ->
+            if (oldOf[i] < 0 && i < a.columns.size && i !in matched) {
+                oldOf[i] = i; matched += i
+                add("renamed column ${q(a.columns[i].name)} to ${q(c.name)}")
+            }
+        }
+        a.columns.forEachIndexed { i, c -> if (i !in matched) add("removed column ${q(c.name)}") }
+        b.columns.forEachIndexed { i, c ->
+            if (oldOf[i] < 0) add("added column ${q(c.name)}")
+            else if (a.columns[oldOf[i]].type != c.type) add("changed column ${q(c.name)} to ${c.type}")
+        }
+
+        // Old rows seen through the new columns, so a removed column doesn't make every row look changed.
+        fun old(r: Int) = oldOf.map { if (it < 0) "" else a.rows[r].getOrElse(it) { "" } }
+        val pairs = rowPairs(a.rows.indices.map(::old), b.rows)
+        val cells = ArrayList<String>()
+        for ((i, j) in pairs) when {
+            i == null -> add("added row ${j!! + 2}")
+            j == null -> add("removed row ${i + 2}")
+            else -> b.rows[j].forEachIndexed { c, now ->
+                val was = if (oldOf[c] < 0) now else a.rows[i].getOrElse(oldOf[c]) { "" }
+                if (was != now) cells += "changed ${columnLetters(c)}${j + 2} from ${q(was)} to ${q(now)}"
+            }
+        }
+        addAll(cells)
+    }
+
+    /** (old row, new row) pairs: a null side is a removed or added row. */
+    private fun rowPairs(x: List<List<String>>, y: List<List<String>>): List<Pair<Int?, Int?>> {
+        // ponytail: an O(n·m) table; past a million cells, rows pair by position instead.
+        val same: List<Pair<Int, Int>> = if (x.size.toLong() * y.size > 1_000_000) emptyList() else {
+            val t = Array(x.size + 1) { IntArray(y.size + 1) }
+            for (i in x.indices.reversed()) for (j in y.indices.reversed()) {
+                t[i][j] = if (x[i] == y[j]) t[i + 1][j + 1] + 1 else maxOf(t[i + 1][j], t[i][j + 1])
+            }
+            buildList {
+                var i = 0
+                var j = 0
+                while (i < x.size && j < y.size) when {
+                    x[i] == y[j] -> { add(i to j); i++; j++ }
+                    t[i + 1][j] >= t[i][j + 1] -> i++
+                    else -> j++
+                }
+            }
+        }
+        val out = ArrayList<Pair<Int?, Int?>>()
+        var i = 0
+        var j = 0
+        for ((si, sj) in same + (x.size to y.size)) {
+            while (i < si && j < sj) out += (i++ to j++)
+            while (i < si) out += (i++ to null)
+            while (j < sj) out += (null to j++)
+            if (si < x.size) { i++; j++ }
+        }
+        return out
     }
 
     /** The ids in a longest common subsequence of [x] and [y]. */

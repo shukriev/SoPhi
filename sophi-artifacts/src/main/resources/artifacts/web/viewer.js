@@ -1,5 +1,5 @@
 // The artifact viewer: loads the artifact, draws it with the renderer for its kind, and follows new versions.
-// Diagrams and decks can be edited: each edit saves the whole source after a quiet moment, on the version shown.
+// Diagrams, decks and sheets can be edited: each edit saves the whole source after a quiet moment, on the version shown.
 import { createToolbar } from './toolbar.js';
 
 const token = new URLSearchParams(location.search).get('t') || '';
@@ -71,6 +71,14 @@ async function render(data) {
     } else {
       const { renderDeck } = await import('./deck.js');
       cleanup = renderDeck(view, source, { loadDiagram: loadSource });
+    }
+  } else if (data.meta.kind === 'sheet') {
+    if (editing) {
+      const { editSheet } = await import('./edit-sheet.js');
+      cleanup = editSheet(view, source, hooks);
+    } else {
+      const { renderSheet } = await import('./sheet.js');
+      cleanup = renderSheet(view, source).destroy;
     }
   }
 }
@@ -160,6 +168,7 @@ function exportsFor(kind) {
     if (kind === 'deck') await ex.printDeck(shown(), loadSource); else ex.printDiagram();
   }];
   if (kind === 'deck') return [pdf, ['PowerPoint', () => saveDeckPptx(shown())]];
+  if (kind === 'sheet') return [];
   return [
     ['SVG', async () => { const ex = await import('./export.js'); await saveExport('svg', 'image/svg+xml', ex.diagramSvg(shown()).text); }],
     ['PNG', async () => { const ex = await import('./export.js'); await saveExport('png', 'image/png', await ex.diagramPng(shown())); }],

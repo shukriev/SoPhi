@@ -189,4 +189,27 @@ class ArtifactToolsTest : FunSpec({
             it.parametersJson shouldNotContain "token"
         }
     }
+
+    test("a sheet is created, and read gives its computed values and which cells are in a cycle") {
+        val r = Rig()
+        r.run("artifact_create", """{"kind":"sheet","title":"Budget","sheet":{"columns":[{"name":"Item"},{"name":"Cost","type":"currency"}],
+            "rows":[["Rent","1.200,50"],["Total","=SUM(B2:B2)"],["Loop","=B4"]]}}""") shouldStartWith "Created sheet"
+        val id = r.store.list().single().id
+        val o = Json.parseToJsonElement(r.run("artifact_read", """{"id":"$id"}""")).jsonObject
+        o["kind"]!!.jsonPrimitive.content shouldBe "sheet"
+        o["source"]!!.jsonObject["rows"].toString() shouldContain "1200.50"
+        o["values"].toString() shouldBe """[["Rent",1200.5],["Total",1200.5],["Loop","#CYCLE"]]"""
+        o["errors"].toString() shouldBe """{"B4":"#CYCLE"}"""
+        o["note"]!!.jsonPrimitive.content shouldContain "B4"
+    }
+
+    test("a sheet with a broken formula is refused with the cell named") {
+        val r = Rig()
+        r.run("artifact_create", """{"kind":"sheet","title":"S","sheet":{"columns":[{"name":"A"}],"rows":[["=SUM(1"]]}}""") shouldContain "A2: SUM( is not closed"
+    }
+
+    test("create teaches sheets") {
+        val t = Rig().tool("artifact_create")
+        (t.description + t.parametersJson) shouldContain "=SUM(B2:B9)"
+    }
 })
