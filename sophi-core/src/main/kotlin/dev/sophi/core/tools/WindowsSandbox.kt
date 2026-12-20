@@ -8,6 +8,8 @@ import java.util.concurrent.TimeUnit
 /** Where [WindowsSandbox.environment] hands the helper the command line and the temp folder. */
 const val SANDBOX_COMMAND_ENV = "SOPHI_SANDBOX_COMMAND"
 const val SANDBOX_TEMP_ENV = "SOPHI_SANDBOX_TEMP"
+/** Where the helper keeps its compiled DLL; absent = compile in memory every command. */
+const val SANDBOX_HELPER_ENV = "SOPHI_SANDBOX_HELPER"
 
 /** [argv] as one Windows command line, quoted so CommandLineToArgvW (and the C runtime) split it back the same. */
 fun windowsCommandLine(argv: List<String>): String = argv.joinToString(" ") { arg ->
@@ -29,7 +31,7 @@ fun windowsCommandLine(argv: List<String>): String = argv.joinToString(" ") { ar
 /**
  * Starts the command line with this process's token restricted (no privileges) and lowered to Low
  * integrity, in a Job object that kills the whole tree when this helper exits (a timeout kill).
- * Windows PowerShell compiles it with Add-Type, so nothing is downloaded, shipped or signed.
+ * Windows PowerShell compiles it with Add-Type (once, to [defaultHelperDll]), so nothing is downloaded, shipped or signed.
  */
 private val HELPER_CS = """
 using System;
@@ -99,11 +101,30 @@ public static class SophiLowBox {
 }
 """.trimIndent()
 
+/** The helper's DLL in SoPhi's cache, named by a hash of [HELPER_CS] so a changed helper compiles afresh. */
+fun defaultHelperDll(): Path {
+    val hash = java.security.MessageDigest.getInstance("SHA-256").digest(HELPER_CS.toByteArray())
+        .take(8).joinToString("") { "%02x".format(it) }
+    return Path.of(System.getProperty("user.home"), ".sophi", "cache", "sandbox-helper-$hash.dll")
+}
+
 private val HELPER_SCRIPT = "\$ErrorActionPreference = 'Stop'\n" +
-    "Add-Type -TypeDefinition @'\n$HELPER_CS\n'@\n" +
+    "\$src = @'\n$HELPER_CS\n'@\n" +
     // read, then removed, so the command doesn't inherit them
-    "\$cl = \$env:$SANDBOX_COMMAND_ENV; \$env:TEMP = \$env:$SANDBOX_TEMP_ENV; \$env:TMP = \$env:TEMP\n" +
-    "Remove-Item Env:$SANDBOX_COMMAND_ENV, Env:$SANDBOX_TEMP_ENV -ErrorAction SilentlyContinue\n" +
+    "\$cl = \$env:$SANDBOX_COMMAND_ENV; \$dll = \$env:$SANDBOX_HELPER_ENV; \$env:TEMP = \$env:$SANDBOX_TEMP_ENV; \$env:TMP = \$env:TEMP\n" +
+    "Remove-Item Env:$SANDBOX_COMMAND_ENV, Env:$SANDBOX_HELPER_ENV, Env:$SANDBOX_TEMP_ENV -ErrorAction SilentlyContinue\n" +
+    // compiled to a side file and renamed into place, so a racing command never loads half a DLL; any failure
+    // falls back to compiling in memory
+    "if (\$dll) { try {\n" +
+    "  if (-not (Test-Path -LiteralPath \$dll)) {\n" +
+    "    New-Item -ItemType Directory -Force -Path (Split-Path -Parent \$dll) | Out-Null\n" +
+    "    \$tmp = \"\$dll.\$PID.tmp.dll\"\n" +
+    "    Add-Type -TypeDefinition \$src -OutputAssembly \$tmp -OutputType Library\n" +
+    "    try { Move-Item -LiteralPath \$tmp -Destination \$dll } catch { Remove-Item -LiteralPath \$tmp -ErrorAction SilentlyContinue }\n" +
+    "  }\n" +
+    "  if (-not ('SophiLowBox' -as [type])) { Add-Type -Path \$dll }\n" +
+    "} catch {} }\n" +
+    "if (-not ('SophiLowBox' -as [type])) { Add-Type -TypeDefinition \$src }\n" +
     "if (-not \$cl -or -not \$env:TEMP) { [Console]::Error.WriteLine('sandbox: no command given'); exit 1 }\n" +
     "try { exit [SophiLowBox]::Run(\$cl) } catch { [Console]::Error.WriteLine('sandbox: ' + \$_.Exception.Message); exit 1 }\n"
 
@@ -119,12 +140,18 @@ private val HELPER_ARGV = listOf("powershell.exe", "-NoLogo", "-NoProfile", "-No
  * Can't: turn the network off (needs AppContainer or firewall rules), or write package-manager caches
  * under %LOCALAPPDATA%. The workspace keeps its Low label afterwards.
  *
- * ponytail: Add-Type compiles the helper on every command (about a second); compile once to a cached DLL if that bites.
+ * [helperDll]: where the compiled helper is cached. It runs at the user's own integrity, so it is never
+ * used from a place sandboxed commands can write (the workspace, [lowTemp]): one could swap it.
  */
 class WindowsSandbox(
     private val root: Path,
     private val lowTemp: Path = Path.of(System.getProperty("java.io.tmpdir"), "sophi-low"),
+    helperDll: Path? = defaultHelperDll(),
 ) {
+    private val helperDll: Path? = helperDll?.toAbsolutePath()?.normalize()?.takeUnless { dll ->
+        listOf(root, lowTemp).any { dll.startsWith(it.toAbsolutePath().normalize()) }
+    }
+
     /**
      * The low-integrity helper, the same for every command: the command line comes from [environment], because
      * inside -EncodedCommand it grows about 3.5 times and a few KB of command would pass Windows' 32,767-character limit.
@@ -132,8 +159,11 @@ class WindowsSandbox(
     fun wrap(command: List<String>): List<String> = HELPER_ARGV
 
     /** What the process running [wrap] needs in its environment: the command line and where TEMP/TMP point. */
-    fun environment(command: List<String>): Map<String, String> =
-        mapOf(SANDBOX_COMMAND_ENV to windowsCommandLine(command), SANDBOX_TEMP_ENV to lowTemp.toString())
+    fun environment(command: List<String>): Map<String, String> = buildMap {
+        put(SANDBOX_COMMAND_ENV, windowsCommandLine(command))
+        put(SANDBOX_TEMP_ENV, lowTemp.toString())
+        helperDll?.let { put(SANDBOX_HELPER_ENV, it.toString()) }
+    }
 
     /** What gives the workspace and [lowTemp] a Low label, inherited by everything in them. */
     fun labelCommands(): List<List<String>> =
