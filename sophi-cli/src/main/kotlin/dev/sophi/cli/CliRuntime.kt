@@ -56,6 +56,8 @@ data class CliOptions(
     val contextRoot: Path = ContextEngine.defaultRoot(),
     /** Overridable so tests don't write background-job logs to the real ~/.sophi/jobs. */
     val jobsHome: Path = Path.of(System.getProperty("user.home"), ".sophi", "jobs"),
+    /** Where each model call is recorded for `sophi usage`; null = nowhere. Null by default so tests never write the real ledger. */
+    val usageLedger: Path? = null,
     /** Tests turn this off: no index host (ArcadeDB keeps a JVM shutdown hook per server) and no indexing of the repo they run in. */
     val startContext: Boolean = true,
     /** `--kb`: knowledge stores this session may search with search_knowledge (none = no tool). */
@@ -236,6 +238,7 @@ internal suspend fun buildCliRuntime(
         builtinTools(root = Path.of("").toAbsolutePath(), braveApiKey = opts.braveApiKey)
         checkpoints(onWarning = onWarning)
         auditLog(onWarning = onWarning)
+        opts.usageLedger?.let { usageLedger(dev.sophi.sdk.UsageLedger(it, onWarning)) }
         permissions(permissionRules)
         context(contextEngine) { _ -> contextEngine.projectContaining(cwd)?.id }
         kbConfig?.let { (kb, stores) -> knowledge(kb) { _ -> stores } }
