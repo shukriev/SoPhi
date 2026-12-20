@@ -1,5 +1,6 @@
 package dev.sophi.context
 
+import dev.sophi.store.arcade.ArcadeHost
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.collections.shouldBeEmpty
@@ -90,5 +91,24 @@ class KnowledgeBaseTest : FunSpec({
         k.add("no spaces", d).shouldBeInstanceOf<AddResult.Refused>().reason shouldContain "store names"
         k.add("s", d.resolve("nope")).shouldBeInstanceOf<AddResult.Refused>().reason shouldContain "does not exist"
         k.add("s", d.write("x.exe", "x")).shouldBeInstanceOf<AddResult.Refused>().reason shouldContain "not a supported file"
+    }
+
+    test("a client of another SoPhi's index host (one without knowledge stores) still scans, searches and drops") {
+        val root = tempdir().toPath(); val d = tempdir().toPath()
+        d.write("notes.md", "the walrus\n")
+        ArcadeHost.open(root, "other-sophi").use { _ ->   // e.g. the companion holding the host with only `context`
+            KnowledgeBase(root, testReader, embedder = null, drainEveryMillis = 50, staleMillis = 0).start().use { k ->
+                k.awaitReady(10_000) shouldBe true
+                k.engine.status().role shouldBe "client"
+                k.add("s", d).shouldBeInstanceOf<AddResult.Added>()
+                k.refresh(listOf("s"), 10_000) shouldBe true
+                k.search(listOf("s"), "walrus", 5, 10_000)!!.size shouldBe 1
+                k.remove("s", null) shouldBe RemoveResult.Removed
+                val end = System.currentTimeMillis() + 10_000
+                while (k.engine.withStoreOrNull { it.documents(ContextSchema.FILE) }!!.isNotEmpty()) {
+                    check(System.currentTimeMillis() < end) { "files of a removed source were never dropped" }; Thread.sleep(50)
+                }
+            }
+        }
     }
 })
