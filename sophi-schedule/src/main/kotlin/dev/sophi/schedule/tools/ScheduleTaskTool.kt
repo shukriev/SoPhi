@@ -82,6 +82,11 @@ private fun modeName(m: TaskMode) = when (m) {
 
 private fun impliedGrant(type: String) = if (type == "command") "bash" else CHECK_PROBE
 
+private fun checkType(p: Probe) = when (p) { is Probe.Http -> "http"; is Probe.Command -> "command"; is Probe.LogScan -> "log" }
+
+private const val HTTP_EQUALITY = "on an http check alert_when compares the response time in ms, and the status is checked already " +
+    "(not 2xx is bad). Use '> 500' to alert on slow responses, or leave alert_when out."
+
 class ScheduleTaskTool(
     private val store: TaskStore,
     private val runLog: RunLog,
@@ -109,21 +114,28 @@ class ScheduleTaskTool(
         return if (args.grantingPower) RuleVerdict.HIGH_RISK else RuleVerdict.LOW_RISK
     }
     /**
-     * One subject naming what the call can do: `create check http`, `create recurring grants bash`, `update target cwd`.
-     * So "always allow" for one kind of create never covers a command check, another mode, grants or a power-granting update.
+     * One subject naming what the call can do: `create check http`, `create recurring grants bash`, `update check http target`
+     * (an update names the stored task's mode and check type). So "always allow" for one kind of call never covers a command
+     * check, another mode, grants or a power-granting update. Making a command check, or changing what one runs or where,
+     * is never always-allowed: the user confirms the exact command each time.
      */
     override fun permissionSubjects(argumentsJson: String): List<dev.sophi.core.permissions.PermissionSubject>? {
         val a = runCatching { json.decodeFromString(ManageTaskArgs.serializer(), argumentsJson) }.getOrNull() ?: return null
+        val stored = if (a.action == "update") a.taskId?.let { store.get(it) } else null
+        val storedType = (stored?.mode as? TaskMode.Check)?.let { checkType(it.probe) }
         val changed = if (a.action != "update") emptyList() else listOfNotNull(
-            "url".takeIf { a.url != null }, "check_type".takeIf { a.checkType != null }, "target".takeIf { a.target != null },
+            "url".takeIf { a.url != null }, "check_type".takeIf { a.checkType != null }, a.checkType, "target".takeIf { a.target != null },
             "pattern".takeIf { a.pattern != null }, "cwd".takeIf { a.cwd != null }, "runbook".takeIf { a.runbook != null })
+        val runsCommand = a.action == "create" && a.mode == "check" && a.checkType == "command" ||
+            a.action == "update" && (storedType == "command" || a.checkType == "command") && (a.target != null || a.cwd != null || a.checkType != null)
         fun named(label: String, names: List<String>?) = names?.takeIf { it.isNotEmpty() }?.let { listOf(label) + it.sorted() }.orEmpty()
-        val words = (listOfNotNull(a.action, a.mode.takeIf { a.action == "create" }, a.checkType.takeIf { a.action == "create" }) + changed +
+        val words = (listOfNotNull(a.action, a.mode.takeIf { a.action == "create" }, a.checkType.takeIf { a.action == "create" },
+            stored?.let { modeName(it.mode) }, storedType) + changed +
             named("grants", a.toolGrants) + named("mcp", a.mcpServers) +
             listOfNotNull("shell".takeIf { a.shellCommand != null || a.stopConditionType == "shell_check" })).map { oneLine(it) }
         // A cut word could make two calls read the same, so a cut subject is shown but never always-allowed.
         val cut = words.any { it.length > SUBJECT_WORD }
-        return listOf(dev.sophi.core.permissions.PermissionSubject(words.joinToString(" ") { it.take(SUBJECT_WORD) }, allowable = !cut))
+        return listOf(dev.sophi.core.permissions.PermissionSubject(words.joinToString(" ") { it.take(SUBJECT_WORD) }, allowable = !cut && !runsCommand))
     }
     override val description =
         "Create, list, update, pause, resume, or remove a scheduled or goal-based background task, " +
@@ -146,7 +158,7 @@ class ScheduleTaskTool(
           "check_type":{"type":"string","enum":["http","command","log"]},
           "target":{"type":"string","description":"URL, command or log file"},
           "pattern":{"type":"string","description":"log: regex; http: body substring"},
-          "alert_when":{"type":"string","description":"> >= < <= == != and a number, e.g. > 90; log default > 0"},
+          "alert_when":{"type":"string","description":"e.g. > 90. http: latency ms; command: first number; log: matches"},
           "confirm_runs":{"type":"integer"},"cwd":{"type":"string","description":"dir for the command or a relative log"},
           "alert_via":{"type":"array","items":{"type":"string"},"description":"hub, desktop, discord, telegram"},
           "explain":{"type":"boolean"},"runbook":{"type":"string"},
@@ -205,13 +217,16 @@ class ScheduleTaskTool(
     /** The probe from the args, falling back to [current]'s parts on update. Throws IllegalArgumentException with the model-readable reason. */
     private fun buildCheck(args: ManageTaskArgs, current: TaskMode.Check?, cwd: String? = null): TaskMode.Check? {
         val cur = current?.probe
-        val curType = when (cur) { is Probe.Http -> "http"; is Probe.Command -> "command"; is Probe.LogScan -> "log"; null -> null }
+        val curType = cur?.let(::checkType)
         val type = args.checkType ?: curType ?: return null
         // Same type: copy() the current probe so hand-edited fields (maxLatencyMs, lastLines) survive an update.
+        // A new type keeps nothing of the old probe: a log path is not a command, a body substring is not a regex.
         val keep = type == curType
-        val target = args.target ?: when (cur) { is Probe.Http -> cur.url; is Probe.Command -> cur.command; is Probe.LogScan -> cur.file; null -> null }
+        val old = cur?.takeIf { keep }
+        require(old != null || args.target != null) { if (cur == null) "'target' is required for mode=check" else "changing check_type needs a new 'target'" }
+        val target = args.target ?: when (old) { is Probe.Http -> old.url; is Probe.Command -> old.command; is Probe.LogScan -> old.file; null -> null }
         require(!target.isNullOrBlank()) { "'target' is required for mode=check" }
-        val pattern = args.pattern ?: when (cur) { is Probe.LogScan -> cur.pattern; is Probe.Http -> cur.contains; else -> null }
+        val pattern = args.pattern ?: when (old) { is Probe.LogScan -> old.pattern; is Probe.Http -> old.contains; else -> null }
         val probe = when (type) {
             "http" -> {
                 require(target.startsWith("http://") || target.startsWith("https://")) { "'target' must be an http(s) URL" }
@@ -230,7 +245,8 @@ class ScheduleTaskTool(
         val whenStr = args.alertWhen
         val threshold = if (whenStr != null) Threshold.parse(whenStr)
             ?: throw IllegalArgumentException("invalid alert_when '${oneLine(whenStr).take(40)}'. $THRESHOLD_FORMS")
-        else current?.alertWhen ?: Threshold(">", 0.0).takeIf { type == "log" }
+        else current?.alertWhen?.takeIf { keep } ?: Threshold(">", 0.0).takeIf { type == "log" }
+        require(type != "http" || whenStr == null || threshold?.op !in setOf("==", "!=")) { HTTP_EQUALITY }
         val confirm = args.confirmRuns ?: current?.confirmRuns ?: 1
         require(confirm >= 1) { "'confirm_runs' must be at least 1" }
         return TaskMode.Check(probe, threshold, confirm, args.explain ?: current?.explain ?: true, args.runbook ?: current?.runbook)

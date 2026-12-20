@@ -694,4 +694,61 @@ class ScheduleTaskToolTest : FunSpec({
         allowedBy(goal, goal) shouldBe true
         tool.permissionSubjects("""{"action":"update","task_id":"t","mcp_servers":["b","a"]}""")!!.single().text shouldBe "update mcp a b"
     }
+
+    test("an http check's alert_when compares the response time, and the schema says so; == and != are refused") {
+        val s = store()
+        val tool = ScheduleTaskTool(s, runLog())
+        tool.parametersJson shouldContain "http: latency ms"
+        create(tool, """"check_type":"http","target":"http://x.test","alert_when":"!= 200"""") shouldContain "response time in ms"
+        s.list().size shouldBe 0
+        create(tool, """"check_type":"http","target":"http://x.test","alert_when":"> 500"""") shouldContain "Created task"
+    }
+
+    test("update subjects name the stored task's mode and check type") {
+        val s = store()
+        val tool = ScheduleTaskTool(s, runLog())
+        create(tool, """"check_type":"http","target":"http://x.test"""")
+        val id = s.list().single().id
+        tool.permissionSubjects("""{"action":"update","task_id":"$id","target":"http://y.test"}""")!!.single().text shouldBe "update check http target"
+    }
+
+    test("always allow from an http check's target change never covers rewriting a command check's command or cwd") {
+        val s = store()
+        val dir = tempdir().toPath()
+        val tool = ScheduleTaskTool(s, runLog(), workingDir = dir)
+        create(tool, """"check_type":"http","target":"http://x.test"""")
+        val http = s.list().single().id
+        create(tool, """"check_type":"command","target":"echo 1"""")
+        val cmd = s.list().single { it.id != http }.id
+        val always = dev.sophi.core.permissions.PermissionRules.alwaysAllowRules(tool.name,
+            tool.permissionSubjects("""{"action":"update","task_id":"$http","target":"http://y.test"}"""))!!
+        val rules = dev.sophi.core.permissions.PermissionRules(always, emptyList(), dir.resolve("p.json"), dir.resolve("t.json"), emptySet())
+        fun decide(a: String) = rules.decide(tool.name, tool.permissionSubjects(a))
+        decide("""{"action":"update","task_id":"$http","target":"http://z.test"}""") shouldBe dev.sophi.core.permissions.Effect.ALLOW
+        decide("""{"action":"update","task_id":"$cmd","target":"rm -rf ~"}""") shouldBe null
+        // Even an old tool-wide rule (saved before subjects existed) can't allow these: the exact command is always confirmed.
+        val toolWide = dev.sophi.core.permissions.PermissionRules(listOf(dev.sophi.core.permissions.PermissionRule(tool.name, null,
+            dev.sophi.core.permissions.Effect.ALLOW)), emptyList(), dir.resolve("p2.json"), dir.resolve("t2.json"), emptySet())
+        fun wide(a: String) = toolWide.decide(tool.name, tool.permissionSubjects(a))
+        wide("""{"action":"update","task_id":"$cmd","target":"rm -rf ~"}""") shouldBe null
+        wide("""{"action":"update","task_id":"$cmd","cwd":"/"}""") shouldBe null
+        wide("""{"action":"update","task_id":"$http","check_type":"command","target":"rm -rf ~"}""") shouldBe null
+        wide("""{"action":"create","mode":"check","check_type":"command","target":"rm -rf ~"}""") shouldBe null
+        wide("""{"action":"update","task_id":"$cmd","alert_when":"> 5"}""") shouldBe dev.sophi.core.permissions.Effect.ALLOW
+    }
+
+    test("changing check_type needs a new target, and a log check its pattern; nothing of the old probe carries over") {
+        val s = store()
+        val dir = tempdir().toPath()
+        val tool = ScheduleTaskTool(s, runLog(), workingDir = dir)
+        create(tool, """"check_type":"log","target":"app.log","pattern":"ERROR"""")
+        val id = s.list().single().id
+        fun update(extra: String) = runBlocking { tool.execute("""{"action":"update","task_id":"$id",$extra}""") }
+        update(""""check_type":"command"""") shouldContain "'target'"
+        (check(s).probe is Probe.LogScan) shouldBe true
+        update(""""check_type":"http","target":"http://x.test"""") shouldBe "Updated $id"
+        check(s).probe shouldBe Probe.Http("http://x.test")
+        check(s).alertWhen shouldBe null
+        update(""""check_type":"log","target":"other.log"""") shouldContain "'pattern'"
+    }
 })
