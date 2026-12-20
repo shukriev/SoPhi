@@ -37,9 +37,9 @@ import kotlin.io.path.outputStream
 private const val MAX_FILE_BYTES = 10_000_000L
 private const val MAX_READ_CHARS = 100_000
 
-/** office_read, office_write and office_edit, confined to [root]. */
+/** office_read, office_write, office_edit and document_look, confined to [root]. */
 fun officeTools(root: Path = Paths.get("").toAbsolutePath()): List<Tool> =
-    listOf(OfficeReadTool(root), OfficeWriteTool(root), OfficeEditTool(root))
+    listOf(OfficeReadTool(root), OfficeWriteTool(root), OfficeEditTool(root), DocumentLookTool(root))
 
 private val json = Json { ignoreUnknownKeys = true }
 
