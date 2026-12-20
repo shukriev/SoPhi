@@ -117,6 +117,21 @@ class SubagentBackgroundTest : FunSpec({
         bg.close()
     }
 
+    test("a background subagent's model calls are tagged as subagent usage") {
+        val bg = BackgroundSubagents()
+        var seen: String? = null
+        val provider = mockk<LLMProvider>().also { p ->
+            every { p.stream(any()) } returns flow {
+                seen = dev.sophi.core.session.UsageSource.of(currentCoroutineContext())
+                emitAll(LLMResponse.Text("ok", TokenUsage(1, 1)).toStreamFlow())
+            }
+        }
+        inSession { tool(provider, bg).execute("""{"subagent_type":"explore","prompt":"look","background":true}""") }
+        inSession { SubagentResultTool(bg).execute("""{"id":"b1","wait_seconds":5}""") } shouldStartWith "done"
+        seen shouldBe "subagent"
+        bg.close()
+    }
+
     test("subagent_cancel stops one") {
         val bg = BackgroundSubagents()
         inSession { tool(textProvider(gate = CompletableDeferred()), bg).execute("""{"subagent_type":"explore","prompt":"look","background":true}""") }
