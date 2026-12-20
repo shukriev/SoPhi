@@ -56,7 +56,8 @@ private const val KINDS_HELP =
         "nodes [{\"id\":\"paid\",\"label\":\"Paid?\",\"shape\":\"diamond\"},...], edges [{\"from\":\"paid\",\"to\":\"ship\",\"label\":\"yes\"}," +
         "{\"from\":\"paid\",\"to\":\"remind\",\"label\":\"no\"}]. architecture: systems in groups; omit parent for a top-level " +
         "group; every group must list its node ids in nodes, e.g. nodes [{\"id\":\"api\",\"label\":\"API\"},{\"id\":\"db\"," +
-        "\"label\":\"DB\",\"shape\":\"cylinder\"}], groups [{\"id\":\"cloud\",\"label\":\"Cloud\",\"nodes\":[\"api\",\"db\"]}]. " +
+        "\"label\":\"DB\",\"shape\":\"cylinder\"}], edges [{\"from\":\"api\",\"to\":\"db\"}], groups [{\"id\":\"cloud\"," +
+        "\"label\":\"Cloud\",\"nodes\":[\"api\",\"db\"]}]; a node sits in one group. " +
         "mindmap: ideas around one root. deck: slides; set theme (light or dark) as asked; a diagram slide uses the id " +
         "returned by an earlier artifact_create. page: free HTML when neither fits (no network)."
 
@@ -73,7 +74,7 @@ private const val DIAGRAM_SCHEMA = """{"type":"object","properties":{
   "groups":{"type":"array","items":{"type":"object","properties":{
     "id":{"type":"string"},"label":{"type":"string"},"parent":{"type":"string","description":"group id"},
     "nodes":{"type":"array","items":{"type":"string"},"description":"ids of the nodes inside"}},"required":["id","label","nodes"]}}},
-  "required":["type","nodes"]}"""
+  "required":["type","nodes","edges"]}"""
 
 private const val DECK_SCHEMA = """{"type":"object","properties":{
   "theme":{"type":"string","enum":["light","dark"]},

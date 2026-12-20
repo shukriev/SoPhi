@@ -87,13 +87,14 @@ internal fun Diagram.problems(): List<String> = buildList {
     for (g in groups) g.nodes.orEmpty().filter { it !in nodeIds }.forEach { add("group \"${g.id}\": node \"$it\" does not exist") }
     for (n in nodes) {
         val c = candidates(n)
-        if (c.size > 1 && homeOf(n) == null) add("node \"${n.id}\" is listed in two groups: ${c.joinToString()}")
+        if (c.size > 1 && homeOf(n) == null) add("node \"${n.id}\" is listed in two groups: ${c.joinToString()}; a node sits in one group")
     }
     // An empty box is what a model draws when it forgets `group` on the nodes; say how to fill it.
     val used = nodes.mapNotNull { it.group }.toSet() + groups.mapNotNull { it.parent }
     groups.filter { it.id !in used }.forEach {
         add("group \"${it.id}\" is empty: list its node ids in \"nodes\", or drop the group")
     }
+    if (nodes.size > 1 && edges.isEmpty()) add("no edges: connect the nodes with edges (from, to)")
     for (e in edges) {
         for (end in listOf(e.from, e.to)) {
             if (end !in nodeIds) add("edge ${e.from} -> ${e.to}: node \"$end\" does not exist")

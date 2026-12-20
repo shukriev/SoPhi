@@ -93,9 +93,9 @@ class KindsTest : FunSpec({
     }
     test("a group may list its nodes instead; the canonical sets group on each node") {
         val listed = diagram("""{"type":"architecture","nodes":[{"id":"a","label":"A"},{"id":"b","label":"B"}],
-            "groups":[{"id":"g","label":"G","nodes":["a","b"]}]}""")
+            "edges":[{"from":"a","to":"b"}],"groups":[{"id":"g","label":"G","nodes":["a","b"]}]}""")
         listed shouldBe diagram("""{"type":"architecture","nodes":[{"id":"a","label":"A","group":"g"},{"id":"b","label":"B","group":"g"}],
-            "groups":[{"id":"g","label":"G"}]}""")
+            "edges":[{"from":"a","to":"b"}],"groups":[{"id":"g","label":"G"}]}""")
         listed.shouldBeInstanceOf<Checked.Ok>()
     }
     test("a node listed in an outer and an inner group sits in the inner one") {
@@ -110,6 +110,9 @@ class KindsTest : FunSpec({
     test("a group listing an unknown node is invalid") {
         invalid(diagram("""{"type":"architecture","nodes":[{"id":"a","label":"A","group":"g"}],"groups":[{"id":"g","label":"G","nodes":["zz"]}]}"""),
             "group \"g\": node \"zz\" does not exist")
+    }
+    test("several nodes and no edges is invalid") {
+        invalid(diagram("""{"type":"architecture","nodes":[{"id":"a","label":"A"},{"id":"b","label":"B"}]}"""), "no edges: connect the nodes")
     }
     test("a group holding only a child group is not empty") {
         diagram("""{"type":"architecture","nodes":[{"id":"a","label":"A","group":"kid"}],
