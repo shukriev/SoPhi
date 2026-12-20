@@ -227,6 +227,30 @@ class PermissionRules(
             return subjects.filterNot { it.denyOnly }.map { it.text }.distinct().map { PermissionRule(tool, globEscape(it), Effect.ALLOW) }
         }
 
+        /**
+         * Project trust for a file that isn't permission rules (imported hooks): kept in the same trust file, keyed
+         * by its path and pinned to its content, so an edit makes it untrusted again. Missing or unreadable = false.
+         */
+        fun contentTrusted(trustFile: Path, file: Path): Boolean {
+            val hash = sha256(file) ?: return false
+            return runCatching { readTrust(trustFile)[key(file)] }.getOrNull().orEmpty()
+                .any { it.tool == CONTENT_TRUST && it.pattern == hash }
+        }
+
+        /** Trusts [file]'s current content; see [contentTrusted]. */
+        @Synchronized
+        fun trustContent(trustFile: Path, file: Path) {
+            val hash = sha256(file) ?: throw PermissionRulesException(file, "missing")
+            val all = readTrust(trustFile) + (key(file) to listOf(PermissionRule(CONTENT_TRUST, hash, Effect.ALLOW)))
+            writeAtomic(trustFile, json.encodeToString(trustMap, all))
+        }
+
+        private const val CONTENT_TRUST = "content-sha256"
+
+        private fun sha256(file: Path): String? = runCatching {
+            java.security.MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(file)).joinToString("") { "%02x".format(it) }
+        }.getOrNull()
+
         private fun key(projectFile: Path) = projectFile.toAbsolutePath().normalize().toString()
 
         private fun <T> parse(path: Path, block: () -> T): T = try {
