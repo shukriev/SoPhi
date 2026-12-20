@@ -53,7 +53,10 @@ private fun widen(ppt: XMLSlideShow) {
 }
 
 /** Each slide as `## Slide n: title`, its other text, then `Notes: …` when it has speaker notes. */
-fun readPptx(input: InputStream): String = XMLSlideShow(input).use { ppt ->
+fun readPptx(input: InputStream): String = pptxSlides(input).joinToString("\n\n")
+
+/** [readPptx]'s slides, one string each. */
+fun pptxSlides(input: InputStream): List<String> = XMLSlideShow(input).use { ppt ->
     ppt.slides.mapIndexed { i, slide ->
         val title = slide.title.orEmpty()
         val body = slide.shapes.filterIsInstance<XSLFTextShape>()
@@ -63,5 +66,5 @@ fun readPptx(input: InputStream): String = XMLSlideShow(input).use { ppt ->
             ?.joinToString("\n") { it.text.trim() }?.takeIf { it.isNotBlank() }
         listOfNotNull("## Slide ${i + 1}: $title", body.joinToString("\n").takeIf { it.isNotEmpty() }, notes?.let { "Notes: $it" })
             .joinToString("\n")
-    }.joinToString("\n\n")
+    }
 }
