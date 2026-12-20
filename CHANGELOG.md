@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Check tasks (`mode=check`): probe an HTTP URL, a log file or a command each run with no model, alert once when it fails and once when it recovers through the hub, desktop, Discord or Telegram, and explain a firing alert with one budgeted local-model call. They keep running when the model server is down. Per-task token and dollar caps; `sophi schedule run`, `test` and `install-cron`; `schedule-workdir`, `alert-channels` and `alert-telegram-chat` settings; `sophi doctor` checks the scheduler and its log. See `docs/schedules.md`.
 - A turn that changed files ends with a `Changed` list of those files (lines added and removed, `new`, `deleted`) and the `/undo` or `/revert <id>` command that reverts them.
 - `StructuredCall` and `SophiJava.structured`: a one-shot completion that returns JSON checked against a JSON Schema, with one retry that shows the model the validation errors. It uses no session or transcript and writes no files; its optional `StructuredAudit` receives only model, token counts, latency, attempts and validity, never prompt or response text.
 - `/settings` is grouped (Model, Safety, Tools, Memory, Display, Connections) with readable labels and a label, value and flag column; the origin of the selected value is in the help line.
@@ -20,6 +21,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Voice tools release builds `whisper-stream` for macOS, Linux and Windows, with a short list of candidate languages instead of one guess.
 
 ### Changed
+- A bare ESC in model text shown in the terminal now also drops the character after it, and a stray VT or FF is dropped instead of becoming a space.
+- `manage_scheduled_task` always-allow is scoped by subject, so existing users are asked again for granting calls.
+- `sophi schedule install-launchd` no longer assumes a binary called `sophi`: it uses `SOPHI_LAUNCHER` or `--sophi-bin`.
 - Every prompt that needs you (permission, batch, ask_user, stuck loop, `/goal` run) is a lettered block: answer with the letter, `y`/`n` still work, Enter and Esc deny.
 - The interactive console uses one palette, compact tool rows and a collapsed thinking line (Ctrl+O shows it); `/help` lists commands.
 - System 1 tier: context-file summaries, risk, outside-read and skill-security judgments get specs, so `sophi system1 render`/`parse` cover them.
