@@ -98,7 +98,11 @@ class DoctorTest : FunSpec({
     }
 
     context("checkScheduler") {
-        fun dir(vararg logLines: String): Path = Files.createTempDirectory("sched").also { d ->
+        fun bare(): Path = Files.createTempDirectory("sched")
+        // A schedule dir with one enabled task, so a missing launchd job matters.
+        fun dir(vararg logLines: String): Path = bare().also { d ->
+            dev.sophi.schedule.store.TaskStore(d.resolve("tasks.json")).add(dev.sophi.schedule.model.ScheduledTask(
+                name = "t", trigger = dev.sophi.schedule.model.Trigger.Manual, mode = dev.sophi.schedule.model.TaskMode.Recurring, prompt = "p"))
             if (logLines.isNotEmpty()) {
                 Files.createDirectories(d.resolve(SCHEDULER_LOG).parent)
                 d.resolve(SCHEDULER_LOG).writeText(logLines.joinToString("\n", postfix = "\n"))
@@ -113,6 +117,22 @@ class DoctorTest : FunSpec({
         test("no plist on macOS is a problem with the install-launchd fix") {
             val c = checkScheduler(dir(), Path.of("/nonexistent/x.plist"), mac, launchctl = { 0 }).single { !it.ok }
             c.fix!! shouldContain "install-launchd"
+        }
+        test("no scheduled tasks: a missing launchd job is fine") {
+            val c = checkScheduler(bare(), Path.of("/nonexistent/x.plist"), mac, launchctl = { 1 })
+            c.all { it.ok } shouldBe true
+            c.any { it.detail.contains("scheduler not needed") } shouldBe true
+        }
+        test("only disabled tasks count as no scheduled tasks") {
+            val d = bare()
+            val store = dev.sophi.schedule.store.TaskStore(d.resolve("tasks.json"))
+            store.add(dev.sophi.schedule.model.ScheduledTask(
+                name = "t", trigger = dev.sophi.schedule.model.Trigger.Manual, mode = dev.sophi.schedule.model.TaskMode.Recurring, prompt = "p", enabled = false))
+            checkScheduler(d, Path.of("/nonexistent/x.plist"), mac, launchctl = { 1 }).all { it.ok } shouldBe true
+        }
+        test("an XML-escaped binary path in the plist is read back un-escaped") {
+            val odd = Files.createTempDirectory("a&b").resolve("sophi").also { Files.writeString(it, ""); it.toFile().setExecutable(true) }
+            checkScheduler(dir(), plist(odd.toString().replace("&", "&amp;")), mac, launchctl = { 0 }).all { it.ok } shouldBe true
         }
         test("a plist whose binary is missing is a problem") {
             val c = checkScheduler(dir(), plist("/nonexistent/sophi"), mac, launchctl = { 0 })

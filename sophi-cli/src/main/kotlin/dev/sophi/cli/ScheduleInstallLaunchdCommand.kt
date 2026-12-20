@@ -11,7 +11,11 @@ import dev.sophi.sdk.SCHEDULER_LOG
 import java.nio.file.Files
 import java.nio.file.Path
 
-private fun xml(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+/** Element text for the plist; a control character other than tab would make the file invalid XML. */
+private fun xml(s: String): String {
+    if (s.any { it.isISOControl() && it != '\t' }) throw UsageError("launchd can't carry a control character: ${oneLine(s)}")
+    return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+}
 
 /** The scheduler's log file: where launchd and cron send run-due's stderr, and where `sophi doctor` reads it. */
 internal fun schedulerLog(): Path = defaultScheduleDir().resolve(SCHEDULER_LOG)
@@ -19,12 +23,16 @@ internal fun schedulerLog(): Path = defaultScheduleDir().resolve(SCHEDULER_LOG)
 /** The sophi executable the scheduler will run: `--sophi-bin`, else the launcher's `SOPHI_LAUNCHER`; always absolute (launchd and cron have no useful cwd or PATH). */
 internal fun launcherPath(option: String?, env: (String) -> String? = System::getenv): String {
     val bin = (option ?: env("SOPHI_LAUNCHER"))?.takeIf { it.isNotBlank() }
-    if (bin == null || !Path.of(bin).isAbsolute) throw UsageError("pass --sophi-bin /absolute/path")
+    if (bin == null || !Path.of(bin).isAbsolute) throw UsageError("pass --sophi-bin /absolute/path (e.g. \"\$(command -v sophi)\")")
     return bin
 }
 
+// cron turns a % in the command into a newline even inside quotes, and a newline ends the line: refuse both rather than print a different line than the one meant.
+private fun cronSafe(v: String): String =
+    if ('%' in v || '\n' in v || '\r' in v) throw UsageError("cron can't carry a % or a newline: ${oneLine(v)}") else v
+
 internal fun cronLine(sophiBin: String, workdir: Path, path: String, log: Path): String =
-    "* * * * * cd ${shellQuote(workdir.toString())} && PATH=${shellQuote(path)} ${shellQuote(sophiBin)} schedule run-due >> ${shellQuote(log.toString())} 2>&1"
+    "* * * * * cd ${shellQuote(cronSafe(workdir.toString()))} && PATH=${shellQuote(cronSafe(path))} ${shellQuote(cronSafe(sophiBin))} schedule run-due >> ${shellQuote(cronSafe(log.toString()))} 2>&1"
 
 object LaunchdPlist {
     fun build(sophiBin: String, intervalSeconds: Long, workdir: Path, logDir: Path, path: String): String {
@@ -63,6 +71,10 @@ object LaunchdPlist {
     }
 }
 
+/** `--workdir`, held to the same rule as the schedule-workdir setting; unset falls back to the setting, then the default folder. */
+internal fun installWorkdir(option: String?): Path =
+    scheduleWorkdir(if (option != null) mapOf("schedule-workdir" to option) else savedSettings(), daemon = false)!!
+
 internal fun savedSettings(): Map<String, String> = CliSettingsStore(DEFAULT_SETTINGS_FILE, onWarning = {}).saved()
 
 class ScheduleInstallLaunchdCommand : CliktCommand(
@@ -75,7 +87,7 @@ class ScheduleInstallLaunchdCommand : CliktCommand(
 
     override fun run() {
         val bin = launcherPath(sophiBin)
-        val dir = workdir?.let { Path.of(it) } ?: scheduleWorkdir(savedSettings(), daemon = false)!!
+        val dir = installWorkdir(workdir)
         val plistPath = Path.of(System.getProperty("user.home"), "Library", "LaunchAgents", "dev.sophi.schedule.plist")
         val logDir = schedulerLog().parent
         Files.createDirectories(logDir)

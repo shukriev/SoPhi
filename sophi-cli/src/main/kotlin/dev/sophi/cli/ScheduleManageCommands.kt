@@ -101,7 +101,7 @@ class ScheduleInstallCronCommand : CliktCommand(
 
     override fun run() {
         val bin = launcherPath(sophiBin)
-        val dir = workdir?.let { Path.of(it) } ?: scheduleWorkdir(savedSettings(), daemon = false)!!
+        val dir = installWorkdir(workdir)
         val log = schedulerLog()
         Files.createDirectories(log.parent)
         echo(oneLine(cronLine(bin, dir, System.getenv("PATH") ?: "", log)))

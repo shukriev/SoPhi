@@ -45,4 +45,31 @@ class LaunchdPlistTest : FunSpec({
             "* * * * * cd '/w' && PATH='/usr/bin' '/bin/sophi' schedule run-due >> '/l/scheduler.log' 2>&1"
         cronLine("/b/sophi", Path.of("/w/bob's & co"), "/p", Path.of("/l")) shouldContain "cd '/w/bob'\\''s & co' &&"
     }
+
+    test("the missing-launcher error says how to find the path") {
+        shouldThrow<UsageError> { launcherPath(null) { null } }.message shouldContain "command -v sophi"
+    }
+
+    test("cronLine refuses a % or a newline in any value, naming it") {
+        val ok = Path.of("/w")
+        for (bad in listOf("a%b", "a\nb")) {
+            shouldThrow<UsageError> { cronLine("/b/s", Path.of("/w/$bad"), "/p", Path.of("/l")) }.message shouldContain "/w/a"
+            shouldThrow<UsageError> { cronLine("/b/$bad", ok, "/p", Path.of("/l")) }
+            shouldThrow<UsageError> { cronLine("/b/s", ok, "/p:$bad", Path.of("/l")) }
+            shouldThrow<UsageError> { cronLine("/b/s", ok, "/p", Path.of("/l/$bad")) }
+        }
+    }
+
+    test("the plist refuses control characters other than tab") {
+        shouldThrow<UsageError> { LaunchdPlist.build("/b/s", 60, work, logs, "/p\u0001") }
+        shouldThrow<UsageError> { LaunchdPlist.build("/b/s", 60, Path.of("/w/a\u001bb"), logs, "/p") }
+        LaunchdPlist.build("/b/s", 60, work, logs, "/p\t/q") shouldContain "/p\t/q"
+    }
+
+    test("an explicit --workdir must be an existing absolute folder") {
+        shouldThrow<UsageError> { installWorkdir("relative/dir") }
+        shouldThrow<UsageError> { installWorkdir("/nonexistent/zzz") }
+        val d = java.nio.file.Files.createTempDirectory("wd")
+        installWorkdir(d.toString()) shouldBe d
+    }
 })
