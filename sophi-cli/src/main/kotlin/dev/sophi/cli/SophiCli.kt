@@ -315,6 +315,7 @@ class SophiCli(
             alertChannels = alertDefaults(alertChannels),
             // The saved value, not this run's flag: run-due reads settings.json, so a chat-only id would accept telegram and never send there.
             alertTelegramChat = settings.saved()["alert-telegram-chat"]?.trim()?.takeIf { it.isNotEmpty() },
+            usageLedger = dev.sophi.sdk.UsageLedger().path,
             planFirst = dev.sophi.core.dryrun.PlanFirst.valueOf(planFirstMode.uppercase()),
             trustReadOnlyHints = trustReadOnlyHints,
             otherAgentSkills = otherAgentSkills,

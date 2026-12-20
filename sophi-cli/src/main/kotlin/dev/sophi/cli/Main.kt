@@ -53,7 +53,8 @@ fun main(args: Array<String>) {
             DoctorCommand(),
             BriefingCommand(),
             ReportsCommand(),
-            DayCommand()
+            DayCommand(),
+            UsageCommand()
         )
         .main(args)
     exitProcess(0)
