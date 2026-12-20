@@ -70,6 +70,8 @@ private const val THRESHOLD_FORMS = "Use an operator and a number: '> 90', '>= 5
 private const val DEFAULT_TOKENS_PER_WINDOW = 20_000L
 private const val DEFAULT_USD_PER_WINDOW = 0.10
 
+private const val SUBJECT_WORD = 40
+
 private const val NO_CHECK_GRANTS = "Error: checks take no tool_grants (the check type decides them)"
 
 private const val NO_CHECK_MCP = "Error: checks take no mcp_servers (an explanation runs with no tools)"
@@ -115,9 +117,13 @@ class ScheduleTaskTool(
         val changed = if (a.action != "update") emptyList() else listOfNotNull(
             "url".takeIf { a.url != null }, "check_type".takeIf { a.checkType != null }, "target".takeIf { a.target != null },
             "pattern".takeIf { a.pattern != null }, "cwd".takeIf { a.cwd != null }, "runbook".takeIf { a.runbook != null })
-        val grants = a.toolGrants?.takeIf { it.isNotEmpty() }?.sorted()?.let { "grants " + it.joinToString(" ") }
-        val words = listOfNotNull(a.action, a.mode.takeIf { a.action == "create" }, a.checkType.takeIf { a.action == "create" }) + changed + listOfNotNull(grants)
-        return listOf(dev.sophi.core.permissions.PermissionSubject(words.joinToString(" ") { oneLine(it) }))
+        fun named(label: String, names: List<String>?) = names?.takeIf { it.isNotEmpty() }?.let { listOf(label) + it.sorted() }.orEmpty()
+        val words = (listOfNotNull(a.action, a.mode.takeIf { a.action == "create" }, a.checkType.takeIf { a.action == "create" }) + changed +
+            named("grants", a.toolGrants) + named("mcp", a.mcpServers) +
+            listOfNotNull("shell".takeIf { a.shellCommand != null || a.stopConditionType == "shell_check" })).map { oneLine(it) }
+        // A cut word could make two calls read the same, so a cut subject is shown but never always-allowed.
+        val cut = words.any { it.length > SUBJECT_WORD }
+        return listOf(dev.sophi.core.permissions.PermissionSubject(words.joinToString(" ") { it.take(SUBJECT_WORD) }, allowable = !cut))
     }
     override val description =
         "Create, list, update, pause, resume, or remove a scheduled or goal-based background task, " +
@@ -180,6 +186,9 @@ class ScheduleTaskTool(
         require(Files.isDirectory(Path.of(it))) { "'cwd' is not an existing directory: ${oneLine(it).take(200)}" }
     }
 
+    /** A command check made (or turned into one) with no cwd runs in [workingDir], checked like an explicit cwd. */
+    private fun defaultCwd(args: ManageTaskArgs): String? = if (args.checkType == "command") checkCwd(workingDir.toString()) else null
+
     /** Resolves [p] (`~` = home, relative = against [base]) to an absolute path. */
     private fun resolvePath(p: String, base: Path): String =
         base.resolve(if (p == "~" || p.startsWith("~/")) System.getProperty("user.home") + p.drop(1) else p).normalize().toString()
@@ -233,7 +242,7 @@ class ScheduleTaskTool(
         if (args.mode == "check" && !args.toolGrants.isNullOrEmpty()) return NO_CHECK_GRANTS
         if (args.mode == "check" && args.mcpServers != null) return NO_CHECK_MCP
         // A command check with no cwd runs where it was made, so a chat `/schedule run` and the scheduler read the same.
-        val cwd = if (args.mode == "check") args.cwd?.let { checkCwd(it) } ?: workingDir.toString().takeIf { args.checkType == "command" } else null
+        val cwd = if (args.mode == "check") args.cwd?.let { checkCwd(it) } ?: defaultCwd(args) else null
         val prompt = args.prompt ?: (if (args.mode == "watch") "Watch ${args.url} for changes" else null)
             ?: (if (args.mode == "check") "Check ${oneLine(args.target.orEmpty()).take(200)}" else null)
             ?: return "Error: 'prompt' is required for action=create"
@@ -304,7 +313,7 @@ class ScheduleTaskTool(
         if (args.mode != null && args.mode != modeName(current.mode)) return "Error: an update can't change a task's mode"
         if (curCheck != null && !args.toolGrants.isNullOrEmpty()) return NO_CHECK_GRANTS
         if (curCheck != null && args.mcpServers != null) return NO_CHECK_MCP
-        val newCwd = args.cwd?.let { checkCwd(it) }
+        val newCwd = args.cwd?.let { checkCwd(it) } ?: if (curCheck != null && current.cwd == null) defaultCwd(args) else null
         val newCheck = curCheck?.let { buildCheck(args, it, newCwd ?: current.cwd) }
         val newVia = args.alertVia?.let { checkAlertVia(it) }
         val newUrl = args.url?.also { url ->

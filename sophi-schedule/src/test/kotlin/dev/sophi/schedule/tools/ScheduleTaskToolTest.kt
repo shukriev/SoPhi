@@ -654,4 +654,44 @@ class ScheduleTaskToolTest : FunSpec({
         create(ScheduleTaskTool(s, runLog(), workingDir = dir), """"check_type":"command","target":"echo 1"""")
         s.list().single().cwd shouldBe dir.toString()
     }
+    test("an update that makes a check a command check, with no cwd anywhere, runs in the tool's folder") {
+        val s = store()
+        val dir = tempdir().toPath()
+        val tool = ScheduleTaskTool(s, runLog(), workingDir = dir)
+        create(tool, """"check_type":"http","target":"http://x.test"""")
+        val id = s.list().single().id
+        s.list().single().cwd shouldBe null
+        runBlocking { tool.execute("""{"action":"update","task_id":"$id","check_type":"command","target":"echo 1"}""") } shouldBe "Updated $id"
+        s.list().single().cwd shouldBe dir.toString()
+    }
+
+    test("the default cwd is checked like an explicit one") {
+        val s = store()
+        val tool = ScheduleTaskTool(s, runLog(), workingDir = tempdir().toPath().resolve("gone"))
+        create(tool, """"check_type":"command","target":"echo 1"""") shouldContain "'cwd' is not an existing directory"
+        s.list().size shouldBe 0
+    }
+
+    test("subject words are cut to 40 characters, and a cut subject can't be always-allowed") {
+        val tool = ScheduleTaskTool(store(), runLog())
+        val subject = tool.permissionSubjects("""{"action":"create","mode":"${"m".repeat(200)}"}""")!!.single()
+        subject.text.split(" ").maxOf { it.length } shouldBe 40
+        subject.allowable shouldBe false
+    }
+
+    test("always allow never covers a call that adds mcp_servers or a shell stop condition") {
+        val tool = ScheduleTaskTool(store(), runLog())
+        fun allowedBy(saved: String, call: String): Boolean {
+            val dir = tempdir().toPath()
+            val always = dev.sophi.core.permissions.PermissionRules.alwaysAllowRules(tool.name, tool.permissionSubjects(saved))!!
+            return dev.sophi.core.permissions.PermissionRules(always, emptyList(), dir.resolve("p.json"), dir.resolve("t.json"), emptySet())
+                .decide(tool.name, tool.permissionSubjects(call)) == dev.sophi.core.permissions.Effect.ALLOW
+        }
+        val recurring = """{"action":"create","mode":"recurring","tool_grants":["bash"]}"""
+        allowedBy(recurring, """{"action":"create","mode":"recurring","tool_grants":["bash"],"mcp_servers":["github-work"]}""") shouldBe false
+        val goal = """{"action":"create","mode":"goal","stop_condition_type":"llm_judged","tool_grants":["bash"]}"""
+        allowedBy(goal, """{"action":"create","mode":"goal","stop_condition_type":"shell_check","shell_command":"rm -rf ~","tool_grants":["bash"]}""") shouldBe false
+        allowedBy(goal, goal) shouldBe true
+        tool.permissionSubjects("""{"action":"update","task_id":"t","mcp_servers":["b","a"]}""")!!.single().text shouldBe "update mcp a b"
+    }
 })
