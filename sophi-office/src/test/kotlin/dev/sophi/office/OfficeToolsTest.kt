@@ -8,7 +8,9 @@ import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
+import java.io.RandomAccessFile
 import java.nio.file.Files
+import java.nio.file.attribute.PosixFilePermissions
 import kotlin.io.path.exists
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.writeText
@@ -64,5 +66,65 @@ class OfficeToolsTest : FunSpec({
         shouldThrow<IllegalArgumentException> { edit.execute("""{"path":"d.pptx","append":"x"}""") }.message shouldContain "office_write"
         shouldThrow<IllegalArgumentException> { edit.execute("""{"path":"memo2.docx","append":"x"}""") }.message shouldContain "not found"
         root.resolve("a.docx").exists() shouldBe false
+    }
+
+    test("a symlink inside the folder that points outside is refused for read and write") {
+        val outside = Files.createTempDirectory("office-outside").toRealPath()
+        write.execute("""{"path":"src.docx","markdown":"secret"}""")
+        val target = Files.copy(root.resolve("src.docx"), outside.resolve("t.docx"))
+        val before = Files.readAllBytes(target)
+        // Making symlinks needs a privilege on Windows; without one there is nothing to escape through.
+        val made = runCatching {
+            Files.createSymbolicLink(root.resolve("link.docx"), target)
+            Files.createSymbolicLink(root.resolve("linkdir"), outside)
+        }.isSuccess
+        if (made) {
+            shouldThrow<IllegalArgumentException> { read.execute("""{"path":"link.docx"}""") }.message shouldContain "escapes"
+            shouldThrow<IllegalArgumentException> { read.execute("""{"path":"linkdir/t.docx"}""") }.message shouldContain "escapes"
+            shouldThrow<IllegalArgumentException> { write.execute("""{"path":"link.docx","markdown":"x"}""") }.message shouldContain "escapes"
+            shouldThrow<IllegalArgumentException> { write.execute("""{"path":"linkdir/new.docx","markdown":"x"}""") }.message shouldContain "escapes"
+            shouldThrow<IllegalArgumentException> { edit.execute("""{"path":"linkdir/t.docx","append":"x"}""") }.message shouldContain "escapes"
+            Files.readAllBytes(target) shouldBe before
+            outside.resolve("new.docx").exists() shouldBe false
+        }
+    }
+
+    test("overwriting keeps the file's POSIX permissions") {
+        write.execute("""{"path":"perm.docx","markdown":"a"}""")
+        val file = root.resolve("perm.docx")
+        // Windows has no POSIX permissions; the ACL of the folder applies there.
+        if (Files.getFileStore(file).supportsFileAttributeView("posix")) {
+            Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-r-----"))
+            edit.execute("""{"path":"perm.docx","append":"b"}""")
+            PosixFilePermissions.toString(Files.getPosixFilePermissions(file)) shouldBe "rw-r-----"
+            write.execute("""{"path":"perm.docx","markdown":"c"}""")
+            PosixFilePermissions.toString(Files.getPosixFilePermissions(file)) shouldBe "rw-r-----"
+        }
+    }
+
+    test("reads over 10 MB are refused") {
+        RandomAccessFile(root.resolve("big.xlsx").toFile(), "rw").use { it.setLength(10_000_001) }
+        shouldThrow<IllegalArgumentException> { read.execute("""{"path":"big.xlsx"}""") }.message shouldContain "too large"
+        shouldThrow<IllegalArgumentException> { edit.execute("""{"path":"big.xlsx","set":[{"cell":"A1","value":1}]}""") }.message shouldContain "too large"
+    }
+
+    test("long reads are cut at 100k characters with a note") {
+        // Varied text: a run of one letter trips POI's zip-bomb guard on read.
+        val md = (1..12_000).joinToString("\\n") { "row $it ${it * 7919L % 104_729}" }
+        write.execute("""{"path":"long.docx","markdown":"$md"}""")
+        val text = read.execute("""{"path":"long.docx"}""")
+        text.substringBefore("\n…").length shouldBe 100_000
+        text shouldContain "truncated at 100000 characters"
+    }
+
+    test("a failed write leaves the old file untouched and no temp file behind") {
+        write.execute("""{"path":"keep/k.xlsx","sheets":[{"name":"A","rows":[["old"]]}]}""")
+        val file = root.resolve("keep/k.xlsx")
+        val before = Files.readAllBytes(file)
+        shouldThrow<IllegalArgumentException> { write.execute("""{"path":"keep/k.xlsx","sheets":[{"name":"A"},{"name":"A"}]}""") }
+        val tiny = OfficeWriteTool(root, maxBytes = 100)
+        shouldThrow<IllegalArgumentException> { tiny.execute("""{"path":"keep/k.xlsx","sheets":[{"name":"B","rows":[["new"]]}]}""") }.message shouldContain "Result too large"
+        Files.readAllBytes(file) shouldBe before
+        root.resolve("keep").listDirectoryEntries().map { it.fileName.toString() } shouldBe listOf("k.xlsx")
     }
 })

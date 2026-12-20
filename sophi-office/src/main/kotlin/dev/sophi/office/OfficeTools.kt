@@ -7,6 +7,7 @@ import dev.sophi.core.tools.RiskLevel
 import dev.sophi.core.tools.RuleVerdict
 import dev.sophi.core.tools.Tool
 import dev.sophi.core.tools.classifyPathRisk
+import dev.sophi.core.tools.realInside
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -46,7 +47,7 @@ private fun pathOf(argumentsJson: String): String? =
     runCatching { json.parseToJsonElement(argumentsJson).jsonObject["path"]?.jsonPrimitive?.content }.getOrNull()
 
 /** Shared path handling: resolve inside root, known extension, permission subjects like read_file/write_file. */
-abstract class OfficeTool(protected val root: Path) : Tool {
+abstract class OfficeTool(protected val root: Path, protected val maxBytes: Long) : Tool {
     /** Behind tool_search: three large schemas most turns never need stay out of the prompt. */
     override val deferred = true
     override fun permissionSubjects(argumentsJson: String): List<PermissionSubject>? =
@@ -54,7 +55,8 @@ abstract class OfficeTool(protected val root: Path) : Tool {
 
     protected fun resolve(raw: String): Pair<Path, String> {
         val path = root.resolve(raw).normalize()
-        require(path.startsWith(root)) { "Path escapes working directory: $raw" }
+        // Real path too: a symlink inside the folder must not lead outside it.
+        require(path.startsWith(root) && realInside(root, path)) { "Path escapes working directory: $raw" }
         val ext = path.extension.lowercase()
         require(ext !in setOf("doc", "xls", "ppt")) { "$raw is an older binary Office file; save it as .${ext}x first" }
         require(ext in setOf("docx", "xlsx", "pptx")) { "Only .docx, .xlsx or .pptx files: $raw" }
@@ -64,13 +66,13 @@ abstract class OfficeTool(protected val root: Path) : Tool {
     protected fun existing(raw: String): Pair<Path, String> {
         val (path, ext) = resolve(raw)
         require(path.isRegularFile()) { "File not found: $raw" }
-        require(path.fileSize() <= MAX_FILE_BYTES) { "File too large (max $MAX_FILE_BYTES bytes): $raw" }
+        require(path.fileSize() <= maxBytes) { "File too large (max $maxBytes bytes): $raw" }
         return path to ext
     }
 }
 
 /** For write and edit: DESTRUCTIVE like write_file, so the round is checkpointed and /undo restores the file. */
-abstract class OfficeWritingTool(root: Path) : OfficeTool(root) {
+abstract class OfficeWritingTool(root: Path, maxBytes: Long) : OfficeTool(root, maxBytes) {
     override fun riskLevel(argumentsJson: String) = RiskLevel.DESTRUCTIVE
     override fun effects(argumentsJson: String) = setOf(EffectKind.WRITES)
     override fun ruleVerdict(argumentsJson: String): RuleVerdict =
@@ -81,8 +83,12 @@ abstract class OfficeWritingTool(root: Path) : OfficeTool(root) {
         path.parent?.let(Files::createDirectories)
         val tmp = Files.createTempFile(path.parent, ".${path.fileName}", ".tmp")
         try {
+            // The temp file is 0600; an overwrite keeps the old file's mode (POSIX only, Windows keeps the folder's ACL).
+            if (path.exists() && Files.getFileStore(tmp).supportsFileAttributeView("posix")) {
+                Files.setPosixFilePermissions(tmp, Files.getPosixFilePermissions(path))
+            }
             tmp.outputStream().use(write)
-            require(tmp.fileSize() <= MAX_FILE_BYTES) { "Result too large (max $MAX_FILE_BYTES bytes): ${root.relativize(path)}" }
+            require(tmp.fileSize() <= maxBytes) { "Result too large (max $maxBytes bytes): ${root.relativize(path)}" }
             runCatching { Files.move(tmp, path, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE) }
                 .getOrElse { Files.move(tmp, path, StandardCopyOption.REPLACE_EXISTING) }
         } finally {
@@ -94,7 +100,7 @@ abstract class OfficeWritingTool(root: Path) : OfficeTool(root) {
 @Serializable
 private data class ReadArgs(val path: String, val sheet: String? = null, val range: String? = null)
 
-class OfficeReadTool(root: Path = Paths.get("").toAbsolutePath()) : OfficeTool(root) {
+class OfficeReadTool(root: Path = Paths.get("").toAbsolutePath(), maxBytes: Long = MAX_FILE_BYTES) : OfficeTool(root, maxBytes) {
     override val name = "office_read"
     override val description = "Read a Word (.docx), Excel (.xlsx) or PowerPoint (.pptx) file in the working directory. " +
         "docx: text as Markdown with tables. xlsx: rows with row numbers and column letters (formulas show value and formula); " +
@@ -134,7 +140,7 @@ private fun JsonElement.toCellValue(): Any? = when {
     else -> booleanOrNull ?: longOrNull ?: doubleOrNull ?: content
 }
 
-class OfficeWriteTool(root: Path = Paths.get("").toAbsolutePath()) : OfficeWritingTool(root) {
+class OfficeWriteTool(root: Path = Paths.get("").toAbsolutePath(), maxBytes: Long = MAX_FILE_BYTES) : OfficeWritingTool(root, maxBytes) {
     override val name = "office_write"
     override val description = "Create or replace a Word, Excel or PowerPoint file in the working directory. " +
         ".docx from markdown (# headings, - bullets, 1. items, **bold**, | pipe | tables |); " +
@@ -187,7 +193,7 @@ private data class EditArgs(
     val replace: List<ReplaceArg> = emptyList(),
 )
 
-class OfficeEditTool(root: Path = Paths.get("").toAbsolutePath()) : OfficeWritingTool(root) {
+class OfficeEditTool(root: Path = Paths.get("").toAbsolutePath(), maxBytes: Long = MAX_FILE_BYTES) : OfficeWritingTool(root, maxBytes) {
     override val name = "office_edit"
     override val description = "Change an existing Word or Excel file in the working directory. " +
         ".xlsx: 'set' cells on 'sheet' (default first sheet; \"=…\" is a formula), 'add_sheet' with optional rows. " +
