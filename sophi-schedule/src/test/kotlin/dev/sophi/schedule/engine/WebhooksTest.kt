@@ -51,6 +51,26 @@ class WebhooksTest : FunSpec({
         }
     }
 
+    test("a blank secret never validates (and doesn't throw)") {
+        val body = "hi".toByteArray()
+        webhookSignatureValid("", body, "sha256=" + "0".repeat(64)) shouldBe false
+        webhookSignatureValid("  ", body, "sha256=" + sign("  ", body)) shouldBe false
+    }
+
+    test("a secret file left empty by a crash is replaced with a new secret, not used") {
+        val secrets = WebhookSecrets(tempdir().toPath())
+        val file = secrets.path("task_1")
+        Files.createDirectories(file.parent)
+        Files.createFile(file)
+        val secret = secrets.secretFor("task_1")
+        (secret.length >= 64) shouldBe true
+        secrets.secretFor("task_1") shouldBe secret
+        Files.readString(file).trim() shouldBe secret
+        if (file.fileSystem.supportedFileAttributeViews().contains("posix")) {
+            PosixFilePermissions.toString(Files.getPosixFilePermissions(file)) shouldBe "rw-------"
+        }
+    }
+
     test("a task id that isn't a plain id can't name a file outside the folder") {
         val secrets = WebhookSecrets(tempdir().toPath())
         runCatching { secrets.path("../evil") }.isFailure shouldBe true

@@ -1,9 +1,9 @@
 package dev.sophi.schedule.engine
 
 import dev.sophi.core.tools.fenceAsData
-import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.PosixFilePermissions
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -16,6 +16,7 @@ const val SOPHI_SIGNATURE_HEADER = "X-Sophi-Signature"
 
 /** True when [header] is the HMAC-SHA256 of [body] under [secret]; compared in constant time. */
 fun webhookSignatureValid(secret: String, body: ByteArray, header: String?): Boolean {
+    if (secret.isBlank()) return false
     val hex = header?.trim()?.let { if ('=' in it) it.substringAfter("sha256=", "") else it }?.lowercase() ?: return false
     if (hex.length != 64 || hex.any { it !in "0123456789abcdef" }) return false
     val expected = Mac.getInstance("HmacSHA256").apply { init(SecretKeySpec(secret.toByteArray(), "HmacSHA256")) }.doFinal(body)
@@ -34,22 +35,29 @@ class WebhookSecrets(private val dir: Path) {
         return dir.resolve("$taskId.secret")
     }
 
+    /** Written to a temp file and moved into place, so a crash or full disk never leaves an empty secret behind. */
     @Synchronized
     fun secretFor(taskId: String): String {
         val file = path(taskId)
-        if (Files.exists(file)) return Files.readString(file).trim()
+        read(file)?.let { return it }
         Files.createDirectories(dir)
-        val secret = ByteArray(32).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
-        try {
-            Files.createFile(file, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")))
+        val tmp = try {
+            Files.createTempFile(dir, "$taskId.", ".tmp", PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")))
         } catch (_: UnsupportedOperationException) {
-            Files.createFile(file) // Not a POSIX file system (Windows): the user profile's ACLs already apply.
-        } catch (_: FileAlreadyExistsException) {
-            return Files.readString(file).trim() // another process made it first
+            Files.createTempFile(dir, "$taskId.", ".tmp") // Not a POSIX file system (Windows): the user profile's ACLs already apply.
         }
-        Files.writeString(file, secret)
-        return secret
+        try {
+            Files.writeString(tmp, ByteArray(32).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) })
+            Files.move(tmp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        } finally {
+            Files.deleteIfExists(tmp)
+        }
+        // ponytail: two processes racing here both write; the last move wins and the server reads the file on every call.
+        return read(file) ?: error("webhook secret for $taskId could not be saved")
     }
+
+    private fun read(file: Path): String? =
+        runCatching { Files.readString(file).trim() }.getOrNull()?.takeIf { it.isNotBlank() }
 }
 
 /** At most [maxPerWindow] accepted calls per task in any [windowMs]. ponytail: in memory, so a daemon restart forgets. */
