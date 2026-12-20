@@ -44,6 +44,19 @@ const rows = Array.from({ length: 2000 }, (_, i) => [i === 1999 ? '1' : `=A${i +
 const deep = engine.evaluate({ columns: [{ name: 'n' }], rows });
 if (deep[0][0]?.v !== '#DEPTH' || deep[1999][0]?.v !== 1) failures.push(`depth: got ${JSON.stringify(deep[0][0])}`);
 
+// Too deep inside one formula: a parse problem, not a stack overflow; and a chain of deep cells stops at #DEPTH.
+for (const f of ['=' + '('.repeat(20000) + '1' + ')'.repeat(20000), '=' + '-'.repeat(40000) + '1', '=1' + '+1'.repeat(45000)]) {
+  try { if (engine.problem(f) == null) failures.push(`nesting: ${f.slice(0, 20)}... was accepted`); } catch (e) { failures.push(`nesting: ${f.slice(0, 20)}... threw ${e}`); }
+}
+{
+  const n = engine.MAX_OPERATORS / 2;
+  const chain = Array.from({ length: 600 }, (_, i) => [i === 599 ? '1' : `=${'(-'.repeat(n)}A${i + 3}${')'.repeat(n)}`]);
+  try {
+    const got = engine.evaluate({ columns: [{ name: 'n' }], rows: chain })[0][0];
+    if (got?.v !== '#DEPTH') failures.push(`deep chain: got ${JSON.stringify(got)}`);
+  } catch (e) { failures.push(`deep chain threw ${e}`); }
+}
+
 // Refs move with rows and columns put in or taken out (the page's editor; SoPhi sends whole sheets).
 const shifts = [
   ['=SUM(B2:B9)+B10', 'row', 5, 1, '=SUM(B2:B10)+B11'],

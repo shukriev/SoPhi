@@ -6,7 +6,7 @@ import java.math.RoundingMode
 import kotlin.math.abs
 import kotlin.math.pow
 
-/** A computed cell. [Err] codes: #CYCLE #REF #DIV0 #NAME #VALUE #NUM, and #DEPTH for a chain over [MAX_DEPTH] cells. */
+/** A computed cell. [Err] codes: #CYCLE #REF #DIV0 #NAME #VALUE #NUM, and #DEPTH for a chain over [MAX_DEPTH] cells or an evaluation too deep. */
 sealed interface CellValue {
     data class Num(val v: Double) : CellValue
     data class Text(val v: String) : CellValue
@@ -17,6 +17,12 @@ sealed interface CellValue {
 
 /** How many cells deep one formula may reach through others before it gives #DEPTH (keeps the stack bounded). */
 const val MAX_DEPTH = 500
+
+/** How many operators, signs, brackets and functions one formula may hold (keeps parsing and evaluation bounded). */
+const val MAX_OPERATORS = 250
+
+/** How deep one evaluation may go, across cells and inside formulas, before it gives #DEPTH. */
+private const val MAX_EVAL_DEPTH = 1000
 
 private val NUMBER = Regex("^[+-]?(\\d+(\\.\\d*)?|\\.\\d+)([eE][+-]?\\d+)?$")
 private val CELL = Regex("^\\$?([A-Za-z]{1,3})\\$?(\\d+)$")
@@ -68,6 +74,7 @@ private class ParseError(val code: String, message: String) : Exception(message)
 
 private class Parser(private val s: String) {
     private var i = 0
+    private var ops = 0
 
     fun parse(): Expr {
         val e = compare()
@@ -80,28 +87,31 @@ private class Parser(private val s: String) {
     private fun skip() { while (i < s.length && s[i] == ' ') i++ }
     private fun peek(vararg ops: String): String? { skip(); return ops.firstOrNull { s.startsWith(it, i) } }
     private fun eat(vararg ops: String): String? = peek(*ops)?.also { i += it.length }
+    private fun op(o: String?): String? = o?.also {
+        if (++ops > MAX_OPERATORS) fail("the formula has over $MAX_OPERATORS operators, brackets and functions; split it over more cells")
+    }
 
     private fun compare(): Expr {
         var a = concat()
-        while (true) a = Expr.Bin(eat("<>", "<=", ">=", "=", "<", ">") ?: return a, a, concat())
+        while (true) a = Expr.Bin(op(eat("<>", "<=", ">=", "=", "<", ">")) ?: return a, a, concat())
     }
     private fun concat(): Expr {
         var a = add()
-        while (true) a = Expr.Bin(eat("&") ?: return a, a, add())
+        while (true) a = Expr.Bin(op(eat("&")) ?: return a, a, add())
     }
     private fun add(): Expr {
         var a = mul()
-        while (true) a = Expr.Bin(eat("+", "-") ?: return a, a, mul())
+        while (true) a = Expr.Bin(op(eat("+", "-")) ?: return a, a, mul())
     }
     private fun mul(): Expr {
         var a = pow()
-        while (true) a = Expr.Bin(eat("*", "/") ?: return a, a, pow())
+        while (true) a = Expr.Bin(op(eat("*", "/")) ?: return a, a, pow())
     }
     private fun pow(): Expr {
         var a = unary()
-        while (true) a = Expr.Bin(eat("^") ?: return a, a, unary())
+        while (true) a = Expr.Bin(op(eat("^")) ?: return a, a, unary())
     }
-    private fun unary(): Expr = when (eat("-", "+")) {
+    private fun unary(): Expr = when (op(eat("-", "+"))) {
         "-" -> Expr.Neg(unary())
         "+" -> unary()
         else -> primary()
@@ -112,6 +122,7 @@ private class Parser(private val s: String) {
         if (i >= s.length) fail("the formula ends too early")
         val c = s[i]
         if (c == '(') {
+            op("(")
             i++
             val e = compare()
             if (eat(")") == null) fail("a \"(\" is not closed")
@@ -139,7 +150,7 @@ private class Parser(private val s: String) {
         if (c.isLetter() || c == '$') {
             val word = Regex("[\$A-Za-z][\$A-Za-z0-9_.]*").matchAt(s, i)!!.value
             i += word.length
-            if (peek("(") != null) return call(word.uppercase())
+            if (op(peek("(")) != null) return call(word.uppercase())
             val at = cellAt(word)
             if (at != null) {
                 if (eat(":") == null) return Expr.Ref(at.first, at.second)
@@ -193,6 +204,7 @@ private class Evaluator(private val sheet: Sheet) {
     private val memo = HashMap<Pair<Int, Int>, CellValue>()
     private val stack = ArrayList<Pair<Int, Int>>()
     private val inCycle = HashSet<Pair<Int, Int>>()
+    private var depth = 0
 
     fun all(): List<List<CellValue>> = sheet.rows.indices.map { r -> (0 until width).map { c -> cell(c, r + 2) } }
 
@@ -226,13 +238,21 @@ private class Evaluator(private val sheet: Sheet) {
 
     private fun inSheet(col: Int, row: Int) = col in 0 until width && row in 1..height
 
-    private fun value(e: Expr): CellValue = when (e) {
-        is Expr.Lit -> e.v
-        is Expr.Ref -> if (inSheet(e.col, e.row)) cell(e.col, e.row) else CellValue.Err("#REF")
-        is Expr.Range -> CellValue.Err("#VALUE")
-        is Expr.Neg -> when (val v = num(value(e.e))) { is CellValue.Num -> CellValue.Num(-v.v); else -> v }
-        is Expr.Bin -> binary(e)
-        is Expr.Call -> call(e)
+    private fun value(e: Expr): CellValue {
+        if (depth >= MAX_EVAL_DEPTH) return CellValue.Err("#DEPTH")
+        depth++
+        try {
+            return when (e) {
+                is Expr.Lit -> e.v
+                is Expr.Ref -> if (inSheet(e.col, e.row)) cell(e.col, e.row) else CellValue.Err("#REF")
+                is Expr.Range -> CellValue.Err("#VALUE")
+                is Expr.Neg -> when (val v = num(value(e.e))) { is CellValue.Num -> CellValue.Num(-v.v); else -> v }
+                is Expr.Bin -> binary(e)
+                is Expr.Call -> call(e)
+            }
+        } finally {
+            depth--
+        }
     }
 
     private fun num(v: CellValue): CellValue = when (v) {

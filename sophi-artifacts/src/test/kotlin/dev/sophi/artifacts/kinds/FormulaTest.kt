@@ -2,6 +2,7 @@ package dev.sophi.artifacts.kinds
 
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.core.test.Enabled
+import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.types.shouldBeInstanceOf
 import kotlinx.serialization.json.Json
@@ -71,6 +72,20 @@ class FormulaTest : FunSpec({
         val values = Formula.evaluate(Sheet(listOf(Column("n")), rows))
         values[0][0].shouldBeInstanceOf<CellValue.Err>().code shouldBe "#DEPTH"
         values[1999][0] shouldBe CellValue.Num(1.0)
+    }
+
+    test("a formula nested or chained too deep is a parse problem, not a stack overflow") {
+        Formula.problem("=" + "(".repeat(20_000) + "1" + ")".repeat(20_000)).shouldNotBeNull()
+        Formula.problem("=" + "-".repeat(40_000) + "1").shouldNotBeNull()
+        Formula.problem("=1" + "+1".repeat(45_000)).shouldNotBeNull()
+        Formula.problem("=" + "(".repeat(MAX_OPERATORS) + "1" + ")".repeat(MAX_OPERATORS)) shouldBe null
+    }
+
+    test("a chain of cells each as deep as allowed gives #DEPTH, not a stack overflow") {
+        val n = MAX_OPERATORS / 2 // "(-" is two operators: each cell is as deep as one may be
+        val rows = (2..601).map { r -> listOf(if (r == 601) "1" else "=" + "(-".repeat(n) + "A${r + 1}" + ")".repeat(n)) }
+        Formula.problem(rows[0][0]) shouldBe null
+        Formula.evaluate(Sheet(listOf(Column("n")), rows))[0][0].shouldBeInstanceOf<CellValue.Err>().code shouldBe "#DEPTH"
     }
 
     // CI on Linux and Windows has node; a machine without it skips this with the reason.

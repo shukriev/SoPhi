@@ -162,6 +162,15 @@
     {"text": "12%", "currency": false, "expect": null},
     {"text": "abc", "currency": false, "expect": null},
     {"text": "", "currency": false, "expect": null},
-    {"text": "=1+2", "currency": false, "expect": null}
+    {"text": "=1+2", "currency": false, "expect": null},
+    {"text": "+44 20 7946 0958", "currency": false, "expect": null},
+    {"text": "20 7946 0958", "currency": false, "expect": null},
+    {"text": "1 2 3", "currency": false, "expect": null},
+    {"text": "12'34", "currency": false, "expect": null},
+    {"text": "'0123", "currency": false, "expect": null},
+    {"text": "1 234 567", "currency": false, "expect": "1234567"},
+    {"text": " 12 ", "currency": false, "expect": "12"},
+    {"text": "1'234'567.50", "currency": false, "expect": "1234567.50"},
+    {"text": "- 1 234", "currency": false, "expect": "-1234"}
   ]
 }

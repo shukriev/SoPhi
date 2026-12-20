@@ -2,11 +2,16 @@
 // (formula-golden.json), so the two can't drift. Values: {t:'n'|'s'|'b'|'e', v} or null for an empty cell.
 
 export const MAX_DEPTH = 500;
+export const MAX_OPERATORS = 250;
+const MAX_EVAL_DEPTH = 1000;
 
 const NUMBER = /^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$/;
 const CELL = /^\$?([A-Za-z]{1,3})\$?(\d+)$/;
 const FUNCTIONS = { SUM: [1, 255], AVERAGE: [1, 255], MIN: [1, 255], MAX: [1, 255], COUNT: [1, 255], COUNTA: [1, 255], ROUND: [2, 2], IF: [2, 3], ABS: [1, 1] };
 const CURRENCY = '€$£¥';
+const SPACES = ' \u00a0\u202f';
+const SPACE_GROUPED = /^\d{1,3}([ \u00a0\u202f'])\d{3}(\1\d{3})*([.,]\d+)?$/;
+const trim = (s) => { let a = 0; let b = s.length; while (a < b && SPACES.includes(s[a])) a++; while (b > a && SPACES.includes(s[b - 1])) b--; return s.slice(a, b); };
 
 const num = (v) => ({ t: 'n', v });
 const err = (v) => ({ t: 'e', v });
@@ -33,13 +38,16 @@ export function numText(x) {
 
 /** The cell import rule; see canonicalNumber in Sheet.kt. */
 export function canonicalNumber(text, currency) {
-  let s = [...text].filter((c) => c !== ' ' && c !== '\u00a0' && c !== '\u202f' && c !== "'").join('');
+  let s = trim(text);
   const sign = s.startsWith('-') ? '-' : '';
-  if (s.startsWith('-') || s.startsWith('+')) s = s.slice(1);
+  if (s.startsWith('-') || s.startsWith('+')) s = trim(s.slice(1));
   if (currency && s) {
     if (CURRENCY.includes(s[0])) s = s.slice(1);
     else if (CURRENCY.includes(s[s.length - 1])) s = s.slice(0, -1);
+    s = trim(s);
   }
+  const g = SPACE_GROUPED.exec(s);
+  if (g) return sign + s.split(g[1]).join('').replace(',', '.');
   if (NUMBER.test(s) && s[0] !== '+' && s[0] !== '-') return sign + s;
   if (!/^\d[\d.,]*\d$/.test(s)) return null;
   const count = (ch) => s.split(ch).length - 1;
@@ -69,22 +77,27 @@ class ParseError extends Error {
 function parse(formula) {
   const s = formula.replace(/^=/, '');
   let i = 0;
+  let ops = 0;
   const fail = (msg, code = '#VALUE') => { throw new ParseError(code, msg); };
   const skip = () => { while (i < s.length && s[i] === ' ') i++; };
   const peek = (...ops) => { skip(); return ops.find((o) => s.startsWith(o, i)) ?? null; };
   const eat = (...ops) => { const o = peek(...ops); if (o) i += o.length; return o; };
+  const op = (o) => {
+    if (o && ++ops > MAX_OPERATORS) fail(`the formula has over ${MAX_OPERATORS} operators, brackets and functions; split it over more cells`);
+    return o;
+  };
   const at = (re) => { re.lastIndex = i; const m = re.exec(s); return m && m.index === i ? m[0] : null; };
 
   function left(next, ops) {
     return () => {
       let a = next();
-      for (;;) { const op = eat(...ops); if (!op) return a; a = { k: 'bin', op, a, b: next() }; }
+      for (;;) { const o = op(eat(...ops)); if (!o) return a; a = { k: 'bin', op: o, a, b: next() }; }
     };
   }
   function unary() {
-    const op = eat('-', '+');
-    if (op === '-') return { k: 'neg', e: unary() };
-    if (op === '+') return unary();
+    const sign = op(eat('-', '+'));
+    if (sign === '-') return { k: 'neg', e: unary() };
+    if (sign === '+') return unary();
     return primary();
   }
   const pow = left(unary, ['^']);
@@ -111,6 +124,7 @@ function parse(formula) {
     if (i >= s.length) fail('the formula ends too early');
     const c = s[i];
     if (c === '(') {
+      op('(');
       i++;
       const e = compare();
       if (!eat(')')) fail('a "(" is not closed');
@@ -138,7 +152,7 @@ function parse(formula) {
     if (/[$A-Za-z]/.test(c)) {
       const word = at(/[$A-Za-z][$A-Za-z0-9_.]*/y);
       i += word.length;
-      if (peek('(')) return call(word.toUpperCase());
+      if (op(peek('('))) return call(word.toUpperCase());
       const ref = cellAt(word);
       if (ref) {
         if (!eat(':')) return { k: 'ref', col: ref.col, row: ref.row };
@@ -184,6 +198,7 @@ export function evaluate(sheet) {
   const memo = new Map();
   const stack = [];
   const inCycle = new Set();
+  let depth = 0;
   const inSheet = (c, r) => c >= 0 && c < width && r >= 1 && r <= height;
 
   function cell(col, row) {
@@ -238,6 +253,12 @@ export function evaluate(sheet) {
   }
 
   function value(e) {
+    if (depth >= MAX_EVAL_DEPTH) return err('#DEPTH');
+    depth++;
+    try { return value1(e); } finally { depth--; }
+  }
+
+  function value1(e) {
     switch (e.k) {
       case 'lit': return e.v;
       case 'ref': return inSheet(e.col, e.row) ? cell(e.col, e.row) : err('#REF');

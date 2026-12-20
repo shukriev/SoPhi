@@ -18,21 +18,26 @@ const val MAX_SHEET_BYTES = 100 * 1024
 private val CANONICAL = Regex("^[+-]?(\\d+(\\.\\d*)?|\\.\\d+)([eE][+-]?\\d+)?$")
 private val SEPARATED = Regex("^\\d[\\d.,]*\\d$")
 private const val CURRENCY = "€$£¥"
+private const val SPACES = " \u00a0\u202f"
+private val SPACE_GROUPED = Regex("^\\d{1,3}([ \u00a0\u202f'])\\d{3}(\\1\\d{3})*([.,]\\d+)?$")
 
 /**
  * The cell import rule: [text] as a canonical number ("1234.5"), or null when it isn't one. Spaces (also no-break and
  * narrow no-break) and `'` are digit grouping. With both `.` and `,`, the last one is the decimal mark. With only `,`:
  * one comma not followed by exactly three digits is a decimal comma ("1,5"), otherwise commas group ("1,234" is
- * 1234). Several dots group ("1.234.567"); one dot is a decimal point. Grouped digits come in threes. With [currency],
- * one €, $, £ or ¥ before or after the number is dropped. Percentages are not numbers here.
+ * 1234). Several dots group ("1.234.567"); one dot is a decimal point. Grouped digits come in threes, so a phone
+ * number ("+44 20 7946 0958") stays text, as does anything starting with `'`. Spaces around the number and its sign
+ * are dropped. With [currency], one €, $, £ or ¥ before or after the number is dropped. Percentages are not numbers.
  */
 fun canonicalNumber(text: String, currency: Boolean): String? {
-    var s = text.filterNot { it == ' ' || it == '\u00a0' || it == '\u202f' || it == '\'' }
+    var s = text.trim { it in SPACES }
     val sign = if (s.startsWith("-")) "-" else ""
-    if (s.startsWith("-") || s.startsWith("+")) s = s.drop(1)
+    if (s.startsWith("-") || s.startsWith("+")) s = s.drop(1).trimStart { it in SPACES }
     if (currency && s.isNotEmpty()) {
         if (s.first() in CURRENCY) s = s.drop(1) else if (s.last() in CURRENCY) s = s.dropLast(1)
+        s = s.trim { it in SPACES }
     }
+    SPACE_GROUPED.matchEntire(s)?.let { m -> return sign + s.replace(m.groupValues[1], "").replace(',', '.') }
     if (CANONICAL.matches(s) && s[0] != '+' && s[0] != '-') return sign + s
     if (!SEPARATED.matches(s)) return null
     val dots = s.count { it == '.' }
