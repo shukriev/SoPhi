@@ -158,7 +158,10 @@ fun XSSFWorkbook.addSheetRows(name: String, rows: List<List<Any?>>) {
  * One block per sheet ([sheet] = only that one): a header of column letters, then each non-empty row as
  * `rowNumber<TAB>cells…`. Formulas show their value and the formula. [range] is A1 notation, e.g. `B2:D10`.
  */
-fun readXlsx(input: InputStream, sheet: String? = null, range: String? = null): String = XSSFWorkbook(input).use { wb ->
+fun readXlsx(input: InputStream, sheet: String? = null, range: String? = null): String = xlsxSheets(input, sheet, range).joinToString("\n\n")
+
+/** [readXlsx]'s sheet blocks, one string each. */
+fun xlsxSheets(input: InputStream, sheet: String? = null, range: String? = null): List<String> = XSSFWorkbook(input).use { wb ->
     val fmt = DataFormatter()
     val eval = wb.creationHelper.createFormulaEvaluator()
     val sheets = if (sheet == null) wb.toList() else listOf(wb.getSheet(sheet)
@@ -169,7 +172,7 @@ fun readXlsx(input: InputStream, sheet: String? = null, range: String? = null): 
             "${runCatching { fmt.formatCellValue(c, eval) }.getOrDefault("?")} (=${c.cellFormula})"
         else -> fmt.formatCellValue(c)
     }
-    sheets.joinToString("\n\n") { s ->
+    sheets.map { s ->
         val area = range?.let { CellRangeAddress.valueOf(it) }
         val firstRow = area?.firstRow ?: s.firstRowNum.coerceAtLeast(0)
         val lastRow = area?.lastRow ?: s.lastRowNum

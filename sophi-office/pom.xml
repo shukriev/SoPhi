@@ -41,6 +41,12 @@
                 </exclusion>
             </exclusions>
         </dependency>
+        <!-- Apache-2.0 (with fontbox, pdfbox-io, commons-logging): PDF text for knowledge stores. -->
+        <dependency>
+            <groupId>org.apache.pdfbox</groupId>
+            <artifactId>pdfbox</artifactId>
+            <version>3.0.2</version>
+        </dependency>
         <!-- POI logs through log4j-api; send it to slf4j like the rest of SoPhi (else it warns on stderr). -->
         <dependency>
             <groupId>org.apache.logging.log4j</groupId>
