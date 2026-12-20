@@ -199,6 +199,20 @@ class ScheduleWiringTest : FunSpec({
         (runtime.checkpointStore != null) shouldBe true
     }
 
+    test("run_tournament asks the model through the runtime's metered provider, so its calls are counted") {
+        val runtime = buildScheduleEngine(
+            resolved = ResolvedProvider("claude", null, "m", 100_000, null, emptyList()), apiKeyOption = "test-key",
+            scheduleDir = createTempDirectory("schedule-test"), sessionsDir = createTempDirectory("sessions-test"),
+            agentsDir = createTempDirectory("agents-test"), braveApiKeyOption = null
+        ).runtime
+        // Both private to sophi-sdk: read them reflectively rather than widen the API for a test.
+        fun Any.field(name: String): Any? = javaClass.getDeclaredField(name).apply { isAccessible = true }.get(this)
+        val registry = runtime.field("toolRegistry") as dev.sophi.core.tools.ToolRegistry
+        val tournamentProvider = registry.get("run_tournament").field("provider")
+        (tournamentProvider is dev.sophi.sdk.MeteredProvider) shouldBe true
+        (tournamentProvider === runtime.provider) shouldBe true
+    }
+
     test("a scheduler started in the home folder says its runs can't be undone") {
         val warnings = mutableListOf<String>()
         buildScheduleEngine(
