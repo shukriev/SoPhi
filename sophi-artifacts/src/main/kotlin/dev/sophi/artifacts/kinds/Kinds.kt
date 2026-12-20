@@ -22,7 +22,7 @@ object Kinds {
     fun check(kind: Kind, raw: JsonElement, isDiagram: (String) -> Boolean): Checked = when (kind) {
         Kind.PAGE -> page(raw)
         Kind.DIAGRAM -> structured(raw, Diagram.serializer(), "diagram") { raw ->
-            val d = raw.topLevelGroupsCleared()
+            val d = raw.lenient()
             d.problems() to { json.encodeToString(Diagram.serializer(), d.withDefaults()) }
         }
         Kind.DECK -> structured(raw, Deck.serializer(), "deck") { d ->

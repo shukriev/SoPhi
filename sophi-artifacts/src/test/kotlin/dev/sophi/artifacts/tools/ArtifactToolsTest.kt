@@ -136,7 +136,7 @@ class ArtifactToolsTest : FunSpec({
         val t = Rig().tool("artifact_create")
         val text = t.description + t.parametersJson
         text shouldContain "omit parent for a top-level group"
-        text shouldContain "every node in a group sets group"
+        text shouldContain "list its node ids in nodes"
         text shouldContain "diamond"
         text shouldContain "yes/no"
         text shouldContain "architecture"

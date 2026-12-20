@@ -55,8 +55,8 @@ private const val KINDS_HELP =
     "diagram: boxes and arrows. flowchart: steps; a decision is shape diamond with yes/no edge labels, e.g. " +
         "nodes [{\"id\":\"paid\",\"label\":\"Paid?\",\"shape\":\"diamond\"},...], edges [{\"from\":\"paid\",\"to\":\"ship\",\"label\":\"yes\"}," +
         "{\"from\":\"paid\",\"to\":\"remind\",\"label\":\"no\"}]. architecture: systems in groups; omit parent for a top-level " +
-        "group; every node in a group sets group, e.g. groups [{\"id\":\"cloud\",\"label\":\"Cloud\"}], nodes [{\"id\":\"api\"," +
-        "\"label\":\"API\",\"group\":\"cloud\"},{\"id\":\"db\",\"label\":\"DB\",\"group\":\"cloud\",\"shape\":\"cylinder\"}]. " +
+        "group; every group must list its node ids in nodes, e.g. nodes [{\"id\":\"api\",\"label\":\"API\"},{\"id\":\"db\"," +
+        "\"label\":\"DB\",\"shape\":\"cylinder\"}], groups [{\"id\":\"cloud\",\"label\":\"Cloud\",\"nodes\":[\"api\",\"db\"]}]. " +
         "mindmap: ideas around one root. deck: slides; set theme (light or dark) as asked; a diagram slide uses the id " +
         "returned by an earlier artifact_create. page: free HTML when neither fits (no network)."
 
@@ -71,7 +71,8 @@ private const val DIAGRAM_SCHEMA = """{"type":"object","properties":{
   "edges":{"type":"array","items":{"type":"object","properties":{
     "from":{"type":"string"},"to":{"type":"string"},"label":{"type":"string"}},"required":["from","to"]}},
   "groups":{"type":"array","items":{"type":"object","properties":{
-    "id":{"type":"string"},"label":{"type":"string"},"parent":{"type":"string","description":"group id"}},"required":["id","label"]}}},
+    "id":{"type":"string"},"label":{"type":"string"},"parent":{"type":"string","description":"group id"},
+    "nodes":{"type":"array","items":{"type":"string"},"description":"ids of the nodes inside"}},"required":["id","label","nodes"]}}},
   "required":["type","nodes"]}"""
 
 private const val DECK_SCHEMA = """{"type":"object","properties":{

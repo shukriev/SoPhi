@@ -18,7 +18,7 @@ data class Node(val id: String, val label: String, val group: String? = null, va
 data class Edge(val from: String, val to: String, val label: String? = null)
 
 @Serializable
-data class Group(val id: String, val label: String, val parent: String? = null)
+data class Group(val id: String, val label: String, val parent: String? = null, val nodes: List<String>? = null)
 
 val DIAGRAM_TYPES = listOf("flowchart", "architecture", "mindmap")
 val DIAGRAM_DIRECTIONS = listOf("TB", "LR")
@@ -27,13 +27,32 @@ private val ITEM_ID = Regex("^[A-Za-z0-9_-]{1,40}$")
 
 private val NO_PARENT = setOf("", "none", "root", "null")
 
-/** Models write `"parent": ""`, `"none"` or `"root"` for a top-level group; read those as no parent (unless a group has that id). */
-internal fun Diagram.topLevelGroupsCleared(): Diagram {
+/**
+ * Lenient reading of what small models write: `"parent": ""`, `"none"` or `"root"` means a top-level group (unless a
+ * group has that id), and a group may list its node ids in `nodes` instead of each node naming its `group`. A node
+ * listed in an outer and an inner group sits in the inner one; any other clash is left for [problems] to report.
+ */
+internal fun Diagram.lenient(): Diagram {
     val ids = groups.map { it.id }.toSet()
-    return copy(groups = groups.map { g ->
+    val gs = groups.map { g ->
         val p = g.parent?.trim() ?: return@map g
         if (p !in ids && p.lowercase() in NO_PARENT) g.copy(parent = null) else g
-    })
+    }
+    val cleared = copy(groups = gs)
+    return cleared.copy(nodes = nodes.map { n -> cleared.homeOf(n)?.let { n.copy(group = it) } ?: n })
+}
+
+/** The groups a node is put in, by its own `group` or a group's `nodes`. */
+private fun Diagram.candidates(n: Node): List<String> =
+    (listOfNotNull(n.group) + groups.filter { n.id in it.nodes.orEmpty() }.map { it.id }).distinct()
+
+/** The one group a node sits in: its only candidate, or the innermost when the candidates nest. */
+private fun Diagram.homeOf(n: Node): String? {
+    val c = candidates(n)
+    if (c.size <= 1) return c.firstOrNull()
+    val parents = groups.associate { it.id to it.parent }
+    fun ancestors(id: String) = generateSequence(parents[id]) { parents[it] }.take(groups.size).toSet()
+    return c.firstOrNull { inner -> (c - inner).all { it in ancestors(inner) } }
 }
 
 /** Every rule a diagram breaks, in order; the caller caps the list. */
@@ -65,10 +84,15 @@ internal fun Diagram.problems(): List<String> = buildList {
         while (at != null && at != g.id && steps++ <= groups.size) at = groupIds[at]?.parent
         if (at == g.id) add("group \"${g.id}\": parents form a cycle")
     }
+    for (g in groups) g.nodes.orEmpty().filter { it !in nodeIds }.forEach { add("group \"${g.id}\": node \"$it\" does not exist") }
+    for (n in nodes) {
+        val c = candidates(n)
+        if (c.size > 1 && homeOf(n) == null) add("node \"${n.id}\" is listed in two groups: ${c.joinToString()}")
+    }
     // An empty box is what a model draws when it forgets `group` on the nodes; say how to fill it.
     val used = nodes.mapNotNull { it.group }.toSet() + groups.mapNotNull { it.parent }
     groups.filter { it.id !in used }.forEach {
-        add("group \"${it.id}\" is empty: set \"group\":\"${it.id}\" on the nodes inside it, or drop the group")
+        add("group \"${it.id}\" is empty: list its node ids in \"nodes\", or drop the group")
     }
     for (e in edges) {
         for (end in listOf(e.from, e.to)) {
@@ -99,4 +123,4 @@ internal fun Diagram.problems(): List<String> = buildList {
 }
 
 internal fun Diagram.withDefaults(): Diagram =
-    copy(direction = direction ?: if (type == "mindmap") "LR" else "TB")
+    copy(direction = direction ?: if (type == "mindmap") "LR" else "TB", groups = groups.map { it.copy(nodes = null) })

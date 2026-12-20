@@ -87,9 +87,29 @@ class KindsTest : FunSpec({
             c.canonical shouldBe diagram("""{"type":"architecture","nodes":[{"id":"a","label":"A","group":"g"}],"groups":[{"id":"g","label":"G"}]}""").let { (it as Checked.Ok).canonical }
         }
     }
-    test("an empty group is invalid and says to set group on its nodes") {
+    test("an empty group is invalid and says to list its nodes") {
         invalid(diagram("""{"type":"architecture","nodes":[{"id":"a","label":"A"}],"groups":[{"id":"g","label":"G"}]}"""),
-            "group \"g\" is empty: set \"group\":\"g\" on the nodes inside it")
+            "group \"g\" is empty: list its node ids in \"nodes\"")
+    }
+    test("a group may list its nodes instead; the canonical sets group on each node") {
+        val listed = diagram("""{"type":"architecture","nodes":[{"id":"a","label":"A"},{"id":"b","label":"B"}],
+            "groups":[{"id":"g","label":"G","nodes":["a","b"]}]}""")
+        listed shouldBe diagram("""{"type":"architecture","nodes":[{"id":"a","label":"A","group":"g"},{"id":"b","label":"B","group":"g"}],
+            "groups":[{"id":"g","label":"G"}]}""")
+        listed.shouldBeInstanceOf<Checked.Ok>()
+    }
+    test("a node listed in an outer and an inner group sits in the inner one") {
+        val c = diagram("""{"type":"architecture","nodes":[{"id":"a","label":"A"}],
+            "groups":[{"id":"outer","label":"O","nodes":["a"]},{"id":"kid","label":"K","parent":"outer","nodes":["a"]}]}""")
+        (c as Checked.Ok).canonical shouldContain "\"group\":\"kid\""
+    }
+    test("a node listed in two unrelated groups is invalid") {
+        invalid(diagram("""{"type":"architecture","nodes":[{"id":"a","label":"A"},{"id":"b","label":"B","group":"h"}],
+            "groups":[{"id":"g","label":"G","nodes":["a"]},{"id":"h","label":"H","nodes":["a"]}]}"""), "node \"a\" is listed in two groups: g, h")
+    }
+    test("a group listing an unknown node is invalid") {
+        invalid(diagram("""{"type":"architecture","nodes":[{"id":"a","label":"A","group":"g"}],"groups":[{"id":"g","label":"G","nodes":["zz"]}]}"""),
+            "group \"g\": node \"zz\" does not exist")
     }
     test("a group holding only a child group is not empty") {
         diagram("""{"type":"architecture","nodes":[{"id":"a","label":"A","group":"kid"}],
