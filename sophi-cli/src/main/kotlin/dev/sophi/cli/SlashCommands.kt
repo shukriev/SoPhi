@@ -139,6 +139,9 @@ class SlashHandler(
         output(mcp(action, server))
     }
 
+    /** Prints [text] where slash commands print; for commands the engine runs itself (/side). */
+    fun say(text: String) = output(text)
+
     private fun handleJobs(arg: String?) {
         val jobs = jobs ?: return output("Background jobs aren't available.")
         val words = arg?.split(" ")?.filter { it.isNotBlank() }.orEmpty()

@@ -59,6 +59,28 @@ class TurnController(
     /** Text the user typed during the last turn that never reached the model; "" once read. */
     fun takeDraft(): String = draft.also { draft = "" }
 
+    /**
+     * `/side`: answers [question] in a throwaway session seeded with [main]'s recent context, then deletes it.
+     * [main] gets no turn; only undo records of files the side turn changed, as replay=false entries.
+     */
+    suspend fun runSide(main: AgentSession, question: String): AgentSession {
+        val sessions = runtime.sessionManager
+        val side = sessions.create(parentSessionId = main.id)
+        sideSeed(main.branch()).forEach { side.append(it.role, it.content, it.metadata) }
+        output(paint(Role.F, "side question: SoPhi sees the recent chat, but this is not added to it"))
+        try {
+            val records = sideUndoRecords(runTurn(side, question).branch())
+            if (records.isNotEmpty()) {
+                records.forEach { main.append(dev.sophi.core.session.EntryRole.ASSISTANT, "[side question file changes]", it) }
+                sessions.save(main)
+                output(paint(Role.F, "the side question changed files: /undo puts them back"))
+            }
+        } finally {
+            runCatching { sessions.delete(side.id) }
+        }
+        return main
+    }
+
     suspend fun runTurn(session: AgentSession, userInput: String): AgentSession {
         val inbox = TurnInbox()
         val editor = SteerEditor(inbox)
