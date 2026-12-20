@@ -72,6 +72,16 @@ class ApprovalsTest : FunSpec({
         describe(run, "Morning") shouldBe "Flow Morning: run ${run.id} done"
     }
 
+    test("a scheduled fire gives the run's line when it ends, and throws it when the run failed, so the schedule records a failure") {
+        val r = Rig()
+        val id = r.create()
+        r.approve(id)
+        runBlocking { r.scheduler.fireScheduled(id) } shouldContain "Flow Morning: run run-"
+        r.fx.replies["a"] = ArrayDeque(listOf(Result.failure(IllegalStateException("no network"))))
+        val e = runCatching { runBlocking { r.scheduler.fireScheduled(id) } }.exceptionOrNull()!!
+        e.message shouldContain "failed: A failed: no network"
+    }
+
     test("sync adds a schedule task for a timer start, updates it for a watch, removes it for manual or no approval") {
         val r = Rig()
         val id = r.create(Start("timer", cron = "0 9 * * 1-5"))

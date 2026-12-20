@@ -144,7 +144,7 @@ internal fun buildScheduleEngine(
         onAlertError = onWarning,
         taskTimeoutMs = taskTimeoutSeconds * 1000,
         maxTokens = maxTokens,
-        runFlow = { id -> flows.fire(id).let { dev.sophi.flows.describe(it, flowHome.flows(it.flowId, it.version).name) } },
+        runFlow = flows::fireScheduled,
     )
     return ScheduleRuntime(engine, runtime.memoryPlugin, runtime, flows, flowEngine)
 }

@@ -68,6 +68,14 @@ class FlowScheduler(private val engine: Engine, private val store: ArtifactStore
         return engine.advance(run.id)
     }
 
+    /** For a schedule task: fires [flowId] and gives the run's one line; throws it when the run failed, so the schedule records a failure. */
+    suspend fun fireScheduled(flowId: String): String {
+        val run = fire(flowId)
+        val line = describe(run, flowsFrom(store)(run.flowId, run.version).name)
+        check(run.status != RunStatus.FAILED) { line }
+        return line
+    }
+
     /** Carries on every run waiting for a time that has come. */
     suspend fun tick() {
         engine.dueRuns().forEach { engine.advance(it.id) }
