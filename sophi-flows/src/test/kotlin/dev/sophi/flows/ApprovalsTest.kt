@@ -107,6 +107,20 @@ class ApprovalsTest : FunSpec({
         r.tasks.list().size shouldBe 0
     }
 
+    test("an edit after approval drops the old schedule task the next time it fires; approving again brings it back") {
+        val r = Rig()
+        val id = r.create(Start("timer", cron = "0 9 * * *"))
+        r.approve(id)
+        r.scheduler.sync(id)
+        r.tasks.list().size shouldBe 1
+        r.artifacts.save(id, 1, r.source(Start("timer", cron = "0 10 * * *")), Author.YOU)
+        runCatching { runBlocking { r.scheduler.fireScheduled(id) } }.exceptionOrNull()!!.message shouldContain "approve it again"
+        r.tasks.list().size shouldBe 0
+        r.approve(id)
+        r.scheduler.sync(id)
+        r.tasks.list().single().trigger shouldBe Trigger.Cron("0 10 * * *")
+    }
+
     test("tick advances runs whose wait is over") {
         val r = Rig()
         val src = r.json.encodeToString(Flow.serializer(), flowOf(dev.sophi.artifacts.kinds.Step("w", "wait", "Wait", waitMinutes = 1), agent("b"), end(),

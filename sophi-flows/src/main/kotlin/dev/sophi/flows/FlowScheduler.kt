@@ -63,7 +63,8 @@ class FlowScheduler(private val engine: Engine, private val store: ArtifactStore
 
     /** Starts a run of the approved version and runs it until it waits or ends. [triggered]: nobody is there to ask. */
     suspend fun fire(flowId: String, triggered: Boolean = true): FlowRun {
-        val (version, hash, _) = approved(flowId)
+        // An edit since approval voids it: drop the old timer or watch task too (approving again re-adds it).
+        val (version, hash, _) = try { approved(flowId) } catch (e: IllegalStateException) { sync(flowId); throw e }
         val run = engine.start(flowId, version, hash, triggered)
         return engine.advance(run.id)
     }
