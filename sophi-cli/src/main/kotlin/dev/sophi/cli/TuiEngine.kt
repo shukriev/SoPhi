@@ -42,7 +42,7 @@ class TuiEngine(
         const val ASK_CHECK_MS = 2_000L
     }
 
-    /** [first]: a message to send before the first prompt, as is (a build from an artifact; already fenced). */
+    /** [first]: a message to send before the first prompt, as is (a build from an artifact, already fenced; or a resume message). */
     suspend fun run(session: AgentSession, first: String? = null) {
         var current = session
         if (first != null) {

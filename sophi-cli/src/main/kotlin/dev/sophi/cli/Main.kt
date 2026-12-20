@@ -55,6 +55,7 @@ fun main(args: Array<String>) {
             SetupCommand().subcommands(SetupLocalCommand()),
             ProfileCommand().subcommands(ProfileListCommand(), ProfileShowCommand(), ProfileCreateCommand(), ProfileEditCommand(), ProfileRemoveCommand()),
             DoctorCommand(),
+            ResumeCommand(),
             BriefingCommand(),
             ReportsCommand(),
             DayCommand(),

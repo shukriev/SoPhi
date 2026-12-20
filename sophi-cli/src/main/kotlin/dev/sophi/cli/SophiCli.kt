@@ -323,13 +323,16 @@ class SophiCli(
             "acp: the Agent Client Protocol on stdin/stdout, for editors such as Zed; see docs"
     ).choice("interactive", "rpc", "acp").default("interactive")
 
+    private var resumeId: String? = null
+    private var resumeSessionsDir: String? = null
+
     private fun cliOptions(model: String, contextWindowTokens: Int, embedding: EmbeddingChoice, resolved: ResolvedProvider) =
         CliOptions(
             model = model,
             maxTokens = maxTokens,
             contextWindowTokens = contextWindowTokens,
             systemPrompt = systemPrompt,
-            sessionsDir = sessionsDirStr,
+            sessionsDir = resumeSessionsDir ?: sessionsDirStr,
             agentsDir = agentsDirStr,
             scheduleDir = scheduleDirStr,
             reportsDir = reportsDirStr,
@@ -359,7 +362,7 @@ class SophiCli(
             hubPort = hubPort,
             noRemote = noRemote,
             openArtifacts = openArtifacts,
-            sessionIdToResume = sessionId,
+            sessionIdToResume = resumeId ?: sessionId,
             maxCostUsd = maxCostUsd,
             guardian = guardian,
             guardianModel = guardianModel?.takeIf { it.isNotBlank() },
@@ -368,10 +371,17 @@ class SophiCli(
             profile = profile,
         )
 
-    override fun run() = runBlocking {
+    override fun run() {
         val serve = currentContext.invokedSubcommand as? ServeCommand
-        if (currentContext.invokedSubcommand != null && serve == null) return@runBlocking
-        if (serve != null && !serve.openai) return@runBlocking System.err.println("Say what to serve: sophi serve --openai")
+        if (currentContext.invokedSubcommand != null && serve == null) return
+        if (serve != null && !serve.openai) return System.err.println("Say what to serve: sophi serve --openai")
+        startInteractive(null, null, serve)
+    }
+
+    /** Starts a session: a new one, --session's, or [resume] (`sophi resume <id>`), whose first turn is its resume message; or [serve]s. */
+    internal fun startInteractive(resume: String?, sessionsDir: String?, serve: ServeCommand? = null) = runBlocking {
+        resumeId = resume
+        resumeSessionsDir = sessionsDir
         // In rpc and acp mode stdout is the protocol, so everything that prints (here and in the runtime) goes to stderr.
         // UTF-8 whatever the locale: the protocol is JSON, and tokens are often not ASCII.
         val protocolOut = java.io.PrintStream(java.io.FileOutputStream(java.io.FileDescriptor.out), true, Charsets.UTF_8)
@@ -504,6 +514,14 @@ class SophiCli(
             sophiVersion(), providerLabel(resolved), session.title?.let { "Session · $it" } ?: "New session · $cwd",
             counts, mordantTerminal.info.width,
         ))
+        @OptIn(dev.sophi.sdk.ExperimentalSophiApi::class)
+        val resumeMessage = resume?.let { cli.runtime.resumeMessage(it) }
+        @OptIn(dev.sophi.sdk.ExperimentalSophiApi::class)
+        if (resume == null) interruptedStartLine(runCatching { cli.runtime.interruptedTurns().size }.getOrDefault(0))
+            ?.let { mordantTerminal.println(paint(Role.M, it)) }
+        else mordantTerminal.println(paint(Role.M,
+            if (resumeMessage != null) "Resuming the turn that was cut off; SoPhi first checks what it already did."
+            else "Session $resume has no interrupted turn any more; it opens as it is."))
         // A background subagent can end at any time relative to the prompt line: printAbove, as for warnings.
         cli.runtime.subagents?.onChange = { info ->
             if (info.status != dev.sophi.core.agent.BackgroundSubagents.Status.RUNNING) {
@@ -643,7 +661,7 @@ class SophiCli(
 
         try {
             bar?.update { it }
-            engine.run(session, firstMessage)
+            engine.run(session, resumeMessage ?: firstMessage)
         } finally {
             // TuiEngine.run returns on both exit paths (exit/quit and EOF); record the outcome once.
             endSession(cli) { mordantTerminal.println(it) }
