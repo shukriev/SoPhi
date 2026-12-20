@@ -949,4 +949,37 @@ class ScheduleEngineTest : FunSpec({
 
         entries.single().let { it.tool shouldBe "danger"; it.rule shouldBe "grant"; it.outcome shouldBe "ok" }
     }
+
+    fun flowEngine(runFlow: (suspend (String) -> String)?): Triple<ScheduleEngine, TaskStore, RunLog> {
+        val home = tempdir().toPath()
+        val taskStore = TaskStore(home.resolve("tasks.json"))
+        val runLog = RunLog(home.resolve("runs.jsonl"))
+        val engine = ScheduleEngine(
+            taskStore, runLog, mockk<LLMProvider>(), ToolRegistry(), FileSessionManager(createTempDirectory("schedule-flow-test")),
+            NoopNotifier, model = "m", contextWindowTokens = TEST_CONTEXT_WINDOW, runFlow = runFlow,
+        )
+        return Triple(engine, taskStore, runLog)
+    }
+
+    test("a Flow task fires its flow instead of a model turn") {
+        val fired = mutableListOf<String>()
+        val (engine, taskStore, runLog) = flowEngine { id -> fired += id; "Flow Morning: run run-00000001 done" }
+        val task = taskStore.add(ScheduledTask(name = "flow: Morning", trigger = Trigger.Once(atMs = 0L),
+            mode = TaskMode.Flow("art-00000001"), prompt = "Run flow Morning"))
+        kotlinx.coroutines.runBlocking { engine.tickOnce(nowMs = 1L) }
+        fired shouldBe listOf("art-00000001")
+        runLog.forTask(task.id).last().let { it.outcome shouldBe RunOutcome.Succeeded; it.summary shouldBe "Flow Morning: run run-00000001 done" }
+    }
+
+    test("a Flow task fails, saying why, when the flow can't start or the scheduler can't run flows") {
+        val (engine, taskStore, runLog) = flowEngine { throw IllegalStateException("approve this flow first") }
+        val task = taskStore.add(ScheduledTask(name = "f", trigger = Trigger.Once(atMs = 0L), mode = TaskMode.Flow("art-00000001"), prompt = "p"))
+        kotlinx.coroutines.runBlocking { engine.tickOnce(nowMs = 1L) }
+        runLog.forTask(task.id).last().outcome shouldBe RunOutcome.Failed("approve this flow first")
+
+        val (none, tasks2, log2) = flowEngine(null)
+        val t2 = tasks2.add(ScheduledTask(name = "f", trigger = Trigger.Once(atMs = 0L), mode = TaskMode.Flow("art-00000001"), prompt = "p"))
+        kotlinx.coroutines.runBlocking { none.tickOnce(nowMs = 1L) }
+        log2.forTask(t2.id).last().outcome shouldBe RunOutcome.Failed("flow art-00000001 can't run: this scheduler has no flow engine")
+    }
 })

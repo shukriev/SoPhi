@@ -651,6 +651,8 @@ public class SophiRuntime @InternalSophiApi internal constructor(
         runRunbook: (suspend (String, ScheduledTask, CheckReading) -> String)? = null,
         /** Hears each failed alert send (one line, no secret); null = stderr. Used only with [alertChannels]. */
         onAlertError: ((String) -> Unit)? = null,
+        /** Starts a flow task's flow (sophi-flows' FlowScheduler.fire) and returns a one-line summary; null = flow tasks fail, saying so. */
+        runFlow: (suspend (flowId: String) -> String)? = null,
     ): ScheduleEngine {
         val p = requireNotNull(provider) {
             "provider was not set on this SophiRuntime — build it via RuntimeBuilder"
@@ -705,6 +707,7 @@ public class SophiRuntime @InternalSophiApi internal constructor(
             },
             price = { m, u -> costMeter.costOf(metered?.billedAs(m) ?: m, u) },
             reports = reportStore,
+            runFlow = runFlow,
         )
     }
 }

@@ -104,6 +104,11 @@ class Engine(private val store: RunStore, private val flows: (flowId: String, ve
         }
     }
 
+    /** Runs waiting for a time that has come. */
+    fun dueRuns(): List<FlowRun> = store.unfinished().filter { r ->
+        r.status == RunStatus.WAITING_FOR_TIME && r.waitingUntilMs.values.any { it <= effects.now() }
+    }
+
     fun stop(runId: String): FlowRun {
         val run = load(runId)
         if (run.status.finished) return run
