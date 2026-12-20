@@ -91,7 +91,10 @@ class LspTool(
         try {
             val lsp = synchronized(running) {
                 running[server.program]?.takeIf { it.client.alive } ?: Running(
-                    connect(server, listOf(program.toString()) + server.args).also { it.initialize(root) }
+                    // a server that fails to start up is stopped here: nothing else holds it
+                    connect(server, listOf(program.toString()) + server.args).let { c ->
+                        try { c.initialize(root); c } catch (e: Exception) { runCatching { c.close() }; throw e }
+                    }
                 ).also { running[server.program] = it }
             }
             synchronized(lsp) { ask(lsp, server, args, file, ext) }
