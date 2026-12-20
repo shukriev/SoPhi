@@ -1,0 +1,6 @@
+{"theme":"light","slides":[
+ {"id":"s1","layout":"title","title":"Payments, rebuilt","subtitle":"Q1 plan","notes":"Welcome everyone."},
+ {"id":"s2","layout":"bullets","title":"Why now","bullets":["Checkout fails 3% of the time","Two card processors, one contract","Support spends a day a week on refunds"]},
+ {"id":"s3","layout":"two-column","title":"Today vs next","left":["Manual refunds","One region"],"right":["Self-serve refunds","Three regions"]},
+ {"id":"s4","layout":"diagram","title":"Architecture","diagram":"@ARCH@","notes":"Walk through left to right."},
+ {"id":"s5","layout":"quote","quote":"Make the boring path the fast path.","subtitle":"Team motto"}]}

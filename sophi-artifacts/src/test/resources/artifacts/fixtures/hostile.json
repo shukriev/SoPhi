@@ -1,0 +1,3 @@
+{"type":"architecture","groups":[{"id":"g","label":"<img src=x onerror=alert(1)>"}],
+"nodes":[{"id":"a","label":"<img src=x onerror=alert(1)>","group":"g"},{"id":"b","label":"</script><script>alert(2)</script>"}],
+"edges":[{"from":"a","to":"b","label":"<b onmouseover=alert(3)>hover</b>"}]}
