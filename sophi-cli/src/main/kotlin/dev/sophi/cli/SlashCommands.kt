@@ -40,6 +40,8 @@ val SLASH_HELP: List<Pair<String, String>> = listOf(
     "/checkout <entry-id> [--files]" to "jump to another point in the session tree; --files also restores the files",
     "/undo" to "restore the files the last tool round changed (asks first)",
     "/revert <entry-id>" to "restore the files changed from that entry on",
+    "/timeline [n]" to "list this chat's turns, tool calls and file changes; n shows a row and offers to undo what changed after it",
+    "/side <question>" to "ask a side question; it sees the recent chat but is not added to it",
     "/compact" to "summarize older turns to shrink context",
     "/good" to "rate the last reply as good",
     "/bad [reason]" to "rate the last reply as bad, optionally saying why",
@@ -256,6 +258,7 @@ class SlashHandler(
                     output("Error: ${e.message}")
                 }
             }
+            "timeline" -> handleTimeline(arg, session)
             "compact" -> {
                 if (runtime?.provider == null) {
                     output("No compactor configured.")
@@ -377,6 +380,29 @@ class SlashHandler(
                 output("Error: ${e.message}")
             }
         }
+
+    private suspend fun handleTimeline(arg: String?, session: AgentSession): AgentSession {
+        val zone = java.time.ZoneId.systemDefault()
+        if (arg.isNullOrEmpty()) {
+            val rows = timelineRows(session.branch(), zone)
+            if (rows.isEmpty()) output("Nothing in this chat yet.")
+            val w = rows.size.toString().length
+            rows.forEachIndexed { i, r -> output("${(i + 1).toString().padStart(w)}  ${r.line}") }
+            if (rows.isNotEmpty()) output(paint(Role.F, "/timeline <n> shows a row and offers to undo the file changes after it"))
+            return session
+        }
+        val n = arg.toIntOrNull() ?: return session.also { output("Usage: /timeline [n]") }
+        return withRestorer(session) { restorer, current ->
+            val branch = current.branch()
+            val row = timelineRows(branch, zone).getOrNull(n - 1) ?: return@withRestorer output("No row $n. /timeline lists them.")
+            val at = branch.indexOfFirst { it.id == row.entryId }
+            output("$n  ${row.line}")
+            branch[at].content.trim().takeIf { it.isNotEmpty() }?.let { output(it.take(500) + if (it.length > 500) "…" else "") }
+            output(paint(Role.F, "/checkout ${row.entryId} continues the chat from here"))
+            val plan = branch.getOrNull(at + 1)?.let { restorer.plan(current, it.id) }
+            if (plan == null) output("No file changes after this point.") else confirmAndApply(restorer, current, plan)
+        }
+    }
 
     private suspend fun confirmAndApply(restorer: FileRestorer, session: AgentSession, plan: RestorePlan) {
         output(plan.diffStat.ifBlank { null }?.let { "Restoring will change:\n$it" } ?: "No workspace file changes.")
