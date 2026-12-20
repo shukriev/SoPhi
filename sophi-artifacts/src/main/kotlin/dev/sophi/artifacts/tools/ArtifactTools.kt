@@ -72,7 +72,7 @@ private const val KINDS_HELP =
         "\"label\":\"Cloud\",\"nodes\":[\"api\",\"db\"]}]; a node sits in one group. " +
         "mindmap: ideas around one root. deck: slides; set theme (light or dark) as asked; a diagram slide uses the id " +
         "returned by an earlier artifact_create. sheet: rows of cell text, one per column; formulas like =SUM(B2:B9) " +
-        "or =B2*C2 (row 1 is the column names; SUM AVERAGE MIN MAX COUNT COUNTA ROUND IF ABS). chart: from a sheet " +
+        "or =B2*C2 (row 1 is the column names; SUM AVERAGE MIN MAX COUNT COUNTA ROUND IF ABS); never type a computed number. chart: from a sheet " +
         "(sheet id; x and series are its column names) or inline data. page: free HTML when nothing else fits (no network)."
 
 // Kept short: every request carries these schemas (ToolPrefixSizeTest). Kinds.check enforces the limits and its

@@ -227,3 +227,37 @@ the edit list never reached the turn (art-e1 run 1 failed for that reason).
 
 Seen but not A2's: in 4 of 6 cases the first turn (the create) ended `EmptyResponse`: Qwen3.5 wrote its closing
 summary inside its reasoning and returned no text. The artifact was saved each time.
+
+# Artifacts A6 eval results (sheets and charts)
+
+Pass mark: at least 8 of 10 accepted, each with at most 2 fix-up retries (rubric.md, Artifacts: Sheets, Charts).
+
+**Result: misses (5/10 accepted).** The check script passes 9/10 runs, but the reviewer accepts 5. The rubric was not
+loosened. Stopped for the owner.
+
+- Model, engine and server args as A1 above (Qwen3.5 9B Q4_K_M, llama.cpp b11717, `-c 32768 -ngl 999 --jinja -fa on`),
+  macOS arm64, same flags. Date: 2026-12-20. Branch feat/artifacts-a6.
+- Repeat: as above with `for i in 1 2 3 4 5 6 7 8 9 10; do evals/playbook/run.sh art-s$i; done`.
+
+**Before** (the tool help without the formula rule), run 1: check passes s2 s4 s5 s6 s7 s10 (6/9 scored, s8 void: a
+llama-server grammar error, "Unexpected empty grammar stack"). s1, s3 and s9 typed the computed totals as numbers. So
+one line went into the `artifact_create` sheet help: "never type a computed number" (tool prefix 24,617 of 24,700).
+
+**After**, runs 2 (s9: run 3, because run 2 was voided by the same backend error):
+
+| case | valid | retries | accepted | note |
+|---|---|---|---|---|
+| art-s1 | yes | 0 | no | Total is `=SUM(B2:B6)`, but each category is its own column and the values sit on a diagonal. |
+| art-s2 | yes | 0 | yes | Three laptops, three sensible numeric columns. |
+| art-s3 | yes | 1 | yes | Running total as `=B2`, `=B2+B3`, … (right values; not the shorter `=C2+B3`). |
+| art-s4 | yes | 0 | yes | Sales sheet, bar chart reading it (`x` Month, series Sales). |
+| art-s5 | yes | 0 | yes | Hours sheet, pie chart reading it. |
+| art-s6 | yes | 1 | yes | Good sheet with `=SUM` and `=AVERAGE`, line chart reading it; three stray broken sheets (cells holding `], [`) left behind. |
+| art-s7 | yes | 0 | no | All formulas, but the 5- and 10-year rows reuse one year's cost (`=C3` is 13,200, not 66,000). |
+| art-s8 | yes | 0 | no | Check fails: Profit typed as numbers and the chart carries inline copies of the numbers rather than reading the sheet. |
+| art-s9 | yes | 0 | no | Line totals are `=B2*C2` …, but no grand total; a duplicate sheet. |
+| art-s10 | yes | 0 | no | Monday's 3 came out as the text `], [`; the chart reads the sheet. |
+
+What fails is the model's JSON and arithmetic, not the kinds: a cell sometimes holds a fragment of the JSON around it
+(`], [`, s6 and s10), and multi-step sums are set up wrong (s7) or left out (s9). Ideas for the owner, not tried:
+a sheet check that refuses a cell matching `^\], \[$`, and a few worked formula examples in the help (costs prefix).
