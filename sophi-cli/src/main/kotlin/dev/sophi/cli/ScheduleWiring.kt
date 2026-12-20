@@ -139,7 +139,8 @@ internal fun scheduleWorkdir(saved: Map<String, String>, daemon: Boolean, home: 
     val set = saved["schedule-workdir"]?.trim()?.takeIf { it.isNotEmpty() }
     if (set != null) {
         val path = runCatching { if (set == "~" || set.startsWith("~/")) home.resolve(set.removePrefix("~").removePrefix("/")) else Path.of(set) }.getOrNull()
-        check(path != null && path.isAbsolute && Files.isDirectory(path)) { "schedule-workdir ${oneLine(set)} is not an existing absolute folder" }
+        // A UsageError: the daemon prints it as a plain Clikt error; run-due's catch-all logs it as a crashed line.
+        if (path == null || !path.isAbsolute || !Files.isDirectory(path)) throw UsageError("schedule-workdir ${oneLine(set)} is not an existing absolute folder")
         return path
     }
     if (daemon) return null

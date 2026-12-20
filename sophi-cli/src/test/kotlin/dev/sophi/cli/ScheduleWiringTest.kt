@@ -56,11 +56,11 @@ class ScheduleWiringTest : FunSpec({
     test("a schedule-workdir that isn't an existing absolute folder is refused, not guessed at") {
         val home = tempdir().toPath()
         listOf("relative/work", "/nonexistent/sophi-work", "~/missing").forEach { v ->
-            shouldThrow<IllegalStateException> { scheduleWorkdir(mapOf("schedule-workdir" to v), daemon = false, home) }
+            shouldThrow<com.github.ajalt.clikt.core.UsageError> { scheduleWorkdir(mapOf("schedule-workdir" to v), daemon = false, home) }
                 .message shouldBe "schedule-workdir $v is not an existing absolute folder"
-            shouldThrow<IllegalStateException> { scheduleWorkdir(mapOf("schedule-workdir" to v), daemon = true, home) }
+            shouldThrow<com.github.ajalt.clikt.core.UsageError> { scheduleWorkdir(mapOf("schedule-workdir" to v), daemon = true, home) }
         }
-        shouldThrow<IllegalStateException> { scheduleWorkdir(mapOf("schedule-workdir" to "x\u001b[2Jy"), daemon = false, home) }
+        shouldThrow<com.github.ajalt.clikt.core.UsageError> { scheduleWorkdir(mapOf("schedule-workdir" to "x\u001b[2Jy"), daemon = false, home) }
             .message shouldBe "schedule-workdir xy is not an existing absolute folder"
     }
 

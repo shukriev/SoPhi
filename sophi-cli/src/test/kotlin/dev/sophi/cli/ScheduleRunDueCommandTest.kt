@@ -109,6 +109,18 @@ class ScheduleRunDueCommandTest : FunSpec({
         lines.last() shouldContain " run-due: crashed: schedule-workdir relative/work is not an existing absolute folder at "
     }
 
+    test("a malformed settings.json is one warning per tick, not one per read") {
+        val dir = createTempDirectory("run-due-settings")
+        TaskStore(dir.resolve("tasks.json")).add(ScheduledTask(
+            name = "now", trigger = Trigger.Once(System.currentTimeMillis() - 1000), mode = TaskMode.Recurring, prompt = "p"
+        ))
+        val (lines, thrown) = runDueOrThrow(dir, settings = "{nope")
+        thrown shouldBe null
+        lines.count { "isn't valid JSON" in it } shouldBe 1
+        // two: the broken settings file, and no model (`--provider claude` without `--model`)
+        lines.last() shouldEndWith " run-due: 1 due, 0 failed, 2 warnings"
+    }
+
     test("an uncaught exception is one timestamped crashed line and exit 1") {
         val dir = createTempDirectory("run-due-broken")
         Files.writeString(dir.resolve("tasks.json"), "{not json")
