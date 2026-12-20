@@ -154,7 +154,7 @@ class DoctorTest : FunSpec({
             schedulerTickLine(0, emptyList(), 2) shouldBe "run-due: 0 due, 0 failed, 2 warnings"
             schedulerTickLine(0, emptyList(), 1) shouldBe "run-due: 0 due, 0 failed, 1 warning"
         }
-        test("an interrupt kills the child and is restored") {
+        test("an interrupt restores the flag and rethrows") {
             var flag = false; var thrown: Throwable? = null
             val th = Thread {
                 try { runBounded(listOf("sleep", "30"), 60.seconds) } catch (e: InterruptedException) { thrown = e; flag = Thread.currentThread().isInterrupted }

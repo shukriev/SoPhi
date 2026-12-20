@@ -149,6 +149,7 @@ public fun schedulerTickLine(due: Int, failed: List<String>, warnings: Int): Str
 /** True for a [schedulerTickLine] with no failures and no warnings, with or without the writer's timestamp prefix. */
 @InternalSophiApi
 public fun isCleanTick(line: String): Boolean = CLEAN_TICK.matches(line)
+
 private val PLIST_BINARY = Regex("""<key>ProgramArguments</key>\s*<array>\s*<string>([^<]*)</string>""")
 private const val SCHEDULER_FIX = "run `sophi schedule install-launchd`"
 
