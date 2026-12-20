@@ -295,8 +295,20 @@ def release_existing(repo, tag):
 
 def check_hf_access(who, org):
     """A bad token or a mistyped org must stop the run before anything is downloaded, not at the first upload."""
-    if org != who.get("name") and org not in {o.get("name") for o in who.get("orgs", [])}:
+    member = next((o for o in who.get("orgs", []) if o.get("name") == org), None)
+    if org != who.get("name") and member is None:
         raise MirrorError(f"the HF token ({who.get('name')}) is not a member of {org}")
+    if member is not None and member.get("roleInOrg") in ("read",):
+        raise MirrorError(f"{who.get('name')} has the read role in {org}: it needs write or admin to create repos")
+    token = (who.get("auth") or {}).get("accessToken") or {}
+    if token.get("role") == "read":
+        raise MirrorError(f"the HF token is read-only: give it write access to {org}")
+    if token.get("role") == "fineGrained":
+        scoped = (token.get("fineGrained") or {}).get("scoped", [])
+        perms = {p for e in scoped if (e.get("entity") or {}).get("name") == org for p in e.get("permissions", [])}
+        if "repo.write" not in perms:
+            raise MirrorError(f"the HF token has no repo write permission for {org} (has {sorted(perms) or 'none'}): "
+                              "tick 'Write access to contents/settings of all repos' for that org")
 
 
 def summary_line(rid, commit, file):
