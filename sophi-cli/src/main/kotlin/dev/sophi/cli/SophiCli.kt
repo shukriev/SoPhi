@@ -356,7 +356,9 @@ class SophiCli(
         )
 
     override fun run() = runBlocking {
-        if (currentContext.invokedSubcommand != null) return@runBlocking
+        val serve = currentContext.invokedSubcommand as? ServeCommand
+        if (currentContext.invokedSubcommand != null && serve == null) return@runBlocking
+        if (serve != null && !serve.openai) return@runBlocking System.err.println("Say what to serve: sophi serve --openai")
         // In rpc and acp mode stdout is the protocol, so everything that prints (here and in the runtime) goes to stderr.
         // UTF-8 whatever the locale: the protocol is JSON, and tokens are often not ASCII.
         val protocolOut = java.io.PrintStream(java.io.FileOutputStream(java.io.FileDescriptor.out), true, Charsets.UTF_8)
@@ -390,6 +392,13 @@ class SophiCli(
         // Picking it silently can move an existing palace to another model (a full re-embed): say which.
         if (embeddingModel == null && embedding.model != null)
             System.err.println("Memory uses ${embedding.model} (${embedding.dimensions} dims) from the local server.")
+        if (serve != null) return@runBlocking serveOpenAi(exitOnBadPermissionRules { buildCliRuntime(
+            // Nobody sits at a terminal for API calls: a call that needs a yes is refused, and stdin is never read.
+            opts = cliOptions(model, contextWindowTokens, embedding, resolved).copy(noRemote = true),
+            provider = provider, metered = metered, fallbacks = fallbacks,
+            terminal = Terminal(), input = NoOpInputSource, onWarning = { System.err.println(it) },
+            manualConfirmation = dev.sophi.core.tools.ConfirmationPolicy.DENY_ALL,
+        ) }, serve)
         if (mode != "interactive") return@runBlocking runRpc(
             build = { manual, onWarning, input ->
                 exitOnBadPermissionRules { buildCliRuntime(
