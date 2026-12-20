@@ -1,0 +1,115 @@
+package dev.sophi.artifacts.server
+
+import dev.sophi.artifacts.ArtifactStore
+import dev.sophi.artifacts.Author
+import dev.sophi.artifacts.Kind
+import io.kotest.core.spec.style.FunSpec
+import io.kotest.engine.spec.tempdir
+import io.kotest.matchers.shouldBe
+import io.kotest.matchers.shouldNotBe
+import io.kotest.matchers.string.shouldContain
+import java.net.Socket
+import java.net.URI
+import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
+import java.nio.file.Files
+
+private const val EXPECTED_VIEWER_CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; " +
+    "connect-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'"
+private const val EXPECTED_PAGE_CSP = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; " +
+    "img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'"
+
+private val client: HttpClient = HttpClient.newBuilder().proxy(HttpClient.Builder.NO_PROXY).build()
+
+fun get(url: String, vararg headers: Pair<String, String>): HttpResponse<String> {
+    val b = HttpRequest.newBuilder(URI.create(url))
+    headers.forEach { (k, v) -> b.header(k, v) }
+    return client.send(b.build(), HttpResponse.BodyHandlers.ofString())
+}
+
+/** HttpClient won't send a foreign Host header, so write the request by hand. */
+private fun statusWithHost(port: Int, path: String, host: String): Int =
+    Socket("127.0.0.1", port).use { s ->
+        s.getOutputStream().write("GET $path HTTP/1.1\r\nHost: $host\r\nConnection: close\r\n\r\n".toByteArray())
+        s.getInputStream().bufferedReader().readLine().split(" ")[1].toInt()
+    }
+
+class ArtifactServerTest : FunSpec({
+    val handles = mutableListOf<ServerHandle>()
+    afterTest { handles.forEach { it.stop() }; handles.clear() }
+    fun ensure(store: ArtifactStore) = ArtifactServer.ensure(store).also { handles += it }
+
+    test("health needs the token and a local Host") {
+        val h = ensure(ArtifactStore(tempdir().toPath()))
+        val base = "http://127.0.0.1:${h.port}"
+        get("$base/health?t=${h.token}").let { it.statusCode() shouldBe 200; it.body() shouldBe "sophi-artifacts" }
+        get("$base/health").statusCode() shouldBe 403
+        get("$base/health?t=wrong").statusCode() shouldBe 403
+        statusWithHost(h.port, "/health?t=${h.token}", "evil.test") shouldBe 421
+        statusWithHost(h.port, "/health?t=${h.token}", "localhost:${h.port}") shouldBe 200
+        get("$base/health?t=${h.token}").headers().firstValue("X-Content-Type-Options").get() shouldBe "nosniff"
+        get("$base/health?t=${h.token}").headers().firstValue("Referrer-Policy").get() shouldBe "no-referrer"
+    }
+
+    test("api serves the latest source and the version changes after a save") {
+        val store = ArtifactStore(tempdir().toPath())
+        val id = store.create(Kind.PAGE, "P", null, "<p>one</p>", Author.SOPHI).id
+        val h = ensure(store)
+        val base = "http://127.0.0.1:${h.port}"
+        get("$base/api/$id?t=${h.token}").body() shouldContain "<p>one</p>"
+        get("$base/api/$id/v?t=${h.token}").body() shouldBe """{"latest":1}"""
+        store.save(id, 1, "<p>two</p>", Author.YOU)
+        get("$base/api/$id/v?t=${h.token}").body() shouldBe """{"latest":2}"""
+        get("$base/api/$id?t=${h.token}").body() shouldContain "<p>two</p>"
+        get("$base/api/art-00000000?t=${h.token}").statusCode() shouldBe 404
+        get("$base/api/$id").statusCode() shouldBe 403
+    }
+
+    test("viewer and page carry their CSP; the page only loads in a frame") {
+        val store = ArtifactStore(tempdir().toPath())
+        val id = store.create(Kind.PAGE, "P", null, "<p>one</p>", Author.SOPHI).id
+        val h = ensure(store)
+        h.url(id) shouldBe "http://127.0.0.1:${h.port}/a/$id?t=${h.token}"
+        val viewer = get(h.url(id))
+        viewer.statusCode() shouldBe 200
+        viewer.headers().firstValue("Content-Security-Policy").get() shouldBe EXPECTED_VIEWER_CSP
+        viewer.headers().firstValue("Content-Type").get() shouldContain "text/html"
+        val page = get("http://127.0.0.1:${h.port}/p/$id?t=${h.token}", "Sec-Fetch-Dest" to "iframe")
+        page.statusCode() shouldBe 200
+        page.body() shouldBe "<p>one</p>"
+        page.headers().firstValue("Content-Security-Policy").get() shouldBe EXPECTED_PAGE_CSP
+        get("http://127.0.0.1:${h.port}/p/$id?t=${h.token}").statusCode() shouldBe 403
+        get("http://127.0.0.1:${h.port}/a/art-00000000?t=${h.token}").statusCode() shouldBe 404
+    }
+
+    test("static files outside the allow-list are 404") {
+        val h = ensure(ArtifactStore(tempdir().toPath()))
+        get("http://127.0.0.1:${h.port}/static/../server.json").statusCode() shouldBe 404
+        statusWithHost(h.port, "/static/../server.json", "127.0.0.1:${h.port}") shouldBe 404
+        get("http://127.0.0.1:${h.port}/static/nope.js").statusCode() shouldBe 404
+    }
+
+    test("a second ensure reuses the running server") {
+        val store = ArtifactStore(tempdir().toPath())
+        val first = ensure(store)
+        first.owned shouldBe true
+        Files.exists(store.root.resolve("server.json")) shouldBe true
+        val second = ensure(store)
+        second.port shouldBe first.port
+        second.token shouldBe first.token
+        second.owned shouldBe false
+    }
+
+    test("a server.json from a dead process is taken over") {
+        val store = ArtifactStore(tempdir().toPath())
+        Files.createDirectories(store.root)
+        Files.writeString(store.root.resolve("server.json"), """{"port":1,"token":"old","pid":${Long.MAX_VALUE}}""")
+        val h = ensure(store)
+        h.owned shouldBe true
+        h.token shouldNotBe "old"
+        Files.readString(store.root.resolve("server.json")) shouldContain h.token
+        h.stop()
+        Files.exists(store.root.resolve("server.json")) shouldBe false
+    }
+})
