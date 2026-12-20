@@ -40,11 +40,12 @@ import java.nio.file.Path
  * process's current directory, matching those tools' own constructor defaults. Falls back to the
  * `BRAVE_SEARCH_API_KEY` environment variable when [braveApiKey] is null; omit both to leave
  * `web_search` unregistered. [sandbox]: where `bash` runs, switchable while the host runs (see
- * [BashSandbox.set]); [sandboxed] starts it in seatbelt on a Mac that has it (writes outside the
- * workspace, temp and tool caches fail).
+ * [BashSandbox.set]); [sandboxed] starts it in this computer's own sandbox (seatbelt on macOS, bubblewrap on
+ * Linux, a low-integrity token on Windows: writes outside the workspace, temp and tool caches fail).
+ * Where there is none it stays off: [BashSandbox.set] says why.
  */
 internal fun buildBuiltinTools(root: Path = Path.of("").toAbsolutePath(), braveApiKey: String? = null, sandboxed: Boolean = false,
-    sandbox: BashSandbox = BashSandbox(root).apply { if (sandboxed) set(SandboxMode.SEATBELT) },
+    sandbox: BashSandbox = BashSandbox(root).apply { if (sandboxed) set(SandboxMode.NATIVE) },
     /** Background bash jobs; null = `bash(background)` is refused and `bash_output`/`bash_kill`, the terminal tools and `lsp` aren't registered. */
     jobs: BashJobs? = null,
     /** Extra directories `read_file` may read besides [root] (the reports dir). */

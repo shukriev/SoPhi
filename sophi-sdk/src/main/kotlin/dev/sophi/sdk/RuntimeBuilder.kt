@@ -506,7 +506,7 @@ public class RuntimeBuilder {
         val schedulesDir = scheduleDir ?: Path.of(System.getProperty("user.home"), ".sophi", "schedule")
         val jobs = builtinToolsConfig?.let { dev.sophi.core.tools.BashJobs(jobsHome) }
         val bashSandbox = builtinToolsConfig?.let { cfg ->
-            dev.sophi.core.tools.BashSandbox(cfg.root).apply { if (cfg.sandboxed) set(dev.sophi.core.tools.SandboxMode.SEATBELT) }
+            dev.sophi.core.tools.BashSandbox(cfg.root).apply { if (cfg.sandboxed) set(dev.sophi.core.tools.SandboxMode.NATIVE) }
                 .also { s -> buildBuiltinTools(cfg.root, cfg.braveApiKey, sandbox = s, jobs = jobs, readRoots = readRoots).forEach { registry.register(it) } }
         }
         contextConfig?.let { (engine, project, _) ->

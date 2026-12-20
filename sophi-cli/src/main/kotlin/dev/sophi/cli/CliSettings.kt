@@ -55,7 +55,7 @@ val CLI_SETTINGS: List<Setting> = listOf(
     next("system", SettingKind.Text, "MODEL"),
     next("goal-escalation-model", SettingKind.Text, "MODEL", "Goal escalation"),
     next("catalog-refresh", SettingKind.Bool, "MODEL"),
-    live("sandbox", SettingKind.Choice(listOf("off", "seatbelt", "docker")), "SAFETY"),
+    live("sandbox", SettingKind.Choice(listOf("off", "native", "seatbelt", "docker")), "SAFETY"),
     live("network", SettingKind.Bool, "SAFETY"),
     live("docker-image", SettingKind.Text, "SAFETY"),
     live("auto", SettingKind.Bool, "SAFETY"),
@@ -204,6 +204,7 @@ fun sandboxStatus(sb: BashSandbox): String {
     return when (sb.mode) {
         SandboxMode.OFF -> "Sandbox: off — bash runs unsandboxed"
         SandboxMode.SEATBELT -> "Sandbox: seatbelt, $net — bash can write only to the workspace, temp folders and tool caches"
+        SandboxMode.NATIVE -> "Sandbox: native, $net — bash can write only to the workspace, temp folders and tool caches"
         SandboxMode.DOCKER -> "Sandbox: docker (${sb.image}), $net — bash runs in a container; only the workspace is shared"
     }
 }
