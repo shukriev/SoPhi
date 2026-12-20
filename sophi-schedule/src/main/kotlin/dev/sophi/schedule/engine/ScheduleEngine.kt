@@ -19,6 +19,8 @@ import dev.sophi.ai.api.MessageRole
 import dev.sophi.ai.api.TokenUsage
 import dev.sophi.core.agent.AgentConfig
 import dev.sophi.core.agent.AgentDefinition
+import dev.sophi.core.agent.stricterPlanFirst
+import dev.sophi.core.agent.toolAllowedBy
 import dev.sophi.core.agent.AgentLoop
 import dev.sophi.core.agent.plan.LlmPlanCritic
 import dev.sophi.core.agent.plan.LlmPlanner
@@ -238,6 +240,10 @@ class ScheduleEngine(
     private val reports: ReportStore? = null,
     /** Starts a flow's approved version and runs it until it waits or ends; returns a one-line summary. Null = no flows here. */
     private val runFlow: (suspend (flowId: String) -> String)? = null,
+    /** Looks up a task's [ScheduledTask.profile], read at each run so an edit applies next run; null = no such profile. */
+    private val profile: (String) -> AgentDefinition? = { null },
+    /** The provider type this scheduler runs on (`local`, `claude`…); a profile naming another fails its run. Null = unknown. */
+    private val providerName: String? = null,
 ) {
     suspend fun tickOnce(nowMs: Long = System.currentTimeMillis()): List<RunRecord> {
         val due = taskStore.list().filter { it.enabled && it.nextRunAtMs != null && it.nextRunAtMs <= nowMs }
@@ -275,9 +281,16 @@ class ScheduleEngine(
             // A flow runs several steps; its own 200-step limit and each step's turn bound it, so it gets longer.
             withTimeout(if (task.mode is TaskMode.Flow) maxOf(taskTimeoutMs, FLOW_TIMEOUT_MS) else taskTimeoutMs) {
                 (task.mode as? TaskMode.Flow)?.let { return@withTimeout fireFlow(task, it, startedAtMs) }
+                val prof = task.profile?.let { n ->
+                    profile(n) ?: error("profile '$n' of task '${task.name}' not found (sophi profile list)")
+                }
+                prof?.provider?.let { p ->
+                    if (providerName != null && p != providerName) error("profile '${prof.name}' runs on $p, but scheduled runs use $providerName")
+                }
+                val model = prof?.model ?: model
                 task.changePlanId?.let { return@withTimeout replayChangePlan(task, it, startedAtMs) }
                 task.runbook?.let { return@withTimeout prepareFromRunbook(task, it, startedAtMs) }
-                (task.mode as? TaskMode.Watch)?.let { return@withTimeout checkPage(task, it.url, startedAtMs) }
+                (task.mode as? TaskMode.Watch)?.let { return@withTimeout checkPage(task, it.url, startedAtMs, prof) }
                 (task.mode as? TaskMode.Check)?.let { return@withTimeout runCheck(task, it, startedAtMs, tally, history) }
                 tally.overCap()?.let { return@withTimeout RunRecord(task.id, startedAtMs, System.currentTimeMillis(),
                     RunOutcome.Skipped("$it${inWindow(task)}"), "") }
@@ -286,11 +299,13 @@ class ScheduleEngine(
                     error("MCP server '$it' chosen for this task is not connected (removed from mcp.json, or signed out)")
                 }
                 val session = sessionManager.create(title = "schedule:${task.name}")
+                val planFirst = stricterPlanFirst(planFirst, prof?.planFirst)
                 val recorder = if (planFirst != PlanFirst.OFF && savePendingPlan != null) PlanRecorder(planFirst, trustReadOnlyHints) else null
                 sessionId = session.id
-                val scopedRegistry = scopedRegistry(task)
-                val loop = loopFor(task, scopedRegistry, tally)
-                val config = AgentConfig(model = model, maxTokens = maxTokens, systemPrompt = systemPrompt)
+                val scopedRegistry = scopedRegistry(task, prof)
+                val loop = loopFor(task, scopedRegistry, tally, prof)
+                val config = AgentConfig(model = model, maxTokens = maxTokens,
+                    systemPrompt = listOfNotNull(systemPrompt, prof?.systemPrompt?.takeIf { it.isNotBlank() }).joinToString("\n\n").ifEmpty { null })
                 // Same collectContext path every interactive entry point already uses (SophiRuntime.
                 // streamTurn, AgentController.configWithContext) — without this, scheduled tasks
                 // (including the self-improvement orchestrator) ran with zero lesson/memory context.
@@ -437,8 +452,8 @@ class ScheduleEngine(
             previous.all { (it.outcome as? RunOutcome.Failed)?.error?.let(::causeKey) == causeKey(error) }
     }
 
-    /** The tools [task] may use: its subagent's allowed tools, and only the connectors in its [ScheduledTask.mcpServers]. */
-    private fun scopedRegistry(task: ScheduledTask): ToolRegistry = when (val type = task.subagentType) {
+    /** The tools [task] may use: its subagent's allowed tools, only the connectors in its [ScheduledTask.mcpServers], and only [prof]'s tools. */
+    private fun scopedRegistry(task: ScheduledTask, prof: AgentDefinition? = null): ToolRegistry = when (val type = task.subagentType) {
         null -> fullRegistry
         else -> {
             val def = agentDefinitions.find { it.name == type }
@@ -450,7 +465,7 @@ class ScheduleEngine(
     }.let { r ->
         val servers = task.mcpServers ?: return@let r
         r.subset(r.names().filter { n -> PLAN_TOOL_SERVER_SEPARATOR !in n || servers.any { n.startsWith(it + PLAN_TOOL_SERVER_SEPARATOR) } })
-    }
+    }.let { r -> prof?.takeIf { it.allowedTools.isNotEmpty() }?.let { p -> r.subset(r.names().filter { toolAllowedBy(p.allowedTools, it) }) } ?: r }
 
     /** What a runbook may touch for [task]: nobody is present, so its lookups are judged unattended and go through the task's own pipeline. */
     private fun runbookScope(task: ScheduledTask): RunbookScope {
@@ -491,12 +506,12 @@ class ScheduleEngine(
     }
 
     /** The loop a task's calls run through: nobody to ask, the task's grants and rules, the host's audit and hooks. */
-    private fun loopFor(task: ScheduledTask, registry: ToolRegistry, llm: LLMProvider = provider) = AgentLoop(
+    private fun loopFor(task: ScheduledTask, registry: ToolRegistry, llm: LLMProvider = provider, prof: AgentDefinition? = null) = AgentLoop(
         llm, registry, sessionManager,
         confirmationPolicy = dev.sophi.core.tools.ConfirmationPolicy.DENY_ALL,
         grants = task.toolGrants,
         contextWindowTokens = contextWindowTokens,
-        audit = audit, permissions = taskRules(task, permissions), hooks = pluginRegistry,
+        audit = audit, permissions = taskRules(task, permissions, prof), hooks = pluginRegistry,
         checkpoints = checkpoints
     )
 
@@ -505,13 +520,14 @@ class ScheduleEngine(
      * audit; AgentLoop.callTool), then a plain text compare with the snapshot under the run log's `watch/` dir.
      * No model sees the page.
      */
-    private suspend fun checkPage(task: ScheduledTask, url: String, startedAtMs: Long): RunRecord {
+    private suspend fun checkPage(task: ScheduledTask, url: String, startedAtMs: Long, prof: AgentDefinition?): RunRecord {
         fun record(outcome: RunOutcome, summary: String = "") = RunRecord(task.id, startedAtMs, System.currentTimeMillis(), outcome, summary)
         if (fullRegistry.getOrNull("fetch_url") == null) return record(RunOutcome.Failed("fetch_url is not available to the scheduler"))
+        if (prof != null && !toolAllowedBy(prof.allowedTools, "fetch_url")) return record(RunOutcome.Failed("profile '${prof.name}' has no fetch_url, so it can't watch a page"))
         val args = kotlinx.serialization.json.buildJsonObject { put("url", kotlinx.serialization.json.JsonPrimitive(url)) }.toString()
         // Not saved anywhere: it only names the call in the audit log and to hooks.
         val (result, denied) = withContext(dev.sophi.core.tools.Unattended) {
-            loopFor(task, fullRegistry).callTool(dev.sophi.core.session.AgentSession("schedule:${task.id}"), "fetch_url", args)
+            loopFor(task, fullRegistry, prof = prof).callTool(dev.sophi.core.session.AgentSession("schedule:${task.id}"), "fetch_url", args)
         }
         if (denied) return record(RunOutcome.Skipped("fetch_url $url: ${result.removePrefix("Error: ")}"))
         if (result.startsWith("Error: ")) return record(RunOutcome.Failed(result.removePrefix("Error: ")))
@@ -627,7 +643,7 @@ class ScheduleEngine(
         fun record(outcome: RunOutcome, summary: String = "") = RunRecord(task.id, startedAtMs, System.currentTimeMillis(), outcome, summary)
         val run = runFlow ?: return record(RunOutcome.Failed("flow ${mode.flowId} can't run: this scheduler has no flow engine"))
         if (mode.watchUrl != null) {
-            val page = checkPage(task, mode.watchUrl, startedAtMs)
+            val page = checkPage(task, mode.watchUrl, startedAtMs, prof = null)
             if (page.outcome != RunOutcome.Succeeded || page.summary.startsWith(WATCH_UNCHANGED)) return page
         }
         return try { record(RunOutcome.Succeeded, run(mode.flowId)) } catch (e: CancellationException) { throw e } catch (e: Exception) {
@@ -653,8 +669,8 @@ class ScheduleEngine(
      * entirely from RunLog's existing startedAtMs/finishedAtMs; no new persistence.
      */
     /** The user's rules plus the task's and its subagent definition's deny and ask rules: a task can only tighten. */
-    private fun taskRules(task: ScheduledTask, user: dev.sophi.core.permissions.PermissionRules?): dev.sophi.core.permissions.PermissionRules? {
-        val own = task.rules + task.subagentType?.let { t -> agentDefinitions.find { it.name == t }?.rules }.orEmpty()
+    private fun taskRules(task: ScheduledTask, user: dev.sophi.core.permissions.PermissionRules?, prof: AgentDefinition? = null): dev.sophi.core.permissions.PermissionRules? {
+        val own = task.rules + task.subagentType?.let { t -> agentDefinitions.find { it.name == t }?.rules }.orEmpty() + prof?.rules.orEmpty()
         return if (own.isEmpty()) user else (user ?: dev.sophi.core.permissions.PermissionRules.EMPTY).tightened(own)
     }
 
