@@ -304,6 +304,12 @@ class ScheduleEngine(
         }
     }
 
+    /** One run of [taskId] started by a webhook (WebhookServer): the same unattended run, with [body] fenced after the prompt. */
+    suspend fun runWebhook(taskId: String, body: String): RunRecord? {
+        val task = taskStore.get(taskId) ?: return null
+        return runTask(task.copy(prompt = webhookPrompt(task.prompt, body)))
+    }
+
     private suspend fun runTask(task: ScheduledTask, resume: InterruptedTurn? = null): RunRecord {
         val startedAtMs = System.currentTimeMillis()
         var sessionId: String? = null
