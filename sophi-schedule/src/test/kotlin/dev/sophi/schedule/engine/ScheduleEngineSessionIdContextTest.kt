@@ -90,4 +90,22 @@ class ScheduleEngineSessionIdContextTest : FunSpec({
         runBlocking { engine.runNow(task.id) }
         unattended shouldBe true
     }
+    test("a scheduled run's model calls are tagged as schedule usage") {
+        var seen: String? = null
+        val provider = mockk<LLMProvider>()
+        every { provider.stream(any()) } returns kotlinx.coroutines.flow.flow {
+            seen = dev.sophi.core.session.UsageSource.of(kotlinx.coroutines.currentCoroutineContext())
+            emit(StreamEvent.Content("done"))
+        }
+        val home = tempdir().toPath()
+        val taskStore = TaskStore(home.resolve("tasks.json"))
+        val engine = ScheduleEngine(
+            taskStore = taskStore, runLog = RunLog(home.resolve("runs.jsonl")), provider = provider,
+            fullRegistry = ToolRegistry(), sessionManager = FileSessionManager(home.resolve("sessions")),
+            notifier = NoopNotifier, model = "test-model", contextWindowTokens = TEST_CONTEXT_WINDOW
+        )
+        val task = taskStore.add(ScheduledTask(name = "t", trigger = Trigger.Manual, mode = TaskMode.Recurring, prompt = "hi"))
+        runBlocking { engine.runNow(task.id) }
+        seen shouldBe "schedule"
+    }
 })

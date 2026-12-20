@@ -21,6 +21,7 @@ import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.runBlocking
 import java.nio.file.Path
 import kotlin.io.path.createTempDirectory
@@ -111,6 +112,20 @@ class SubagentToolTest : FunSpec({
         val result = runBlocking(SessionIdContext("parent-1")) { tool.execute("""{"subagent_type":"explore","prompt":"find auth code"}""") }
 
         result.substringBefore(RESUME_FOOTER) shouldBe "Found it in Auth.kt"
+    }
+
+    test("the nested loop's model calls are tagged as subagent usage") {
+        var seen: String? = null
+        val provider = mockk<LLMProvider>()
+        every { provider.stream(any()) } returns kotlinx.coroutines.flow.flow {
+            seen = dev.sophi.core.session.UsageSource.of(kotlinx.coroutines.currentCoroutineContext())
+            emitAll(LLMResponse.Text("ok", TokenUsage(1, 1)).toStreamFlow())
+        }
+        val tool = buildTool(listOf(explore), provider, createTempDirectory("subagent-test"))
+
+        runBlocking(SessionIdContext("parent-1")) { tool.execute("""{"subagent_type":"explore","prompt":"x"}""") }
+
+        seen shouldBe "subagent"
     }
 
     test("execute() persists the subagent session tagged with the parent session id") {

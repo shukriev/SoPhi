@@ -315,7 +315,7 @@ class ScheduleEngine(
                     is TaskMode.Recurring -> {
                         val extra = pluginContext.takeIf { it.isNotEmpty() }?.joinToString("\n\n")
                         val effectiveConfig = config.copy(systemPrompt = listOfNotNull(config.systemPrompt, extra, QUIET_INSTRUCTION).joinToString("\n\n"))
-                        val result = withContext(SessionIdContext(session.id) + dev.sophi.core.tools.Unattended + reportCtx + (recorder ?: EmptyCoroutineContext)) {
+                        val result = withContext(SessionIdContext(session.id) + dev.sophi.core.session.UsageSource.SCHEDULE + dev.sophi.core.tools.Unattended + reportCtx + (recorder ?: EmptyCoroutineContext)) {
                             loop.turn(session, runPrompt, effectiveConfig)
                         }
                         // A turn the loop stopped for budget didn't finish: not a success (modelStop gives the reason).
@@ -339,7 +339,7 @@ class ScheduleEngine(
                             criticEnabled = criticEnabled
                         )
                         val runner = PlanRunner(loop, sessionManager, tally, planner, critic, runnerConfig, planLog = planLog)
-                        val result = withContext(SessionIdContext(session.id) + dev.sophi.core.tools.Unattended + reportCtx + (recorder ?: EmptyCoroutineContext)) {
+                        val result = withContext(SessionIdContext(session.id) + dev.sophi.core.session.UsageSource.SCHEDULE + dev.sophi.core.tools.Unattended + reportCtx + (recorder ?: EmptyCoroutineContext)) {
                             runner.run(session.id, runPrompt, mode.stopCondition, context = pluginContext + GOAL_QUIET_CONTEXT)
                         }
                         replans = result.replans.size
