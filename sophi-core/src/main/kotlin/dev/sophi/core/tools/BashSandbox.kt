@@ -2,9 +2,27 @@ package dev.sophi.core.tools
 
 import java.nio.file.Path
 
-enum class SandboxMode { OFF, SEATBELT, DOCKER }
+/** [NATIVE]: this computer's own sandbox ([nativeSandboxProblem]); [SEATBELT] is the macOS one by name. */
+enum class SandboxMode { OFF, SEATBELT, DOCKER, NATIVE }
 
 const val DEFAULT_DOCKER_IMAGE = "buildpack-deps:bookworm-scm"
+
+/** Whether [os]'s own sandbox works on this computer; asked only for the OS SoPhi runs on. */
+fun nativeSandboxAvailable(os: HostOs): Boolean = when (os) {
+    HostOs.MAC -> SeatbeltSandbox.available
+    HostOs.LINUX -> BubblewrapSandbox.available
+    HostOs.WINDOWS -> TODO()
+    HostOs.OTHER -> false
+}
+
+/** Null when [os]'s own sandbox can run with [network]; otherwise why not, in words for the user. */
+fun nativeSandboxProblem(os: HostOs, network: Boolean, available: (HostOs) -> Boolean = ::nativeSandboxAvailable): String? = when (os) {
+    HostOs.MAC -> if (available(os)) null else "seatbelt (sandbox-exec) isn't available on this Mac"
+    HostOs.LINUX -> if (available(os)) null else "bubblewrap isn't installed or can't run on this computer: install it " +
+        "(for example `sudo apt install bubblewrap`) to sandbox commands, or use the Docker sandbox"
+    HostOs.WINDOWS -> TODO()
+    HostOs.OTHER -> "there's no built-in sandbox for this system yet; use the Docker sandbox"
+}
 
 /**
  * Where `bash` runs, switchable while a session runs: [BashTool] asks [wrap] once per command, so a
@@ -13,6 +31,8 @@ const val DEFAULT_DOCKER_IMAGE = "buildpack-deps:bookworm-scm"
 class BashSandbox(
     private val root: Path,
     private val seatbelt: SeatbeltSandbox = SeatbeltSandbox.forWorkspace(root),
+    private val bubblewrap: BubblewrapSandbox = BubblewrapSandbox.forWorkspace(root),
+    private val os: HostOs = HostOs.current,
 ) : AutoCloseable {
     /** One value, swapped whole, so [wrap] never sees a half-switched sandbox. */
     private class State(val mode: SandboxMode, val network: Boolean, val image: String, val docker: DockerSandbox?)
@@ -42,6 +62,7 @@ class BashSandbox(
                     docker = next
                 }
             }
+            SandboxMode.NATIVE -> nativeSandboxProblem(os, network)?.let { return it }
             SandboxMode.OFF -> {}
         }
         if (mode != SandboxMode.DOCKER) docker = null
@@ -56,6 +77,12 @@ class BashSandbox(
         return when (s.mode) {
             SandboxMode.OFF -> command
             SandboxMode.SEATBELT -> seatbelt.wrap(command, s.network)
+            SandboxMode.NATIVE -> when (os) {
+                HostOs.MAC -> seatbelt.wrap(command, s.network)
+                HostOs.LINUX -> bubblewrap.wrap(command, s.network)
+                HostOs.WINDOWS -> TODO()
+                HostOs.OTHER -> error("no native sandbox on this system")
+            }
             SandboxMode.DOCKER -> checkNotNull(s.docker?.takeUnless { closed }) { "the Docker sandbox is closed" }.wrap(command)
         }
     }
