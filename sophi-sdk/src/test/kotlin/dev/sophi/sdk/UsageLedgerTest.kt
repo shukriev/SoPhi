@@ -30,6 +30,18 @@ class UsageLedgerTest : FunSpec({
         ledger.read(sinceMs = at("2026-12-20T00:00:00")).map { it.ts } shouldBe listOf(at("2026-12-20T10:00:00"))
     }
 
+    test("a writer's lock (Windows locks are mandatory) is waited out; one that stays is a note, not a crash") {
+        val path = tempdir().toPath().resolve("usage.jsonl")
+        UsageLedger(path).append(rec("2026-12-19T10:00:00"))
+        val locked = java.io.IOException("The process cannot access the file because another process has locked a portion of the file")
+        var tries = 0
+        UsageLedger(path, onWarning = {}, readLines = { if (++tries < 3) throw locked else Files.readAllLines(it) }).read() shouldBe listOf(rec("2026-12-19T10:00:00"))
+
+        val notes = mutableListOf<String>()
+        UsageLedger(path, onWarning = { notes += it }, readLines = { throw locked }).read() shouldBe emptyList()
+        notes.single() shouldBe "usage ledger busy, skipped ($path): ${locked.message}"
+    }
+
     test("totals by day, week and month sort by time") {
         val rs = listOf(rec("2026-12-21T09:00:00"), rec("2026-12-19T10:00:00"), rec("2026-12-19T23:00:00"))
         UsageLedger.totals(rs, UsageGroup.DAY, UTC).map { it.key to it.calls } shouldBe listOf("2026-12-19" to 2, "2026-12-21" to 1)

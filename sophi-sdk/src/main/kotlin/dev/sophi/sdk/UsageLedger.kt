@@ -61,10 +61,17 @@ private val LEDGER_JSON = Json { encodeDefaults = true; explicitNulls = true; ig
  * ponytail: never rotated (~200 bytes a call) and read whole; rotate by month when the file gets big.
  */
 @ExperimentalSophiApi
-public class UsageLedger(
-    public val path: Path = Path.of(System.getProperty("user.home"), ".sophi", "usage.jsonl"),
-    private val onWarning: (String) -> Unit = { System.err.println(it) },
+public class UsageLedger internal constructor(
+    public val path: Path,
+    private val onWarning: (String) -> Unit,
+    /** Tests stand in a reader that fails like a Windows lock does. */
+    private val readLines: (Path) -> List<String>,
 ) {
+    public constructor(
+        path: Path = Path.of(System.getProperty("user.home"), ".sophi", "usage.jsonl"),
+        onWarning: (String) -> Unit = { System.err.println(it) },
+    ) : this(path, onWarning, { Files.readAllLines(it, Charsets.UTF_8) })
+
     private val warned = mutableSetOf<String>()
 
     public fun append(record: UsageRecord): Unit = synchronized(LOCK) {
@@ -83,16 +90,30 @@ public class UsageLedger(
         }
     }
 
-    /** Every record at or after [sinceMs] (all when null); unreadable lines are skipped, a missing file is empty. */
+    /**
+     * Every record at or after [sinceMs] (all when null); unreadable lines are skipped, a missing file is empty.
+     * On Windows a writer's [append] lock blocks reads: wait it out briefly, then warn and read nothing rather than throw.
+     */
     public fun read(sinceMs: Long? = null): List<UsageRecord> {
         if (!Files.exists(path)) return emptyList()
-        return Files.readAllLines(path, Charsets.UTF_8).mapNotNull { line ->
+        var lines: List<String>? = null
+        for (attempt in 1..READ_TRIES) {
+            try {
+                lines = readLines(path); break
+            } catch (e: java.io.IOException) {
+                if (attempt < READ_TRIES) Thread.sleep(READ_WAIT_MS)
+                else runCatching { onWarning("usage ledger busy, skipped ($path): ${e.message ?: e::class.simpleName}") }
+            }
+        }
+        return (lines ?: return emptyList()).mapNotNull { line ->
             if (line.isBlank()) null else runCatching { LEDGER_JSON.decodeFromString<UsageRecord>(line) }.getOrNull()
         }.filter { sinceMs == null || it.ts >= sinceMs }
     }
 
     public companion object {
         private val LOCK = Any()
+        private const val READ_TRIES = 5
+        private const val READ_WAIT_MS = 20L
         private val DAY = DateTimeFormatter.ofPattern("yyyy-MM-dd")
         private val MONTH = DateTimeFormatter.ofPattern("yyyy-MM")
 
