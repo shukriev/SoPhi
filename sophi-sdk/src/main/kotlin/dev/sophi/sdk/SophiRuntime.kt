@@ -264,6 +264,28 @@ public class SophiRuntime @InternalSophiApi internal constructor(
         return current
     }
 
+    /**
+     * A turn as agent definition [agent], as the scheduler runs one: its prompt, only its tools, its rules tightening
+     * the user's, and no one to approve a call (DENY_ALL). Audit, hooks and checkpoints are the runtime's.
+     * ponytail: no plugin context (memory, lessons) or plan-first here yet; add when agent turns need them.
+     */
+    internal suspend fun agentTurn(session: AgentSession, agent: AgentDefinition, input: String, onEvent: suspend (TurnEvent) -> Unit): AgentSession {
+        val p = requireNotNull(provider) { "provider was not set on this SophiRuntime — build it via RuntimeBuilder" }
+        val rules = if (agent.rules.isEmpty()) permissionRules
+            else (permissionRules ?: dev.sophi.core.permissions.PermissionRules.EMPTY).tightened(agent.rules)
+        val loop = AgentLoop(
+            p, toolRegistry.subset(agent.allowedTools), sessionManager,
+            confirmationPolicy = dev.sophi.core.tools.ConfirmationPolicy.DENY_ALL,
+            contextWindowTokens = contextWindowTokens,
+            audit = auditSink, permissions = rules, hooks = pluginRegistry, checkpoints = checkpointStore,
+        )
+        val agentConfig = config.copy(
+            model = agent.model ?: config.model,
+            systemPrompt = listOf(agent.systemPrompt, DefaultPrompt.UNATTENDED, dev.sophi.core.tools.DATA_FENCE_NOTE).joinToString("\n\n"),
+        )
+        return loop.streamTurn(session, input, agentConfig, onEvent = onEvent)
+    }
+
     private val FENCE_END = Regex("</\\s*background_subagents\\s*>", RegexOption.IGNORE_CASE)
 
     /** Background subagents of [sessionId] that ended since the last turn, fenced as data; each is announced once. */
