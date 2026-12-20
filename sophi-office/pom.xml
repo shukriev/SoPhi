@@ -40,6 +40,12 @@
                 </exclusion>
             </exclusions>
         </dependency>
+        <!-- POI logs through log4j-api; send it to slf4j like the rest of SoPhi (else it warns on stderr). -->
+        <dependency>
+            <groupId>org.apache.logging.log4j</groupId>
+            <artifactId>log4j-to-slf4j</artifactId>
+            <version>2.25.6</version>
+        </dependency>
         <dependency>
             <groupId>io.kotest</groupId>
             <artifactId>kotest-runner-junit5</artifactId>

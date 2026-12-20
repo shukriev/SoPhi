@@ -1,0 +1,110 @@
+package dev.sophi.office
+
+import io.kotest.core.spec.style.FunSpec
+import io.kotest.matchers.shouldBe
+import io.kotest.matchers.shouldNotBe
+import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
+import org.apache.poi.xslf.usermodel.XMLSlideShow
+import org.apache.poi.xssf.usermodel.XSSFWorkbook
+import org.apache.poi.xwpf.usermodel.XWPFDocument
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+
+private fun bytes(write: (ByteArrayOutputStream) -> Unit) = ByteArrayOutputStream().also(write).toByteArray()
+
+class OfficeDocsTest : FunSpec({
+    test("docx from Markdown round-trips headings, paragraphs, bullets, bold and a table") {
+        val md = """
+            # Budget 2027
+            Plain **bold** words.
+            - first
+            - second
+            1. one
+            | Item | Cost |
+            |---|---|
+            | Rent | 1200 |
+        """.trimIndent()
+        val data = bytes { out -> XWPFDocument().use { it.addMarkdown(md); it.write(out) } }
+
+        XWPFDocument(ByteArrayInputStream(data)).use { doc ->
+            doc.paragraphs[0].style shouldBe "Heading1"
+            doc.paragraphs[0].text shouldBe "Budget 2027"
+            doc.paragraphs[1].text shouldBe "Plain bold words."
+            doc.paragraphs[1].runs.single { it.text() == "bold" }.isBold shouldBe true
+            doc.paragraphs[2].text shouldBe "• first"
+            doc.paragraphs[4].text shouldBe "1. one"
+            doc.tables.single().getRow(1).getCell(1).text shouldBe "1200"
+        }
+        val text = readDocx(ByteArrayInputStream(data))
+        text shouldContain "# Budget 2027"
+        text shouldContain "| Item | Cost |"
+        text shouldContain "| Rent | 1200 |"
+        text shouldNotContain "---|---|---"
+    }
+
+    test("docx replace changes text inside runs, across runs and in table cells") {
+        val doc = XWPFDocument()
+        doc.createParagraph().apply { createRun().setText("Hello "); createRun().setText("Wor"); createRun().setText("ld") }
+        doc.createParagraph().createRun().setText("Total: old")
+        doc.addMarkdown("| a |\n| old |")
+        doc.replaceText("World", "There") shouldBe 1
+        doc.replaceText("old", "new") shouldBe 2
+        doc.paragraphs[0].text shouldBe "Hello There"
+        doc.paragraphs[1].text shouldBe "Total: new"
+        doc.tables[0].getRow(1).getCell(0).text shouldBe "new"
+    }
+
+    test("xlsx from rows keeps numbers as numbers and makes formulas; read shows addresses and values") {
+        val data = bytes { out ->
+            XSSFWorkbook().use { wb ->
+                wb.addSheetRows("Budget", listOf(listOf("Item", "Cost"), listOf("Rent", 1200), listOf("Food", 300.5), listOf("Total", "=SUM(B2:B3)")))
+                wb.write(out)
+            }
+        }
+        XSSFWorkbook(ByteArrayInputStream(data)).use { wb ->
+            val s = wb.getSheet("Budget")
+            s.getRow(1).getCell(1).numericCellValue shouldBe 1200.0
+            s.getRow(3).getCell(1).cellFormula shouldBe "SUM(B2:B3)"
+        }
+        val text = readXlsx(ByteArrayInputStream(data))
+        text shouldContain "## Sheet: Budget"
+        text shouldContain "\tA\tB"
+        text shouldContain "2\tRent\t1200"
+        text shouldContain "4\tTotal\t1500.5 (=SUM(B2:B3))"
+        readXlsx(ByteArrayInputStream(data), range = "A2:A3") shouldNotContain "Cost"
+        readXlsx(ByteArrayInputStream(data), range = "A2:A3") shouldContain "3\tFood"
+    }
+
+    test("xlsx set cells and add sheet") {
+        XSSFWorkbook().use { wb ->
+            wb.addSheetRows("S", listOf(listOf("a", 1)))
+            wb.getSheet("S").setCell("C5", "=1+1")
+            wb.getSheet("S").setCell("B1", 7)
+            wb.getSheet("S").setCell("A1", null)
+            wb.addSheetRows("New", emptyList())
+            wb.getSheet("S").getRow(4).getCell(2).cellFormula shouldBe "1+1"
+            wb.getSheet("S").getRow(0).getCell(1).numericCellValue shouldBe 7.0
+            wb.getSheet("S").getRow(0).getCell(0).stringCellValue shouldBe ""
+            wb.getSheet("New") shouldNotBe null
+        }
+    }
+
+    test("deck from an outline round-trips titles, bullets and notes") {
+        val data = bytes { out ->
+            writeDeck(listOf(Slide("Intro", listOf("Why", "How"), "Say hi"), Slide("End")), out)
+        }
+        XMLSlideShow(ByteArrayInputStream(data)).use { ppt ->
+            ppt.slides.size shouldBe 2
+            ppt.slides[0].title shouldBe "Intro"
+            ppt.slides[1].title shouldBe "End"
+        }
+        val text = readPptx(ByteArrayInputStream(data))
+        text shouldContain "## Slide 1: Intro"
+        text shouldContain "Why\nHow"
+        text shouldContain "Notes: Say hi"
+        text shouldContain "## Slide 2: End"
+    }
+})
+
+
