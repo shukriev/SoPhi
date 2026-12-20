@@ -71,9 +71,21 @@ private val PATTERNS = listOf(
     Pii("phone", Regex("$NOT_BEFORE(?:\\([2-9]\\d{2}\\) ?|[2-9]\\d{2}[ -])\\d{3}[ -]\\d{4}$NOT_AFTER")),
 )
 
+// A JSON escape (\n, \t, \", \u00e9 ...) in raw JSON text: no value runs across one, so `\nanna@x.io` is `anna@x.io`.
+// ponytail: plain text with a Windows path like `C:\new@x.io` splits there too; harmless, the rest is still masked.
+private val ESCAPE = Regex("""\\(?:[nrtbf"/\\]|u[0-9a-fA-F]{4})""")
+
 /** Replaces each piece of personal data in [text] with [label]`(type, value)`. */
-fun maskPersonalData(text: String, label: (type: String, value: String) -> String): String =
-    PATTERNS.fold(text) { out, p -> p.regex.replace(out) { m -> if (p.valid(m.value)) label(p.type, m.value) else m.value } }
+fun maskPersonalData(text: String, label: (type: String, value: String) -> String): String {
+    fun mask(part: String) = PATTERNS.fold(part) { out, p -> p.regex.replace(out) { m -> if (p.valid(m.value)) label(p.type, m.value) else m.value } }
+    val out = StringBuilder()
+    var from = 0
+    for (e in ESCAPE.findAll(text)) {
+        out.append(mask(text.substring(from, e.range.first))).append(e.value)
+        from = e.range.last + 1
+    }
+    return out.append(mask(text.substring(from))).toString()
+}
 
 /** [maskPersonalData] on each string value of [json], so escapes stay intact; text that isn't JSON is masked as text. */
 fun maskPersonalJson(json: String, label: (type: String, value: String) -> String): String {

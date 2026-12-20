@@ -76,4 +76,12 @@ class PersonalDataTest : FunSpec({
         out shouldContain "\"n\":3"
         maskPersonalJson("not json a@b.io") { type, _ -> "[PII:$type]" } shouldBe "not json [PII:email]"
     }
+
+    test("an escape in raw JSON text is not part of the value next to it") {
+        val seen = mutableListOf<String>()
+        val raw = """{"to":"line1\nanna@example.com","p":"x\t+359 888 123 456","i":"\rDE89370400440532013000","q":"\"a@b.io\""}"""
+        val out = maskPersonalData(raw) { type, value -> seen += value; "[PII:$type]" }
+        out shouldBe """{"to":"line1\n[PII:email]","p":"x\t[PII:phone]","i":"\r[PII:iban]","q":"\"[PII:email]\""}"""
+        seen shouldBe listOf("anna@example.com", "+359 888 123 456", "DE89370400440532013000", "a@b.io")
+    }
 })
