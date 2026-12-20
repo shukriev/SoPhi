@@ -9,6 +9,8 @@ import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.choice
 import dev.sophi.artifacts.ArtifactMeta
 import dev.sophi.artifacts.ArtifactStore
+import dev.sophi.artifacts.BuildAction
+import dev.sophi.artifacts.buildPrompt
 import dev.sophi.artifacts.Kind
 import dev.sophi.artifacts.server.ArtifactServer
 import dev.sophi.artifacts.tools.ArtifactListener
@@ -134,5 +136,37 @@ class ArtifactsRemoveCommand : CliktCommand(name = "rm", help = "Remove an artif
     override fun run() {
         if (storeAt(root).remove(id)) echo("Removed $id.")
         else { echo("No artifact $id."); throw ProgramResult(1) }
+    }
+}
+
+/** `~/x` → the home folder's `x`; any other path as given. Absolute and normalized. */
+internal fun userPath(s: String, home: String = System.getProperty("user.home")): Path =
+    (if (s == "~" || s.startsWith("~/") || s.startsWith("~\\")) Path.of(home, s.drop(1).trimStart('/', '\\')) else Path.of(s))
+        .toAbsolutePath().normalize()
+
+/** Starts the chat: `--plan-first every` and the artifact's session as [args], [prompt] as its first turn. */
+private val startChat: (List<String>, String) -> Unit = { args, prompt -> SophiCli(firstMessage = prompt).main(args) }
+
+class ArtifactsBuildCommand(
+    private val chat: (args: List<String>, prompt: String) -> Unit = startChat,
+) : CliktCommand(name = "build", help = "Build from an artifact: a diagram can build, spec, tasks, deck; a deck can pptx, notes. Every change waits for your OK.") {
+    private val root by rootOption()
+    private val id by argument()
+    private val action by argument(help = "build, spec, tasks, deck (diagram); pptx, notes (deck)")
+    private val into by option("--into", help = "The folder to build in (build, spec); nothing is written outside it")
+
+    override fun run() {
+        val store = storeAt(root)
+        val meta = store.get(id) ?: run { echo("No artifact $id."); throw ProgramResult(1) }
+        val a = BuildAction.parse(meta.kind, action) ?: run {
+            val can = BuildAction.forKind(meta.kind).joinToString { it.wire }
+            echo(if (can.isEmpty()) "A ${meta.kind.wire} has nothing to build." else "A ${meta.kind.wire} can: $can.")
+            throw ProgramResult(1)
+        }
+        val folder = into?.let { userPath(it) }
+        if (a.needsFolder && folder == null) { echo("Pick a folder first: add --into <folder>."); throw ProgramResult(1) }
+        val source = store.latest(id)?.source ?: run { echo("No artifact $id."); throw ProgramResult(1) }
+        // Plan-first on every change for this turn: you see the plan and approve it before anything is written.
+        chat(listOf("--plan-first", "every") + listOfNotNull(meta.sessionId?.let { "--session" }, meta.sessionId), buildPrompt(a, meta, source, folder))
     }
 }

@@ -70,4 +70,33 @@ class ArtifactsCommandTest : FunSpec({
         r.output shouldBe "No artifact art-00000000.\n"
         r.statusCode shouldBe 1
     }
+
+    test("build runs a plan-first turn in the artifact's session with the build prompt") {
+        val store = ArtifactStore(tempdir().toPath())
+        val id = store.create(Kind.DIAGRAM, "Auth", "s1", "{\"nodes\":[]}", Author.SOPHI).id
+        var ran: Pair<List<String>, String>? = null
+        val c = ArtifactsCommand().subcommands(ArtifactsBuildCommand { args, prompt -> ran = args to prompt })
+        val into = tempdir().toPath().resolve("auth")
+        c.test("build --root \"${store.root}\" $id build --into \"$into\"").statusCode shouldBe 0
+        ran!!.first shouldBe listOf("--plan-first", "every", "--session", "s1")
+        ran!!.second.lines().first() shouldBe "Build what this diagram describes in $into. Make a plan first."
+    }
+
+    test("build without a folder, or with another kind's action, says what to do and exits 1") {
+        val store = ArtifactStore(tempdir().toPath())
+        val id = store.create(Kind.DIAGRAM, "Auth", null, "{}", Author.SOPHI).id
+        val c = { ArtifactsCommand().subcommands(ArtifactsBuildCommand { _, _ -> error("must not run") }) }
+        c().test("build --root \"${store.root}\" $id build").let {
+            it.output shouldBe "Pick a folder first: add --into <folder>.\n"; it.statusCode shouldBe 1
+        }
+        c().test("build --root \"${store.root}\" $id notes").let {
+            it.output shouldBe "A diagram can: build, spec, tasks, deck.\n"; it.statusCode shouldBe 1
+        }
+    }
+
+    test("a folder given with ~ is under the home folder") {
+        val home = tempdir().toPath().toString()
+        userPath("~/auth", home) shouldBe java.nio.file.Path.of(home, "auth")
+        userPath("~", home) shouldBe java.nio.file.Path.of(home)
+    }
 })
