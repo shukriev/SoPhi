@@ -122,6 +122,28 @@ class LspToolTest : FunSpec({
         tool.close()
     }
 
+    test("a server that fails to initialize is stopped, not left running") {
+        val root = tempdir().toPath()
+        root.resolve("a.kt").writeText("val x = 1\n")
+        var closed = 0
+        val tool = LspTool(root, null, find = { Path.of("/bin/$it") }) { _, _ ->
+            val toClient = PipedOutputStream()
+            val fromClient = PipedInputStream(1 shl 16)
+            val clientIn = PipedInputStream(toClient, 1 shl 16)
+            val clientOut = PipedOutputStream(fromClient)
+            Thread {
+                val id = Json.parseToJsonElement(readLspMessage(fromClient)!!).jsonObject["id"]!!
+                writeLspMessage(toClient, buildJsonObject { put("jsonrpc", "2.0"); put("id", id)
+                    put("error", buildJsonObject { put("code", -32603); put("message", "boom") }) }.toString())
+            }.apply { isDaemon = true }.start()
+            LspClient(clientIn, clientOut) { closed++ }
+        }
+        runBlocking { tool.execute("""{"action":"diagnostics","path":"a.kt"}""") } shouldBe "Error: kotlin-language-server failed: boom"
+        closed shouldBe 1
+        tool.close()
+        closed shouldBe 1
+    }
+
     test("no server installed: says which one to install") {
         val root = tempdir().toPath()
         root.resolve("a.py").writeText("x = 1\n")
