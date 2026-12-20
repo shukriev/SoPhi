@@ -9,6 +9,7 @@ plugins, no CLI or HTTP layer required.
 ```kotlin
 import dev.sophi.sdk.Sophi
 import dev.sophi.ai.providers.buildOpenAiCompatProvider
+import java.nio.file.Path
 
 val runtime = Sophi.runtime {
     // any LLMProvider; here a local OpenAI-compatible server (LM Studio on :1234, llama.cpp on :8080)
@@ -17,8 +18,9 @@ val runtime = Sophi.runtime {
     systemPrompt = "You are a build assistant."
     contextWindowTokens(32_768)              // required: your model's context window, in tokens
 
+    builtinTools(root = Path.of("").toAbsolutePath()) // read_file, grep, bash, ...
     tool(MyCustomTool())                     // implement dev.sophi.core.tools.Tool
-    grants(setOf("read_file"))               // tool names this runtime may use without confirmation
+    grants(setOf("bash"))                    // tool names this runtime may use without confirmation
 }
 
 val sessionId = runtime.newSession(title = "release-check")

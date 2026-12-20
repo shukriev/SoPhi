@@ -174,10 +174,10 @@ class MemoryForget : CliktCommand(name = "forget", help = "Hard-delete a memory 
     private val baseUrl: String? by option("--base-url")
     private val apiKey: String? by apiKeyOption()
     private val embeddingModel: String? by option("--embedding-model")
-    private val dimensions: Int by option("--embedding-dimensions").int().default(1536)
+    private val dimensions: Int? by option("--embedding-dimensions").int()
     private val yes: Boolean by option("--yes", help = "Skip confirmation").flag()
     override fun run() = runBlocking {
-        val p = palace(baseUrl, apiKey, embeddingModel, dimensions)
+        val p = palace(baseUrl, apiKey, embeddingModel, dimensions ?: defaultEmbeddingDimensions(embeddingModel))
         val targetId = when {
             id != null -> id!!
             about != null -> {

@@ -236,7 +236,7 @@ internal suspend fun buildCliRuntime(
             if (embBase == null || embModel == null) {
                 onWarning(
                     "memory: disabled — --memory needs --embedding-model and --embedding-base-url (or --base-url), " +
-                        "or a nomic-embed model loaded on the local server"
+                        "or a multilingual-e5-large-instruct or nomic-embed model loaded on the local server"
                 )
             } else {
                 memory(embModel, embBase, opts.apiKey, opts.embeddingDimensions, onWarning)

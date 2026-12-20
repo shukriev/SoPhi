@@ -12,7 +12,7 @@ page watch) asks you first.
 |---|---|
 | **Recurring** | Runs a prompt on an interval, at a time, or on a cron expression (`0 9 * * *`). |
 | **Goal** | Repeats until a condition is met: judged by the model, or a shell command that passes. Capped at `max_iterations`. |
-| **Watch** | Fetches a page each run and tells you only when its text changed. Times and dates are masked, so a clock on the page isn't a change. |
+| **Watch** | Fetches a page each run and tells you only when its text changed. Clock times (`14:32`) and full ISO timestamps (`2026-11-10T08:15:00Z`) are masked, so a clock on the page isn't a change. Plain dates (`2026-11-10`, `Mon`) aren't, so a date that changes does alert. |
 | **Check** | Probes a URL, a log file or a command each run with no model, and alerts when it goes bad and again when it recovers. See [Checks and alerts](#checks-and-alerts). |
 
 ## Quiet unless it matters

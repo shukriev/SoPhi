@@ -26,13 +26,15 @@ private const val AMBIENT_SESSION = "ambient"
  * always work.
  */
 class JanesPalace(
-    private val config: JanesPalaceConfig,
+    config: JanesPalaceConfig,
     llmProvider: LLMProvider?,
     private val embeddingProvider: EmbeddingProvider?,
     embeddingModelName: String = "unknown",
     onWarning: (String) -> Unit = {},
     versionStore: VersionStore? = null
 ) : MemoryTechnique {
+    /** The caller's config with the embedder's own thresholds and query instruction (EmbedderCalibration). */
+    private val config = config.forEmbedder(embeddingModelName)
     private val store = config.sharedRoot?.let { PalaceStore.shared(config.home, it) } ?: PalaceStore(config.home)
     private val profile: UserProfile
     private val walker: PalaceWalker?
@@ -60,12 +62,26 @@ class JanesPalace(
     /**
      * Vectors from another model can't be searched with this one (a different size breaks the index; the same size
      * still means something else), so they are dropped and every memory is embedded again. A memory left without a
-     * vector, after a failed run, is embedded on the next start.
+     * vector, after a failed run, is embedded on the next start. Nothing is dropped unless one probe text embeds at the
+     * configured size.
      */
     private fun reembedIfModelChanged(provider: EmbeddingProvider, model: String, onWarning: (String) -> Unit) {
         val size = store.vectorSize()
         val otherModel = model != "unknown" && store.embeddingModels().any { it.isNotBlank() && it != "unknown" && it != model }
-        if ((size != null && size != provider.dimensions) || otherModel) store.dropVectors()
+        if ((size != null && size != provider.dimensions) || otherModel) {
+            // Prove the new embedder works before throwing away the vectors it replaces.
+            val probe = try { runBlocking { provider.embed(listOf("probe")) }.single().size }
+            catch (e: InterruptedException) { Thread.currentThread().interrupt(); return }
+            catch (e: Exception) {
+                onWarning("Memory kept its old embeddings: the new embedding model didn't answer (${e.message}). It will try again next time SoPhi starts.")
+                return
+            }
+            if (probe != provider.dimensions) {
+                onWarning("Memory kept its old embeddings: $model returns $probe dimensions, not the ${provider.dimensions} configured. Set --embedding-dimensions $probe.")
+                return
+            }
+            store.dropVectors()
+        }
         val missing = store.memoriesWithoutVectors().ifEmpty { return }
         try {
             // ponytail: blocks startup while it embeds; a background pass if palaces grow to many thousands of memories
@@ -81,7 +97,7 @@ class JanesPalace(
 
     override suspend fun recall(query: RecallQuery): MemoryBlock? {
         val w = walker ?: return null
-        val vector = embeddingProvider!!.embed(listOf(query.userInput)).first()
+        val vector = embeddingProvider!!.embed(listOf(config.queryPrefix + query.userInput)).first()
         return w.walk(query, vector)
     }
 
@@ -159,7 +175,7 @@ class JanesPalace(
      */
     override suspend fun search(query: String, k: Int): List<MemoryView> {
         val provider = embeddingProvider ?: return emptyList()
-        val vector = provider.embed(listOf(query)).first()
+        val vector = provider.embed(listOf(config.queryPrefix + query)).first()
         val all = store.memories()
         return store.nearest(vector, k).mapNotNull { scored ->
             all[scored.id]?.takeIf { it.active }?.let { view(it, System.currentTimeMillis()) }
