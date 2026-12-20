@@ -11,7 +11,7 @@ const val DEFAULT_DOCKER_IMAGE = "buildpack-deps:bookworm-scm"
 fun nativeSandboxAvailable(os: HostOs): Boolean = when (os) {
     HostOs.MAC -> SeatbeltSandbox.available
     HostOs.LINUX -> BubblewrapSandbox.available
-    HostOs.WINDOWS -> TODO()
+    HostOs.WINDOWS -> HostOs.current == HostOs.WINDOWS // Windows PowerShell ships with every Windows
     HostOs.OTHER -> false
 }
 
@@ -20,7 +20,12 @@ fun nativeSandboxProblem(os: HostOs, network: Boolean, available: (HostOs) -> Bo
     HostOs.MAC -> if (available(os)) null else "seatbelt (sandbox-exec) isn't available on this Mac"
     HostOs.LINUX -> if (available(os)) null else "bubblewrap isn't installed or can't run on this computer: install it " +
         "(for example `sudo apt install bubblewrap`) to sandbox commands, or use the Docker sandbox"
-    HostOs.WINDOWS -> TODO()
+    HostOs.WINDOWS -> when {
+        !available(os) -> "Windows PowerShell isn't available on this computer"
+        !network -> "turning the network off isn't available on Windows yet (the sandbox there limits writes only): " +
+            "keep the network on, or use the Docker sandbox"
+        else -> null
+    }
     HostOs.OTHER -> "there's no built-in sandbox for this system yet; use the Docker sandbox"
 }
 
@@ -32,6 +37,7 @@ class BashSandbox(
     private val root: Path,
     private val seatbelt: SeatbeltSandbox = SeatbeltSandbox.forWorkspace(root),
     private val bubblewrap: BubblewrapSandbox = BubblewrapSandbox.forWorkspace(root),
+    private val windows: WindowsSandbox = WindowsSandbox(root),
     private val os: HostOs = HostOs.current,
 ) : AutoCloseable {
     /** One value, swapped whole, so [wrap] never sees a half-switched sandbox. */
@@ -62,7 +68,10 @@ class BashSandbox(
                     docker = next
                 }
             }
-            SandboxMode.NATIVE -> nativeSandboxProblem(os, network)?.let { return it }
+            SandboxMode.NATIVE -> {
+                nativeSandboxProblem(os, network)?.let { return it }
+                if (os == HostOs.WINDOWS && old.mode != SandboxMode.NATIVE) windows.prepare()?.let { return it }
+            }
             SandboxMode.OFF -> {}
         }
         if (mode != SandboxMode.DOCKER) docker = null
@@ -80,7 +89,7 @@ class BashSandbox(
             SandboxMode.NATIVE -> when (os) {
                 HostOs.MAC -> seatbelt.wrap(command, s.network)
                 HostOs.LINUX -> bubblewrap.wrap(command, s.network)
-                HostOs.WINDOWS -> TODO()
+                HostOs.WINDOWS -> windows.wrap(command)
                 HostOs.OTHER -> error("no native sandbox on this system")
             }
             SandboxMode.DOCKER -> checkNotNull(s.docker?.takeUnless { closed }) { "the Docker sandbox is closed" }.wrap(command)

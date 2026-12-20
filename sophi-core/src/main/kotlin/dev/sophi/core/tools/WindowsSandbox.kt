@@ -1,0 +1,143 @@
+package dev.sophi.core.tools
+
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.Base64
+import java.util.concurrent.TimeUnit
+
+/** [argv] as one Windows command line, quoted so CommandLineToArgvW (and the C runtime) split it back the same. */
+fun windowsCommandLine(argv: List<String>): String = argv.joinToString(" ") { arg ->
+    if (arg.isNotEmpty() && arg.none { it == ' ' || it == '\t' || it == '"' }) return@joinToString arg
+    buildString {
+        append('"')
+        var slashes = 0
+        for (c in arg) {
+            when (c) {
+                '\\' -> slashes++
+                '"' -> { append("\\".repeat(slashes * 2 + 1)).append('"'); slashes = 0 }
+                else -> { append("\\".repeat(slashes)).append(c); slashes = 0 }
+            }
+        }
+        append("\\".repeat(slashes * 2)).append('"')
+    }
+}
+
+/**
+ * Starts the command line with this process's token restricted (no privileges) and lowered to Low
+ * integrity, in a Job object that kills the whole tree when this helper exits (a timeout kill).
+ * Windows PowerShell compiles it with Add-Type, so nothing is downloaded, shipped or signed.
+ */
+private val HELPER_CS = """
+using System;
+using System.Text;
+using System.Runtime.InteropServices;
+public static class SophiLowBox {
+  [StructLayout(LayoutKind.Sequential)] struct SID_AND_ATTRIBUTES { public IntPtr Sid; public uint Attributes; }
+  [StructLayout(LayoutKind.Sequential)] struct TOKEN_MANDATORY_LABEL { public SID_AND_ATTRIBUTES Label; }
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] struct STARTUPINFO {
+    public int cb; public string lpReserved; public string lpDesktop; public string lpTitle;
+    public int dwX; public int dwY; public int dwXSize; public int dwYSize; public int dwXCountChars; public int dwYCountChars;
+    public int dwFillAttribute; public int dwFlags; public short wShowWindow; public short cbReserved2;
+    public IntPtr lpReserved2; public IntPtr hStdInput; public IntPtr hStdOutput; public IntPtr hStdError; }
+  [StructLayout(LayoutKind.Sequential)] struct PROCESS_INFORMATION { public IntPtr hProcess; public IntPtr hThread; public int dwProcessId; public int dwThreadId; }
+  [StructLayout(LayoutKind.Sequential)] struct BASIC_LIMIT { public long PerProcessUserTimeLimit; public long PerJobUserTimeLimit; public uint LimitFlags;
+    public UIntPtr MinimumWorkingSetSize; public UIntPtr MaximumWorkingSetSize; public uint ActiveProcessLimit; public UIntPtr Affinity;
+    public uint PriorityClass; public uint SchedulingClass; }
+  [StructLayout(LayoutKind.Sequential)] struct IO_COUNTERS { public ulong R; public ulong W; public ulong O; public ulong RB; public ulong WB; public ulong OB; }
+  [StructLayout(LayoutKind.Sequential)] struct EXTENDED_LIMIT { public BASIC_LIMIT Basic; public IO_COUNTERS Io;
+    public UIntPtr ProcessMemoryLimit; public UIntPtr JobMemoryLimit; public UIntPtr PeakProcessMemoryUsed; public UIntPtr PeakJobMemoryUsed; }
+
+  [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
+  [DllImport("kernel32.dll")] static extern IntPtr GetStdHandle(int n);
+  [DllImport("advapi32.dll", SetLastError = true)] static extern bool OpenProcessToken(IntPtr p, uint access, out IntPtr t);
+  [DllImport("advapi32.dll", SetLastError = true)] static extern bool CreateRestrictedToken(IntPtr t, uint flags, uint nDisable, IntPtr disable,
+    uint nDelete, IntPtr delete, uint nRestrict, IntPtr restrict, out IntPtr nt);
+  [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern bool ConvertStringSidToSid(string s, out IntPtr sid);
+  [DllImport("advapi32.dll")] static extern int GetLengthSid(IntPtr sid);
+  [DllImport("advapi32.dll", SetLastError = true)] static extern bool SetTokenInformation(IntPtr t, int cls, ref TOKEN_MANDATORY_LABEL tml, int len);
+  [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern bool CreateProcessAsUser(IntPtr t, string app, StringBuilder cmd,
+    IntPtr pa, IntPtr ta, bool inherit, uint flags, IntPtr env, string dir, ref STARTUPINFO si, out PROCESS_INFORMATION pi);
+  [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern IntPtr CreateJobObject(IntPtr a, string name);
+  [DllImport("kernel32.dll", SetLastError = true)] static extern bool SetInformationJobObject(IntPtr job, int cls, ref EXTENDED_LIMIT info, int len);
+  [DllImport("kernel32.dll", SetLastError = true)] static extern bool AssignProcessToJobObject(IntPtr job, IntPtr p);
+  [DllImport("kernel32.dll")] static extern bool TerminateProcess(IntPtr p, uint code);
+  [DllImport("kernel32.dll")] static extern uint ResumeThread(IntPtr t);
+  [DllImport("kernel32.dll")] static extern uint WaitForSingleObject(IntPtr h, uint ms);
+  [DllImport("kernel32.dll")] static extern bool GetExitCodeProcess(IntPtr p, out uint code);
+
+  static void Check(bool ok, string what) { if (!ok) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), what); }
+
+  public static int Run(string commandLine) {
+    IntPtr token; IntPtr low; IntPtr sid;
+    Check(OpenProcessToken(GetCurrentProcess(), 0x02000000, out token), "OpenProcessToken");
+    Check(CreateRestrictedToken(token, 0x1, 0, IntPtr.Zero, 0, IntPtr.Zero, 0, IntPtr.Zero, out low), "CreateRestrictedToken");
+    Check(ConvertStringSidToSid("S-1-16-4096", out sid), "ConvertStringSidToSid");
+    TOKEN_MANDATORY_LABEL label = new TOKEN_MANDATORY_LABEL();
+    label.Label.Sid = sid; label.Label.Attributes = 0x20;
+    Check(SetTokenInformation(low, 25, ref label, Marshal.SizeOf(label) + GetLengthSid(sid)), "SetTokenInformation");
+    IntPtr job = CreateJobObject(IntPtr.Zero, null);
+    Check(job != IntPtr.Zero, "CreateJobObject");
+    EXTENDED_LIMIT limit = new EXTENDED_LIMIT();
+    limit.Basic.LimitFlags = 0x2000;
+    Check(SetInformationJobObject(job, 9, ref limit, Marshal.SizeOf(limit)), "SetInformationJobObject");
+    STARTUPINFO si = new STARTUPINFO();
+    si.cb = Marshal.SizeOf(si); si.dwFlags = 0x100;
+    si.hStdInput = GetStdHandle(-10); si.hStdOutput = GetStdHandle(-11); si.hStdError = GetStdHandle(-12);
+    PROCESS_INFORMATION pi;
+    Check(CreateProcessAsUser(low, null, new StringBuilder(commandLine), IntPtr.Zero, IntPtr.Zero, true, 0x4, IntPtr.Zero, null, ref si, out pi), "CreateProcessAsUser");
+    if (!AssignProcessToJobObject(job, pi.hProcess)) { TerminateProcess(pi.hProcess, 1); Check(false, "AssignProcessToJobObject"); }
+    ResumeThread(pi.hThread);
+    WaitForSingleObject(pi.hProcess, 0xFFFFFFFF);
+    uint code;
+    GetExitCodeProcess(pi.hProcess, out code);
+    return (int)code;
+  }
+}
+""".trimIndent()
+
+/**
+ * Windows' sandbox around each command: a restricted, Low-integrity token in a kill-on-close Job
+ * object. Low integrity is Windows' "no write up": the command reads what the user can, but writes
+ * only where [labelCommands] put a Low label (the workspace and [lowTemp], which TEMP/TMP point at).
+ * Run through Windows PowerShell, which every Windows has, so SoPhi needs no native library.
+ *
+ * Can't: turn the network off (needs AppContainer or firewall rules), or write package-manager caches
+ * under %LOCALAPPDATA%. The workspace keeps its Low label afterwards.
+ *
+ * ponytail: Add-Type compiles the helper on every command (about a second); compile once to a cached DLL if that bites.
+ */
+class WindowsSandbox(
+    private val root: Path,
+    private val lowTemp: Path = Path.of(System.getProperty("java.io.tmpdir"), "sophi-low"),
+) {
+    /** [command] run by the low-integrity helper. */
+    fun wrap(command: List<String>): List<String> {
+        val b64 = { s: String -> Base64.getEncoder().encodeToString(s.toByteArray()) }
+        val script = "\$ErrorActionPreference = 'Stop'\n" +
+            "Add-Type -TypeDefinition @'\n$HELPER_CS\n'@\n" +
+            "\$env:TEMP = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${b64(lowTemp.toString())}')); \$env:TMP = \$env:TEMP\n" +
+            "\$cl = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${b64(windowsCommandLine(command))}'))\n" +
+            "try { exit [SophiLowBox]::Run(\$cl) } catch { [Console]::Error.WriteLine('sandbox: ' + \$_.Exception.Message); exit 1 }\n"
+        return listOf("powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+            "-EncodedCommand", Base64.getEncoder().encodeToString(script.toByteArray(Charsets.UTF_16LE)))
+    }
+
+    /** What gives the workspace and [lowTemp] a Low label, inherited by everything in them. */
+    fun labelCommands(): List<List<String>> =
+        listOf(root, lowTemp).map { listOf("icacls", it.toString(), "/setintegritylevel", "(OI)(CI)L") }
+
+    /** Labels the places commands may write; null when done, otherwise why not. */
+    fun prepare(): String? {
+        runCatching { Files.createDirectories(lowTemp) }.onFailure { return "couldn't make $lowTemp: ${it.message}" }
+        for (cmd in labelCommands()) {
+            val out = runCatching {
+                val p = ProcessBuilder(cmd).redirectErrorStream(true).start()
+                p.outputStream.close()
+                val text = p.inputStream.bufferedReader().readText()
+                if (p.waitFor(30, TimeUnit.SECONDS) && p.exitValue() == 0) null else text.trim()
+            }.getOrElse { it.message }
+            if (out != null) return "couldn't let sandboxed commands write to ${cmd[1]}: $out"
+        }
+        return null
+    }
+}
