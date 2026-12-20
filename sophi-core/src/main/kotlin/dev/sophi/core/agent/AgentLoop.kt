@@ -284,7 +284,10 @@ class AgentLoop(
         val texts = inbox?.drainSteers().orEmpty()
         if (texts.isEmpty()) return
         // One message for the request, the way replay merges them: strict templates (Gemma) reject adjacent user turns.
-        messages.add(Message(MessageRole.USER, texts.joinToString("\n\n")))
+        val text = texts.joinToString("\n\n")
+        val last = messages.lastOrNull()
+        if (last?.role == MessageRole.USER) messages[messages.lastIndex] = last.copy(content = last.content + "\n\n" + text)
+        else messages.add(Message(MessageRole.USER, text))
         texts.forEach { pendingRounds.add(PendingEntry(EntryRole.USER, it, mapOf("steer" to "true"))) }
         onEvent(TurnEvent.SteerApplied(texts))
     }
@@ -845,7 +848,8 @@ class AgentLoop(
                 DirectCallResult(raw, outcome.denied)
             }
             val callScope = ToolCallScope(registry, callRaw) { name, args -> inner(name, args, onEvent).message.content }
-            val toolOutcomes = withContext(callScope) {
+            val toolImages = dev.sophi.core.tools.ToolImages(supportsImages())
+            val toolOutcomes = withContext(callScope + toolImages) {
                 executeCalls(session, userInput, calls, vetoes, onEvent, window, takeCheckpoint = true) { undo ->
                     pendingRounds[roundIndex] = pendingRounds[roundIndex].let { it.copy(metadata = it.metadata + undo) }
                 }
@@ -867,6 +871,10 @@ class AgentLoop(
                 ))
             }
             toolRound++
+            // Request-only, like the round itself: images from a tool are never saved on the session.
+            toolImages.all().takeIf { it.isNotEmpty() }?.let { imgs ->
+                messages.add(Message(MessageRole.USER, "[The ${imgs.size} image(s) the tool results above refer to]", images = imgs))
+            }
             applySteers(inbox, messages, pendingRounds, onEvent)
 
             val guardReason = loopGuardState.afterRound(toolOutcomes, toolRound)
