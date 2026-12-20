@@ -39,6 +39,8 @@ class TelegramUpdatesTest : FunSpec({
         d.data["channel_id"]!!.jsonPrimitive.content shouldBe "42"
         d.data["content"]!!.jsonPrimitive.content shouldBe "hi"
         d.data["author"]!!.jsonObject["id"]!!.jsonPrimitive.content shouldBe "42"
+        // message_id is only unique within a chat; the gateway names inbox files after the id.
+        d.data["id"]!!.jsonPrimitive.content shouldBe "42-7"
     }
 
     test("group messages and bots are ignored") {

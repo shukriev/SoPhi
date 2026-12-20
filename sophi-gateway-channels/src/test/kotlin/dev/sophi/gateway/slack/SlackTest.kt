@@ -45,6 +45,8 @@ class SlackEnvelopesTest : FunSpec({
         val d = (slackInbound(j(dm("hi")), "UBOT") as SlackIn.Event).dispatch
         d.data["channel_id"]!!.jsonPrimitive.content shouldBe "D1"
         d.data["author"]!!.jsonObject["id"]!!.jsonPrimitive.content shouldBe "U42"
+        // ts is only unique within a channel; the gateway names inbox files after the id.
+        d.data["id"]!!.jsonPrimitive.content shouldBe "D1-1.1"
         slackInbound(j(dm("hi").replace("\"im\"", "\"channel\"")), "UBOT").shouldBeNull()
         slackInbound(j(dm("hi").replace("U42", "UBOT")), "UBOT").shouldBeNull()
         slackInbound(j(dm("hi", ""","bot_id":"B1"""")), "UBOT").shouldBeNull()

@@ -35,12 +35,14 @@ sealed interface SignalIn {
 private val IMAGE_TYPES = setOf("image/png", "image/jpeg", "image/webp", "image/gif")
 
 /**
- * A signal-cli `receive` envelope as the Discord gateway reads it; null for groups, sync and receipts.
+ * A signal-cli `receive` envelope as the Discord gateway reads it; null for groups, sync, receipts and anything with no text or attachment.
  * [openCard] is the sender's newest card still waiting (its timestamp and message): a typed answer to it is a click.
  */
 fun signalInbound(envelope: JsonObject, openCard: (String) -> Pair<String, OutgoingMessage>?): SignalIn? {
     val data = envelope.obj("dataMessage") ?: return null
     if (data["groupInfo"] != null || data["groupV2"] != null) return null
+    // Reactions, stickers, deletes and timer changes are dataMessages too; none is something to answer.
+    if (listOf("reaction", "sticker", "remoteDelete").any { data[it] != null }) return null
     val source = envelope.str("sourceNumber") ?: envelope.str("sourceUuid") ?: envelope.str("source") ?: return null
     val text = data.str("message").orEmpty()
     val timestamp = (envelope["timestamp"] as? JsonPrimitive)?.longOrNull?.toString() ?: return null
@@ -52,6 +54,7 @@ fun signalInbound(envelope: JsonObject, openCard: (String) -> Pair<String, Outgo
         type in IMAGE_TYPES -> Attachment("signal:$source|${file.str("id")}", type, (file["size"] as? JsonPrimitive)?.longOrNull ?: 0L)
         else -> Attachment("", "application/octet-stream", 0)
     }
+    if (attachment == null && text.isBlank()) return null
     if (attachment == null) openCard(source)?.let { (ts, card) ->
         matchReply(text, card)?.let { return SignalIn.Event(interactionCreate(timestamp, "$source:$ts", source, card, it)) }
     }

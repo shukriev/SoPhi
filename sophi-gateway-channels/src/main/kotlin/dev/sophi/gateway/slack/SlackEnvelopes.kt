@@ -56,7 +56,8 @@ fun slackInbound(envelope: JsonObject, botUserId: String?): SlackIn? {
                 mime in IMAGE_TYPES -> Attachment(file.str("url_private_download").orEmpty(), mime, (file["size"] as? JsonPrimitive)?.longOrNull ?: 0L)
                 else -> Attachment("", "application/octet-stream", 0)
             }
-            SlackIn.Event(messageCreate(e.str("ts") ?: return null, channel, user, user, e.str("text").orEmpty(), attachment))
+            // ts is only unique within a channel, and the gateway names inbox files after the id.
+            SlackIn.Event(messageCreate("$channel-${e.str("ts") ?: return null}", channel, user, user, e.str("text").orEmpty(), attachment))
         }
         "interactive" -> {
             if (payload.str("type") != "block_actions") return null
