@@ -11,6 +11,8 @@ import kotlin.system.exitProcess
 // `while (true)` loop never returns on its own, so this line is only reached there via its
 // shutdown-hook-driven signal exit, which is already tearing the process down anyway.
 fun main(args: Array<String>) {
+    // document_look draws pages with Java2D: no window, no Dock icon, no display needed on a Linux server.
+    if (System.getProperty("java.awt.headless") == null) System.setProperty("java.awt.headless", "true")
     SophiCli()
         .subcommands(
             McpServeCommand(),
