@@ -37,6 +37,7 @@ public class CostMeter(private val price: (model: String) -> ModelInfo?, @Volati
     public fun record(model: String, usage: TokenUsage): Unit = record(price(model), usage)
 
     /** USD for one request of [model]; 0 when it isn't priced. Does not add to the session total. */
+    @ExperimentalSophiApi
     public fun costOf(model: String, usage: TokenUsage): Double =
         price(model)?.takeIf { it.priced }?.let { cost(it, usage) } ?: 0.0
 

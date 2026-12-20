@@ -131,6 +131,7 @@ private fun launchctlFailed(launchctl: (List<String>) -> Int): Boolean =
     catch (_: Exception) { true }
 
 /** The scheduler's own log, relative to the schedule dir; run-due writes it and the launchd plist points at it. */
+@InternalSophiApi
 public const val SCHEDULER_LOG: String = "logs/scheduler.log"
 
 private val CLEAN_TICK = Regex("""^(\S+ )?run-due: [1-9]\d* due, 0 failed$""")

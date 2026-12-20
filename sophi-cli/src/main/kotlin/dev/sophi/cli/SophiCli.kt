@@ -112,6 +112,7 @@ class SophiCli(
         "--alert-channels",
         help = "Comma-separated channels a new check alerts through when it names none: hub, desktop, discord, telegram (default hub)."
     ).default("hub")
+    @Suppress("unused") // a start flag only so it is a setting: the scheduler reads the saved value, so the chat does too
     private val alertTelegramChat: String? by option(
         "--alert-telegram-chat",
         help = "Telegram chat id alerts go to; the bot token is the alert-telegram-token secret (sophi secret set) or SOPHI_ALERT_TELEGRAM_TOKEN."
@@ -283,7 +284,8 @@ class SophiCli(
             plansDir = plansDirStr,
             mcpConfigPath = mcpConfigPathStr,
             alertChannels = alertDefaults(alertChannels),
-            alertTelegramChat = alertTelegramChat?.takeIf { it.isNotBlank() },
+            // The saved value, not this run's flag: run-due reads settings.json, so a chat-only id would accept telegram and never send there.
+            alertTelegramChat = settings.saved()["alert-telegram-chat"]?.trim()?.takeIf { it.isNotEmpty() },
             planFirst = dev.sophi.core.dryrun.PlanFirst.valueOf(planFirstMode.uppercase()),
             trustReadOnlyHints = trustReadOnlyHints,
             otherAgentSkills = otherAgentSkills,

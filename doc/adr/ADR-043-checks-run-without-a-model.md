@@ -30,7 +30,7 @@ machine) is most likely to be down too.
 
 ## Consequences
 
-- A check costs a few milliseconds and no tokens while steady, so one-minute intervals are fine.
+- A check costs a few milliseconds and no tokens while steady, so one-minute intervals are fine: a steady record keeps no evidence, each run reads its history once, and `runs.jsonl` is kept under 10 MB.
 - A check cannot judge anything it cannot express as a number or a match; that stays a prompt task.
 - Checks refuse `tool_grants` and `mcp_servers`: one probe, one implied grant.
 - The scheduler log is the only evidence a tick ran; `sophi doctor` reads it by content, so idle ticks neither
