@@ -19,8 +19,8 @@ interface FlowEffects {
     suspend fun tool(run: FlowRun, step: Step): Result<String>
     /** Records a pending question (a user step, or did-it-finish after a restart); the answer arrives via [Engine.answer]. */
     suspend fun ask(run: FlowRun, step: Step)
-    /** The model's yes or no to a gateway's [question]. */
-    suspend fun judge(run: FlowRun, question: String): Boolean
+    /** The model's yes or no to a link's ask; a failure (a reply it didn't understand) counts as no and is recorded on the gateway. */
+    suspend fun judge(run: FlowRun, question: String): Result<Boolean>
     fun now(): Long
 }
 
@@ -180,15 +180,19 @@ class Engine(
                 "exclusive" -> {
                     val out = flow.links.filter { it.from == s.id }
                     val vars = vars(run)
+                    val notes = mutableListOf<String>()
                     val pick = out.firstOrNull { l ->
                         when {
                             l.default -> false
                             l.condition != null -> Expr.parse(l.condition!!).map { Expr.eval(it, vars) }.getOrDefault(false)
-                            l.ask != null -> effects.judge(run, l.ask!!)
+                            l.ask != null -> effects.judge(run, l.ask!!).getOrElse { e -> notes += (e.message ?: "the yes/no question failed"); false }
                             else -> false
                         }
-                    } ?: out.firstOrNull { it.default } ?: return fail(run, "${s.label}: no way out matched and there is no default")
-                    move(run.copy(results = run.results + (s.id to StepOutcome("done", pick.to)), stepsTaken = run.stepsTaken + 1), flow, s.id, listOf(pick.to))
+                    }
+                    val note = notes.joinToString("\n").ifEmpty { null }
+                    val to = (pick ?: out.firstOrNull { it.default }
+                        ?: return fail(run.copy(results = run.results + (s.id to StepOutcome("failed", note = note))), "${s.label}: no way out matched and there is no default")).to
+                    move(run.copy(results = run.results + (s.id to StepOutcome("done", to, note = note)), stepsTaken = run.stepsTaken + 1), flow, s.id, listOf(to))
                 }
                 "parallel" -> {
                     val arrived = run.tokens.count { it == s.id }

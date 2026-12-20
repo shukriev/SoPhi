@@ -22,7 +22,7 @@ private class Effects : FlowEffects {
     override suspend fun agent(run: FlowRun, step: Step) = Result.success("agent ${step.id}").also { calls += step.id }
     override suspend fun tool(run: FlowRun, step: Step) = Result.success("tool ${step.id}").also { calls += step.id }
     override suspend fun ask(run: FlowRun, step: Step) { calls += "ask:${step.id}" }
-    override suspend fun judge(run: FlowRun, question: String) = false
+    override suspend fun judge(run: FlowRun, question: String) = Result.success(false)
     override fun now() = System.currentTimeMillis()
 }
 

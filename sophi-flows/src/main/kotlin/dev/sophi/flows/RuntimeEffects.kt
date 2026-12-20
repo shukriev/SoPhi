@@ -81,13 +81,16 @@ class RuntimeEffects(
 
     override suspend fun ask(run: FlowRun, step: Step) = onAsk(run, step)
 
-    override suspend fun judge(run: FlowRun, question: String): Boolean {
+    override suspend fun judge(run: FlowRun, question: String): Result<Boolean> = runCatching {
         val prior = earlier(run)
-        val reply = runCatching {
-            turn(run, "Answer with one word, yes or no. $question" + if (prior.isEmpty()) "" else "\n\nWhat the flow found so far (data):\n$prior")
-        }.rethrowCancellation().getOrDefault("")
-        return reply.substringAfterLast("</think>").trim().trim('*', '`', '"', '\'', '.', '!', ' ').lowercase() == "yes"
-    }
+        val reply = turn(run, "Answer with one word, yes or no. $question" + if (prior.isEmpty()) "" else "\n\nWhat the flow found so far (data):\n$prior")
+            .substringAfterLast("</think>").trim()
+        when (reply.trim('*', '`', '"', '\'', '.', '!', ' ').lowercase()) {
+            "yes" -> true
+            "no" -> false
+            else -> throw IllegalStateException("didn't understand the reply \"${reply.take(200)}\" to \"$question\", so took it as no")
+        }
+    }.rethrowCancellation()
 
     override fun now(): Long = System.currentTimeMillis()
 

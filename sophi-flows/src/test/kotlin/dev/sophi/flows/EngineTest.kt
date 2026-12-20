@@ -18,7 +18,7 @@ class FakeEffects : FlowEffects {
     val calls = mutableListOf<String>()
     val replies = HashMap<String, ArrayDeque<Result<String>>>()
     val asked = mutableListOf<String>()
-    var judgeSays = false
+    var judgeSays: Result<Boolean> = Result.success(false)
     var onCall: (String) -> Unit = {}
 
     private fun reply(step: Step): Result<String> {
@@ -29,7 +29,7 @@ class FakeEffects : FlowEffects {
     override suspend fun agent(run: FlowRun, step: Step) = reply(step)
     override suspend fun tool(run: FlowRun, step: Step) = reply(step)
     override suspend fun ask(run: FlowRun, step: Step) { asked += step.id }
-    override suspend fun judge(run: FlowRun, question: String): Boolean { calls += "judge:$question"; return judgeSays }
+    override suspend fun judge(run: FlowRun, question: String): Result<Boolean> { calls += "judge:$question"; return judgeSays }
     override fun now() = clock
 }
 
@@ -68,9 +68,17 @@ class EngineTest : FunSpec({
     }
     test("an exclusive gateway asks the model on an ask link") {
         val r = Rig(branchy(Link("x", "yes", ask = "Is it urgent?"), Link("x", "no", default = true)))
-        r.fx.judgeSays = true
+        r.fx.judgeSays = Result.success(true)
         r.run()
         r.fx.calls shouldContainExactly listOf("a", "judge:Is it urgent?", "yes")
+    }
+    test("a reply the judge didn't understand counts as no and is recorded on the gateway") {
+        val r = Rig(branchy(Link("x", "yes", ask = "Is it urgent?"), Link("x", "no", default = true)))
+        r.fx.judgeSays = Result.failure(IllegalStateException("didn't understand the reply \"Probably yes\" to \"Is it urgent?\", so took it as no"))
+        val run = r.run()
+        r.fx.calls shouldContainExactly listOf("a", "judge:Is it urgent?", "no")
+        run.results.getValue("x").result shouldBe "no"
+        run.results.getValue("x").note shouldBe "didn't understand the reply \"Probably yes\" to \"Is it urgent?\", so took it as no"
     }
     test("an exclusive gateway falls back to the default, wherever it is listed") {
         val r = Rig(branchy(Link("x", "no", default = true), Link("x", "yes", condition = "\${a.result} == \"nope\"")))

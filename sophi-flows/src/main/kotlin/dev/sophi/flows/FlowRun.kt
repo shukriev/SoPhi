@@ -20,6 +20,8 @@ data class StepOutcome(
     val attempts: Int = 0,
     val restarts: Int = 0,
     val choices: List<String>? = null,
+    /** What else is worth knowing, e.g. a gateway's yes/no reply the model gave that wasn't yes or no. */
+    val note: String? = null,
 )
 
 /**

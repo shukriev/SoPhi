@@ -69,7 +69,7 @@ private object NoEffects : FlowEffects {
     override suspend fun agent(run: FlowRun, step: Step) = error("no runtime here")
     override suspend fun tool(run: FlowRun, step: Step) = error("no runtime here")
     override suspend fun ask(run: FlowRun, step: Step) {}
-    override suspend fun judge(run: FlowRun, question: String) = false
+    override suspend fun judge(run: FlowRun, question: String) = Result.success(false)
     override fun now() = System.currentTimeMillis()
 }
 

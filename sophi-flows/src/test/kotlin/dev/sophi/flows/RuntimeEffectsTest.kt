@@ -93,9 +93,11 @@ class RuntimeEffectsTest : FunSpec({
         runBlocking { r.effects.tool(r.run(), Step("t", "tool", "Write", tool = "write_file")) }.exceptionOrNull()!!.message shouldContain "plan-first"
     }
 
-    test("judge: yes is yes, anything else is no") {
-        runBlocking { Rig("**Yes.**").let { it.effects.judge(it.run(), "Urgent?") } } shouldBe true
-        runBlocking { Rig("<think>hmm</think>\nyes").let { it.effects.judge(it.run(), "Urgent?") } } shouldBe true
-        runBlocking { Rig("Probably yes").let { it.effects.judge(it.run(), "Urgent?") } } shouldBe false
+    test("judge: yes is yes, no is no, any other reply fails saying what it was (the engine takes it as no)") {
+        runBlocking { Rig("**Yes.**").let { it.effects.judge(it.run(), "Urgent?") } } shouldBe Result.success(true)
+        runBlocking { Rig("<think>hmm</think>\nyes").let { it.effects.judge(it.run(), "Urgent?") } } shouldBe Result.success(true)
+        runBlocking { Rig("No.").let { it.effects.judge(it.run(), "Urgent?") } } shouldBe Result.success(false)
+        runBlocking { Rig("Probably yes").let { it.effects.judge(it.run(), "Urgent?") } }.exceptionOrNull()!!.message shouldBe
+            "didn't understand the reply \"Probably yes\" to \"Urgent?\", so took it as no"
     }
 })
