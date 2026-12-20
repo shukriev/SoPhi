@@ -13,12 +13,9 @@ import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import kotlinx.coroutines.delay
 import java.nio.file.Files
-import dev.sophi.schedule.model.RunOutcome
-import dev.sophi.schedule.model.RunRecord
-import dev.sophi.schedule.store.RunLog
-import io.kotest.matchers.string.shouldNotContain
 import java.nio.file.Path
 import kotlin.io.path.writeText
 import kotlin.time.Duration.Companion.milliseconds
@@ -127,18 +124,28 @@ class DoctorTest : FunSpec({
         test("a good install is all ok") {
             checkScheduler(dir("2026-12-17T10:55:00 run-due: 0 due, 0 failed"), plist(bin), mac, launchctl = { 0 }).all { it.ok } shouldBe true
         }
-        test("error lines newer than the last good run are shown") {
+        test("an error line with no clean run-due line after it is shown") {
             val d = dir("2026-12-17T10:55:00 run-due: 1 due, 1 failed (t_1: boom)")
-            RunLog(d.resolve("runs.jsonl")).append(RunRecord("t", 0, 1, RunOutcome.Succeeded, "ok"))
-            Files.setLastModifiedTime(d.resolve(SCHEDULER_LOG), java.nio.file.attribute.FileTime.fromMillis(System.currentTimeMillis() + 60_000))
-            val c = checkScheduler(d, plist(bin), mac, launchctl = { 0 }).single { !it.ok }
-            c.detail shouldContain "boom"
+            checkScheduler(d, plist(bin), mac, launchctl = { 0 }).single { !it.ok }.detail shouldContain "boom"
         }
-        test("error lines older than the last good run are not shown") {
-            val d = dir("2026-12-17T10:55:00 run-due: 1 due, 1 failed (t_1: boom)")
-            Files.setLastModifiedTime(d.resolve(SCHEDULER_LOG), java.nio.file.attribute.FileTime.fromMillis(1_000))
-            RunLog(d.resolve("runs.jsonl")).append(RunRecord("t", 0, 5_000, RunOutcome.Succeeded, "ok"))
+        test("an old error followed by a clean run-due line is not reported") {
+            val d = dir("2026-12-17T10:55:00 run-due: 1 due, 1 failed (t_1: boom)", "2026-12-17T10:56:00 run-due: 0 due, 0 failed")
             checkScheduler(d, plist(bin), mac, launchctl = { 0 }).all { it.ok } shouldBe true
+        }
+        test("an error after the last clean line is reported, the older one is not") {
+            val d = dir("x old-error", "2026-12-17T10:56:00 run-due: 0 due, 0 failed", "2026-12-17T10:57:00 run-due: 1 due, 1 failed (t_2: fresh)")
+            val c = checkScheduler(d, plist(bin), mac, launchctl = { 0 }).single { !it.ok }
+            c.detail shouldContain "fresh"
+            c.detail shouldNotContain "old-error"
+        }
+        test("a fresh install with no log gives no false alarm") {
+            checkScheduler(dir(), plist(bin), mac, launchctl = { 0 }).all { it.ok } shouldBe true
+        }
+        test("a launchctl that outlives its timeout is killed and counts as failed") {
+            val t0 = System.currentTimeMillis()
+            runBounded(listOf("sleep", "30"), 300.milliseconds) shouldBe 1
+            (System.currentTimeMillis() - t0 < 10_000) shouldBe true
+            runBounded(listOf("true"), 5.seconds) shouldBe 0
         }
         test("an escape in a log line is not printed") {
             val d = dir("x \u001b[31mboom\u001b[0m")

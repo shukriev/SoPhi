@@ -9,6 +9,7 @@ import dev.sophi.core.agent.BackgroundSubagents
 import dev.sophi.core.dryrun.ChangePlanStore
 import dev.sophi.core.dryrun.PlanStatus
 import dev.sophi.core.tools.oneLine
+import dev.sophi.schedule.engine.CheckStatus
 import dev.sophi.schedule.engine.checkStatus
 import dev.sophi.schedule.engine.isQuiet
 import dev.sophi.schedule.model.AlertEvent
@@ -72,6 +73,10 @@ internal fun outcomes(
     return (scheduled + background).sortedBy { it.atMs }
 }
 
+/** Enabled check tasks whose alert is firing now, with their status. A disabled check isn't running, so it isn't news. */
+internal fun firingChecks(tasks: List<ScheduledTask>, runs: List<RunRecord>): List<Pair<ScheduledTask, CheckStatus>> =
+    tasks.filter { it.enabled }.mapNotNull { t -> checkStatus(t, runs.filter { it.taskId == t.id })?.takeIf { it.firing }?.let { t to it } }
+
 /** The deterministic briefing body: Done, Failed or paused, Needs you; empty sections left out. */
 internal fun renderBriefing(
     outcomes: List<Outcome>, tasks: List<ScheduledTask>, sinceMs: Long, untilMs: Long,
@@ -93,7 +98,7 @@ internal fun renderBriefing(
     val done = lines(outcomes.filter { it.status == OutcomeStatus.DONE }, null)
     val bad = lines(outcomes.filter { it.status == OutcomeStatus.FAILED }, "failed") +
         lines(outcomes.filter { it.status == OutcomeStatus.SKIPPED }, "skipped")
-    val firing = tasks.mapNotNull { t -> checkStatus(t, runs.filter { it.taskId == t.id })?.takeIf { it.firing }?.let { t to it } }.map { (t, st) ->
+    val firing = firingChecks(tasks, runs).map { (t, st) ->
         "  - ${oneLine(t.name)}: ${st.label(zone)}, ${oneLine(st.detail)}"
     }
     val needs = firing + tasks.filter { it.pausedReason != null }.map {
@@ -161,5 +166,5 @@ public suspend fun briefing(
     val runs = RunLog(scheduleDir.resolve("runs.jsonl")).readAll()
     val outcomes = outcomes(runs, tasks, subagents, sinceMs, nowMs, plans)
     val template = renderBriefing(outcomes, tasks, sinceMs, nowMs, zone, runs)
-    return if (outcomes.isEmpty() && tasks.none { it.pausedReason != null } && tasks.none { checkStatus(it, runs.filter { r -> r.taskId == it.id })?.firing == true }) template else withLede(template, provider, model)
+    return if (outcomes.isEmpty() && tasks.none { it.pausedReason != null } && firingChecks(tasks, runs).isEmpty()) template else withLede(template, provider, model)
 }

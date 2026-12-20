@@ -4,8 +4,6 @@ import dev.sophi.core.credentials.KeychainCredentialStore
 import dev.sophi.core.credentials.OAuthFlow
 import dev.sophi.core.credentials.SecretMask
 import dev.sophi.core.tools.oneLine
-import dev.sophi.schedule.model.RunOutcome
-import dev.sophi.schedule.store.RunLog
 import dev.sophi.mcp.McpClientManager
 import dev.sophi.mcp.StreamableHttpMcpConnector
 import dev.sophi.mcp.auth.McpOAuth
@@ -21,6 +19,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 
 /** One line of `sophi doctor`: what was checked, whether it's fine, and for a failure how to fix it. */
 @InternalSophiApi
@@ -111,6 +110,14 @@ public fun checkCommand(name: String, command: List<String>, timeout: Duration, 
     }
 }
 
+private val LAUNCHCTL_TIMEOUT = 5.seconds
+
+/** Runs [command] and returns its exit code; one still running after [timeout] is killed and counts as failed (1). */
+internal fun runBounded(command: List<String>, timeout: Duration): Int {
+    val p = ProcessBuilder(command).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start()
+    return if (p.waitFor(timeout.inWholeMilliseconds, TimeUnit.MILLISECONDS)) p.exitValue() else { p.destroyForcibly(); 1 }
+}
+
 /** The scheduler's own log, relative to the schedule dir; run-due writes it and the launchd plist points at it. */
 public const val SCHEDULER_LOG: String = "logs/scheduler.log"
 
@@ -128,27 +135,26 @@ public fun checkScheduler(
     scheduleDir: Path,
     plistPath: Path,
     os: String = System.getProperty("os.name"),
-    launchctl: (List<String>) -> Int = { ProcessBuilder(it).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start().waitFor() },
+    launchctl: (List<String>) -> Int = { runBounded(it, LAUNCHCTL_TIMEOUT) },
 ): List<DoctorCheck> {
     val checks = mutableListOf<DoctorCheck>()
     if (os.startsWith("Mac")) {
         val binary = runCatching { PLIST_BINARY.find(Files.readString(plistPath))?.groupValues?.get(1) }.getOrNull()
         checks += when {
-            !Files.exists(plistPath) -> DoctorCheck("scheduler", false, "launchd job not installed ($plistPath is missing)", SCHEDULER_FIX)
+            !Files.exists(plistPath) -> DoctorCheck("scheduler", false, "launchd job not installed (${oneLine(plistPath.toString())} is missing)", SCHEDULER_FIX)
             binary == null -> DoctorCheck("scheduler", false, "${oneLine(plistPath.toString())} has no program to run", SCHEDULER_FIX)
             !Files.isExecutable(Path.of(binary)) -> DoctorCheck("scheduler", false, "launchd job runs ${oneLine(binary)}, which is missing", SCHEDULER_FIX)
             runCatching { launchctl(listOf("launchctl", "list", "dev.sophi.schedule")) }.getOrDefault(1) != 0 ->
                 DoctorCheck("scheduler", false, "launchd job dev.sophi.schedule is not loaded", SCHEDULER_FIX)
-            else -> DoctorCheck("scheduler", true, "launchd job loaded, runs $binary")
+            else -> DoctorCheck("scheduler", true, "launchd job loaded, runs ${oneLine(binary)}")
         }
     }
     val log = scheduleDir.resolve(SCHEDULER_LOG)
-    val lastGood = runCatching { RunLog(scheduleDir.resolve("runs.jsonl")).readAll() }.getOrDefault(emptyList())
-        .filter { it.outcome == RunOutcome.Succeeded || it.outcome == RunOutcome.GoalMet }.maxOfOrNull { it.finishedAtMs } ?: 0L
     // ponytail: reads the whole log; run-due trims it to 1 MB.
-    val text = if (Files.exists(log) && Files.getLastModifiedTime(log).toMillis() > lastGood) String(Files.readAllBytes(log), Charsets.UTF_8) else ""
-    val problems = text.lines().filter { it.isNotBlank() }.takeLast(50).filterNot { RUN_DUE_OK.matches(it) }
-    checks += if (problems.isEmpty()) DoctorCheck("scheduler log", true, "no errors since the last good run")
-    else DoctorCheck("scheduler log", false, oneLine(problems.takeLast(3).joinToString(" | ")).take(300), "see ${log}")
+    val lines = if (Files.exists(log)) String(Files.readAllBytes(log), Charsets.UTF_8).lines().filter { it.isNotBlank() } else emptyList()
+    // Judged by content: only what came after the last clean run-due tick is a live problem.
+    val problems = lines.takeLastWhile { !RUN_DUE_OK.matches(it) }.takeLast(50)
+    checks += if (problems.isEmpty()) DoctorCheck("scheduler log", true, "no errors since the last clean run-due")
+    else DoctorCheck("scheduler log", false, oneLine(problems.takeLast(3).joinToString(" | ")).take(300), "see ${oneLine(log.toString())}")
     return checks
 }

@@ -105,6 +105,12 @@ class BriefingTest : FunSpec({
             text shouldContain "Needs you (1)\n  - acme-api health: firing since ${java.time.Instant.ofEpochMilli(firingAt).atZone(ZoneOffset.UTC).toLocalTime().toString().take(5)}, $detail"
             text shouldNotContain "Done"
         }
+        test("a disabled check that was firing is not listed") {
+            val rs = listOf(reading(firingAt, CheckState.BAD, AlertEvent.FIRING))
+            val off = checkTask.copy(enabled = false)
+            renderBriefing(emptyList(), listOf(off), sinceMs, now, ZoneOffset.UTC, rs) shouldNotContain "firing since"
+            firingChecks(listOf(off), rs) shouldBe emptyList()
+        }
         test("a firing run inside the window is not also under Done") {
             val rs = listOf(reading(now - h, CheckState.BAD, AlertEvent.FIRING, summary = "Alert firing: acme-api health · x"))
             val out = outcomes(rs, listOf(checkTask), emptyList(), sinceMs, now)
