@@ -38,7 +38,7 @@ Ask in plain words ("tell me if localhost:8080/health stops answering", "alert m
 | `check_type` | Reading | Bad when |
 |---|---|---|
 | `http` | status, and optionally a body substring (`pattern`) | not 2xx, no match, a timeout (10 s connect, 30 s total) or a connection error. Redirects are not followed; at most 2 KB of evidence is kept. |
-| `log` | count of lines matching the regex `pattern` since the last run (a rotated or emptied file reads 0) | the count passes `alert_when` (default `> 0`) |
+| `log` | count of lines matching the regex `pattern` in the last `last_lines` lines of the file (default 1000); a match stays counted until it scrolls out | the count passes `alert_when` (default `> 0`) |
 | `command` | the exit status of the command, or its number with `alert_when` | non-zero exit, or the threshold passed |
 
 - `alert_when` is an operator and a number: `> 90`, `>= 5`, `< 1`, `<= 0.5`, `== 0`, `!= 0`. A bad regex or threshold is refused when the task is created.
@@ -65,7 +65,7 @@ When a check fires, one local-model call adds at most two short sentences: the l
 
 ### Where the scheduler runs
 
-Under launchd or cron the scheduler's working directory is not your project, so it runs in `schedule-workdir` (setting, or `--workdir` on install; default `~/.sophi/schedule/work`) so give a check a `cwd` (or an absolute log path) rather than relying on where you happened to be.
+Under launchd or cron the scheduler's working directory is not your project, so it runs in `schedule-workdir` (setting, or `--workdir` on install; default `~/.sophi/schedule/work`). Give a check a `cwd` (or an absolute log path) rather than relying on where you happened to be. `run-due`, `install-launchd`, `install-cron` and `run` default to that work folder; `sophi schedule daemon` keeps the folder it was started in when `schedule-workdir` is unset.
 
 Its log is `~/.sophi/schedule/logs/scheduler.log`, trimmed to 1 MB. Each tick writes one line:
 
@@ -74,7 +74,7 @@ Its log is `~/.sophi/schedule/logs/scheduler.log`, trimmed to 1 MB. Each tick wr
 2026-12-17T10:56:00 run-due: 2 due, 1 failed, 1 warning (health: connection refused)
 ```
 
-The `, N warning(s)` suffix counts things worth a look that are not failed runs, such as an alert that could not be sent. `sophi doctor` keeps showing a problem like that until the next tick that actually ran a task cleanly. Idle minutes (`0 due`) neither clear it nor count against it. With no enabled tasks, doctor reports the scheduler as not needed, unless a launchd plist is installed.
+The `, N warning(s)` suffix counts things worth a look that are not failed runs, such as an alert that could not be sent. `sophi doctor` keeps showing a problem like that until the next tick that actually ran a task cleanly. Idle minutes (`0 due`) neither clear it nor count against it. On macOS, with no enabled tasks, doctor reports the scheduler as not needed, unless a launchd plist is installed.
 
 ## Running the scheduler
 
