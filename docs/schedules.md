@@ -37,6 +37,8 @@ sophi schedule daemon               # keep a scheduler running in this terminal
 sophi schedule install-launchd      # macOS: run due tasks on an interval in the background
 sophi schedule run-due              # run what's due once, then exit (for cron)
 sophi schedule list | log | pause <id> | resume <id> | remove <id>
+sophi schedule run <id>             # run one task now, logged and alerting like a scheduled run
+sophi schedule test <id>            # probe a check once and say what a run would do; logs and sends nothing
 sophi briefing                      # what ran since your last briefing
 ```
 

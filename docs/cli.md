@@ -68,7 +68,7 @@ In-session slash commands:
 /compact    summarize older turns to shrink context
 /good       rate the last reply as good (feeds the learning system)
 /bad [reason]   rate the last reply as bad, optionally saying why
-/schedule [list|log|pause <id>|resume <id>|remove <id>]   manage scheduled/goal tasks
+/schedule [list|log|run <id>|test <id>|pause <id>|resume <id>|remove <id>]   manage scheduled/goal tasks
 /goal [--check "<command>"] <task>   explicit multi-step planning, with a preview before running
 /plan <goal>   break a goal into steps and run them one by one
 /calendar [list [days]|get <id>|create <description>|delete <id>|calendars]   manage calendar events (macOS)

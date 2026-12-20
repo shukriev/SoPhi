@@ -485,6 +485,10 @@ public class SophiRuntime @InternalSophiApi internal constructor(
     /** Secret values masked, for showing plan arguments. */
     public fun maskSecrets(text: String): String = mcpClientManager?.mask?.mask(text) ?: text
 
+    /** The mask [maskSecrets] uses: a host that reads a secret itself (an alert webhook) adds it here. Null without MCP wiring. */
+    @InternalSophiApi
+    public val secretMask: dev.sophi.core.credentials.SecretMask? get() = mcpClientManager?.mask
+
     private fun notePlanOutcome(plan: ChangePlan, live: AgentSession?) {
         runCatching {
             val session = live ?: sessionManager.load(plan.sessionId)

@@ -16,6 +16,8 @@ The interactive console prints through one palette and a fixed set of screens. E
 | end-of-turn changed files | Coding | `changed-files.dsl` | `changedFiles` |
 | status bar, three states | all (footer) | `status-bar.dsl` | `StatusBar` |
 | ask_user | Coding (`Commit this?`) | `ask-user.dsl` | `TerminalUserAsker` |
+| schedule check run, test, list | AlertFires | `schedule-check.dsl` | `scheduleRunLines`, `ScheduleList` |
+| create a check (permission) | CheckCreate | `check-create.dsl` | `TerminalConfirmationPolicy` |
 
 The artboards are in a private canvas, "SoPhi CLI console mockup". It is not part of this repository.
 

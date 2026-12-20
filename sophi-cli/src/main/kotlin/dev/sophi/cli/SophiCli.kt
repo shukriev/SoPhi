@@ -517,6 +517,7 @@ class SophiCli(
             input = inputSource,
             goalController = goalController,
             planFirst = planFirstHost,
+            scheduleAlerts = chatAlertNotifiers(settings.saved(), cli.runtime),
         ) { mordantTerminal.println(it) }
         if (tokenViewKey.length != 1) {
             mordantTerminal.println(paint(Role.F,

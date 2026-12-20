@@ -6,6 +6,7 @@ import dev.sophi.ai.providers.LocalServer
 import dev.sophi.ai.providers.discoverLocalServer
 import dev.sophi.core.credentials.CredentialStore
 import dev.sophi.core.credentials.KeychainCredentialStore
+import dev.sophi.core.credentials.SecretMask
 import dev.sophi.core.tools.oneLine
 import dev.sophi.memory.MemoryPlugin
 import dev.sophi.schedule.engine.ScheduleEngine
@@ -22,6 +23,7 @@ import dev.sophi.schedule.notify.TelegramNotifier
 import dev.sophi.schedule.notify.alertSecret
 import dev.sophi.sdk.ModelCatalog
 import dev.sophi.sdk.Sophi
+import dev.sophi.sdk.SophiRuntime
 import dev.sophi.sdk.TournamentTool
 import dev.sophi.sdk.schedulerTickLine
 import java.nio.file.Files
@@ -148,17 +150,28 @@ internal fun scheduleWorkdir(saved: Map<String, String>, daemon: Boolean, home: 
 }
 
 /** The Keychain on macOS; elsewhere alert secrets come from env vars only. */
-internal fun alertCredentialStore(os: String = System.getProperty("os.name")): CredentialStore? =
-    if (os.startsWith("Mac")) KeychainCredentialStore() else null
+internal fun alertCredentialStore(os: String = System.getProperty("os.name"), mask: SecretMask? = null): CredentialStore? =
+    if (os.startsWith("Mac")) KeychainCredentialStore(mask = mask) else null
 
 /** Every alert channel the scheduler can send to; telegram only once `alert-telegram-chat` is set. Secrets are read at send time. */
-internal fun alertNotifiers(saved: Map<String, String>, store: CredentialStore?): Map<String, Notifier> = buildMap {
+internal fun alertNotifiers(saved: Map<String, String>, store: CredentialStore?, getenv: (String) -> String? = System::getenv): Map<String, Notifier> = buildMap {
     put("hub", HubFallbackNotifier(hubPort = saved["hub-port"]?.toIntOrNull() ?: 8765))
     put("desktop", CrossPlatformNotifier())
-    put("discord", DiscordWebhookNotifier(alertSecret(ALERT_DISCORD_SECRET, ALERT_DISCORD_ENV, store)))
+    put("discord", DiscordWebhookNotifier(alertSecret(ALERT_DISCORD_SECRET, ALERT_DISCORD_ENV, store, getenv)))
     saved["alert-telegram-chat"]?.trim()?.takeIf { it.isNotEmpty() }?.let { chat ->
-        put("telegram", TelegramNotifier(alertSecret(ALERT_TELEGRAM_SECRET, ALERT_TELEGRAM_ENV, store), chat))
+        put("telegram", TelegramNotifier(alertSecret(ALERT_TELEGRAM_SECRET, ALERT_TELEGRAM_ENV, store, getenv), chat))
     }
+}
+
+/** [alertNotifiers] for a chat session: every secret they read, Keychain or env, joins [runtime]'s mask, so the transcript can't keep it. */
+internal fun chatAlertNotifiers(
+    saved: Map<String, String>,
+    runtime: SophiRuntime,
+    os: String = System.getProperty("os.name"),
+    getenv: (String) -> String? = System::getenv,
+): Map<String, Notifier> {
+    val mask = runtime.secretMask
+    return alertNotifiers(saved, alertCredentialStore(os, mask)) { name -> getenv(name)?.also { mask?.add(it) } }
 }
 
 /** Whether a check may name [channel] in `alert_via`: hub and desktop always; discord with its webhook; telegram with a token and a chat. */
