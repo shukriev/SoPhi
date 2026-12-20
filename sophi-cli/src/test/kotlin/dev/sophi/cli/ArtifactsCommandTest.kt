@@ -142,4 +142,13 @@ class ArtifactsCommandTest : FunSpec({
         }
         java.nio.file.Files.size(file) shouldNotBe 0L
     }
+
+    test("a flow exports as BPMN") {
+        val store = ArtifactStore(tempdir().toPath())
+        val id = store.create(Kind.FLOW, "Morning", null, dev.sophi.flows.FlowTemplates.get("morning-check")!!, Author.SOPHI).id
+        val out = tempdir().toPath().resolve("m.bpmn")
+        val r = ArtifactsCommand().subcommands(ArtifactsExportCommand()).test("export --root \"${store.root}\" $id --format bpmn --out \"$out\"")
+        r.output shouldBe "Saved $out\n"
+        java.nio.file.Files.readString(out) shouldContain "<bpmn:process"
+    }
 })

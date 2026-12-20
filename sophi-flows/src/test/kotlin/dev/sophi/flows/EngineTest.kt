@@ -238,4 +238,16 @@ class EngineTest : FunSpec({
         r.engine.stop(parked.id).status shouldBe RunStatus.STOPPED
         runBlocking { r.engine.advance(parked.id) }.status shouldBe RunStatus.STOPPED
     }
+
+    test("resumeAll leaves alone a run another live process is running") {
+        val r = Rig(flowOf(tool("t"), end(), links = chain("t", "end")))
+        val other = Engine(r.store, { _, v -> r.versions[v - 1] }, r.fx, pid = 1, alive = { it == 2L })
+        val run = other.start("art-00000001", 1, "h1")
+        r.store.save(run.copy(owner = 2, results = mapOf("t" to StepOutcome("started", attempts = 1))))
+        runBlocking { other.resumeAll() }
+        r.store.load(run.id)!!.results.getValue("t").status shouldBe "started"
+        r.store.save(run.copy(owner = 3, results = mapOf("t" to StepOutcome("started", attempts = 1)))) // 3 is gone
+        runBlocking { other.resumeAll() }
+        r.store.load(run.id)!!.status shouldBe RunStatus.WAITING_FOR_YOU
+    }
 })

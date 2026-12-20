@@ -34,7 +34,20 @@ import java.nio.file.Path
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
-internal data class ScheduleRuntime(val engine: ScheduleEngine, val memoryPlugin: MemoryPlugin?, val runtime: dev.sophi.sdk.SophiRuntime)
+internal data class ScheduleRuntime(
+    val engine: ScheduleEngine,
+    val memoryPlugin: MemoryPlugin?,
+    val runtime: dev.sophi.sdk.SophiRuntime,
+    /** Flow runs: the scheduler fires flow tasks through it; call [flowTick] each round for waits and restarts. */
+    val flows: dev.sophi.flows.FlowScheduler,
+    val flowEngine: dev.sophi.flows.Engine,
+) {
+    /** Picks up runs a stopped process left (restart rules), then runs whose wait is over. */
+    suspend fun flowTick() {
+        runCatching { flowEngine.resumeAll() }
+        runCatching { flows.tick() }
+    }
+}
 
 internal fun buildScheduleEngine(
     resolved: ResolvedProvider,
@@ -117,6 +130,11 @@ internal fun buildScheduleEngine(
     }
     // launchd starts in /, cron in the home folder: both too broad to snapshot, so say so now, not silently per run.
     runtime.checkpointStore?.refusal?.let(onWarning)
+    // Flows (artifacts of kind flow) run through this runtime; their tasks live in the same task list.
+    val flowHome = FlowHome(FlowHome.DEFAULT)
+    val flowEngine = flowHome.engine(dev.sophi.flows.RuntimeEffects(runtime, flowHome.flows))
+    val flows = dev.sophi.flows.FlowScheduler(flowEngine, flowHome.artifacts, flowHome.approvals,
+        dev.sophi.schedule.store.TaskStore(scheduleDir.resolve("tasks.json")))
     val engine = runtime.scheduleEngine(
         taskStore = dev.sophi.schedule.store.TaskStore(scheduleDir.resolve("tasks.json")),
         runLog = dev.sophi.schedule.store.RunLog(scheduleDir.resolve("runs.jsonl")),
@@ -125,9 +143,10 @@ internal fun buildScheduleEngine(
         alertChannels = alertChannels,
         onAlertError = onWarning,
         taskTimeoutMs = taskTimeoutSeconds * 1000,
-        maxTokens = maxTokens
+        maxTokens = maxTokens,
+        runFlow = { id -> flows.fire(id).let { dev.sophi.flows.describe(it, flowHome.flows(it.flowId, it.version).name) } },
     )
-    return ScheduleRuntime(engine, runtime.memoryPlugin, runtime)
+    return ScheduleRuntime(engine, runtime.memoryPlugin, runtime, flows, flowEngine)
 }
 
 /** Scheduled runs start from launchd, not a project directory: their MCP servers are the user-wide ones. */

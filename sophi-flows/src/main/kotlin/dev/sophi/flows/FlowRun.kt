@@ -41,6 +41,8 @@ data class FlowRun(
     val waitingUntilMs: Map<String, Long> = emptyMap(),
     val error: String? = null,
     val triggered: Boolean = false,
+    /** The process that last ran a step of it; while that process lives, another one's restart rules leave the run alone. */
+    val owner: Long? = null,
 )
 
 val RESTART_CHOICES = listOf("Yes, it finished", "No, run it again", "Stop the flow")

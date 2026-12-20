@@ -37,7 +37,13 @@ fun nextClockTime(nowMs: Long, hhmm: String, zone: ZoneId = ZoneId.systemDefault
  * so a restart picks up where it was ([resumeAll]). [flows] gives a flow by id and version: a run always reads its own
  * version. One step at a time per run; parallel branches take turns.
  */
-class Engine(private val store: RunStore, private val flows: (flowId: String, version: Int) -> Flow, private val effects: FlowEffects) {
+class Engine(
+    private val store: RunStore,
+    private val flows: (flowId: String, version: Int) -> Flow,
+    private val effects: FlowEffects,
+    private val pid: Long = ProcessHandle.current().pid(),
+    private val alive: (Long) -> Boolean = { p -> ProcessHandle.of(p).map { it.isAlive }.orElse(false) },
+) {
     companion object {
         const val MAX_STEPS = 200
         const val LOOP_TEXT = "This flow ran $MAX_STEPS steps; stopped in case it's looping"
@@ -82,7 +88,7 @@ class Engine(private val store: RunStore, private val flows: (flowId: String, ve
 
     /** At startup: applies the restart rules to every unfinished run, then advances it. */
     suspend fun resumeAll() {
-        for (r in store.unfinished()) locked(r.id) {
+        for (r in store.unfinished().filter { it.owner == null || it.owner == pid || !alive(it.owner) }) locked(r.id) {
             val flow = flows(r.flowId, r.version)
             var run = r
             for (id in run.tokens.distinct()) {
@@ -139,7 +145,7 @@ class Engine(private val store: RunStore, private val flows: (flowId: String, ve
     }
 
     private suspend fun step(start: FlowRun): FlowRun {
-        var run = start
+        var run = start.copy(owner = pid)
         if (run.status.finished) return run
         val flow = flows(run.flowId, run.version)
         val byId = flow.steps.associateBy { it.id }
