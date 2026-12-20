@@ -5,8 +5,12 @@ import dev.sophi.store.arcade.ArcadeStore
 import dev.sophi.store.arcade.IncompatibleHostException
 import dev.sophi.store.arcade.Role
 import dev.sophi.store.arcade.SharedArcadeHost
+import java.nio.channels.FileChannel
+import java.nio.channels.FileLock
+import java.nio.channels.OverlappingFileLockException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardOpenOption
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
@@ -29,7 +33,12 @@ class ContextEngine(
     private val embedder: ChunkEmbedder? = ChunkEmbedder.fromKnobs(System.getenv()),
     /** The ArcadeDB database on the shared host: `context` for code, `knowledge` for [KnowledgeBase]. */
     val database: String = DATABASE,
-    private val newIndexer: (ArcadeStore, () -> Boolean) -> Indexer = { s, cancelled -> Indexer(s, git, cancelled = cancelled) }
+    private val newIndexer: (ArcadeStore, () -> Boolean) -> Indexer = { s, cancelled -> Indexer(s, git, cancelled = cancelled) },
+    /**
+     * Who runs scan/drop requests. Default: the index host. Set for a database the host process may not use
+     * (`knowledge`): then whichever process holds a lock on `root/<database>-writer.lock` runs them, host or client.
+     */
+    private val ownWriter: Boolean = false
 ) : AutoCloseable {
 
     companion object {
@@ -48,6 +57,8 @@ class ContextEngine(
     @Volatile private var closed = false
     @Volatile private var lastError = 0L
     private val opened = CountDownLatch(1)
+    private var writerFile: FileChannel? = null   // writer thread only (and close, after the writer stopped)
+    private var writerFileLock: FileLock? = null
     private var hostTermPrepared = false   // writer thread only
     private var embedPrepared = false      // writer thread only
     private var embedIdleUntil = 0L        // writer thread only; Long.MAX_VALUE = idle until a scan changes something
@@ -208,6 +219,7 @@ class ContextEngine(
         closed = true
         writer.shutdown()   // let an in-flight scan finish its file: Indexer polls `closed`
         runCatching { writer.awaitTermination(10, TimeUnit.SECONDS) }
+        runCatching { writerFile?.close() }   // releases writerFileLock
         release()
     }
 
@@ -230,10 +242,19 @@ class ContextEngine(
             (r["scanned"] as Number?)?.toInt(), (r["scanTotal"] as Number?)?.toInt())
     }.sortedBy { it.root }
 
+    /** Writer thread only. True while this process holds the cross-process writer lock (taken on first success, kept until close). */
+    private fun holdWriterFile(): Boolean {
+        if (writerFileLock?.isValid == true) return true
+        val ch = writerFile ?: FileChannel.open(root.resolve("$database-writer.lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE)
+            .also { writerFile = it }
+        writerFileLock = try { ch.tryLock() } catch (e: OverlappingFileLockException) { null }   // another engine in this JVM has it
+        return writerFileLock != null
+    }
+
     /** Writer thread only. */
     private fun drain() {
         val h = lease?.host ?: return
-        if (h.role != Role.HOST) { hostTermPrepared = false; embedPrepared = false; embedIdleUntil = 0; return }
+        if (if (ownWriter) !holdWriterFile() else h.role != Role.HOST) { hostTermPrepared = false; embedPrepared = false; embedIdleUntil = 0; return }
         synchronized(writerLock) {
             if (closed || lease?.host !== h) return   // closed or released while waiting for the lock
             h.withStore(database) { s ->

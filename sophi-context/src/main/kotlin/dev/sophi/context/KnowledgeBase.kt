@@ -125,8 +125,10 @@ class KnowledgeBase(
         try { reader.read(rel, bytes) } catch (e: Exception) { KnowledgeText.UNREADABLE_MARK + (e.message ?: e.javaClass.simpleName) }
     }
 
+    // ownWriter: the index host may be a SoPhi without knowledge stores (the companion, a plain chat), so the
+    // knowledge writer is elected on its own lock and may be a client.
     val engine = ContextEngine(root, GitProbe.none, drainEveryMillis = drainEveryMillis, embedder = embedder, database = DATABASE,
-        newIndexer = { s, cancelled ->
+        ownWriter = true, newIndexer = { s, cancelled ->
             Indexer(s, GitProbe.none, cancelled = cancelled, analyze = KnowledgeText::analyze, extract = extract,
                 list = { r, only -> KnowledgeFiles.list(r, only, reader.extensions) })
         })
@@ -191,7 +193,7 @@ class KnowledgeBase(
 
     /**
      * Rescans [stores]' sources not scanned in the last [staleMillis] and waits up to [waitMillis] for them;
-     * true = all scanned (or missing). Only the index host scans: if another SoPhi hosts it, that one does.
+     * true = all scanned (or missing). Whichever knowledge base holds the knowledge writer lock scans (see ContextEngine.ownWriter).
      */
     fun refresh(stores: List<String>, waitMillis: Long): Boolean {
         val asked = System.currentTimeMillis()
