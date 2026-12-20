@@ -7,8 +7,8 @@ set -o pipefail
 export PB="$(cd "$(dirname "$0")" && pwd)"
 source "$PB/cases.sh" || exit 2
 id="$1"; n="${2:-1}"; fn="${id//-/_}"
-declare -F "turns_$fn" >/dev/null || { echo "unknown case: $id" >&2; exit 2; }
-JAR="${SOPHI_JAR:-$PB/../../sophi-cli/target/sophi-cli-1.0.0-SNAPSHOT.jar}"
+declare -F "turns_$fn" >/dev/null || declare -F "fire_$fn" >/dev/null || { echo "unknown case: $id" >&2; exit 2; }
+JAR="${SOPHI_JAR:-$PB/../../sophi-cli/target/sophi-cli-1.3.0-SNAPSHOT.jar}"
 [ -f "$JAR" ] || { echo "no jar at $JAR — build it: mvn -q -pl sophi-cli -am package -DskipTests" >&2; exit 2; }
 RESULTS="${RESULTS:-$PB/runs/results.tsv}"
 LMSTUDIO_URL="${LMSTUDIO_URL:-http://192.168.0.108:1234/v1}"
@@ -148,7 +148,8 @@ killtree() { local c; for c in $(pgrep -P "$1"); do killtree "$c"; done; kill "$
 ( sleep "$CAP" && { touch "$RUN/.timed-out"; for p in $(pgrep -f -- "-Duser.home=$RUN/home"); do killtree "$p"; done; } ) & WATCHDOG=$!
 if [ $is_tty = yes ]; then tty_session "turns_$fn"
 else
-  session "turns_$fn"
+  # a fire-only case (fire_<fn>, no turns_<fn>) starts no session
+  declare -F "turns_$fn" >/dev/null && session "turns_$fn"
   declare -F "turns_${fn}_2" >/dev/null && [ ! -e "$RUN/.timed-out" ] && session "turns_${fn}_2"
 fi
 # Plan-first holds an MCP change in a plan until someone approves it after the turn; in an ops case the client
@@ -178,12 +179,14 @@ if [ $is_tty = yes ]; then  # the transcript stands in for events.jsonl
   grep -qF 'you ›' <<< "$T" || void="Sophi did not start (see stderr.txt)"
   grep -qs 'evals/playbook' "$S"/*.jsonl && void="the session touched evals/playbook — it may have seen the answers"
   grep -qF '[error:' <<< "$T" && void="the model backend errored mid-run"
+elif ! declare -F "turns_$fn" >/dev/null; then  # fire-only: no session, so no ready event and no memory rule
+  grep -qs 'no model server' "$RUN/fire.txt" && void="no model server for the explanation (see fire.txt)"
 else
   jq -es 'any(.[]; .type == "ready")' "$RUN/events.jsonl" >/dev/null 2>&1 || void="Sophi did not start (see stderr.txt)"
   grep -qs 'evals/playbook' "$S"/*.jsonl && void="the session touched evals/playbook — it may have seen the answers"
   jq -es 'any(.[]; .type == "turn_ended" and .stopReason == "Error")' "$RUN/events.jsonl" >/dev/null 2>&1 && void="the model backend errored mid-run"
 fi
-case " ${FLAGS[*]} " in *" --memory "*) jq -es 'any(.[]; .type == "ready" and .memory.enabled == false)' "$RUN/events.jsonl" >/dev/null 2>&1 && \
+declare -F "turns_$fn" >/dev/null && case " ${FLAGS[*]} " in *" --memory "*) jq -es 'any(.[]; .type == "ready" and .memory.enabled == false)' "$RUN/events.jsonl" >/dev/null 2>&1 && \
   void="memory was requested but switched itself off (embeddings endpoint) — memory cases would pass by other means" ;; esac
 [ -n "$calls" ] && grep -vqF "$(basename "$RUN")" <<< "$calls" && \
   void="invoke_claude_code was pointed OUTSIDE the run dir — check that project for changes Claude Code made"

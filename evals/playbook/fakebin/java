@@ -3,7 +3,8 @@
 # Per prompt/goal line the FIRST turn performs the $FAKE_DO actions in order (later turns just end).
 home="${1#-Duser.home=}"; s="$home/.sophi/sessions/fake.jsonl"; mkdir -p "${s%/*}"
 # a one-shot CLI command (sophi_cmd schedule …): log argv and cwd, no rpc
-case " $* " in *" schedule "*) echo "$* $PWD" >> "$home/fire-argv.txt"; exit 0 ;; esac
+case " $* " in *" schedule "*) echo "$* $PWD" >> "$home/fire-argv.txt"
+  case " $FAKE_DO " in *" firenomodel "*) echo "(no explanation: no model server)" ;; esac; exit 0 ;; esac
 # No --mode and no subcommand word: a fake interactive console (a pty run), driven by $FAKE_DO.
 case " $* " in *" --mode "*|*" plans "*|*" run "*|*" runbooks "*) ;; *)
   case " $FAKE_DO " in *" nostart "*) echo "usage error: no model server" >&2; exit 2 ;; esac
