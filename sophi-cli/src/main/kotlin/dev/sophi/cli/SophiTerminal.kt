@@ -77,6 +77,29 @@ class SophiTerminal(
     init {
         reader.widgets["sophi-show-thinking"] = Widget { printAbove(thinking() ?: paint(Role.F, "No thinking in the last turn.")); true }
         reader.keyMaps[LineReader.MAIN]!!.bind(Reference("sophi-show-thinking"), KeyMap.ctrl('O'))
+        reader.widgets["sophi-offer-draft"] = Widget {
+            val text = offeredDraft
+            if (text != null && reader.buffer.length() == 0) {
+                reader.buffer.write(text)
+                offerTaken = true
+                (reader as LineReaderImpl).redisplay()
+            }
+            true
+        }
+    }
+
+    @Volatile private var offeredDraft: String? = null
+    @Volatile private var offerTaken = false
+
+    /** Fills the waiting prompt with [text] when it is still empty; false if a prompt isn't open or holds typed text. */
+    @Synchronized fun offerDraft(text: String): Boolean {
+        if (!reader.isReading) return false
+        offeredDraft = text
+        offerTaken = false
+        // callWidget takes JLine's lock, which readLine lets go of while it waits for a key.
+        runCatching { reader.callWidget("sophi-offer-draft") }
+        offeredDraft = null
+        return offerTaken
     }
 
     fun readLine(prompt: String, prefill: String = ""): String? =

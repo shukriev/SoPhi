@@ -1,7 +1,16 @@
 package dev.sophi.cli
 
+import dev.sophi.artifacts.Ask
+import dev.sophi.artifacts.Asks
+import dev.sophi.artifacts.askComposerText
+import dev.sophi.artifacts.fenceAsks
 import dev.sophi.core.reports.researchPrompt
 import dev.sophi.core.session.AgentSession
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import java.util.concurrent.ConcurrentLinkedQueue
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.async
@@ -16,7 +25,12 @@ class TuiEngine(
     // is not lost — it's simply picked up the next time this loop is idle here.
     private val hubMessages: ReceiveChannel<String>? = null,
     private val statusBar: StatusBar? = null,
+    // Questions asked from an artifact page: they land in the composer, and you press Enter to send them.
+    private val asks: Asks? = null,
 ) {
+    // Asks that came while you were typing; they join the next prompt instead of replacing your text.
+    private val held = ConcurrentLinkedQueue<String>()
+
     // Unsent text from the last turn, kept until the user's own prompt takes it: a companion
     // message winning the prompt race must not drop it.
     private var draft = ""
@@ -25,13 +39,14 @@ class TuiEngine(
         val EXIT_COMMANDS = setOf("exit", "quit")
         /** Slash commands that run the model or tools, so the bar says Running rather than Idle. */
         val WORKING_SLASH = setOf("/plan", "/goal", "/day")
+        const val ASK_CHECK_MS = 2_000L
     }
 
     suspend fun run(session: AgentSession) {
         var current = session
         while (true) {
             statusBar?.update { it.copy(activity = Activity.Idle) }
-            val line = nextLine() ?: break
+            val line = nextLine(current.id) ?: break
             val trimmed = line.trim()
             if (trimmed.isEmpty()) continue
             if (trimmed.lowercase() in EXIT_COMMANDS) break
@@ -42,14 +57,35 @@ class TuiEngine(
             } else if (trimmed.startsWith("/")) {
                 slashHandler.handle(trimmed, current)
             } else {
-                turnController.runTurn(current, trimmed)
+                turnController.runTurn(current, fenceAsks(trimmed))
             }
         }
     }
 
-    private suspend fun nextLine(): String? {
+    private suspend fun nextLine(sessionId: String): String? {
         // Whatever the user typed during the last turn and never sent comes back at the prompt.
         draft = listOf(draft, turnController.takeDraft()).filter { it.isNotEmpty() }.joinToString("\n")
+        val a = asks ?: return prompt()
+        a.open(sessionId)
+        val waiting = generateSequence { held.poll() }.toList() + listOfNotNull(composerText(a.take(sessionId)))
+        if (waiting.isNotEmpty()) draft = (listOf(draft).filter { it.isNotEmpty() } + waiting).joinToString("\n")
+        return coroutineScope {
+            // The prompt blocks its thread, so look for new asks on another one.
+            val watcher = launch(Dispatchers.IO) {
+                while (isActive) {
+                    delay(ASK_CHECK_MS)
+                    val text = composerText(a.take(sessionId)) ?: continue
+                    if (!input.offerDraft(text)) held += text
+                }
+            }
+            try { prompt() } finally { watcher.cancel() }
+        }
+    }
+
+    private fun composerText(taken: List<Ask>): String? =
+        taken.takeIf { it.isNotEmpty() }?.joinToString("\n", postfix = "\n") { askComposerText(it) }
+
+    private suspend fun prompt(): String? {
         val hub = hubMessages ?: return input.readLine(draft).also { draft = "" }
         return coroutineScope {
             val local = async { input.readLine(draft) }

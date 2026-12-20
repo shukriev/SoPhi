@@ -138,8 +138,17 @@ async function onUndo() {
   await load();
 }
 
+// The server writes the question from the stored item; it waits in the chat's composer until you press Enter there.
 async function onAsk(verb, item) {
-  toolbar.note('Asking needs a newer SoPhi.');
+  try {
+    const { status, body } = await postJson(`/api/${id}/ask`, { verb, itemId: item.id });
+    if (status !== 200) toolbar.note(`Couldn't ask: ${(body.problems || [])[0] || `error ${status}`}`);
+    else if (body.open) toolbar.note('Ready in your SoPhi chat. Press Enter there to send it.', 6000);
+    else if (body.resume) toolbar.note(`Resume it with: ${body.resume}`, 0);
+    else toolbar.note('No SoPhi chat made this, so there is nowhere to ask.', 6000);
+  } catch (e) {
+    setOffline(true);
+  }
 }
 
 async function poll() {

@@ -33,4 +33,10 @@ interface InputSource {
      * active reader loop like [awaitConfirmation], so it never races it for keystrokes.
      */
     suspend fun awaitAnswer(): String? = readLine()
+
+    /**
+     * Puts [text] into the prompt now waiting in [readLine], only if nothing is typed there yet. False when it
+     * couldn't (text typed, or no prompt open); the caller keeps the text for the next prompt.
+     */
+    fun offerDraft(text: String): Boolean = false
 }

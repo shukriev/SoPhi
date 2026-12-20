@@ -95,6 +95,7 @@ session() {
     [ -n "$line" ] || continue
     case "$line" in
       '!undo-from '*) undo_from "${line#!undo-from }" || break ;;
+      '!edit') "edit_$fn" >> "$RUN/stderr.txt" 2>&1 || echo "run.sh: !edit failed for $id" >> "$RUN/stderr.txt" ;;
       '!'*) echo "run.sh: unknown directive: $line" >> "$RUN/stderr.txt" ;;
       *) turn_cmd "$line" >&3 && await_turn || break ;;
     esac

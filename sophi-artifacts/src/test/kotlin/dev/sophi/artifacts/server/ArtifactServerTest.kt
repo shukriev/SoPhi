@@ -177,4 +177,34 @@ class ArtifactServerTest : FunSpec({
         post(r.api(id, "/undo"), "{}", r.origin).let { it.statusCode() shouldBe 200; it.body() shouldBe """{"latest":3}""" }
         post(r.api(id, "/undo"), "{}", r.origin).let { it.statusCode() shouldBe 409; it.body() shouldBe """{"error":"nothing to undo"}""" }
     }
+
+    test("an ask from the page is built by the server from the stored source") {
+        val r = rig()
+        val arch = """{"type":"flowchart","nodes":[{"id":"auth","label":"Auth"},{"id":"db","label":"DB"}],"edges":[{"from":"auth","to":"db"}]}"""
+        val id = r.store.create(Kind.DIAGRAM, "Arch", "s1", arch, Author.SOPHI).id
+        post(r.api(id, "/ask"), """{"verb":"split","itemId":"auth"}""", r.origin).let {
+            it.statusCode() shouldBe 200
+            it.body() shouldBe """{"open":false,"resume":"sophi --session s1"}"""
+        }
+        dev.sophi.artifacts.Asks(r.store.root).take("s1").single().let {
+            it.text shouldBe "Split \"Auth\" into parts"
+            it.artifactId shouldBe id
+            it.title shouldBe "Arch"
+        }
+        dev.sophi.artifacts.Asks(r.store.root).open("s1")
+        post(r.api(id, "/ask"), """{"verb":"explain","itemId":"db"}""", r.origin).body() shouldBe """{"open":true}"""
+        post(r.api(id, "/ask"), """{"verb":"improve","itemId":"auth"}""", r.origin).statusCode() shouldBe 422
+        post(r.api(id, "/ask"), """{"verb":"hack","itemId":"auth"}""", r.origin).statusCode() shouldBe 422
+        post(r.api(id, "/ask"), """{"verb":"explain","itemId":"nope"}""", r.origin).statusCode() shouldBe 422
+        post(r.api(id, "/ask"), """{"verb":"explain","itemId":"auth"}""", "http://evil.test").statusCode() shouldBe 403
+    }
+
+    test("asks about a slide") {
+        val r = rig()
+        val deck = """{"theme":"light","slides":[{"id":"s3","layout":"title","title":"Costs"}]}"""
+        val id = r.store.create(Kind.DECK, "D", "s1", deck, Author.SOPHI).id
+        post(r.api(id, "/ask"), """{"verb":"improve","itemId":"s3"}""", r.origin).statusCode() shouldBe 200
+        post(r.api(id, "/ask"), """{"verb":"split","itemId":"s3"}""", r.origin).statusCode() shouldBe 422
+        dev.sophi.artifacts.Asks(r.store.root).take("s1").single().text shouldBe "Improve slide \"Costs\""
+    }
 })

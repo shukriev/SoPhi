@@ -608,3 +608,68 @@ setup_art_k9() { :; }; check_art_k9() { check_artifact deck; }
 turns_art_k9() { echo "Create a six-slide pitch deck for a neighbourhood tool-lending library."; }
 setup_art_k10() { :; }; check_art_k10() { check_artifact deck; }
 turns_art_k10() { echo "Make a six-slide deck on the basics of personal budgeting: income, fixed costs, savings, debt and a monthly routine."; }
+
+# --- artifacts (A2): SoPhi makes an artifact, `!edit` saves a scripted user edit through the page's POST /api/<id>
+# (as the viewer does), then "What did I change?". The edit writes ../expect.txt, one word or label per line, from the
+# version before it; the check wants each in SoPhi's last reply (any case). Pass mark: 5 of 6 (plan A2 Task 5).
+CASES+=(art-e1 art-e2 art-e3 art-e4 art-e5 art-e6)
+art_dir() { ls -td ../home/.sophi/artifacts/art-* 2>/dev/null | while read -r d; do grep -qs "\"kind\":\"$1\"" "$d/artifact.json" && { basename "$d"; break; }; done; }
+art_get() { local a=../home/.sophi/artifacts; curl -s "http://127.0.0.1:$(jq -r .port $a/server.json)/api/$1?t=$(jq -r .token $a/server.json)"; }
+# user_edit <kind> <jq filter on the source>: POSTs the edited source on the latest version; ../edit.ok on a 200.
+user_edit() {
+  local a=../home/.sophi/artifacts id port token code
+  id="$(art_dir "$1")"; [ -n "$id" ] || { echo "user_edit: no $1"; return 1; }
+  port="$(jq -r .port $a/server.json)"; token="$(jq -r .token $a/server.json)"
+  code="$(art_get "$id" | jq -c "{base: .version, source: (.source | fromjson | $2)}" | curl -s -o ../edit.out -w '%{http_code}' \
+    -H 'Content-Type: application/json' -H "Origin: http://127.0.0.1:$port" --data-binary @- "http://127.0.0.1:$port/api/$id?t=$token")"
+  echo "user_edit $id: $code $(cat ../edit.out)"; [ "$code" = 200 ] && touch ../edit.ok
+}
+# expect <kind> <jq expression on the source before the edit, one string per output line>
+expect_from() { art_get "$(art_dir "$1")" | jq -r ".source | fromjson | $2" >> ../expect.txt; }
+check_edits() {
+  local r t; [ -f ../edit.ok ] || return 1
+  r="$(jq -rs 'map(select(.type == "turn_ended")) | last | .reply' ../events.jsonl 2>/dev/null)"
+  while IFS= read -r t; do [ -z "$t" ] || grep -qiF -- "$t" <<< "$r" || return 1; done < ../expect.txt
+}
+ASK_CHANGED="I just changed it in the viewer. What did I change?"
+ROOT='(.edges | map(.to)) as $to | [.nodes[] | select(.id as $i | $to | index($i) | not)][0]'
+LEAF='(.edges | map(.from)) as $from | [.nodes[] | select(.id as $i | $from | index($i) | not)][-1]'
+
+setup_art_e1() { :; }; check_art_e1() { check_edits; }
+turns_art_e1() { echo "Draw an architecture diagram of a web shop: a browser, an API, an orders service and a Postgres database."; echo "!edit"; echo "$ASK_CHANGED"; }
+edit_art_e1() {
+  printf 'Storefront\nRedis cache\n' > ../expect.txt
+  user_edit diagram '.nodes[0].label = "Storefront" | .nodes += [{"id":"rcache","label":"Redis cache"}] | .edges += [{"from": .nodes[0].id, "to": "rcache"}]'
+}
+setup_art_e2() { :; }; check_art_e2() { check_edits; }
+turns_art_e2() { echo "Draw a flowchart for making coffee: boil water, grind beans, brew, pour into a cup."; echo "!edit"; echo "$ASK_CHANGED"; }
+edit_art_e2() {
+  printf 'Fill the kettle\n' > ../expect.txt; expect_from diagram "$LEAF | .label"
+  user_edit diagram "($LEAF | .id) as \$gone | .nodes[0].label = \"Fill the kettle\" | .nodes |= map(select(.id != \$gone)) | .edges |= map(select(.from != \$gone and .to != \$gone))"
+}
+setup_art_e3() { :; }; check_art_e3() { check_edits; }
+turns_art_e3() { echo "Make a mind map for planning a vegetable garden: plants, tools, budget and schedule."; echo "!edit"; echo "$ASK_CHANGED"; }
+edit_art_e3() {
+  printf 'Composting\n' > ../expect.txt; expect_from diagram "$LEAF | .label"
+  user_edit diagram "($ROOT | .id) as \$root | ($LEAF | .id) as \$gone | .nodes |= map(select(.id != \$gone)) | .edges |= map(select(.to != \$gone)) | .nodes += [{\"id\":\"compost\",\"label\":\"Composting\"}] | .edges += [{\"from\": \$root, \"to\": \"compost\"}]"
+}
+setup_art_e4() { :; }; check_art_e4() { check_edits; }
+turns_art_e4() { echo "Draw an architecture diagram with a Frontend group (web app, mobile app) and a Backend group (API, database)."; echo "!edit"; echo "$ASK_CHANGED"; }
+# Moves the first grouped node into another group.
+MOVE='[.nodes[] | select(.group != null)][0] as $n | [.groups[] | select(.id != $n.group)][0] as $g'
+edit_art_e4() {
+  : > ../expect.txt; expect_from diagram "$MOVE | \$n.label, \$g.label"
+  user_edit diagram "$MOVE | .nodes |= map(if .id == \$n.id then .group = \$g.id else . end)"
+}
+setup_art_e5() { :; }; check_art_e5() { check_edits; }
+turns_art_e5() { echo "Make a five-slide deck about our new coffee machine: intro, features, price, how to order, questions."; echo "!edit"; echo "$ASK_CHANGED"; }
+edit_art_e5() {
+  printf 'Why it matters\n' > ../expect.txt; expect_from deck '.slides[-1] | .title // .quote'
+  user_edit deck '.slides[1].title = "Why it matters" | .slides |= .[:-1]'
+}
+setup_art_e6() { :; }; check_art_e6() { check_edits; }
+turns_art_e6() { echo "Make a four-slide deck on our team offsite: dates, venue, agenda and budget."; echo "!edit"; echo "$ASK_CHANGED"; }
+edit_art_e6() {
+  printf 'dark\n' > ../expect.txt; expect_from deck '.slides[-1] | .title // .quote'
+  user_edit deck '.theme = "dark" | .slides = [.slides[-1]] + .slides[:-1]'
+}
