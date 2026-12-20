@@ -23,6 +23,12 @@ import dev.sophi.mcp.McpClientManager
 import dev.sophi.mcp.config.McpConfigLoader
 import dev.sophi.schedule.store.TaskStore
 import dev.sophi.schedule.tools.ScheduleTaskTool
+import dev.sophi.sdk.ExperimentalSophiApi
+import dev.sophi.sdk.InternalSophiApi
+import dev.sophi.sdk.Sophi
+import dev.sophi.sdk.SophiRuntime
+import dev.sophi.sdk.loadPermissionRules
+import dev.sophi.sdk.openai.OpenAiApi
 import kotlinx.coroutines.runBlocking
 import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean
@@ -73,6 +79,34 @@ class AgentConfiguration(private val providerProperties: ProviderProperties) {
         }
         return registry
     }
+
+    /**
+     * The SDK runtime behind the OpenAI-compatible /v1 routes: the same provider, plus the user's permission rules,
+     * the audit log and ~/.sophi/agents (each agent is a "model"). Nobody can approve a call over HTTP: DENY_ALL.
+     * ponytail: no MCP servers here yet; /api keeps its own AgentLoop until sophi-web moves onto the runtime.
+     */
+    @OptIn(ExperimentalSophiApi::class, InternalSophiApi::class)
+    @Bean(destroyMethod = "close")
+    fun sophiRuntime(llmProvider: LLMProvider): SophiRuntime {
+        val cwd = Path.of("").toAbsolutePath()
+        val home = Path.of(System.getProperty("user.home"), ".sophi")
+        return Sophi.runtime {
+            provider = llmProvider
+            model = providerProperties.requireModel()
+            sessionsDir = home.resolve("sessions")
+            contextWindowTokens(providerProperties.contextWindowTokens
+                ?: throw IllegalStateException("sophi.provider.context-window-tokens is required"))
+            builtinTools(root = cwd)
+            permissions(loadPermissionRules(cwd))
+            auditLog()
+            agentsDir(home.resolve("agents"))
+            confirmationPolicy(ConfirmationPolicy.DENY_ALL)
+        }
+    }
+
+    @OptIn(ExperimentalSophiApi::class)
+    @Bean
+    fun openAiApi(sophiRuntime: SophiRuntime): OpenAiApi = OpenAiApi(sophiRuntime)
 
     @Bean
     fun confirmationPolicy(): ConfirmationPolicy = ConfirmationPolicy.DENY_ALL
