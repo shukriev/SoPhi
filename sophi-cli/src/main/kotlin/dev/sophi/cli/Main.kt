@@ -44,6 +44,7 @@ fun main(args: Array<String>) {
             ),
             GoalCommand().subcommands(GoalRunCommand()),
             SkillCommand().subcommands(SkillInstallCommand(), SkillReviewCommand(), SkillVerifyCommand()),
+            SkillsCommand().subcommands(SkillsListCommand(), SkillsShowCommand(), SkillsInstallCommand(), SkillsRemoveCommand()),
             PluginInstallCommand(),
             PluginsCommand().subcommands(PluginsListCommand(), PluginsRemoveCommand()),
             VersionsCommand().subcommands(VersionsListCommand(), VersionsShowCommand(), VersionsRevertCommand()),
