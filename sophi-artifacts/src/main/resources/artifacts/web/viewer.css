@@ -137,3 +137,35 @@ svg.diagram .edge.drawing { stroke: var(--accent); stroke-dasharray: 6 4; }
   .print-deck .stage { transform: none; break-after: page; }
   .print-deck .slide { box-shadow: none; }
 }
+
+/* Flow */
+svg.flow .node rect, svg.flow .node polygon, svg.flow .node circle { fill: var(--node); stroke: var(--node-stroke); stroke-width: 1.5; }
+svg.flow .node circle.end { stroke-width: 4; }
+svg.flow .node circle.inner { fill: none; }
+svg.flow .mark { font-size: 20px; font-weight: 600; }
+svg.flow .badge { font-size: 13px; fill: var(--muted); }
+svg.flow .edge.error { stroke-dasharray: 5 4; }
+svg.flow .run-done rect, svg.flow .run-done polygon, svg.flow .run-done circle { stroke: #2e9e5b; stroke-width: 3; }
+svg.flow .run-failed rect, svg.flow .run-failed polygon, svg.flow .run-failed circle { stroke: #d33a3a; stroke-width: 3; }
+svg.flow .run-waiting rect, svg.flow .run-waiting polygon, svg.flow .run-waiting circle { stroke: #d99a1e; stroke-width: 3; }
+svg.flow .run-started rect, svg.flow .run-started polygon, svg.flow .run-started circle {
+  stroke: var(--accent); stroke-width: 3; animation: flow-pulse 1.2s ease-in-out infinite;
+}
+@keyframes flow-pulse { 50% { stroke-opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) { svg.flow .run-started rect, svg.flow .run-started circle { animation: none; } }
+svg.flow.editing .node.step { cursor: pointer; }
+svg.flow.editing .node.selected rect, svg.flow.editing .node.selected polygon, svg.flow.editing .node.selected circle { stroke: var(--accent); stroke-width: 3; }
+.flow-edit { position: absolute; inset: 0; display: flex; }
+.flow-canvas { flex: 1; min-width: 0; padding-top: 48px; }
+.flow-panel {
+  flex: none; width: 300px; overflow-y: auto; padding: 60px 12px 12px; display: flex; flex-direction: column; gap: 8px;
+  background: rgba(0, 0, 0, 0.06); font: 13px var(--font);
+}
+.flow-panel h3 { margin: 8px 0 0; font-size: 13px; text-transform: uppercase; color: var(--muted); }
+.flow-panel .field { display: flex; flex-direction: column; gap: 2px; }
+.flow-panel .field.inline { flex-direction: row; align-items: center; gap: 6px; }
+.flow-panel input, .flow-panel textarea, .flow-panel select, .flow-panel button { font: 13px var(--font); }
+.flow-panel textarea { min-height: 54px; resize: vertical; }
+.flow-panel .link { border-left: 3px solid var(--group-stroke); padding-left: 8px; display: flex; flex-direction: column; gap: 4px; }
+.flow-panel button.danger { color: #d33a3a; }
+.flow-panel .invalid { outline: 2px solid #d33a3a; }

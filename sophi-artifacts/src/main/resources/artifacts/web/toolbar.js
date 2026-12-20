@@ -12,6 +12,7 @@ function button(parent, text, title) {
 const VERBS = {
   node: [['explain', 'Explain'], ['expand', 'Expand'], ['split', 'Split']],
   slide: [['explain', 'Explain'], ['improve', 'Improve']],
+  step: [['explain', 'Explain'], ['improve', 'Improve']],
 };
 
 /**

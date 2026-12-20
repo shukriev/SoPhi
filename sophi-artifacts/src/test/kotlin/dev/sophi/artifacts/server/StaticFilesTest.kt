@@ -15,7 +15,7 @@ class StaticFilesTest : FunSpec({
     fun resource(name: String) =
         StaticFilesTest::class.java.getResourceAsStream("/artifacts/web/$name")!!.use { it.readBytes().decodeToString() }
 
-    val ours = listOf("viewer.js", "diagram.js", "deck.js", "toolbar.js", "edit-diagram.js", "edit-deck.js", "export.js")
+    val ours = listOf("viewer.js", "diagram.js", "deck.js", "toolbar.js", "edit-diagram.js", "edit-deck.js", "export.js", "flow.js", "edit-flow.js")
 
     test("everything the viewer loads is allow-listed and served with the right type") {
         val store = ArtifactStore(tempdir().toPath())
