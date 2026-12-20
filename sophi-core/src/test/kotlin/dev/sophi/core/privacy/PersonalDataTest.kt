@@ -36,6 +36,12 @@ class PersonalDataTest : FunSpec({
         for ((raw, type) in cases) masked("see $raw here") shouldBe "see [PII:$type] here"
     }
 
+    test("a sentence's full stop or comma after a phone is not part of it") {
+        masked("Call 0888 123 456.") shouldBe "Call [PII:phone]."
+        masked("Call +359 888 123 456, then mail.") shouldBe "Call [PII:phone], then mail."
+        masked("Call (555) 123-4567.") shouldBe "Call [PII:phone]."
+    }
+
     test("checksums: a near miss is left alone") {
         masked("GB82 WEST 1234 5698 7654 33") shouldNotContain "PII" // IBAN mod 97 fails
         masked("4111111111111112") shouldNotContain "PII" // Luhn fails

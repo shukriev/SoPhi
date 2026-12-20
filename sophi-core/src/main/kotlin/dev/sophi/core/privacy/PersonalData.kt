@@ -47,10 +47,10 @@ private fun egnValid(d: String): Boolean {
 
 private fun dniValid(s: String): Boolean = "TRWAGMYFPDXBNJZSQVHLCKE"[digits(s).toInt() % 23] == s.last()
 
-// Phones never use '.', ':' or '/' here, so dates, times, versions and IPs stay; a run touching one of those, or a
-// further digit group, is not a phone.
-private const val NOT_BEFORE = "(?<![\\w+.,/:#-])"
-private const val NOT_AFTER = "(?![\\w.,/:-]|[ -]\\d)"
+// Phones never use '.', ':' or '/' here, so dates, times, versions and IPs stay; a run joined to one of those, or to a
+// further digit group, is not a phone. A sentence's '.' or ',' after it is fine.
+private const val NOT_BEFORE = "(?<![\\w+/:#-])(?<!\\d[.,])"
+private const val NOT_AFTER = "(?![\\w/:-]|[.,]\\d|[ -]\\d)"
 
 // Checksummed types first, so a looser phone pattern never takes an IBAN, card or ID.
 private val PATTERNS = listOf(
