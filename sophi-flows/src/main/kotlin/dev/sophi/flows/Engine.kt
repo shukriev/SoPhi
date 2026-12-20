@@ -50,9 +50,23 @@ class Engine(
         private val random = SecureRandom()
     }
 
-    // ponytail: per-run locks within this process; two processes advancing the same run (CLI and Companion) could race.
+    // ponytail: per-run locks within this process, and [mine] keeps other processes off a run whose owner lives. Two
+    // processes can still race for a run whose owner has died; a file lock per run would close that.
     private val locks = ConcurrentHashMap<String, Mutex>()
-    private suspend fun <T> locked(runId: String, block: suspend () -> T): T = locks.getOrPut(runId) { Mutex() }.withLock { block() }
+    private suspend fun locked(runId: String, block: suspend () -> FlowRun): FlowRun =
+        locks.getOrPut(runId) { Mutex() }.withLock { try { block() } catch (s: Stopped) { s.run } }
+
+    /** Thrown by [save] when [stop] (from any process) got to the run first; [locked] returns the stopped run. */
+    private class Stopped(val run: FlowRun) : Exception(null, null, false, false)
+
+    /** Every write of a run in progress: never overwrites a stop. */
+    private fun save(run: FlowRun) {
+        if (run.status != RunStatus.STOPPED) store.load(run.id)?.takeIf { it.status == RunStatus.STOPPED }?.let { throw Stopped(it) }
+        store.save(run)
+    }
+
+    /** A run nobody else is running: no owner, ours, or an owner that has gone. */
+    private fun mine(r: FlowRun) = r.owner == null || r.owner == pid || !alive(r.owner)
 
     /** Creates and saves a run at the flow's first step; [advance] runs it. */
     fun start(flowId: String, version: Int, versionHash: String, triggered: Boolean = false): FlowRun {
@@ -79,16 +93,16 @@ class Engine(
         val next = if (outcome!!.status == "unsure") when (picked) {
             RESTART_CHOICES[0] -> move(run.copy(results = run.results + (stepId to outcome.copy(status = "done", result = "finished (you said so)"))), flow, stepId)
             RESTART_CHOICES[1] -> run.copy(results = run.results + (stepId to outcome.copy(status = "retry")))
-            else -> return@locked run.copy(status = RunStatus.STOPPED, error = "Stopped by you").also(store::save)
+            else -> return@locked run.copy(status = RunStatus.STOPPED, error = "Stopped by you").also(::save)
         } else {
             move(run.copy(results = run.results + (stepId to outcome.copy(status = "done", result = picked, answer = picked))), flow, stepId)
         }
-        step(next.copy(status = RunStatus.RUNNING).also(store::save))
+        step(next.copy(status = RunStatus.RUNNING).also(::save))
     }
 
     /** At startup: applies the restart rules to every unfinished run, then advances it. */
     suspend fun resumeAll() {
-        for (r in store.unfinished().filter { it.owner == null || it.owner == pid || !alive(it.owner) }) locked(r.id) {
+        for (r in store.unfinished().filter(::mine)) locked(r.id) {
             val flow = flows(r.flowId, r.version)
             var run = r
             for (id in run.tokens.distinct()) {
@@ -99,20 +113,20 @@ class Engine(
                         else run.copy(status = RunStatus.FAILED, error = "SoPhi was stopped twice while running ${s.label}, so it wasn't tried again")
                     "tool" -> {
                         run = run.copy(results = run.results + (id to o.copy(status = "unsure", result = restartQuestion(s), choices = RESTART_CHOICES)))
-                        store.save(run)
+                        save(run)
                         effects.ask(run, s)
                     }
                 }
                 if (run.status.finished) break
             }
-            store.save(run)
+            save(run)
             step(run)
         }
     }
 
     /** Runs waiting for a time that has come. */
     fun dueRuns(): List<FlowRun> = store.unfinished().filter { r ->
-        r.status == RunStatus.WAITING_FOR_TIME && r.waitingUntilMs.values.any { it <= effects.now() }
+        mine(r) && r.status == RunStatus.WAITING_FOR_TIME && r.waitingUntilMs.values.any { it <= effects.now() }
     }
 
     fun stop(runId: String): FlowRun {
@@ -152,14 +166,14 @@ class Engine(
         while (true) {
             val now = effects.now()
             val s = run.tokens.distinct().mapNotNull { byId[it] }.firstOrNull { ready(run, flow, it, now) } ?: break
-            if (run.stepsTaken >= MAX_STEPS) return run.copy(status = RunStatus.FAILED, error = LOOP_TEXT).also(store::save)
+            if (run.stepsTaken >= MAX_STEPS) return run.copy(status = RunStatus.FAILED, error = LOOP_TEXT).also(::save)
             run = run.copy(status = RunStatus.RUNNING)
             run = when (s.type) {
                 "agent", "tool" -> work(run, flow, s).also { if (it.status.finished) return it }
                 "user" -> {
                     val asked = run.copy(results = run.results + (s.id to StepOutcome("asked", s.question ?: s.label, choices = s.choices)),
                         stepsTaken = run.stepsTaken + 1)
-                    store.save(asked)
+                    save(asked)
                     effects.ask(asked, s)
                     asked
                 }
@@ -193,7 +207,7 @@ class Engine(
                 }
                 else -> move(run.copy(results = run.results + (s.id to StepOutcome("done")), stepsTaken = run.stepsTaken + 1), flow, s.id, emptyList())
             }
-            store.save(run)
+            save(run)
         }
         val waiting = run.tokens.mapNotNull { run.results[it]?.status }
         run = when {
@@ -203,10 +217,10 @@ class Engine(
             else -> run.copy(status = RunStatus.FAILED,
                 error = run.tokens.firstNotNullOfOrNull { byId[it] }?.let { "${it.label} waited for a branch that went another way" } ?: "stuck")
         }
-        return run.also(store::save)
+        return run.also(::save)
     }
 
-    private fun fail(run: FlowRun, why: String) = run.copy(status = RunStatus.FAILED, error = why).also(store::save)
+    private fun fail(run: FlowRun, why: String) = run.copy(status = RunStatus.FAILED, error = why).also(::save)
 
     /** An agent or tool step with its retries; a failed run is saved before it comes back. */
     private suspend fun work(start: FlowRun, flow: Flow, s: Step): FlowRun {
@@ -219,7 +233,7 @@ class Engine(
             attempts++
             run = run.copy(results = run.results + (s.id to StepOutcome("started", attempts = attempts, restarts = prior?.restarts ?: 0)),
                 stepsTaken = run.stepsTaken + 1)
-            store.save(run)
+            save(run)
             val r = try {
                 if (s.type == "agent") effects.agent(run, s) else effects.tool(run, s)
             } catch (e: CancellationException) { throw e } catch (e: Exception) { Result.failure(e) }

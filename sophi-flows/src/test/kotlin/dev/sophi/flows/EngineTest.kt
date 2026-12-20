@@ -239,6 +239,26 @@ class EngineTest : FunSpec({
         runBlocking { r.engine.advance(parked.id) }.status shouldBe RunStatus.STOPPED
     }
 
+    test("stop while a step is running: the run stays stopped and no later step runs") {
+        val r = Rig(flowOf(agent("a"), tool("b"), end(), links = chain("a", "b", "end")))
+        val run = runBlocking { r.engine.start("art-00000001", 1, "h1") }
+        r.fx.onCall = { if (it == "a") r.engine.stop(run.id) }
+        runBlocking { r.engine.advance(run.id) }.status shouldBe RunStatus.STOPPED
+        r.store.load(run.id)!!.status shouldBe RunStatus.STOPPED
+        r.fx.calls shouldContainExactly listOf("a")
+    }
+
+    test("dueRuns leaves alone a waiting run another live process owns") {
+        val r = Rig(flowOf(Step("w", "wait", "Wait", waitMinutes = 1), tool("b"), end(), links = chain("w", "b", "end")))
+        val other = Engine(r.store, { _, v -> r.versions[v - 1] }, r.fx, pid = 1, alive = { it == 2L })
+        val parked = r.run()
+        r.fx.clock += 60_000
+        r.store.save(parked.copy(owner = 2))
+        other.dueRuns() shouldBe emptyList()
+        r.store.save(parked.copy(owner = 3)) // 3 is gone
+        other.dueRuns().map { it.id } shouldBe listOf(parked.id)
+    }
+
     test("resumeAll leaves alone a run another live process is running") {
         val r = Rig(flowOf(tool("t"), end(), links = chain("t", "end")))
         val other = Engine(r.store, { _, v -> r.versions[v - 1] }, r.fx, pid = 1, alive = { it == 2L })
