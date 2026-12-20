@@ -304,6 +304,18 @@ class SophiCli(
         "--kb",
         help = "Search this knowledge store in the chat (search_knowledge cites file and page); repeatable. Add files with `sophi kb add`."
     ).multiple()
+    private val profileName: String? by option(
+        "--profile",
+        help = "Start with an agent profile (sophi profile list): its model, prompt, tools, skills and rules. " +
+            "It can only narrow what your own settings allow, never widen it."
+    )
+    /** Loaded in run(); read by the mode and plan-first below. */
+    private var profile: dev.sophi.core.agent.AgentDefinition? = null
+    private val permissionMode get() = dev.sophi.core.agent.narrowMode(userMode(autoMode, godMode), profile?.permissionMode)
+    private val effectiveGod get() = permissionMode == dev.sophi.core.agent.PermissionMode.GOD
+    private val effectiveAuto get() = autoMode && permissionMode >= dev.sophi.core.agent.PermissionMode.AUTO
+    private val effectivePlanFirst get() = dev.sophi.core.agent.stricterPlanFirst(
+        dev.sophi.core.dryrun.PlanFirst.valueOf(planFirstMode.uppercase()), profile?.planFirst)
 
     private val mode: String by option(
         "--mode",
@@ -327,7 +339,7 @@ class SophiCli(
             // The saved value, not this run's flag: run-due reads settings.json, so a chat-only id would accept telegram and never send there.
             alertTelegramChat = settings.saved()["alert-telegram-chat"]?.trim()?.takeIf { it.isNotEmpty() },
             usageLedger = dev.sophi.sdk.UsageLedger().path,
-            planFirst = dev.sophi.core.dryrun.PlanFirst.valueOf(planFirstMode.uppercase()),
+            planFirst = effectivePlanFirst,
             trustReadOnlyHints = trustReadOnlyHints,
             otherAgentSkills = otherAgentSkills,
             hookDirs = if (otherAgentHooks) HookDirs.default(otherAgentUserHooks) else null,
@@ -335,8 +347,8 @@ class SophiCli(
             codeMode = codeMode,
             resultPageChars = resultPageChars,
             braveApiKey = braveApiKeyOption,
-            autoMode = autoMode,
-            godMode = godMode,
+            autoMode = effectiveAuto,
+            godMode = effectiveGod,
             memoryEnabled = memoryEnabled,
             embeddingModel = embedding.model,
             embeddingBaseUrl = embedding.baseUrl,
@@ -353,6 +365,7 @@ class SophiCli(
             guardianModel = guardianModel?.takeIf { it.isNotBlank() },
             kbStores = kbStores,
             readCheck = readCheck?.let { if (it == "hold") dev.sophi.core.tools.GateMode.ENFORCE else dev.sophi.core.tools.GateMode.valueOf(it.uppercase()) },
+            profile = profile,
         )
 
     override fun run() = runBlocking {
@@ -368,7 +381,20 @@ class SophiCli(
         if (catalogRefresh) kotlin.concurrent.thread(isDaemon = true, name = "sophi-catalog-refresh") {
             dev.sophi.sdk.ModelCatalog.refreshIfStale(DEFAULT_MODELS_CACHE)
         }
-        val resolved = providerOptions.resolveAndWarn(catalog)
+        profile = profileName?.let { name ->
+            val found = try { dev.sophi.core.agent.AgentProfiles().find(name) } catch (e: Exception) {
+                throw com.github.ajalt.clikt.core.UsageError("profile $name can't be read: ${e.message}")
+            }
+            found ?: throw com.github.ajalt.clikt.core.UsageError("No profile named $name — see sophi profile list")
+        }
+        profileNotes(profile, userMode(autoMode, godMode)).forEach { System.err.println(it) }
+        val resolved = profile?.let { p ->
+            val argv = currentContext.originalArgv
+            val flagged = listOf("provider", "model", "base-url").filter { origin(it, argv, settings) == "flag" }.toSet() +
+                setOfNotNull("model".takeIf { "-m" in argv })
+            val (type, url, model) = profileProvider(providerOptions.type, providerOptions.baseUrl, providerOptions.model, p, flagged)
+            resolveProvider(type, url, model, providerOptions.contextWindowTokens, catalog).also { r -> r.warnings.forEach { System.err.println(it) } }
+        } ?: providerOptions.resolveAndWarn(catalog)
         if (resolved.info?.tools == false) System.err.println(
             "${resolved.model}: the model catalog says it has no tool calling, so SoPhi's tools may not work with it"
         )
@@ -421,8 +447,8 @@ class SophiCli(
         var cliRef: CliRuntime? = null
         val bar = if (sophiTerminal.isInteractive) StatusBar(
             sophiTerminal.jlineTerminal, statusBar,
-            { if (godMode) "God mode" else if (cliRef?.autoModeToggle?.autoModeEnabled == true) "Auto · low-risk runs" else "Ask before writes" },
-            planFirstMode,
+            { if (effectiveGod) "God mode" else if (cliRef?.autoModeToggle?.autoModeEnabled == true) "Auto · low-risk runs" else "Ask before writes" },
+            effectivePlanFirst.name.lowercase(),
         ) else null
         val cli = exitOnBadPermissionRules { buildCliRuntime(
             opts = cliOptions(model, contextWindowTokens, embedding, resolved),
@@ -499,14 +525,14 @@ class SophiCli(
             }
             if (sb.mode != SandboxMode.OFF) mordantTerminal.println(paint(Role.F, sandboxStatus(sb)))
         }
-        if (godMode) {
-            if (autoMode) {
+        if (effectiveGod) {
+            if (effectiveAuto) {
                 mordantTerminal.println(paint(Role.M, "--auto ignored: --god-mode is more permissive and already active"))
             }
             mordantTerminal.println(paint(Role.DEL,
                 "God mode is on — only rule-flagged HIGH_RISK calls will prompt. " +
                     "Everything else runs unattended. Deny rules in permissions.json still apply."))
-        } else if (autoMode) {
+        } else if (effectiveAuto) {
             mordantTerminal.println(paint(Role.F, "Auto mode is on — low-risk tool calls run without asking. Toggle with /auto."))
         }
         cli.runtime.permissionRules?.untrusted?.size?.takeIf { it > 0 }?.let { n ->

@@ -100,6 +100,8 @@ data class CliOptions(
     val alertTelegramChat: String? = null,
     /** Open a new artifact in the browser (`--no-open-artifacts` only prints its link). Interactive terminals only. */
     val openArtifacts: Boolean = true,
+    /** `--profile`: narrows tools, prompt, rules, plan-first and skills; mode and model are already applied to the fields above. */
+    val profile: dev.sophi.core.agent.AgentDefinition? = null,
 )
 
 /**
@@ -269,6 +271,7 @@ internal suspend fun buildCliRuntime(
             loaded.notice?.let(onWarning)
             if (loaded.hooks.isNotEmpty()) plugin(dev.sophi.extensions.hooks.ForeignHooksPlugin(loaded.hooks, dirs.cwd, onWarning))
         }
+        opts.profile?.let { profile(it) }
         if (opts.guardian) guardian(opts.guardianModel, opts.llmTimeoutSeconds.seconds)
         opts.readCheck?.let { readCheck(it, opts.guardianModel, opts.llmTimeoutSeconds.seconds) }
         // Memory (Jane's Theory, experimental): resolve --memory's dependent flags here, but

@@ -155,6 +155,7 @@ internal fun buildScheduleEngine(
         taskTimeoutMs = taskTimeoutSeconds * 1000,
         maxTokens = maxTokens,
         runFlow = flows::fireScheduled,
+        providerName = resolved.type,
     )
     return ScheduleRuntime(engine, runtime.memoryPlugin, runtime, flows, flowEngine)
 }
