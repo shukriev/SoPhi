@@ -1,0 +1,85 @@
+package dev.sophi.artifacts.kinds
+
+import kotlinx.serialization.Serializable
+
+/** A table. Each cell is text: a number ("12.5"), words, or a formula ("=SUM(B2:B9)"). Row 1 is the column names. */
+@Serializable
+data class Sheet(val columns: List<Column>, val rows: List<List<String>>)
+
+/** [type] only changes how numbers show and export; formulas work the same in every type. */
+@Serializable
+data class Column(val name: String, val type: String = "auto")
+
+val COLUMN_TYPES = listOf("auto", "number", "text", "date", "currency")
+const val MAX_SHEET_ROWS = 2000
+const val MAX_SHEET_COLUMNS = 50
+const val MAX_SHEET_BYTES = 100 * 1024
+
+private val CANONICAL = Regex("^[+-]?(\\d+(\\.\\d*)?|\\.\\d+)([eE][+-]?\\d+)?$")
+private val SEPARATED = Regex("^\\d[\\d.,]*\\d$")
+private const val CURRENCY = "€$£¥"
+
+/**
+ * The cell import rule: [text] as a canonical number ("1234.5"), or null when it isn't one. Spaces (also no-break and
+ * narrow no-break) and `'` are digit grouping. With both `.` and `,`, the last one is the decimal mark. With only `,`:
+ * one comma not followed by exactly three digits is a decimal comma ("1,5"), otherwise commas group ("1,234" is
+ * 1234). Several dots group ("1.234.567"); one dot is a decimal point. Grouped digits come in threes. With [currency],
+ * one €, $, £ or ¥ before or after the number is dropped. Percentages are not numbers here.
+ */
+fun canonicalNumber(text: String, currency: Boolean): String? {
+    var s = text.filterNot { it == ' ' || it == '\u00a0' || it == '\u202f' || it == '\'' }
+    val sign = if (s.startsWith("-")) "-" else ""
+    if (s.startsWith("-") || s.startsWith("+")) s = s.drop(1)
+    if (currency && s.isNotEmpty()) {
+        if (s.first() in CURRENCY) s = s.drop(1) else if (s.last() in CURRENCY) s = s.dropLast(1)
+    }
+    if (CANONICAL.matches(s) && s[0] != '+' && s[0] != '-') return sign + s
+    if (!SEPARATED.matches(s)) return null
+    val dots = s.count { it == '.' }
+    val commas = s.count { it == ',' }
+    val (group, decimal) = when {
+        dots > 0 && commas > 0 -> if (s.lastIndexOf('.') > s.lastIndexOf(',')) ',' to '.' else '.' to ','
+        commas == 1 && !Regex(",\\d{3}$").containsMatchIn(s) -> null to ','
+        commas > 0 -> ',' to null
+        dots > 1 -> '.' to null
+        else -> return null
+    }
+    if (decimal != null && s.count { it == decimal } != 1) return null
+    val whole = if (decimal != null) s.substringBefore(decimal) else s
+    val fraction = if (decimal != null) s.substringAfter(decimal) else null
+    if (group != null) {
+        val groups = whole.split(group)
+        if (groups[0].length !in 1..3 || groups.drop(1).any { it.length != 3 }) return null
+    }
+    return sign + (if (group != null) whole.replace(group.toString(), "") else whole) + (fraction?.let { ".$it" } ?: "")
+}
+
+internal fun Sheet.problems(): List<String> = buildList {
+    if (columns.size !in 1..MAX_SHEET_COLUMNS) add("a sheet needs 1 to $MAX_SHEET_COLUMNS columns (got ${columns.size})")
+    if (rows.size > MAX_SHEET_ROWS) add("a sheet has at most $MAX_SHEET_ROWS rows (got ${rows.size})")
+    val seen = HashSet<String>()
+    columns.forEachIndexed { i, c ->
+        val at = "column ${columnLetters(i)}"
+        if (c.name.isBlank()) add("$at needs a name")
+        else if (!seen.add(c.name.trim().lowercase())) add("$at: the name \"${c.name}\" is used twice")
+        if (c.type !in COLUMN_TYPES) add("$at: type \"${c.type}\" must be one of ${COLUMN_TYPES.joinToString()}")
+    }
+    rows.forEachIndexed { r, row ->
+        if (row.size != columns.size) add("row ${r + 2} has ${row.size} cells; it needs ${columns.size}, one per column (use \"\" for an empty cell)")
+        row.forEachIndexed { c, text ->
+            if (text.startsWith("=")) Formula.problem(text)?.let { add("${columnLetters(c)}${r + 2}: $it") }
+        }
+    }
+}
+
+/** Names trimmed; in number, currency and auto columns, numbers written the local way become canonical. */
+internal fun Sheet.withDefaults(): Sheet {
+    val cols = columns.map { it.copy(name = it.name.trim()) }
+    return Sheet(cols, rows.map { row ->
+        row.mapIndexed { c, text ->
+            val type = cols.getOrNull(c)?.type ?: "text"
+            if (type == "text" || type == "date" || text.startsWith("=")) text
+            else canonicalNumber(text, currency = type != "auto") ?: text
+        }
+    })
+}

@@ -158,6 +158,48 @@ class KindsTest : FunSpec({
     test("quote needs a quote") { invalid(deck("""{"slides":[{"id":"s1","layout":"quote"}]}"""), "needs \"quote\"") }
     test("bad theme") { invalid(deck("""{"theme":"neon","slides":[{"id":"s1","layout":"quote","quote":"q"}]}"""), "theme \"neon\"") }
 
+    // Sheet
+    fun sheet(s: String) = Kinds.check(Kind.SHEET, j(s), none)
+    test("a valid sheet is ok; numbers in local formats become canonical in number, currency and auto columns") {
+        val c = sheet("""{"columns":[{"name":"Item","type":"text"},{"name":"Cost","type":"currency"},{"name":"Qty"},{"name":"Total","type":"number"}],
+            "rows":[["1,5","€1.234,50","1 234","=B2*C2"]]}""")
+        c.shouldBeInstanceOf<Checked.Ok>()
+        Kinds.sheet(c.canonical) shouldBe Sheet(
+            listOf(Column("Item", "text"), Column("Cost", "currency"), Column("Qty", "auto"), Column("Total", "number")),
+            listOf(listOf("1,5", "1234.50", "1234", "=B2*C2")),
+        )
+    }
+    test("numbers, true/false and null in rows are read as cell text") {
+        val c = sheet("""{"columns":[{"name":"A"},{"name":"B"},{"name":"C"}],"rows":[[12.5,null,true]]}""")
+        Kinds.sheet((c as Checked.Ok).canonical).rows shouldBe listOf(listOf("12.5", "", "TRUE"))
+    }
+    test("column names are unique and not empty") {
+        val p = problems(sheet("""{"columns":[{"name":"Cost"},{"name":"cost"},{"name":" "}],"rows":[]}"""))
+        p.joinToString("\n") shouldContain "column B: the name \"cost\" is used twice"
+        p.joinToString("\n") shouldContain "column C needs a name"
+    }
+    test("a bad column type") { invalid(sheet("""{"columns":[{"name":"A","type":"money"}],"rows":[]}"""), "type \"money\"") }
+    test("every row has one cell per column") {
+        invalid(sheet("""{"columns":[{"name":"A"},{"name":"B"}],"rows":[["1"]]}"""), "row 2 has 1 cells; it needs 2")
+    }
+    test("a formula that doesn't parse names its cell") {
+        invalid(sheet("""{"columns":[{"name":"A"},{"name":"B"}],"rows":[["1","=SUM(A2"]]}"""), "B2: SUM( is not closed")
+        invalid(sheet("""{"columns":[{"name":"A"}],"rows":[["=MEDIAN(1)"]]}"""), "A2: unknown function MEDIAN")
+    }
+    test("a cycle is valid: it shows as #CYCLE, not as a refusal") {
+        sheet("""{"columns":[{"name":"A"},{"name":"B"}],"rows":[["=B2","=A2"]]}""").shouldBeInstanceOf<Checked.Ok>()
+    }
+    test("at most 50 columns and 2,000 rows") {
+        val cols = (1..51).joinToString(",") { """{"name":"c$it"}""" }
+        invalid(sheet("""{"columns":[$cols],"rows":[]}"""), "1 to 50 columns")
+        val rows = (1..2001).joinToString(",") { "[\"1\"]" }
+        invalid(sheet("""{"columns":[{"name":"A"}],"rows":[$rows]}"""), "at most 2000 rows")
+    }
+    test("at most 100 KB of source") {
+        val rows = (1..1500).joinToString(",") { "[\"${"x".repeat(80)}\"]" }
+        invalid(sheet("""{"columns":[{"name":"A"}],"rows":[$rows]}"""), "100 KB")
+    }
+
     // Page
     test("a page is ok and its canonical is the html") {
         Kinds.check(Kind.PAGE, JsonPrimitive("<h1>x</h1>"), none) shouldBe Checked.Ok("<h1>x</h1>")

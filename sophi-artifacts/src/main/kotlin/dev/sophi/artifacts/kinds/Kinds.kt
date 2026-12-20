@@ -3,8 +3,12 @@ package dev.sophi.artifacts.kinds
 import dev.sophi.artifacts.Kind
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 
 sealed interface Checked {
     /** [canonical]: compact JSON with defaults filled in, or the HTML of a page. */
@@ -18,7 +22,7 @@ private const val MAX_PROBLEMS = 10
 object Kinds {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true; explicitNulls = false }
 
-    /** [raw] is an object, or a string holding JSON (diagram, deck) or HTML (page). */
+    /** [raw] is an object, or a string holding JSON (diagram, deck, sheet) or HTML (page). */
     fun check(kind: Kind, raw: JsonElement, isDiagram: (String) -> Boolean): Checked = when (kind) {
         Kind.PAGE -> page(raw)
         Kind.DIAGRAM -> structured(raw, Diagram.serializer(), "diagram") { raw ->
@@ -28,11 +32,34 @@ object Kinds {
         Kind.DECK -> structured(raw, Deck.serializer(), "deck") { d ->
             d.problems(isDiagram) to { json.encodeToString(Deck.serializer(), d.withDefaults()) }
         }
+        Kind.SHEET -> structured(raw, Sheet.serializer(), "sheet", ::cellsAsText) { s ->
+            val canonical = json.encodeToString(Sheet.serializer(), s.withDefaults())
+            val bytes = canonical.toByteArray().size
+            val size = if (bytes > MAX_SHEET_BYTES) listOf("a sheet is at most 100 KB of source (this one is ${bytes / 1024} KB); drop rows or split it") else emptyList()
+            (s.problems() + size) to { canonical }
+        }
     }
 
     /** Decodes stored canonical text, for renderers and tools that read it back. */
     fun diagram(canonical: String): Diagram = json.decodeFromString(Diagram.serializer(), canonical)
     fun deck(canonical: String): Deck = json.decodeFromString(Deck.serializer(), canonical)
+    fun sheet(canonical: String): Sheet = json.decodeFromString(Sheet.serializer(), canonical)
+
+    /** Models write numbers, true/false and null in rows; a cell is text, so read them as text. */
+    private fun cellsAsText(e: JsonElement): JsonElement {
+        val rows = (e as? JsonObject)?.get("rows") as? JsonArray ?: return e
+        val text = rows.map { row ->
+            if (row !is JsonArray) row
+            else JsonArray(row.map { c ->
+                when {
+                    c is JsonNull -> JsonPrimitive("")
+                    c is JsonPrimitive && !c.isString -> JsonPrimitive(c.booleanOrNull?.let { if (it) "TRUE" else "FALSE" } ?: c.content)
+                    else -> c
+                }
+            })
+        }
+        return JsonObject(e + ("rows" to JsonArray(text)))
+    }
 
     private fun page(raw: JsonElement): Checked {
         val html = (raw as? JsonPrimitive)?.takeIf { it.isString }?.content
@@ -48,6 +75,7 @@ object Kinds {
         raw: JsonElement,
         serializer: KSerializer<T>,
         what: String,
+        prep: (JsonElement) -> JsonElement = { it },
         rules: (T) -> Pair<List<String>, () -> String>,
     ): Checked {
         // Models often send the object as a JSON string; accept both.
@@ -55,7 +83,7 @@ object Kinds {
             runCatching { Json.parseToJsonElement(raw.content) }
                 .getOrElse { return Checked.Invalid(listOf("the $what is not valid JSON: ${firstLine(it)}")) }
         } else raw
-        val value = runCatching { json.decodeFromJsonElement(serializer, element) }
+        val value = runCatching { json.decodeFromJsonElement(serializer, prep(element)) }
             .getOrElse { return Checked.Invalid(listOf("not a valid $what: ${firstLine(it)}")) }
         val (problems, canonical) = rules(value)
         return if (problems.isEmpty()) Checked.Ok(canonical()) else Checked.Invalid(problems.take(MAX_PROBLEMS))

@@ -77,7 +77,7 @@ internal fun askText(kind: Kind, source: String, verb: String, itemId: String): 
             else -> null
         }
     }
-    Kind.PAGE -> null
+    Kind.PAGE, Kind.SHEET -> null
 }
 
 /** The biggest body a POST may carry. */

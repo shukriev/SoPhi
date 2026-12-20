@@ -15,6 +15,7 @@ object EditList {
                 Kind.DIAGRAM -> diagram(Kinds.diagram(before), Kinds.diagram(after))
                 Kind.DECK -> deck(Kinds.deck(before), Kinds.deck(after))
                 Kind.PAGE -> listOf("changed the page")
+                Kind.SHEET -> listOf("changed the sheet")
             }
         }.getOrElse { listOf("changed the ${kind.wire}") }
         return if (lines.size <= MAX_LINES) lines else lines.take(MAX_LINES) + "…and ${lines.size - MAX_LINES} more changes"
