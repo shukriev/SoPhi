@@ -115,13 +115,40 @@ private val LAUNCHCTL_TIMEOUT = 5.seconds
 /** Runs [command] and returns its exit code; one still running after [timeout] is killed and counts as failed (1). */
 internal fun runBounded(command: List<String>, timeout: Duration): Int {
     val p = ProcessBuilder(command).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start()
-    return if (p.waitFor(timeout.inWholeMilliseconds, TimeUnit.MILLISECONDS)) p.exitValue() else { p.destroyForcibly(); 1 }
+    try {
+        return if (p.waitFor(timeout.inWholeMilliseconds, TimeUnit.MILLISECONDS)) p.exitValue() else 1
+    } catch (e: InterruptedException) {
+        Thread.currentThread().interrupt()
+        throw e
+    } finally {
+        if (p.isAlive) p.destroyForcibly()
+    }
 }
+
+private fun launchctlFailed(launchctl: (List<String>) -> Int): Boolean =
+    try { launchctl(listOf("launchctl", "list", "dev.sophi.schedule")) != 0 }
+    catch (e: InterruptedException) { Thread.currentThread().interrupt(); throw e }
+    catch (_: Exception) { true }
 
 /** The scheduler's own log, relative to the schedule dir; run-due writes it and the launchd plist points at it. */
 public const val SCHEDULER_LOG: String = "logs/scheduler.log"
 
-private val RUN_DUE_OK = Regex("""^\S+ run-due: \d+ due, 0 failed$""")
+private val CLEAN_TICK = Regex("""^(\S+ )?run-due: \d+ due, 0 failed$""")
+
+/**
+ * The line `sophi schedule run-due` writes to the scheduler log at the end of every tick (the writer prepends its
+ * timestamp and a space). Failures are `<id>: <error>` entries; [warnings] counts things worth a look that were
+ * printed earlier in the tick, such as a failed alert send.
+ */
+@InternalSophiApi
+public fun schedulerTickLine(due: Int, failed: List<String>, warnings: Int): String =
+    "run-due: $due due, ${failed.size} failed" +
+        (if (warnings > 0) ", $warnings warning${if (warnings == 1) "" else "s"}" else "") +
+        (if (failed.isNotEmpty()) " (${failed.joinToString("; ")})" else "")
+
+/** True for a [schedulerTickLine] with no failures and no warnings, with or without the writer's timestamp prefix. */
+@InternalSophiApi
+public fun isCleanTick(line: String): Boolean = CLEAN_TICK.matches(line)
 private val PLIST_BINARY = Regex("""<key>ProgramArguments</key>\s*<array>\s*<string>([^<]*)</string>""")
 private const val SCHEDULER_FIX = "run `sophi schedule install-launchd`"
 
@@ -144,7 +171,7 @@ public fun checkScheduler(
             !Files.exists(plistPath) -> DoctorCheck("scheduler", false, "launchd job not installed (${oneLine(plistPath.toString())} is missing)", SCHEDULER_FIX)
             binary == null -> DoctorCheck("scheduler", false, "${oneLine(plistPath.toString())} has no program to run", SCHEDULER_FIX)
             !Files.isExecutable(Path.of(binary)) -> DoctorCheck("scheduler", false, "launchd job runs ${oneLine(binary)}, which is missing", SCHEDULER_FIX)
-            runCatching { launchctl(listOf("launchctl", "list", "dev.sophi.schedule")) }.getOrDefault(1) != 0 ->
+            launchctlFailed(launchctl) ->
                 DoctorCheck("scheduler", false, "launchd job dev.sophi.schedule is not loaded", SCHEDULER_FIX)
             else -> DoctorCheck("scheduler", true, "launchd job loaded, runs ${oneLine(binary)}")
         }
@@ -153,7 +180,7 @@ public fun checkScheduler(
     // ponytail: reads the whole log; run-due trims it to 1 MB.
     val lines = if (Files.exists(log)) String(Files.readAllBytes(log), Charsets.UTF_8).lines().filter { it.isNotBlank() } else emptyList()
     // Judged by content: only what came after the last clean run-due tick is a live problem.
-    val problems = lines.takeLastWhile { !RUN_DUE_OK.matches(it) }.takeLast(50)
+    val problems = lines.takeLastWhile { !isCleanTick(it) }.takeLast(50)
     checks += if (problems.isEmpty()) DoctorCheck("scheduler log", true, "no errors since the last clean run-due")
     else DoctorCheck("scheduler log", false, oneLine(problems.takeLast(3).joinToString(" | ")).take(300), "see ${oneLine(log.toString())}")
     return checks

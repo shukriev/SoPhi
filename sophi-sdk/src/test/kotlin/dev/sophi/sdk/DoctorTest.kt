@@ -138,6 +138,31 @@ class DoctorTest : FunSpec({
             c.detail shouldContain "fresh"
             c.detail shouldNotContain "old-error"
         }
+        test("a warning before a tick that counted it stays reported until a later clean tick") {
+            val warned = schedulerTickLine(1, emptyList(), 1)
+            val d = dir("alert send failed: discord 500", "2026-12-17T10:55:00 $warned")
+            checkScheduler(d, plist(bin), mac, launchctl = { 0 }).single { !it.ok }.detail shouldContain "discord 500"
+            val d2 = dir("alert send failed: discord 500", "2026-12-17T10:55:00 $warned", "2026-12-17T10:56:00 ${schedulerTickLine(0, emptyList(), 0)}")
+            checkScheduler(d2, plist(bin), mac, launchctl = { 0 }).all { it.ok } shouldBe true
+        }
+        test("the tick line a writer produces round-trips through isCleanTick") {
+            isCleanTick(schedulerTickLine(0, emptyList(), 0)) shouldBe true
+            isCleanTick("2026-12-17T10:55:00 " + schedulerTickLine(3, emptyList(), 0)) shouldBe true
+            isCleanTick(schedulerTickLine(1, emptyList(), 1)) shouldBe false
+            isCleanTick(schedulerTickLine(1, listOf("t_1: boom"), 0)) shouldBe false
+            schedulerTickLine(1, listOf("t_1: boom"), 0) shouldBe "run-due: 1 due, 1 failed (t_1: boom)"
+            schedulerTickLine(0, emptyList(), 2) shouldBe "run-due: 0 due, 0 failed, 2 warnings"
+            schedulerTickLine(0, emptyList(), 1) shouldBe "run-due: 0 due, 0 failed, 1 warning"
+        }
+        test("an interrupt kills the child and is restored") {
+            var flag = false; var thrown: Throwable? = null
+            val th = Thread {
+                try { runBounded(listOf("sleep", "30"), 60.seconds) } catch (e: InterruptedException) { thrown = e; flag = Thread.currentThread().isInterrupted }
+            }
+            th.start(); Thread.sleep(300); th.interrupt(); th.join(10_000)
+            (thrown is InterruptedException) shouldBe true
+            flag shouldBe true
+        }
         test("a fresh install with no log gives no false alarm") {
             checkScheduler(dir(), plist(bin), mac, launchctl = { 0 }).all { it.ok } shouldBe true
         }
