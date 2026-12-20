@@ -689,6 +689,10 @@ public class SophiRuntime @InternalSophiApi internal constructor(
         onAlertError: ((String) -> Unit)? = null,
         /** Starts a flow task's flow (sophi-flows' FlowScheduler.fire) and returns a one-line summary; null = flow tasks fail, saying so. */
         runFlow: (suspend (flowId: String) -> String)? = null,
+        /** Where tasks' agent profiles are read from, at each run. */
+        profilesDir: Path = dev.sophi.core.agent.AgentProfiles.DEFAULT_DIR,
+        /** This runtime's provider type (`local`, `openai-compat`, `claude`); a task profile naming another fails its run. */
+        providerName: String? = null,
     ): ScheduleEngine {
         val p = requireNotNull(provider) {
             "provider was not set on this SophiRuntime — build it via RuntimeBuilder"
@@ -744,6 +748,8 @@ public class SophiRuntime @InternalSophiApi internal constructor(
             price = { m, u -> costMeter.costOf(metered?.billedAs(m) ?: m, u) },
             reports = reportStore,
             runFlow = runFlow,
+            profile = dev.sophi.core.agent.AgentProfiles(profilesDir).let { profiles -> { name -> profiles.find(name) } },
+            providerName = providerName,
         )
     }
 }

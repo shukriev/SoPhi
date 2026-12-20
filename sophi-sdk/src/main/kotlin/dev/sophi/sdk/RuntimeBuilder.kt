@@ -231,6 +231,17 @@ public class RuntimeBuilder {
      */
     public fun toolRegistry(registry: ToolRegistry): RuntimeBuilder = apply { providedRegistry = registry }
 
+    private var profile: dev.sophi.core.agent.AgentDefinition? = null
+
+    /**
+     * Narrows this runtime to an agent profile ([dev.sophi.core.agent.AgentProfiles]): only its tools (also MCP tools
+     * that connect later), its prompt added to [systemPrompt], its deny/ask rules on top of [permissions], plan-first
+     * at least as strict as its, only its skills; tasks scheduled from here carry its name. It never widens anything.
+     * Its model, provider and permission mode are the host's to apply: the host builds the provider and the
+     * confirmation policy ([dev.sophi.core.agent.narrowMode]).
+     */
+    public fun profile(p: dev.sophi.core.agent.AgentDefinition): RuntimeBuilder = apply { profile = p }
+
     public fun loopGuard(policy: LoopGuardPolicy): RuntimeBuilder = apply { loopGuardPolicy = policy }
     public fun learning(config: LearningConfig, embeddingProvider: EmbeddingProvider? = null): RuntimeBuilder =
         apply { learningConfig = config; learningEmbeddingProvider = embeddingProvider }
@@ -479,6 +490,12 @@ public class RuntimeBuilder {
             AgentDefinitionLoader().loadOrWarn(cfg.dir, cfg.onWarning)
         } ?: emptyList()
         val registry = (providedRegistry ?: ToolRegistry()).also { r -> tools.forEach { r.register(it) } }
+        profile?.allowedTools?.takeIf { it.isNotEmpty() }?.let { allowed -> registry.restrictTo { dev.sophi.core.agent.toolAllowedBy(allowed, it) } }
+        profile?.rules?.takeIf { it.isNotEmpty() }?.let { permissionRules = (permissionRules ?: dev.sophi.core.permissions.PermissionRules.EMPTY).tightened(it) }
+        profile?.planFirst?.let { want ->
+            val now = planFirstSettings
+            if (now == null) planFirst(want) else planFirstSettings = PlanFirstSettings(dev.sophi.core.agent.stricterPlanFirst(now.mode, want), now.trustReadOnlyHints, now.store)
+        }
         val harnessConfig: HarnessConfig? = configVersionRef?.let { (id, store) ->
             store.get(id)?.let { v -> Json.decodeFromString<HarnessConfig>(v.content) }
         }
@@ -505,7 +522,8 @@ public class RuntimeBuilder {
         if (codeModeEnabled) registry.register(dev.sophi.core.tools.CodeModeTool())
         desktop?.let { d -> dev.sophi.core.tools.desktopTools(d, builtinToolsConfig?.root ?: Path.of("").toAbsolutePath()).forEach { registry.register(it) } }
         if (skillToolsEnabled) {
-            val loadSkills = skillRegistryLoader(skillsDir, Path.of(".sophi", "skills"), foreignSkillDirs, includeAutoSkills)
+            val loadSkills = skillRegistryLoader(skillsDir, Path.of(".sophi", "skills"), foreignSkillDirs,
+                only = profile?.skills?.takeIf { it.isNotEmpty() }?.toSet(), includeAutoSkills = includeAutoSkills)
             registry.register(SkillTool(loadSkills, topK = harnessConfig?.topKSkills))
             registry.register(InstallSkillTool())
             registry.register(WriteSkillTool())
@@ -520,6 +538,7 @@ public class RuntimeBuilder {
                 alertChannelConfigured, defaultAlertVia,
                 modelPriced = { metered.meter.priced(metered.activeModel) },
                 workingDir = builtinToolsConfig?.root ?: Path.of("").toAbsolutePath(),
+                profile = profile?.name,
             ))
         }
         val mcp = mcpConfigPath?.let { McpConfigLoader().load(it) }
@@ -549,7 +568,8 @@ public class RuntimeBuilder {
             model = model,
             maxTokens = harnessConfig?.maxTokens ?: maxTokens,
             temperature = harnessConfig?.temperature ?: temperature,
-            systemPrompt = harnessConfig?.systemPrompt ?: systemPrompt
+            systemPrompt = listOfNotNull(harnessConfig?.systemPrompt ?: systemPrompt, profile?.systemPrompt?.takeIf { it.isNotBlank() })
+                .joinToString("\n\n").ifEmpty { null }
         )
         val effectiveLearningConfig = harnessConfig?.let { hc -> learningConfig?.copy(maxRecalledLessons = hc.maxRecalledLessons) } ?: learningConfig
         val compactionMode = when (knob("SOPHI_COMPACTION", "structured", "elide", "generic")) {
@@ -755,6 +775,8 @@ internal fun skillRegistryLoader(
     globalDir: Path,
     projectDir: Path,
     foreignDirs: List<Path> = emptyList(),
+    /** An agent profile's skills: the only ones loaded; null = every skill. */
+    only: Set<String>? = null,
     includeAutoSkills: () -> Boolean
 ): () -> SkillRegistry {
     val lock = Any()
@@ -766,6 +788,7 @@ internal fun skillRegistryLoader(
         synchronized(lock) {
             cached?.takeIf { key == now } ?: SkillRegistry.load(globalDir, projectDir, foreignDirs = foreignDirs)
                 .let { r -> if (include) r else r.filter { !isAutoSkillId(it) } }
+                .let { r -> if (only == null) r else r.filter { it in only } }
                 .also { cached = it; key = now }
         }
     }
