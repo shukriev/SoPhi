@@ -222,13 +222,15 @@ class ScheduleEngine(
     private suspend fun runTask(task: ScheduledTask): RunRecord {
         val startedAtMs = System.currentTimeMillis()
         var sessionId: String? = null
+        // Read once per run: the budget, the check's state, the failure streak and the repeat-skip rule all come from it.
+        val history = runLog.forTask(task.id)
         // One per run: concurrent runs never share a count.
-        val tally = tallyFor(task, startedAtMs)
+        val tally = tallyFor(task, startedAtMs, history)
         val modelRun = task.changePlanId == null && (task.mode is TaskMode.Recurring || task.mode is TaskMode.Goal)
         val record = if (task.pausedReason != null) {
             RunRecord(task.id, startedAtMs, startedAtMs,
                 RunOutcome.Skipped("paused after $FAILURE_STREAK failed runs: ${task.pausedReason} (resume the task to run it again)"), "")
-        } else if (wallClockBudgetExceeded(task, startedAtMs)) {
+        } else if (wallClockBudgetExceeded(task, startedAtMs, history)) {
             RunRecord(
                 task.id, startedAtMs, System.currentTimeMillis(),
                 RunOutcome.Skipped(
@@ -240,7 +242,7 @@ class ScheduleEngine(
             withTimeout(taskTimeoutMs) {
                 task.changePlanId?.let { return@withTimeout replayChangePlan(task, it, startedAtMs) }
                 (task.mode as? TaskMode.Watch)?.let { return@withTimeout checkPage(task, it.url, startedAtMs) }
-                (task.mode as? TaskMode.Check)?.let { return@withTimeout runCheck(task, it, startedAtMs, tally) }
+                (task.mode as? TaskMode.Check)?.let { return@withTimeout runCheck(task, it, startedAtMs, tally, history) }
                 tally.overCap()?.let { return@withTimeout RunRecord(task.id, startedAtMs, System.currentTimeMillis(),
                     RunOutcome.Skipped("$it${inWindow(task)}"), "") }
                 task.mcpServers?.firstOrNull { s -> fullRegistry.names().none { it.startsWith(s + PLAN_TOOL_SERVER_SEPARATOR) } }?.let {
@@ -368,8 +370,8 @@ class ScheduleEngine(
 
         // A task blocked by a rule stays blocked every run: say so on the first skip in a row only. A pending plan is always news.
         val repeatSkip = record.outcome is RunOutcome.Skipped && record.pendingPlanId == null &&
-            runLog.forTask(task.id).lastOrNull()?.outcome is RunOutcome.Skipped
-        val pauseFor = (record.outcome as? RunOutcome.Failed)?.error?.takeIf { failingTheSameWay(task.id, it) }
+            history.lastOrNull()?.outcome is RunOutcome.Skipped
+        val pauseFor = (record.outcome as? RunOutcome.Failed)?.error?.takeIf { failingTheSameWay(history, it) }
             ?.lineSequence()?.first()
         val logged = (if (pauseFor == null) record else record.copy(summary = listOf(record.summary,
             "Paused: $FAILURE_STREAK runs in a row failed the same way. Fix the cause, then resume the task.").filter { it.isNotBlank() }.joinToString("\n")))
@@ -382,8 +384,8 @@ class ScheduleEngine(
     }
 
     /** True when this failure and the task's previous [FAILURE_STREAK]-1 non-skipped runs all failed with the same [causeKey]. */
-    private fun failingTheSameWay(taskId: String, error: String): Boolean {
-        val previous = runLog.forTask(taskId).filter { it.outcome !is RunOutcome.Skipped }.takeLast(FAILURE_STREAK - 1)
+    private fun failingTheSameWay(history: List<RunRecord>, error: String): Boolean {
+        val previous = history.filter { it.outcome !is RunOutcome.Skipped }.takeLast(FAILURE_STREAK - 1)
         return previous.size == FAILURE_STREAK - 1 &&
             previous.all { (it.outcome as? RunOutcome.Failed)?.error?.let(::causeKey) == causeKey(error) }
     }
@@ -469,12 +471,11 @@ class ScheduleEngine(
     private data class CheckCall(val name: String, val registry: ToolRegistry, val args: String, val subject: String)
 
     /** A check run: one probe, a pure comparison, an alert only when the state changes. No model call. */
-    private suspend fun runCheck(task: ScheduledTask, mode: TaskMode.Check, startedAtMs: Long, tally: UsageTally): RunRecord {
+    private suspend fun runCheck(task: ScheduledTask, mode: TaskMode.Check, startedAtMs: Long, tally: UsageTally, past: List<RunRecord>): RunRecord {
         val (reading, stopped) = probeCheck(task, mode)
         if (reading == null) return RunRecord(task.id, startedAtMs, System.currentTimeMillis(), stopped!!, "")
-        // ponytail: read here, appended only after the run, so a manual and a scheduled run overlapping can both see a
+        // ponytail: [past] is read when the run starts, appended only after it, so a manual and a scheduled run overlapping can both see a
         // fresh FIRING and alert twice; take a per-task file lock around read-to-append if duplicate alerts are reported.
-        val past = runLog.forTask(task.id)
         val event = alertEvent(past, reading.state, mode.confirmRuns)
         var out = reading.copy(event = event)
         val extra = mutableListOf<String>()
@@ -493,8 +494,10 @@ class ScheduleEngine(
             }
         }
         val now = System.currentTimeMillis()
+        // Evidence is for the explanation: only a firing record keeps it, so steady runs don't fill the run log.
         return RunRecord(task.id, startedAtMs, now, RunOutcome.Succeeded,
-            (listOf(checkSummary(task.name, reading, event, past, mode.confirmRuns, startedAtMs)) + extra).joinToString("\n"), check = out)
+            (listOf(checkSummary(task.name, reading, event, past, mode.confirmRuns, startedAtMs)) + extra).joinToString("\n"),
+            check = if (event == AlertEvent.FIRING) out else out.copy(evidence = null))
     }
 
     /** One model call, no tools; null when it errors, times out or says nothing (the alert goes out without the line). */
@@ -541,9 +544,9 @@ class ScheduleEngine(
     }
 
     /** A tally for one run of [task], primed with the tokens and dollars its records used in the window ending at [nowMs]. */
-    private fun tallyFor(task: ScheduledTask, nowMs: Long): UsageTally {
+    private fun tallyFor(task: ScheduledTask, nowMs: Long, history: List<RunRecord>): UsageTally {
         if (task.maxTokensPerWindow == null && task.maxUsdPerWindow == null) return UsageTally(provider, price, null, null, 0, 0.0)
-        val inWindow = runLog.forTask(task.id).filter { it.startedAtMs >= nowMs - task.wallClockWindowMs }
+        val inWindow = history.filter { it.startedAtMs >= nowMs - task.wallClockWindowMs }
         return UsageTally(provider, price, task.maxTokensPerWindow, task.maxUsdPerWindow,
             inWindow.sumOf { it.tokens ?: 0L }, inWindow.sumOf { it.costUsd ?: 0.0 })
     }
@@ -555,10 +558,10 @@ class ScheduleEngine(
         tally.unavailable?.let { RunOutcome.Skipped("no model server: $it") }
             ?: tally.spent?.let { RunOutcome.Skipped(it.replaceFirst(" spent: ", " spent mid-run: ") + inWindow(task)) }
 
-    private fun wallClockBudgetExceeded(task: ScheduledTask, nowMs: Long): Boolean {
+    private fun wallClockBudgetExceeded(task: ScheduledTask, nowMs: Long, history: List<RunRecord>): Boolean {
         val budget = task.maxWallClockMsPerWindow ?: return false
         val windowStart = nowMs - task.wallClockWindowMs
-        val usedMs = runLog.forTask(task.id)
+        val usedMs = history
             .filter { it.startedAtMs >= windowStart }
             .sumOf { it.finishedAtMs - it.startedAtMs }
         return usedMs >= budget

@@ -10,6 +10,8 @@ import dev.sophi.schedule.model.RunRecord
 import dev.sophi.schedule.model.ScheduledTask
 import dev.sophi.schedule.model.TaskMode
 import dev.sophi.schedule.model.Threshold
+import dev.sophi.schedule.model.showNumber
+import dev.sophi.core.tools.OUTPUT_TRUNCATED
 import dev.sophi.schedule.tools.EVIDENCE_CAP
 import dev.sophi.schedule.tools.CHECK_PROBE
 import java.time.Instant
@@ -46,6 +48,9 @@ internal sealed interface CommandResult {
 internal fun commandReading(result: String, alertWhen: Threshold?): CommandResult {
     if (result.startsWith("Error: command timed out"))
         return CommandResult.Read(CheckReading(CheckState.BAD, null, "timeout", evidence = result.take(EVIDENCE_CAP).ifEmpty { null }))
+    // Past bash's output cap the marker is cut off: the command ran, and that much output is a reading of its own.
+    if (MARKER_LINE.find(result) == null && result.trimEnd().endsWith(OUTPUT_TRUNCATED))
+        return CommandResult.Read(CheckReading(CheckState.BAD, null, "output too large", evidence = result.take(EVIDENCE_CAP)))
     val marker = MARKER_LINE.find(result)
         ?: return CommandResult.ToolError(result.removePrefix("Error: ").lineSequence().firstOrNull { it.isNotBlank() } ?: "bash did not run the command")
     val output = result.substring(0, marker.range.first).trimEnd()
@@ -54,14 +59,13 @@ internal fun commandReading(result: String, alertWhen: Threshold?): CommandResul
     if (code != "0") return CommandResult.Read(CheckReading(CheckState.BAD, null, "exit $code", evidence = evidence))
     val value = NUMBER.find(output)?.value?.toDouble()
     return CommandResult.Read(when {
-        alertWhen == null -> CheckReading(CheckState.OK, value, value?.let(::show) ?: "exit 0", evidence = evidence)
+        alertWhen == null -> CheckReading(CheckState.OK, value, value?.let(::showNumber) ?: "exit 0", evidence = evidence)
         value == null -> CheckReading(CheckState.BAD, null, "no number in output", evidence = evidence)
-        alertWhen.breached(value) -> CheckReading(CheckState.BAD, value, "${show(value)} (breached ${alertWhen.op} ${show(alertWhen.value)})", evidence = evidence)
-        else -> CheckReading(CheckState.OK, value, show(value), evidence = evidence)
+        alertWhen.breached(value) -> CheckReading(CheckState.BAD, value, "${showNumber(value)} (breached ${alertWhen.text()})", evidence = evidence)
+        else -> CheckReading(CheckState.OK, value, showNumber(value), evidence = evidence)
     })
 }
 
-private fun show(d: Double) = if (d == Math.rint(d) && kotlin.math.abs(d) < 1e15) d.toLong().toString() else d.toString()
 
 /** The records of [past] that hold a reading: skipped and failed runs have none, and neither breaks a streak. */
 internal fun readingRuns(past: List<RunRecord>) = past.filter { it.outcome !is RunOutcome.Skipped && it.check != null }

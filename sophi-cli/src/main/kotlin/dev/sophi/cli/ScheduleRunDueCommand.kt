@@ -34,7 +34,8 @@ class ScheduleRunDueCommand(
         // and every run ends with a tick line, so `sophi doctor` sees when the problems stopped.
         val report = TickReport()
         try {
-            trimLog(defaultScheduleDir().resolve(SCHEDULER_LOG))
+            // In place, not replaced: launchd's (or cron's `>>`) handle on the log is this process's own stderr.
+            dev.sophi.schedule.store.trimToTail(defaultScheduleDir().resolve(SCHEDULER_LOG), 1_000_000)
             // launchd calls this every minute: only probe for a model server when a task is actually due.
             val now = System.currentTimeMillis()
             val due = TaskStore(Path.of(options.scheduleDirStr).resolve("tasks.json")).list()

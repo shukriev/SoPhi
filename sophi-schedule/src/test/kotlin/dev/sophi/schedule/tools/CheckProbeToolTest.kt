@@ -71,6 +71,13 @@ class CheckProbeToolTest : FunSpec({
         } finally { s.stop(0) }
     }
 
+    test("an http threshold breach prints the number like a command check does") {
+        val s = serve { reply(it, 200, "ok") }
+        try {
+            read(probe(CheckProbeTool(), http(s.url(), ""","alert_when":">= 0""""))).detail shouldEndWith "(breached >= 0)"
+        } finally { s.stop(0) }
+    }
+
     test("slower than max_latency_ms is BAD") {
         val s = serve { Thread.sleep(300); reply(it, 200, "ok") }
         try {

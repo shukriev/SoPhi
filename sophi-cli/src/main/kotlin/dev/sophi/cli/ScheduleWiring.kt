@@ -214,19 +214,6 @@ private val SCHEDULER_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss"
 internal fun schedulerLine(msg: String, now: LocalDateTime = LocalDateTime.now()): String =
     "${now.format(SCHEDULER_TIME)} run-due: ${oneLine(msg).removePrefix("run-due: ")}"
 
-/**
- * Keeps the last [maxBytes] of [path], from a line start. Rewritten in place, not replaced: launchd's (or cron's
- * `>>`) handle on the file is this process's own stderr, and it must keep pointing at the log.
- * ponytail: a size trim, not rotation, and a racing run-due can lose a line during the trim; add rotation (or a lock)
- * if anyone keeps months of it or needs every line.
- */
-internal fun trimLog(path: Path, maxBytes: Long = 1_000_000) {
-    if (!Files.exists(path) || Files.size(path) <= maxBytes) return
-    val bytes = Files.readAllBytes(path)
-    var from = bytes.size - maxBytes.toInt()
-    if (bytes[from - 1] != '\n'.code.toByte()) while (from < bytes.size && bytes[from++] != '\n'.code.toByte()) Unit
-    Files.write(path, bytes.copyOfRange(from, bytes.size))
-}
 
 /** One run-due tick in the scheduler log (stderr): each warning as it comes, then the tick line that counts them. */
 internal class TickReport(private val print: (String) -> Unit = { System.err.println(it) }) {

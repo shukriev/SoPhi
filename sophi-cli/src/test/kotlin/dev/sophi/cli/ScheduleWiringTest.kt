@@ -119,20 +119,6 @@ class ScheduleWiringTest : FunSpec({
         alertDefaults(null) shouldBe listOf("hub")
     }
 
-    test("trimLog keeps the last 1 MB") {
-        val log = tempdir().toPath().resolve("scheduler.log")
-        Files.writeString(log, (1..40_000).joinToString("") { "line $it ${"x".repeat(30)}\n" })
-        trimLog(log)
-        val kept = Files.readString(log)
-        (Files.size(log) <= 1_000_000) shouldBe true
-        (Files.size(log) > 999_000) shouldBe true
-        kept.substringBefore('\n').startsWith("line ") shouldBe true
-        kept shouldEndWith "line 40000 ${"x".repeat(30)}\n"
-        val small = tempdir().toPath().resolve("small.log").also { Files.writeString(it, "a\n") }
-        trimLog(small); Files.readString(small) shouldBe "a\n"
-        trimLog(tempdir().toPath().resolve("missing.log"))
-    }
-
     test("schedulerLine is timestamped to the second") {
         schedulerLine("3 due, 0 failed", LocalDateTime.of(2026, 12, 17, 10, 55)) shouldBe "2026-12-17T10:55:00 run-due: 3 due, 0 failed"
         schedulerLine("run-due: 1 due, 0 failed", LocalDateTime.of(2026, 12, 17, 10, 55, 7, 123_000_000)) shouldBe

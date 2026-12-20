@@ -119,7 +119,7 @@ class CheckProbeTool(
             status !in 200..299 -> "(expected 2xx)"
             ms > maxMs -> "(max ${maxMs}ms)"
             contains != null && !text.contains(contains) -> "(missing \"$contains\")"
-            threshold?.breached(ms.toDouble()) == true -> "(breached ${threshold.op} ${threshold.value})"
+            threshold?.breached(ms.toDouble()) == true -> "(breached ${threshold.text()})"
             else -> null
         }
         return CheckReading(

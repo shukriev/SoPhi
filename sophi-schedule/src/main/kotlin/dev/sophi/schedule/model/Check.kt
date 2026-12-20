@@ -31,12 +31,18 @@ data class Threshold(val op: String, val value: Double) {
         else -> false
     }
 
+    /** "> 90", as an alert prints it. */
+    fun text(): String = "$op ${showNumber(value)}"
+
     companion object {
         private val SHAPE = Regex("""^\s*(>=|<=|==|!=|>|<)\s*(-?\d+(\.\d+)?)\s*$""")
         fun parse(s: String): Threshold? =
             SHAPE.matchEntire(s)?.let { m -> m.groupValues[2].toDouble().takeIf { it.isFinite() }?.let { Threshold(m.groupValues[1], it) } }
     }
 }
+
+/** A whole number without ".0" (90, not 90.0); anything else as is. */
+internal fun showNumber(d: Double) = if (d == Math.rint(d) && kotlin.math.abs(d) < 1e15) d.toLong().toString() else d.toString()
 
 enum class CheckState { OK, BAD }
 enum class AlertEvent { FIRING, RESOLVED }

@@ -112,6 +112,19 @@ class CheckRunTest : FunSpec({
         runs.last().summary shouldContain "bad for"
     }
 
+    test("only a firing record keeps its evidence; steady and resolved ones drop it") {
+        val r = rig()
+        run(r, check(r).id, "72", "95", "95", "72").map { it.check!!.evidence } shouldBe listOf(null, "95", null, null)
+        r.runLog.readAll().map { it.check!!.evidence } shouldBe listOf(null, "95", null, null)
+    }
+
+    test("output cut at bash's cap is a BAD reading, not a failed run") {
+        commandReading("72\n".repeat(3) + "... output truncated\n", over90).let {
+            (it as CommandResult.Read).reading.state shouldBe CheckState.BAD
+            it.reading.detail shouldBe "output too large"
+        }
+    }
+
     test("confirmRuns 2 fires on the second bad run, not the first") {
         val r = rig()
         val runs = run(r, check(r, confirmRuns = 2).id, "95", "95")

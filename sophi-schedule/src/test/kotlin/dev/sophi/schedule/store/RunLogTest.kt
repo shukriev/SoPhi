@@ -43,4 +43,32 @@ class RunLogTest : FunSpec({
         l.append(record("t1", 3L))
         l.tail(2) shouldBe listOf(record("t1", 2L), record("t1", 3L))
     }
+
+    test("a log over its cap is cut to the last half at a line start, so it is not rewritten on every append") {
+        val file = tempdir().toPath().resolve("runs.jsonl")
+        val l = RunLog(file, maxBytes = 4_000)
+        (1L..100L).forEach { l.append(record("t1", it)) }
+        val size = java.nio.file.Files.size(file)
+        (size <= 4_000) shouldBe true
+        l.readAll().last() shouldBe record("t1", 100L)
+        java.nio.file.Files.readString(file).startsWith("{") shouldBe true
+        // Just under the cap after a trim: the next append doesn't trim again.
+        val before = l.readAll().size
+        l.append(record("t1", 101L))
+        l.readAll().size shouldBe before + 1
+    }
+
+    test("trimToTail keeps the last half once over the cap, and leaves small or missing files alone") {
+        val log = tempdir().toPath().resolve("scheduler.log")
+        java.nio.file.Files.writeString(log, (1..40_000).joinToString("") { "line $it ${"x".repeat(30)}\n" })
+        trimToTail(log, 1_000_000)
+        val kept = java.nio.file.Files.readString(log)
+        (java.nio.file.Files.size(log) <= 500_000) shouldBe true
+        (java.nio.file.Files.size(log) > 499_000) shouldBe true
+        kept.startsWith("line ") shouldBe true
+        kept.endsWith("line 40000 ${"x".repeat(30)}\n") shouldBe true
+        val small = tempdir().toPath().resolve("small.log").also { java.nio.file.Files.writeString(it, "a\n") }
+        trimToTail(small, 1_000_000); java.nio.file.Files.readString(small) shouldBe "a\n"
+        trimToTail(tempdir().toPath().resolve("missing.log"), 1_000_000)
+    }
 })
