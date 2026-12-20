@@ -84,6 +84,19 @@ class ArtifactToolsTest : FunSpec({
         r.run("artifact_update", """{"id":"$id","base":1,"patch":{}}""") shouldBe "Error: pages take a full \"html\" replacement"
     }
 
+    test("create, update and read mark what SoPhi has seen") {
+        val r = Rig()
+        r.run("artifact_create", """{"kind":"diagram","title":"Flow","diagram":$flow}""")
+        val id = r.store.list().single().id
+        r.store.seen(id) shouldBe 1
+        r.store.save(id, 1, r.store.latest(id)!!.source, Author.YOU)
+        r.store.seen(id) shouldBe 1
+        r.run("artifact_read", """{"id":"$id"}""")
+        r.store.seen(id) shouldBe 2
+        r.run("artifact_update", """{"id":"$id","base":2,"diagram":$flow}""")
+        r.store.seen(id) shouldBe 3
+    }
+
     test("the wrong property for the kind is named") {
         val r = Rig()
         r.run("artifact_create", """{"kind":"diagram","title":"X","deck":{"slides":[]}}""") shouldBe

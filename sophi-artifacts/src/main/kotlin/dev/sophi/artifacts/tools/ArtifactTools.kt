@@ -112,6 +112,7 @@ class CreateArtifactTool(private val store: ArtifactStore, private val listener:
         if (canonical == null) return error!!
         val session = currentCoroutineContext()[SessionIdContext]?.sessionId
         val meta = store.create(kind, title, session, canonical, Author.SOPHI)
+        store.markSeen(meta.id, 1)
         listener.tell(meta, created = true)
         return "Created ${kind.wire} ${meta.id} (version 1). The user can see it."
     }
@@ -161,6 +162,7 @@ class UpdateArtifactTool(private val store: ArtifactStore, private val listener:
             is SaveResult.Conflict ->
                 "Error: $id changed meanwhile (now version ${r.latest}). Read it again and re-apply your change."
             is SaveResult.Saved -> {
+                store.markSeen(id, r.n)
                 store.get(id)?.let { listener.tell(it, created = false) }
                 "Saved $id version ${r.n}."
             }
@@ -181,6 +183,7 @@ class ReadArtifactTool(private val store: ArtifactStore) : Tool {
         if (id != null) {
             val meta = store.get(id) ?: return "Error: no artifact $id"
             val v = store.latest(id) ?: return "Error: no artifact $id"
+            store.markSeen(id, v.n)
             val source: JsonElement =
                 if (meta.kind == Kind.PAGE) JsonPrimitive(v.source)
                 else runCatching { Json.parseToJsonElement(v.source) }.getOrDefault(JsonPrimitive(v.source))
