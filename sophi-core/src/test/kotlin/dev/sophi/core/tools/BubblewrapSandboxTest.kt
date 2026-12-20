@@ -5,6 +5,7 @@ import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.collections.shouldContainInOrder
 import io.kotest.matchers.collections.shouldNotContain
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.ints.shouldBeGreaterThan
 import io.kotest.matchers.string.shouldContain
 import kotlinx.coroutines.runBlocking
 import java.nio.file.Path
@@ -43,6 +44,29 @@ class BubblewrapSandboxTest : FunSpec({
         argv shouldContainInOrder listOf("--ro-bind-try", "/dev/null", "/run/nscd/socket")
     }
 
+    test("own PID namespace and /proc: /proc/<pid>/root of a process outside can't reach the host's writable filesystem") {
+        val argv = sb.wrap(listOf("true"), network = true)
+        argv shouldContain "--unshare-pid"
+        argv shouldContainInOrder listOf("--proc", "/proc")
+        argv.indexOf("--proc") shouldBeGreaterThan argv.indexOf("--ro-bind")
+    }
+
+    test("hidden folders (session bus, systemd, rootless Docker/Podman, X11) get an empty tmpfs, after the writable binds") {
+        val run = Path.of("/run/user/1000")
+        val hid = BubblewrapSandbox(listOf(Path.of("/tmp")), emptyList(), emptyList(), hidden = listOf(run, Path.of("/tmp/.X11-unix")))
+        val argv = hid.wrap(listOf("true"), true)
+        argv shouldContainInOrder listOf("--tmpfs", "/run/user/1000")
+        argv shouldContainInOrder listOf("--bind-try", "/tmp", "/tmp", "--tmpfs", "/tmp/.X11-unix")
+    }
+
+    test("by default the user's runtime folder is hidden when it exists, and Docker Desktop for Linux's socket is covered") {
+        val run = createTempDirectory("run")
+        val home = Path.of("/home/someone")
+        linuxHiddenDirs(run.toString(), uid = null) shouldContain run
+        linuxHiddenDirs(null, uid = 4242) shouldNotContain Path.of("/run/user/4242") // doesn't exist here
+        dockerSockets(home) shouldContain home.resolve(".docker/desktop/docker.sock")
+    }
+
     test("a path that starts with -- stays a path, never an option: bwrap takes options and paths positionally") {
         // bwrap parses each option's arguments by position, so a weird name can't be read as a flag
         val odd = BubblewrapSandbox(listOf(Path.of("/w/--unshare-all")), emptyList(), emptyList())
@@ -75,6 +99,8 @@ class BubblewrapSandboxTest : FunSpec({
                 sandbox.set(SandboxMode.NATIVE, network = false) shouldBe null
                 // /proc/net follows the command's own network namespace: only loopback is left
                 tool.run("tail -n +3 /proc/net/dev | cut -d: -f1 | tr -d ' '") shouldBe "lo\n"
+                // its own PID namespace: SoPhi's JVM (and every other host process) isn't there to reach through /proc/<pid>/root
+                tool.run("test -e /proc/${ProcessHandle.current().pid()}/root$elsewhere && echo seen || echo hidden") shouldContain "hidden"
             } finally { elsewhere.toFile().deleteRecursively() }
         }
     }
