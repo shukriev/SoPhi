@@ -4,6 +4,10 @@ import org.apache.poi.sl.usermodel.Placeholder
 import org.apache.poi.xslf.usermodel.SlideLayout
 import org.apache.poi.xslf.usermodel.XMLSlideShow
 import org.apache.poi.xslf.usermodel.XSLFTextShape
+import org.apache.poi.xslf.usermodel.XSLFSheet
+import org.apache.poi.xslf.usermodel.XSLFSimpleShape
+import java.awt.Dimension
+import java.awt.geom.Rectangle2D
 import java.io.InputStream
 import java.io.OutputStream
 
@@ -13,6 +17,7 @@ data class Slide(val title: String, val bullets: List<String> = emptyList(), val
 /** Writes [slides] as a .pptx on the default template (title + bullets, or title only when there are none). */
 fun writeDeck(slides: List<Slide>, out: OutputStream) = XMLSlideShow().use { ppt ->
     val master = ppt.slideMasters[0]
+    widen(ppt)
     for (s in slides) {
         val layout = master.getLayout(if (s.bullets.isEmpty()) SlideLayout.TITLE_ONLY else SlideLayout.TITLE_AND_CONTENT)
         val slide = ppt.createSlide(layout)
@@ -28,6 +33,17 @@ fun writeDeck(slides: List<Slide>, out: OutputStream) = XMLSlideShow().use { ppt
         }
     }
     ppt.write(out)
+}
+
+/** 16:9 (960x540 pt) instead of POI's 4:3 default; the template's placeholders are stretched to match. */
+private fun widen(ppt: XMLSlideShow) {
+    val old = ppt.pageSize
+    val scale = 960.0 / old.width
+    ppt.pageSize = Dimension(960, 540)
+    val master = ppt.slideMasters[0]
+    (listOf<XSLFSheet>(master) + master.slideLayouts).flatMap { it.shapes }.filterIsInstance<XSLFSimpleShape>().forEach { s ->
+        s.anchor = s.anchor.let { Rectangle2D.Double(it.x * scale, it.y, it.width * scale, it.height) }
+    }
 }
 
 /** Each slide as `## Slide n: title`, its other text, then `Notes: …` when it has speaker notes. */

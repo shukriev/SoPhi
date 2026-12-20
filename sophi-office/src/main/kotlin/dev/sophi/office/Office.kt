@@ -8,6 +8,7 @@ import org.apache.poi.ss.util.CellReference
 import org.apache.poi.xssf.usermodel.XSSFWorkbook
 import org.apache.poi.xwpf.usermodel.XWPFDocument
 import org.apache.poi.xwpf.usermodel.XWPFParagraph
+import org.apache.poi.xwpf.usermodel.XWPFRun
 import org.apache.poi.xwpf.usermodel.XWPFStyle
 import org.apache.poi.xwpf.usermodel.XWPFTable
 import org.openxmlformats.schemas.wordprocessingml.x2006.main.CTStyle
@@ -77,6 +78,7 @@ fun XWPFDocument.addMarkdown(markdown: String) {
                     if (!TABLE_RULE.matches(lines[i].trim())) rows += cells(lines[i])
                     i++
                 }
+                if (rows.isEmpty()) continue
                 val cols = rows.maxOf { it.size }
                 val table = createTable(rows.size, cols)
                 rows.forEachIndexed { r, row -> row.forEachIndexed { c, v -> table.getRow(r).getCell(c).text = v } }
@@ -107,7 +109,13 @@ private fun XWPFParagraph.replaceIn(find: String, with: String): Int {
     if (runs.any { (it.text() ?: "").contains(find) } && runs.sumOf { (it.text() ?: "").split(find).size - 1 } == count) {
         runs.forEach { r -> r.text()?.takeIf { find in it }?.let { r.setText(it.replace(find, with), 0) } }
     } else {
-        // The match spans runs: keep the first run's formatting for the whole paragraph.
+        // The match spans runs: merging is only safe when they are plain text runs formatted alike.
+        val plain = runs.all { r -> r.javaClass == XWPFRun::class.java && r.ctr.domNode.childNodes.let { n -> (0 until n.length).all { n.item(it).localName in setOf(null, "rPr", "t") } } }
+        val formats = runs.map { it.ctr.rPr?.xmlText() ?: "" }.toSet()
+        require(plain && formats.size <= 1) {
+            "Can't replace \"$find\": it runs across text with different formatting, a link or a picture. " +
+                "Replace a shorter piece that sits inside one stretch of formatting."
+        }
         val full = text.replace(find, with)
         while (runs.size > 1) removeRun(runs.size - 1)
         (runs.firstOrNull() ?: createRun()).setText(full, 0)

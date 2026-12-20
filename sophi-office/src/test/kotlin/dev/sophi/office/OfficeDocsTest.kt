@@ -10,6 +10,13 @@ import org.apache.poi.xssf.usermodel.XSSFWorkbook
 import org.apache.poi.xwpf.usermodel.XWPFDocument
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.util.Base64
+import io.kotest.assertions.throwables.shouldThrow
+import org.apache.poi.sl.usermodel.Placeholder
+import org.apache.poi.xwpf.usermodel.Document
+
+private val ONE_PIXEL_PNG = Base64.getDecoder().decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
 
 private fun bytes(write: (ByteArrayOutputStream) -> Unit) = ByteArrayOutputStream().also(write).toByteArray()
 
@@ -53,6 +60,31 @@ class OfficeDocsTest : FunSpec({
         doc.paragraphs[0].text shouldBe "Hello There"
         doc.paragraphs[1].text shouldBe "Total: new"
         doc.tables[0].getRow(1).getCell(0).text shouldBe "new"
+    }
+
+    test("a pipe block of only separator lines makes no table and does not crash") {
+        XWPFDocument().use { doc ->
+            doc.addMarkdown("|---|---|\n|---|")
+            doc.tables.size shouldBe 0
+        }
+    }
+
+    test("replace across a link, a picture or differently formatted runs is refused, nothing changes") {
+        val doc = XWPFDocument()
+        val p = doc.createParagraph()
+        p.createRun().apply { setText("Hello "); isBold = true }
+        p.createRun().setText("World")
+        shouldThrow<IllegalArgumentException> { doc.replaceText("o W", "o, W") }.message shouldContain "formatting"
+        p.runs.size shouldBe 2
+        p.runs[0].isBold shouldBe true
+        p.text shouldBe "Hello World"
+
+        val pic = doc.createParagraph()
+        pic.createRun().setText("Logo ")
+        pic.createRun().addPicture(ByteArrayInputStream(ONE_PIXEL_PNG), Document.PICTURE_TYPE_PNG, "x.png", 9525, 9525)
+        pic.createRun().setText(" here")
+        shouldThrow<IllegalArgumentException> { doc.replaceText("Logo  here", "x") }
+        pic.runs[1].embeddedPictures.size shouldBe 1
     }
 
     test("xlsx from rows keeps numbers as numbers and makes formulas; read shows addresses and values") {
@@ -104,6 +136,16 @@ class OfficeDocsTest : FunSpec({
         text shouldContain "Why\nHow"
         text shouldContain "Notes: Say hi"
         text shouldContain "## Slide 2: End"
+    }
+
+    test("decks are 16:9 and the title spans the wide slide") {
+        val data = bytes { out -> writeDeck(listOf(Slide("Wide", listOf("a"))), out) }
+        XMLSlideShow(ByteArrayInputStream(data)).use { ppt ->
+            ppt.pageSize.width shouldBe 960
+            ppt.pageSize.height shouldBe 540
+            val title = ppt.slides[0].placeholders.first { it.textType == Placeholder.TITLE }
+            (title.anchor.maxX > 800.0) shouldBe true
+        }
     }
 })
 
