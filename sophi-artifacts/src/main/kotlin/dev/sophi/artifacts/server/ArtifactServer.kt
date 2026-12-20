@@ -3,9 +3,17 @@ package dev.sophi.artifacts.server
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import dev.sophi.artifacts.ArtifactStore
+import dev.sophi.artifacts.Author
 import dev.sophi.artifacts.Kind
+import dev.sophi.artifacts.SaveResult
+import dev.sophi.artifacts.kinds.Checked
+import dev.sophi.artifacts.kinds.Kinds
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import java.net.HttpURLConnection
@@ -41,6 +49,9 @@ const val VIEWER_CSP = "default-src 'none'; script-src 'self'; style-src 'self';
 /** The sandbox gives the page an opaque origin, apart from the viewer that holds the token. */
 const val PAGE_CSP = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; " +
     "img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'"
+
+/** The biggest body a POST may carry. */
+const val MAX_POST_BYTES = 1024 * 1024
 
 /** Files under `artifacts/web/` the server hands out at `/static/<name>`; nothing else. */
 val STATIC_FILES: Map<String, String> = mapOf(
@@ -127,6 +138,7 @@ private class Routes(private val store: ArtifactStore, private val port: Int, pr
     private val api = Regex("^/api/$id$")
     private val apiVersion = Regex("^/api/$id/v$")
     private val page = Regex("^/p/$id$")
+    private val postRoute = Regex("^/api/$id(|/undo)$")
 
     fun handle(ex: HttpExchange) {
         ex.responseHeaders.add("Referrer-Policy", "no-referrer")
@@ -134,8 +146,9 @@ private class Routes(private val store: ArtifactStore, private val port: Int, pr
         ex.responseHeaders.add("Cache-Control", "no-store")
         val host = ex.requestHeaders.getFirst("Host")
         if (host != "127.0.0.1:$port" && host != "localhost:$port") return send(ex, 421, "wrong host")
-        if (ex.requestMethod != "GET") return send(ex, 405, "GET only")
         val path = ex.requestURI.rawPath
+        if (ex.requestMethod == "POST") return post(ex, path)
+        if (ex.requestMethod != "GET") return send(ex, 405, "GET and POST only")
 
         if (path.startsWith("/static/")) {
             val name = path.removePrefix("/static/")
@@ -172,6 +185,48 @@ private class Routes(private val store: ArtifactStore, private val port: Int, pr
                 val v = store.latest(artifactId) ?: return send(ex, 404, "not found")
                 ex.responseHeaders.add("Content-Security-Policy", PAGE_CSP)
                 send(ex, 200, v.source, "text/html; charset=utf-8")
+            }
+        }
+    }
+
+    /**
+     * Saves from the page. Besides the token, a POST must come from the viewer's own origin as JSON: a form or a
+     * fetch on another site can't send both, so another web page can't write here (CSRF).
+     */
+    private fun post(ex: HttpExchange, path: String) {
+        val m = postRoute.matchEntire(path) ?: return send(ex, 404, "not found")
+        if (!tokenOk(ex)) return send(ex, 403, "forbidden")
+        val origin = ex.requestHeaders.getFirst("Origin")
+        if (origin != "http://127.0.0.1:$port" && origin != "http://localhost:$port") return send(ex, 403, "wrong origin")
+        if (ex.requestHeaders.getFirst("Content-Type")?.substringBefore(';')?.trim()?.lowercase() != "application/json") {
+            return send(ex, 403, "JSON only")
+        }
+        val bytes = ex.requestBody.use { it.readNBytes(MAX_POST_BYTES + 1) }
+        if (bytes.size > MAX_POST_BYTES) return send(ex, 413, "too large")
+        val artifactId = m.groupValues[1]
+        val meta = store.get(artifactId) ?: return send(ex, 404, "not found")
+        if (meta.kind == Kind.PAGE) return send(ex, 405, "pages are read-only")
+        val body = runCatching { Json.parseToJsonElement(bytes.decodeToString()).jsonObject }.getOrNull()
+            ?: return send(ex, 400, "bad JSON")
+        when (m.groupValues[2]) {
+            "/undo" -> {
+                val v = try { store.undo(artifactId) } catch (_: IllegalStateException) {
+                    return send(ex, 409, """{"error":"nothing to undo"}""", "application/json")
+                }
+                send(ex, 200, """{"latest":${v.n}}""", "application/json")
+            }
+            else -> {
+                val base = (body["base"] as? JsonPrimitive)?.intOrNull ?: return send(ex, 400, "base is required")
+                val source = body["source"] ?: return send(ex, 400, "source is required")
+                when (val c = Kinds.check(meta.kind, source) { store.get(it)?.kind == Kind.DIAGRAM }) {
+                    is Checked.Invalid -> send(ex, 422, buildJsonObject {
+                        put("problems", JsonArray(c.problems.map { JsonPrimitive(it) }))
+                    }.toString(), "application/json")
+                    is Checked.Ok -> when (val r = store.save(artifactId, base, c.canonical, Author.YOU)) {
+                        is SaveResult.Saved -> send(ex, 200, """{"latest":${r.n}}""", "application/json")
+                        is SaveResult.Conflict -> send(ex, 409, """{"latest":${r.latest}}""", "application/json")
+                    }
+                }
             }
         }
     }
