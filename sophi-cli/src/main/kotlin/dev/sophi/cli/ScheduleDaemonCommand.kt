@@ -63,6 +63,7 @@ class ScheduleDaemonCommand : CliktCommand(
 
     override fun run() = runBlocking {
         val resolved = provider.resolveAndWarn()
+        val saved = CliSettingsStore { echo(it) }.saved()
         val scheduleRuntime = try {
             exitOnBadPermissionRules { buildScheduleEngine(
                 resolved, provider.apiKey,
@@ -77,6 +78,8 @@ class ScheduleDaemonCommand : CliktCommand(
                 llmTimeoutSeconds = provider.timeoutSeconds, llmMaxRetries = provider.maxRetries,
                 mcpConfigPath = defaultScheduleMcpConfig(),
                 planFirst = savedPlanFirst().first, trustReadOnlyHints = savedPlanFirst().second,
+                workspaceRoot = scheduleWorkdir(saved, daemon = true) ?: Path.of("").toAbsolutePath(),
+                alertChannels = alertNotifiers(saved, alertCredentialStore()),
             ) }
         } catch (e: com.arcadedb.exception.DatabaseOperationException) {
             echo(

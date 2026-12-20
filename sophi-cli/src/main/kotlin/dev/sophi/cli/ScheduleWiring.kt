@@ -1,10 +1,34 @@
 package dev.sophi.cli
 
+import com.github.ajalt.clikt.core.UsageError
+import dev.sophi.ai.api.UnavailableProvider
+import dev.sophi.ai.providers.LocalServer
+import dev.sophi.ai.providers.discoverLocalServer
+import dev.sophi.core.credentials.CredentialStore
+import dev.sophi.core.credentials.KeychainCredentialStore
+import dev.sophi.core.tools.oneLine
 import dev.sophi.memory.MemoryPlugin
 import dev.sophi.schedule.engine.ScheduleEngine
+import dev.sophi.schedule.model.RunOutcome
+import dev.sophi.schedule.model.RunRecord
+import dev.sophi.schedule.notify.ALERT_DISCORD_ENV
+import dev.sophi.schedule.notify.ALERT_DISCORD_SECRET
+import dev.sophi.schedule.notify.ALERT_TELEGRAM_ENV
+import dev.sophi.schedule.notify.ALERT_TELEGRAM_SECRET
+import dev.sophi.schedule.notify.AlertRouter
+import dev.sophi.schedule.notify.CrossPlatformNotifier
+import dev.sophi.schedule.notify.DiscordWebhookNotifier
+import dev.sophi.schedule.notify.Notifier
+import dev.sophi.schedule.notify.TelegramNotifier
+import dev.sophi.schedule.notify.alertSecret
+import dev.sophi.sdk.ModelCatalog
 import dev.sophi.sdk.Sophi
 import dev.sophi.sdk.TournamentTool
+import dev.sophi.sdk.schedulerTickLine
+import java.nio.file.Files
 import java.nio.file.Path
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
 
 internal data class ScheduleRuntime(val engine: ScheduleEngine, val memoryPlugin: MemoryPlugin?, val runtime: dev.sophi.sdk.SophiRuntime)
 
@@ -33,8 +57,12 @@ internal fun buildScheduleEngine(
     trustReadOnlyHints: Boolean = true,
     /** Where scheduled runs' file tools act and what their checkpoints cover: the process's working directory. */
     workspaceRoot: Path = Path.of("").toAbsolutePath(),
+    /** Why no model server answered ([resolveForSchedule]); set = every model call fails with it, checks still run. */
+    unavailable: String? = null,
+    /** Alert channels by name ([alertNotifiers]); empty = every notification goes to the hub (or desktop). */
+    alertChannels: Map<String, Notifier> = emptyMap(),
 ): ScheduleRuntime {
-    val provider = buildProvider(resolved, apiKeyOption, llmTimeoutSeconds, llmMaxRetries)
+    val provider = unavailable?.let(::UnavailableProvider) ?: buildProvider(resolved, apiKeyOption, llmTimeoutSeconds, llmMaxRetries)
     val model = resolved.model
     val contextWindowTokens = resolved.contextWindowTokens
     val registry = dev.sophi.core.tools.ToolRegistry()
@@ -56,7 +84,7 @@ internal fun buildScheduleEngine(
         checkpoints(onWarning = onWarning)
         agentsDir(agentsDir)
         auditLog()
-        permissionRules(Path.of("").toAbsolutePath())
+        permissionRules(workspaceRoot)
         tool(dev.sophi.schedule.tools.ProposeImprovementTool())
         plugin(dev.sophi.schedule.tools.ProposalPlugin(proposalStore))
         if (mcpConfigPath != null && mcpConfigPath.toFile().exists()) {
@@ -79,7 +107,10 @@ internal fun buildScheduleEngine(
     val engine = runtime.scheduleEngine(
         taskStore = dev.sophi.schedule.store.TaskStore(scheduleDir.resolve("tasks.json")),
         runLog = dev.sophi.schedule.store.RunLog(scheduleDir.resolve("runs.jsonl")),
-        notifier = HubFallbackNotifier(),
+        // The router is built here, not by scheduleEngine(alertChannels = …), so a failed send reaches onWarning
+        // (the scheduler log, counted on the tick line). Desktop is the fallback: the hub is a channel of its own.
+        notifier = if (alertChannels.isEmpty()) HubFallbackNotifier()
+            else AlertRouter(alertChannels, fallback = CrossPlatformNotifier(), onError = onWarning),
         taskTimeoutMs = taskTimeoutSeconds * 1000,
         maxTokens = maxTokens
     )
@@ -97,3 +128,91 @@ internal fun savedPlanFirst(store: CliSettingsStore = CliSettingsStore {}): Pair
 }
 
 internal fun defaultScheduleDir(): Path = Path.of(System.getProperty("user.home"), ".sophi", "schedule")
+
+/** Where scheduled model runs act: the `schedule-workdir` setting, else `~/.sophi/schedule/work` (created); the daemon keeps its cwd (null) when unset. */
+internal fun scheduleWorkdir(saved: Map<String, String>, daemon: Boolean, home: Path = Path.of(System.getProperty("user.home"))): Path? {
+    val set = saved["schedule-workdir"]?.trim()?.takeIf { it.isNotEmpty() }
+    if (set != null) return if (set == "~" || set.startsWith("~/")) home.resolve(set.removePrefix("~").removePrefix("/")) else Path.of(set)
+    if (daemon) return null
+    return Files.createDirectories(home.resolve(".sophi/schedule/work"))
+}
+
+/** The Keychain on macOS; elsewhere alert secrets come from env vars only. */
+internal fun alertCredentialStore(os: String = System.getProperty("os.name")): CredentialStore? =
+    if (os.startsWith("Mac")) KeychainCredentialStore() else null
+
+/** Every alert channel the scheduler can send to; telegram only once `alert-telegram-chat` is set. Secrets are read at send time. */
+internal fun alertNotifiers(saved: Map<String, String>, store: CredentialStore?): Map<String, Notifier> = buildMap {
+    put("hub", HubFallbackNotifier(hubPort = saved["hub-port"]?.toIntOrNull() ?: 8765))
+    put("desktop", CrossPlatformNotifier())
+    put("discord", DiscordWebhookNotifier(alertSecret(ALERT_DISCORD_SECRET, ALERT_DISCORD_ENV, store)))
+    saved["alert-telegram-chat"]?.trim()?.takeIf { it.isNotEmpty() }?.let { chat ->
+        put("telegram", TelegramNotifier(alertSecret(ALERT_TELEGRAM_SECRET, ALERT_TELEGRAM_ENV, store), chat))
+    }
+}
+
+/** Whether a check may name [channel] in `alert_via`: hub and desktop always; discord with its webhook; telegram with a token and a chat. */
+internal fun alertChannelConfigured(
+    saved: Map<String, String>,
+    store: CredentialStore?,
+    getenv: (String) -> String? = System::getenv,
+): (String) -> Boolean = { channel ->
+    when (channel) {
+        "hub", "desktop" -> true
+        "discord" -> alertSecret(ALERT_DISCORD_SECRET, ALERT_DISCORD_ENV, store, getenv)() != null
+        "telegram" -> !saved["alert-telegram-chat"].isNullOrBlank() && alertSecret(ALERT_TELEGRAM_SECRET, ALERT_TELEGRAM_ENV, store, getenv)() != null
+        else -> false
+    }
+}
+
+/** The `alert-channels` setting: comma-separated channel names a new check alerts through; blank = hub. */
+internal fun alertDefaults(value: String?): List<String> =
+    value.orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() }.ifEmpty { listOf("hub") }
+
+/**
+ * [resolve] for scheduled runs: no model server is not fatal, so checks still probe and alert. Returns the
+ * provider (a placeholder when none answered, never a cloud model) and the reason, if any; [log] gets both warnings and the reason.
+ */
+internal fun ProviderOptions.resolveForSchedule(
+    log: (String) -> Unit,
+    catalog: ModelCatalog = loadModelCatalog(),
+    discover: () -> LocalServer? = { discoverLocalServer() },
+): Pair<ResolvedProvider, String?> = try {
+    resolve(catalog, discover).also { r -> r.warnings.forEach(log) } to null
+} catch (e: UsageError) {
+    val reason = e.message ?: "no model server"
+    log(reason)
+    ResolvedProvider("local", null, model ?: "unavailable", 8192, null, emptyList()) to reason
+}
+
+private val SCHEDULER_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss")
+
+/** One scheduler-log line: `2026-12-17T10:55:00 run-due: <msg>`, on one line whatever [msg] holds. */
+internal fun schedulerLine(msg: String, now: LocalDateTime = LocalDateTime.now()): String =
+    "${now.format(SCHEDULER_TIME)} run-due: ${oneLine(msg).removePrefix("run-due: ")}"
+
+/**
+ * Keeps the last [maxBytes] of [path], from a line start. Rewritten in place, not replaced: launchd's (or cron's
+ * `>>`) handle on the file is this process's own stderr, and it must keep pointing at the log.
+ * ponytail: a size trim, not rotation; add rotation if anyone keeps months of it.
+ */
+internal fun trimLog(path: Path, maxBytes: Long = 1_000_000) {
+    if (!Files.exists(path) || Files.size(path) <= maxBytes) return
+    val bytes = Files.readAllBytes(path)
+    var from = bytes.size - maxBytes.toInt()
+    if (bytes[from - 1] != '\n'.code.toByte()) while (from < bytes.size && bytes[from++] != '\n'.code.toByte()) Unit
+    Files.write(path, bytes.copyOfRange(from, bytes.size))
+}
+
+/** One run-due tick in the scheduler log (stderr): each warning as it comes, then the tick line that counts them. */
+internal class TickReport(private val print: (String) -> Unit = { System.err.println(it) }) {
+    // Tasks run concurrently, and a failed alert send warns from whichever one sent it.
+    private val warnings = java.util.concurrent.atomic.AtomicInteger()
+
+    fun warn(msg: String) { warnings.incrementAndGet(); print(schedulerLine(msg)) }
+
+    fun tick(records: List<RunRecord>) {
+        val failed = records.mapNotNull { r -> (r.outcome as? RunOutcome.Failed)?.let { "${r.taskId}: ${it.error.lineSequence().first()}" } }
+        print(schedulerLine(schedulerTickLine(records.size, failed, warnings.get())))
+    }
+}

@@ -209,6 +209,15 @@ class CliSettingsTest : FunSpec({
         CLI_SETTINGS.single { it.key == "guardian-model" }.let { it.kind shouldBe SettingKind.Text; it.live shouldBe false }
     }
 
+    test("the alert and workdir settings are Text settings") {
+        val keys = listOf("schedule-workdir", "alert-channels", "alert-telegram-chat")
+        keys.forEach { k ->
+            CLI_SETTINGS.single { it.key == k }.let { it.kind shouldBe SettingKind.Text; it.group shouldBe "TOOLS"; it.live shouldBe false }
+        }
+        val order = CLI_SETTINGS.map { it.key }
+        order.subList(order.indexOf("schedule-dir") + 1, order.indexOf("schedule-dir") + 4) shouldBe keys
+    }
+
     test("result-page-chars is a number setting, read at the next start") {
         CLI_SETTINGS.single { it.key == "result-page-chars" } shouldBe Setting("result-page-chars", SettingKind.Int, live = false, group = "TOOLS", label = "Result page size")
     }

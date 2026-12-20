@@ -102,6 +102,20 @@ class SophiCli(
         "--schedule-dir",
         help = "Directory for scheduled/goal task definitions and run history"
     ).default("${System.getProperty("user.home")}/.sophi/schedule")
+    @Suppress("unused") // a start flag only so it is a setting: scheduled runs read it from settings.json
+    private val scheduleWorkdirStr: String? by option(
+        "--schedule-workdir",
+        help = "Where scheduled model runs (sophi schedule run-due) act and take undo checkpoints. " +
+            "Default ~/.sophi/schedule/work; sophi schedule daemon keeps its own directory when unset."
+    )
+    private val alertChannels: String by option(
+        "--alert-channels",
+        help = "Comma-separated channels a new check alerts through when it names none: hub, desktop, discord, telegram (default hub)."
+    ).default("hub")
+    private val alertTelegramChat: String? by option(
+        "--alert-telegram-chat",
+        help = "Telegram chat id alerts go to; the bot token is the alert-telegram-token secret (sophi secret set) or SOPHI_ALERT_TELEGRAM_TOKEN."
+    )
     private val plansDirStr: String by option(
         "--plans-dir",
         help = "Directory for /plan and decompose_goal plan history (one JSONL file per plan id)"
@@ -268,6 +282,8 @@ class SophiCli(
             scheduleDir = scheduleDirStr,
             plansDir = plansDirStr,
             mcpConfigPath = mcpConfigPathStr,
+            alertChannels = alertDefaults(alertChannels),
+            alertTelegramChat = alertTelegramChat?.takeIf { it.isNotBlank() },
             planFirst = dev.sophi.core.dryrun.PlanFirst.valueOf(planFirstMode.uppercase()),
             trustReadOnlyHints = trustReadOnlyHints,
             otherAgentSkills = otherAgentSkills,

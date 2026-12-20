@@ -1,12 +1,14 @@
 package dev.sophi.cli
 
 import com.github.ajalt.clikt.core.CliktCommand
+import com.github.ajalt.clikt.core.ProgramResult
 import com.github.ajalt.clikt.parameters.groups.provideDelegate
 import com.github.ajalt.clikt.parameters.options.default
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.int
 import com.github.ajalt.clikt.parameters.types.long
 import dev.sophi.schedule.store.TaskStore
+import dev.sophi.sdk.SCHEDULER_LOG
 import kotlinx.coroutines.runBlocking
 import java.nio.file.Path
 
@@ -36,19 +38,36 @@ class ScheduleRunDueCommand : CliktCommand(
     ).int().default(4096)
 
     override fun run() = runBlocking {
-        // launchd calls this every minute: only probe for a model server when a task is actually due.
-        val now = System.currentTimeMillis()
-        val due = TaskStore(Path.of(scheduleDirStr).resolve("tasks.json")).list()
-            .any { it.enabled && (it.nextRunAtMs ?: Long.MAX_VALUE) <= now }
-        if (!due) return@runBlocking
-        val (engine, _) = exitOnBadPermissionRules { buildScheduleEngine(
-            provider.resolveAndWarn(), provider.apiKey,
-            Path.of(scheduleDirStr), Path.of(sessionsDirStr), Path.of(agentsDirStr), braveApiKeyOption,
-            taskTimeoutSeconds, maxTokens,
-            llmTimeoutSeconds = provider.timeoutSeconds, llmMaxRetries = provider.maxRetries,
+        // stderr is the scheduler log (launchd's StandardErrorPath, cron's 2>&1): every line here is timestamped,
+        // and every run ends with a tick line, so `sophi doctor` sees when the problems stopped.
+        val report = TickReport()
+        try {
+            trimLog(defaultScheduleDir().resolve(SCHEDULER_LOG))
+            // launchd calls this every minute: only probe for a model server when a task is actually due.
+            val now = System.currentTimeMillis()
+            val due = TaskStore(Path.of(scheduleDirStr).resolve("tasks.json")).list()
+                .any { it.enabled && (it.nextRunAtMs ?: Long.MAX_VALUE) <= now }
+            if (!due) return@runBlocking report.tick(emptyList())
+            val saved = CliSettingsStore(onWarning = report::warn).saved()
+            val (resolved, unavailable) = provider.resolveForSchedule(report::warn, loadModelCatalog(report::warn))
+            val (planFirst, trustHints) = savedPlanFirst()
+            val (engine, _) = buildScheduleEngine(
+                resolved, provider.apiKey,
+                Path.of(scheduleDirStr), Path.of(sessionsDirStr), Path.of(agentsDirStr), braveApiKeyOption,
+                taskTimeoutSeconds, maxTokens,
+                onWarning = report::warn,
+                llmTimeoutSeconds = provider.timeoutSeconds, llmMaxRetries = provider.maxRetries,
                 mcpConfigPath = defaultScheduleMcpConfig(),
-                planFirst = savedPlanFirst().first, trustReadOnlyHints = savedPlanFirst().second,
-        ) }
-        engine.tickOnce(now)
+                planFirst = planFirst, trustReadOnlyHints = trustHints,
+                workspaceRoot = scheduleWorkdir(saved, daemon = false)!!,
+                unavailable = unavailable,
+                alertChannels = alertNotifiers(saved, alertCredentialStore()),
+            )
+            report.tick(engine.tickOnce(now))
+        } catch (e: Throwable) {
+            // Bad permission rules land here too: the log is the only place anyone will look.
+            System.err.println(schedulerLine("crashed: ${e.message ?: e::class.simpleName} at ${e.stackTrace.firstOrNull()}"))
+            throw ProgramResult(1)
+        }
     }
 }
