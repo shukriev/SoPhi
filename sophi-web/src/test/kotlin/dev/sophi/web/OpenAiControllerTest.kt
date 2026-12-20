@@ -41,6 +41,12 @@ class OpenAiControllerTest : FunSpec({
         controller.chat("Bearer nope", null, request).statusCode.value() shouldBe 401
     }
 
+    test("streamed replies have no async timeout, so a long agent turn is not cut off at Tomcat's 30 s") {
+        val yaml = org.springframework.beans.factory.config.YamlPropertiesFactoryBean()
+        yaml.setResources(org.springframework.core.io.ClassPathResource("application.yml"))
+        yaml.getObject()!!.getProperty("spring.mvc.async.request-timeout") shouldBe "-1"
+    }
+
     test("GET /v1/models lists sophi") {
         val res = controller.models(bearer())
         res.statusCode.value() shouldBe 200
