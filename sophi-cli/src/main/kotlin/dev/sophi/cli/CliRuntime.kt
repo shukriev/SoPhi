@@ -58,6 +58,8 @@ data class CliOptions(
     val jobsHome: Path = Path.of(System.getProperty("user.home"), ".sophi", "jobs"),
     /** Tests turn this off: no index host (ArcadeDB keeps a JVM shutdown hook per server) and no indexing of the repo they run in. */
     val startContext: Boolean = true,
+    /** `--kb`: knowledge stores this session may search with search_knowledge (none = no tool). */
+    val kbStores: List<String> = emptyList(),
     val braveApiKey: String? = null,
     val autoMode: Boolean = false,
     val godMode: Boolean = false,
@@ -203,6 +205,17 @@ internal suspend fun buildCliRuntime(
     Thread({ if (opts.startContext && contextEngine.awaitReady(5_000)) registerCwd(contextEngine, cwd, onWarning) }, "sophi-context-register")
         .apply { isDaemon = true }.start()
 
+    val kbConfig = opts.kbStores.takeIf { it.isNotEmpty() }?.let { stores ->
+        dev.sophi.context.KnowledgeBase(opts.contextRoot, kbReader).let { if (opts.startContext) it.start() else it }.also { kb ->
+            Thread({
+                if (opts.startContext && kb.awaitReady(5_000)) {
+                    val known = kb.sources()?.map { it.store }?.toSet() ?: return@Thread
+                    stores.filter { it !in known }.forEach { onWarning("kb: no knowledge store named $it — add files with: sophi kb add $it <file|folder>") }
+                }
+            }, "sophi-kb-check").apply { isDaemon = true }.start()
+        } to stores
+    }
+
     val runtime = try { Sophi.runtime {
         this.provider = provider
         this.metered = metered
@@ -225,6 +238,7 @@ internal suspend fun buildCliRuntime(
         auditLog(onWarning = onWarning)
         permissions(permissionRules)
         context(contextEngine) { _ -> contextEngine.projectContaining(cwd)?.id }
+        kbConfig?.let { (kb, stores) -> knowledge(kb) { _ -> stores } }
         agentsDir(agentsDir, onWarning)
         // nobody can answer for a background subagent: only --god-mode lets its calls through
         subagentDelegation(worktrees = opts.subagentWorktrees, backgroundPolicy = if (opts.godMode) confirmationPolicy else ConfirmationPolicy.DENY_ALL)
@@ -262,7 +276,7 @@ internal suspend fun buildCliRuntime(
                 memory(embModel, embBase, opts.apiKey, opts.embeddingDimensions, onWarning)
             }
         }
-    } } catch (e: Throwable) { contextEngine.close(); throw e }
+    } } catch (e: Throwable) { contextEngine.close(); kbConfig?.first?.close(); throw e }
     val currentSession = (opts.sessionIdToResume?.let { runtime.sessionManager.load(it) }
         ?: runtime.sessionManager.create()).also { session = it }
     runtime.sessionStarted(currentSession.id)

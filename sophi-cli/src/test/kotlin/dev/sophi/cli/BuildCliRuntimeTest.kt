@@ -99,6 +99,13 @@ class BuildCliRuntimeTest : FunSpec({
         (cli.registry.get("result_read") as dev.sophi.core.tools.ResultReadTool).store.pageChars shouldBe 1_234
     }
 
+    test("--kb registers search_knowledge; without it there is none") {
+        val dir = tempdir().toPath()
+        val cli = autoClose(buildCliRuntime(optionsFor(dir).copy(kbStores = listOf("research")), mockk<LLMProvider>(relaxed = true), Terminal(), ScriptedInputSource(emptyList())))
+        cli.registry.names() shouldContain "search_knowledge"
+        build().registry.names() shouldNotContain "search_knowledge"
+    }
+
     test("ask_user is registered only in an interactive terminal") {
         build(interactive = true).registry.names() shouldContain "ask_user"
         build(interactive = false).registry.names() shouldNotContain "ask_user"
