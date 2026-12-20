@@ -234,6 +234,12 @@ class SophiCli(
         help = "Also offer skills written for other agents (<name>/SKILL.md in ~/.claude/skills, ~/.agents/skills " +
             "and this project's .claude/skills and .agents/skills), read only; a SoPhi skill with the same name wins (default on)."
     ).flag("--no-other-agent-skills", default = true)
+    private val otherAgentHooks: Boolean by option(
+        "--other-agent-hooks",
+        help = "Also run command hooks written for Claude Code (~/.claude/settings.json, .claude/settings*.json) and Codex " +
+            "(~/.codex/hooks.json, .codex/hooks.json). Project files run only once trusted (sophi hooks trust); " +
+            "sophi hooks list shows what loads (default on)."
+    ).flag("--no-other-agent-hooks", default = true)
     private val subagentWorktrees: Boolean by option(
         "--subagent-worktrees",
         help = "Let the model run a subagent in its own git worktree off HEAD; its changes come back as a branch to review " +
@@ -319,6 +325,7 @@ class SophiCli(
             planFirst = dev.sophi.core.dryrun.PlanFirst.valueOf(planFirstMode.uppercase()),
             trustReadOnlyHints = trustReadOnlyHints,
             otherAgentSkills = otherAgentSkills,
+            hookDirs = if (otherAgentHooks) HookDirs.default() else null,
             subagentWorktrees = subagentWorktrees,
             codeMode = codeMode,
             resultPageChars = resultPageChars,
