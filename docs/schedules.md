@@ -71,7 +71,7 @@ When a check fires, one local-model call adds at most two short sentences: the l
 
 Under launchd or cron the scheduler's working directory is not your project, so it runs in `schedule-workdir` (setting, or `--workdir` on install; default `~/.sophi/schedule/work`). Give a check a `cwd` (or an absolute log path) rather than relying on where you happened to be. `run-due`, `install-launchd`, `install-cron` and `run` default to that work folder; `sophi schedule daemon` keeps the folder it was started in when `schedule-workdir` is unset.
 
-Its log is `~/.sophi/schedule/logs/scheduler.log`, trimmed to 1 MB. Each tick writes one line:
+Its log is `~/.sophi/schedule/logs/scheduler.log`, kept under 1 MB (cut to its newest half when it passes that). Each tick writes one line:
 
 ```
 2026-12-17T10:55:00 run-due: 3 due, 0 failed

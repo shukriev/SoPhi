@@ -71,4 +71,18 @@ class RunLogTest : FunSpec({
         trimToTail(small, 1_000_000); java.nio.file.Files.readString(small) shouldBe "a\n"
         trimToTail(tempdir().toPath().resolve("missing.log"), 1_000_000)
     }
+
+    test("the run log's trim swaps in a new file, so a reader that opened it first still reads it whole") {
+        val l = RunLog(tempdir().toPath().resolve("runs.jsonl"), maxBytes = 2_000)
+        repeat(15) { l.append(record("t1", it.toLong())) }
+        val before = java.nio.file.Files.readAllBytes(l.path)
+        java.nio.file.Files.newInputStream(l.path).use { reader ->
+            repeat(15) { l.append(record("t1", 100L + it)) }
+            val seen = reader.readAllBytes()
+            seen.copyOfRange(0, before.size) shouldBe before
+            String(seen).lines().filter { it.isNotBlank() }.all { it.startsWith("{") && it.endsWith("}") } shouldBe true
+        }
+        (java.nio.file.Files.size(l.path) <= 2_000) shouldBe true
+        java.nio.file.Files.list(l.path.parent).use { it.count() } shouldBe 1L
+    }
 })
