@@ -34,6 +34,7 @@ private val HIGH_RISK_BASH_SUBSTRINGS = listOf(
     "> /dev/", ":(){ :|:& };:", "curl | sh", "curl | bash", "wget | sh", "wget | bash"
 )
 private val SCRATCH_PATH_PREFIXES = listOf("/tmp/", "/private/tmp/", "./scratch/", "scratch/")
+private val WINDOWS_ABSOLUTE = Regex("""^[A-Za-z]:/""")
 private val SINGLE_FILE_RM = Regex("""^rm\s+(\S+)$""")
 
 // A shell word with nothing the shell expands: plain text, '...' (literal), or "..." without $ ` \ !.
@@ -120,8 +121,8 @@ class BashTool(
     fun fileWriteSubject(argumentsJson: String): PermissionSubject? {
         val command = runCatching { json.decodeFromString<BashArgs>(argumentsJson).command }.getOrNull() ?: return null
         val target = shellFileWriteTarget(command) ?: return null
-        // outside the workspace (`..`, an absolute path, a symlink out) pathSubject spells it absolute
-        return pathSubject(root, root.resolve(target).normalize())?.takeUnless { it.text.startsWith("/") }
+        // outside the workspace (`..`, an absolute path, a symlink out) pathSubject spells it absolute: /x, or C:/x on Windows
+        return pathSubject(root, root.resolve(target).normalize())?.takeUnless { it.text.startsWith("/") || WINDOWS_ABSOLUTE.containsMatchIn(it.text) }
     }
     override val parametersJson = """
         {"type":"object","properties":{"command":{"type":"string","description":"Shell command to run"},"timeoutSeconds":{"type":"integer","description":"Max seconds to allow (default 120, capped at 300)"},"background":{"type":"boolean","description":"Start a long-running command (dev server, watcher, long build) and return at once with a job id; read it with bash_output, stop it with bash_kill"}},"required":["command"]}
