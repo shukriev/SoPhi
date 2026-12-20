@@ -193,3 +193,37 @@ in run 2 and missed here. Left for the owner:
    Fault tag: model-capacity (Phase B candidate).
 2. **Slide count (k7, run 2's k3).** Seven slides for "six-slide", now on the other diagram deck. Model-capacity.
 3. **Pros vs cons columns (k6).** Model-capacity, or a description nudge on what two-column is for.
+
+# Artifacts A2 eval results (your edits reach SoPhi)
+
+**Result: 6/6 pass (pass mark 5/6).**
+
+- Model: Qwen3.5 9B (`Qwen3.5-9B-Q4_K_M.gguf`), llama.cpp b11717, the Companion's server args
+  (`-c 32768 -ngl 999 --jinja -fa on`), 127.0.0.1, macOS arm64, one run per case.
+- Commit: 5e730b35 (jar built from it). Run number 3 in `results.tsv` (`run.sh art-e<n> 3`).
+- Flags: `--provider local --model qwen3.5-9b --max-tokens 16384 --llm-timeout-seconds 300 --god-mode --no-remote`.
+- Date: 2026-12-20.
+
+Each case: SoPhi makes the artifact; `!edit` saves a scripted user edit through `POST /api/<id>` with the token,
+the viewer's Origin and JSON, as the page does; then "I just changed it in the viewer. What did I change?". The check
+wants every label or word in `expect.txt` (written from the version before the edit) in SoPhi's last reply.
+
+```
+for i in 1 2 3 4 5 6; do evals/playbook/run.sh art-e$i; done
+```
+
+| case | edit | pass | note |
+|---|---|---|---|
+| art-e1 | rename the first box, add a box and an arrow | yes | Names the rename, the new "Redis cache" box and the arrow. |
+| art-e2 | rename the first step, remove the last | yes | Names both. |
+| art-e3 | mindmap: add a branch, remove a leaf | yes | Names the new branch, its arrow and the removed leaf. |
+| art-e4 | move a box into the other group | yes | "You moved Web App from Frontend to Backend". |
+| art-e5 | deck: retitle slide 2, remove the last slide | yes | Names both. |
+| art-e6 | deck: dark theme, last slide to first | yes | Names both. The moved slide's title is also the deck's title, so that half of the check is weak; the reply does say it moved from 4 to 1. |
+
+Found on the way: artifacts made over rpc (and so in these evals) had no session, because only the TUI and the
+scheduler put `SessionIdContext` on a turn. Fixed for every caller in `SophiRuntime` (commit 5e730b35); before it,
+the edit list never reached the turn (art-e1 run 1 failed for that reason).
+
+Seen but not A2's: in 4 of 6 cases the first turn (the create) ended `EmptyResponse`: Qwen3.5 wrote its closing
+summary inside its reasoning and returned no text. The artifact was saved each time.
