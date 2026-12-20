@@ -42,8 +42,8 @@ class TerminalToolsTest : FunSpec({
     }
 
     test("terminal output loses escape codes and carriage returns") {
-        cleanTerminalOutput("\u001B[?1034hsh-3.2$ ls\r\na  b\r\n\u001B]0;title\u0007\u001B[1;32mok\u001B[0m\r\n10%\r50%\r100%\n") shouldBe
-            "sh-3.2$ ls\na  b\nok\n100%\n"
+        cleanTerminalOutput("\u001B[?1034hsh-3.2$ ls\r\na  b\r\n\u001B]0;title\u0007\u001B[1;32mok\u001B[0m\r\n10%\r50%\r100%\n\u0004\b\bend") shouldBe
+            "sh-3.2$ ls\na  b\nok\n100%\nend"
     }
 
     test("a program gets a terminal and answers what is typed") {

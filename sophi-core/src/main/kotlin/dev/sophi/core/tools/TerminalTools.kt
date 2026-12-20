@@ -24,10 +24,13 @@ fun ptyCommand(command: String, os: Os, hasScript: Boolean): List<String>? = whe
 
 private val ESCAPES = Regex("""\u001B(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007\u001B]*(?:\u0007|\u001B\\)|[()][0-9A-Za-z]|[@-Z\\-_=>])""")
 
+/** Other control characters (^D, backspace, bell); a backspace's erased character stays, a tolerable smudge. */
+private val CONTROLS = Regex("[\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F]")
+
 /** Terminal output as plain text: escape codes dropped, `\r\n` → `\n`, a bare `\r` overwrites its line (progress bars). */
 // ponytail: no screen model, so a full-screen program (vim, top) reads as a jumble; add a VT100 grid if that matters.
 fun cleanTerminalOutput(text: String): String =
-    ESCAPES.replace(text, "").replace("\r\n", "\n").split('\n').joinToString("\n") { it.substringAfterLast('\r') }
+    ESCAPES.replace(text, "").replace(CONTROLS, "").replace("\r\n", "\n").split('\n').joinToString("\n") { it.substringAfterLast('\r') }
 
 @Serializable private data class StartArgs(val command: String)
 @Serializable private data class SendArgs(val id: String, val text: String, val wait_seconds: Int = 3)
