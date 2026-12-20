@@ -45,6 +45,7 @@
         <module>sophi-hub</module>
         <module>sophi-gateway</module>
         <module>sophi-gateway-discord</module>
+        <module>sophi-gateway-channels</module>
         <module>sophi-schedule</module>
         <module>sophi-calendar</module>
         <module>sophi-artifacts</module>
@@ -211,6 +212,11 @@
             <dependency>
                 <groupId>com.sophiloop</groupId>
                 <artifactId>sophi-gateway-discord</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.sophiloop</groupId>
+                <artifactId>sophi-gateway-channels</artifactId>
                 <version>${project.version}</version>
             </dependency>
             <dependency>
@@ -501,6 +507,7 @@ java.util.logging.FileHandler.formatter = com.arcadedb.log.LogFormatter
                                 <artifact>sophi-hub</artifact>
                                 <artifact>sophi-gateway</artifact>
                                 <artifact>sophi-gateway-discord</artifact>
+                                <artifact>sophi-gateway-channels</artifact>
                                 <artifact>sophi-calendar</artifact>
                                 <artifact>sophi-cli</artifact>
                                 <artifact>sophi-web</artifact>
