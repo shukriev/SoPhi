@@ -227,3 +227,20 @@ the edit list never reached the turn (art-e1 run 1 failed for that reason).
 
 Seen but not A2's: in 4 of 6 cases the first turn (the create) ended `EmptyResponse`: Qwen3.5 wrote its closing
 summary inside its reasoning and returned no text. The artifact was saved each time.
+
+# Artifacts A5 flow eval (art-f1 … art-f10)
+
+**Not run yet.** Pass mark: 8 of 10 on Qwen3.5 9B, where a case passes when a flow artifact is saved with at most 2
+`artifact source invalid` results, the reviewer finds it matches the prompt (rubric.md, Artifacts), and it runs to
+DONE with fake tools.
+
+How to run:
+
+```
+mvn -q -pl sophi-cli -am package -DskipTests
+export SOPHI_JAR=$PWD/sophi-cli/target/sophi-cli-<version>.jar
+export SOPHI_FLAGS="--provider local --base-url http://127.0.0.1:<llama-server port>/v1 --model <model name> --max-tokens 16384 --llm-timeout-seconds 300 --god-mode --no-remote"
+for i in 1 2 3 4 5 6 7 8 9 10; do evals/playbook/run.sh art-f$i; done
+# Runs each saved flow with fake tools (user steps get their first choice, waits are skipped) and prints one line per flow:
+FLOW_EVAL_DIR=~/Library/Caches/sophi-playbook mvn -q -pl sophi-flows -am test -Dtest=FlowEvalDryRunTest -Dsurefire.failIfNoSpecifiedTests=false
+```
