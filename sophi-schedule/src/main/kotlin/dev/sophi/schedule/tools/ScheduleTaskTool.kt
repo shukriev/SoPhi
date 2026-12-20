@@ -88,6 +88,7 @@ private fun checkType(p: Probe) = when (p) { is Probe.Http -> "http"; is Probe.C
 private const val HTTP_EQUALITY = "on an http check alert_when compares the response time in ms, and the status is checked already " +
     "(not 2xx is bad). Use '> 500' to alert on slow responses, or leave alert_when out."
 
+/** [profile]: the chat's agent profile; tasks it makes or updates carry it, so they never run wider than the chat. */
 class ScheduleTaskTool(
     private val store: TaskStore,
     private val runLog: RunLog,
@@ -95,6 +96,7 @@ class ScheduleTaskTool(
     private val defaultAlertVia: List<String> = listOf("hub"),
     private val modelPriced: () -> Boolean = { false },
     private val workingDir: Path = Path.of("").toAbsolutePath(),
+    private val profile: String? = null,
 ) : Tool {
     override val name = TOOL_NAME
     override fun riskLevel(argumentsJson: String): RiskLevel {
@@ -317,6 +319,7 @@ class ScheduleTaskTool(
                 maxTokensPerWindow = if (check != null) DEFAULT_TOKENS_PER_WINDOW else null,
                 maxUsdPerWindow = if (check != null) DEFAULT_USD_PER_WINDOW.takeIf { modelPriced() } else null,
                 saveReport = args.saveReport == true,
+                profile = profile,
             )
         )
         return "Created task ${task.id} (${oneLine(task.name)})"
@@ -373,6 +376,7 @@ class ScheduleTaskTool(
                 mode = newUrl?.let { TaskMode.Watch(it) } ?: newCheck ?: task.mode,
                 mcpServers = args.mcpServers?.toSet() ?: task.mcpServers,
                 saveReport = args.saveReport ?: task.saveReport,
+                profile = profile ?: task.profile,
             )
         }
         // The new page compared with the old one's snapshot would report a bogus change: its first check starts fresh.

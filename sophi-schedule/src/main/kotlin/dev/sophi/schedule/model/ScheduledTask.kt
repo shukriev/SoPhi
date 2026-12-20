@@ -14,6 +14,8 @@ data class ScheduledTask(
     /** Deny and ask rules this task's runs add to the user's; allow rules here are ignored, grants are [toolGrants]. */
     val rules: List<dev.sophi.core.permissions.PermissionRule> = emptyList(),
     val subagentType: String? = null,
+    /** The agent profile (`~/.sophi/profiles/<name>.md`) runs are narrowed by; a missing profile fails the run. */
+    val profile: String? = null,
     /**
      * The MCP servers (mcp.json names, so the accounts: `github-work` vs `github-personal`) chosen when the task was
      * made. A run sees only these servers' tools and fails, naming the server, if one is gone. Null = every server.
