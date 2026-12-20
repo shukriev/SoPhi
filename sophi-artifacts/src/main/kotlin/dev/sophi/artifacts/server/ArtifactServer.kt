@@ -25,7 +25,12 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.URI
+import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
+import java.nio.file.StandardOpenOption
+import dev.sophi.artifacts.export.downloadsDir
+import dev.sophi.artifacts.export.fileBase
+import dev.sophi.artifacts.export.freeFile
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
 import java.security.MessageDigest
@@ -77,6 +82,12 @@ internal fun askText(kind: Kind, source: String, verb: String, itemId: String): 
 /** The biggest body a POST may carry. */
 const val MAX_POST_BYTES = 1024 * 1024
 
+/** The biggest file an export from the page may be. */
+const val MAX_EXPORT_BYTES = 20 * 1024 * 1024
+
+/** What the page may export, and the content type each comes as. */
+private val EXPORT_TYPES = mapOf("svg" to "image/svg+xml", "png" to "image/png")
+
 /** Files under `artifacts/web/` the server hands out at `/static/<name>`; nothing else. */
 val STATIC_FILES: Map<String, String> = mapOf(
     "viewer.css" to "text/css; charset=utf-8",
@@ -84,6 +95,7 @@ val STATIC_FILES: Map<String, String> = mapOf(
     "diagram.js" to "text/javascript; charset=utf-8",
     "deck.js" to "text/javascript; charset=utf-8",
     "toolbar.js" to "text/javascript; charset=utf-8",
+    "export.js" to "text/javascript; charset=utf-8",
     "edit-diagram.js" to "text/javascript; charset=utf-8",
     "edit-deck.js" to "text/javascript; charset=utf-8",
     "vendor/dagre.min.js" to "text/javascript; charset=utf-8",
@@ -97,14 +109,15 @@ object ArtifactServer {
     private val json = Json { ignoreUnknownKeys = true }
     private val random = SecureRandom()
 
-    fun ensure(store: ArtifactStore, pid: Long = ProcessHandle.current().pid()): ServerHandle =
+    /** [exportDir]: where exports from the page are saved; only a server this call starts takes it. */
+    fun ensure(store: ArtifactStore, pid: Long = ProcessHandle.current().pid(), exportDir: Path = downloadsDir()): ServerHandle =
         store.locked(store.root) {
             val file = store.root.resolve("server.json")
             val info = runCatching { json.decodeFromString(ServerInfo.serializer(), Files.readString(file)) }.getOrNull()
             if (info != null && alive(info.pid) && healthy(info)) {
                 return@locked ServerHandle(info.port, info.token, owned = false)
             }
-            start(store, pid)
+            start(store, pid, exportDir)
         }
 
     private fun alive(pid: Long) = ProcessHandle.of(pid).map { it.isAlive }.orElse(false)
@@ -121,12 +134,12 @@ object ArtifactServer {
         }
     }.getOrDefault(false)
 
-    private fun start(store: ArtifactStore, pid: Long): ServerHandle {
+    private fun start(store: ArtifactStore, pid: Long, exportDir: Path): ServerHandle {
         val token = ByteArray(32).also(random::nextBytes).let { Base64.getUrlEncoder().withoutPadding().encodeToString(it) }
         val server = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0)
         server.executor = Executors.newCachedThreadPool { r -> Thread(r, "sophi-artifacts-http").apply { isDaemon = true } }
         val port = server.address.port
-        server.createContext("/") { ex -> ex.use { Routes(store, port, token).handle(it) } }
+        server.createContext("/") { ex -> ex.use { Routes(store, port, token, exportDir).handle(it) } }
         // HttpServer's dispatcher thread inherits daemon-ness from the thread that starts it: start it from a daemon
         // thread so an open server never keeps the CLI from exiting.
         Thread { server.start() }.apply { isDaemon = true; start(); join() }
@@ -159,13 +172,13 @@ internal fun writeOwnerOnly(file: Path, text: String, posix: Boolean = "posix" i
     Files.writeString(file, text)
 }
 
-private class Routes(private val store: ArtifactStore, private val port: Int, private val token: String) {
+private class Routes(private val store: ArtifactStore, private val port: Int, private val token: String, private val exportDir: Path) {
     private val id = "(art-[0-9a-f]{8})"
     private val viewer = Regex("^/a/$id$")
     private val api = Regex("^/api/$id$")
     private val apiVersion = Regex("^/api/$id/v$")
     private val page = Regex("^/p/$id$")
-    private val postRoute = Regex("^/api/$id(|/undo|/ask)$")
+    private val postRoute = Regex("^/api/$id(|/undo|/ask|/export)$")
 
     fun handle(ex: HttpExchange) {
         ex.responseHeaders.add("Referrer-Policy", "no-referrer")
@@ -226,6 +239,7 @@ private class Routes(private val store: ArtifactStore, private val port: Int, pr
         if (!tokenOk(ex)) return send(ex, 403, "forbidden")
         val origin = ex.requestHeaders.getFirst("Origin")
         if (origin != "http://127.0.0.1:$port" && origin != "http://localhost:$port") return send(ex, 403, "wrong origin")
+        if (m.groupValues[2] == "/export") return export(ex, m.groupValues[1])
         if (ex.requestHeaders.getFirst("Content-Type")?.substringBefore(';')?.trim()?.lowercase() != "application/json") {
             return send(ex, 403, "JSON only")
         }
@@ -266,6 +280,36 @@ private class Routes(private val store: ArtifactStore, private val port: Int, pr
         }
     }
 
+    /**
+     * Saves a file the page made (SVG, PNG) in the export folder, never over an existing file. Each format has its own
+     * content type, which a form or a plain cross-site fetch can't send.
+     */
+    private fun export(ex: HttpExchange, artifactId: String) {
+        val format = query(ex, "format")
+        val type = EXPORT_TYPES[format] ?: return send(ex, 400, "format must be one of ${EXPORT_TYPES.keys.joinToString()}")
+        if (ex.requestHeaders.getFirst("Content-Type")?.substringBefore(';')?.trim()?.lowercase() != type) return send(ex, 403, "$type only")
+        val bytes = ex.requestBody.readNBytes(MAX_EXPORT_BYTES + 1)
+        if (bytes.size > MAX_EXPORT_BYTES) {
+            ex.requestBody.transferTo(java.io.OutputStream.nullOutputStream())
+            return send(ex, 413, "too large")
+        }
+        val meta = store.get(artifactId) ?: return send(ex, 404, "not found")
+        val file = saveExport(meta, format!!) { Files.write(it, bytes, StandardOpenOption.CREATE_NEW) }
+        send(ex, 200, buildJsonObject { put("saved", file.toString()) }.toString(), "application/json")
+    }
+
+    /** Writes into a free name in the export folder; a name taken meanwhile tries the next one. */
+    private fun saveExport(meta: ArtifactMeta, ext: String, write: (Path) -> Unit): Path {
+        Files.createDirectories(exportDir)
+        while (true) {
+            val file = freeFile(exportDir, fileBase(meta.title, meta.id), ext)
+            try { write(file); return file } catch (_: FileAlreadyExistsException) { }
+        }
+    }
+
+    private fun query(ex: HttpExchange, key: String): String? =
+        ex.requestURI.rawQuery?.split('&')?.firstOrNull { it.startsWith("$key=") }?.removePrefix("$key=")
+
     /** The page names a verb and an item; the text is built here from the stored source, never by page code. */
     private fun ask(ex: HttpExchange, meta: ArtifactMeta, body: JsonObject) {
         fun problem(text: String) = send(ex, 422, buildJsonObject { put("problems", JsonArray(listOf(JsonPrimitive(text)))) }.toString(), "application/json")
@@ -285,7 +329,7 @@ private class Routes(private val store: ArtifactStore, private val port: Int, pr
     }
 
     private fun tokenOk(ex: HttpExchange): Boolean {
-        val given = ex.requestURI.rawQuery?.split('&')?.firstOrNull { it.startsWith("t=") }?.removePrefix("t=") ?: return false
+        val given = query(ex, "t") ?: return false
         return MessageDigest.isEqual(given.toByteArray(), token.toByteArray())
     }
 

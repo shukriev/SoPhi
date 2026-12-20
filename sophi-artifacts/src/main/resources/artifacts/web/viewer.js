@@ -119,7 +119,7 @@ async function load() {
   const data = await getJson(`/api/${id}`);
   shown = data.version;
   current = data;
-  if (!toolbar && data.meta.kind !== 'page') toolbar = createToolbar(document.body, { onMode, onUndo, onAsk });
+  if (!toolbar && data.meta.kind !== 'page') toolbar = createToolbar(document.body, { onMode, onUndo, onAsk, exports: exportsFor(data.meta.kind) });
   toolbar?.setVersion(data.version, data.by);
   await render(data);
 }
@@ -146,6 +146,34 @@ async function onAsk(verb, item) {
     else if (body.open) toolbar.note('Ready in your SoPhi chat. Press Enter there to send it.', 6000);
     else if (body.resume) toolbar.note(`Resume it with: ${body.resume}`, 0);
     else toolbar.note('No SoPhi chat made this, so there is nowhere to ask.', 6000);
+  } catch (e) {
+    setOffline(true);
+  }
+}
+
+const PDF_LABEL = 'PDF (Save as PDF in the print dialog)';
+
+function exportsFor(kind) {
+  const shown = () => pending ?? JSON.parse(current.source);
+  const pdf = [PDF_LABEL, async () => {
+    const ex = await import('./export.js');
+    if (kind === 'deck') await ex.printDeck(shown(), loadSource); else ex.printDiagram();
+  }];
+  if (kind === 'deck') return [pdf];
+  return [
+    ['SVG', async () => { const ex = await import('./export.js'); await saveExport('svg', 'image/svg+xml', ex.diagramSvg(shown()).text); }],
+    ['PNG', async () => { const ex = await import('./export.js'); await saveExport('png', 'image/png', await ex.diagramPng(shown())); }],
+    pdf,
+  ];
+}
+
+/** Sends a file the page made; the server saves it in the export folder and says where. */
+async function saveExport(format, type, body) {
+  try {
+    const r = await fetch(`${q(`/api/${id}/export`)}&format=${format}`, { method: 'POST', cache: 'no-store', headers: { 'Content-Type': type }, body });
+    let data = {};
+    try { data = await r.json(); } catch (e) { /* not JSON */ }
+    toolbar.note(r.ok ? `Saved ${data.saved}` : `Not saved (error ${r.status}).`, r.ok ? 8000 : 0);
   } catch (e) {
     setOffline(true);
   }

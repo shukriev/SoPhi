@@ -12,6 +12,7 @@ import dev.sophi.artifacts.ArtifactStore
 import dev.sophi.artifacts.BuildAction
 import dev.sophi.artifacts.buildPrompt
 import dev.sophi.artifacts.Kind
+import dev.sophi.artifacts.export.downloadsDir
 import dev.sophi.artifacts.server.ArtifactServer
 import dev.sophi.artifacts.tools.ArtifactListener
 import dev.sophi.core.tools.Desktop
@@ -100,11 +101,13 @@ class ArtifactsListCommand : CliktCommand(name = "list", help = "List artifacts,
 class ArtifactsOpenCommand : CliktCommand(name = "open", help = "Open an artifact in the browser") {
     private val root by rootOption()
     private val id by argument()
+    private val exportDir by option("--export-dir", help = "Where exports from the page are saved (default: your Downloads folder)")
 
     override fun run() {
         val store = storeAt(root)
         if (store.get(id) == null) { echo("No artifact $id."); throw ProgramResult(1) }
-        val server = ArtifactServer.ensure(store)
+        val server = ArtifactServer.ensure(store, exportDir = exportDir?.let { userPath(it) } ?: downloadsDir())
+        if (exportDir != null && !server.owned) echo("A SoPhi viewer is already running, so exports go to the folder it started with.")
         runBlocking { openOrPrint(SystemDesktop.detect(), server.url(id)) { echo(it) } }
         if (server.owned) {
             echo("Serving artifacts until Ctrl-C.")
