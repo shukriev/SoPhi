@@ -65,6 +65,11 @@ internal fun Diagram.problems(): List<String> = buildList {
         while (at != null && at != g.id && steps++ <= groups.size) at = groupIds[at]?.parent
         if (at == g.id) add("group \"${g.id}\": parents form a cycle")
     }
+    // An empty box is what a model draws when it forgets `group` on the nodes; say how to fill it.
+    val used = nodes.mapNotNull { it.group }.toSet() + groups.mapNotNull { it.parent }
+    groups.filter { it.id !in used }.forEach {
+        add("group \"${it.id}\" is empty: set \"group\":\"${it.id}\" on the nodes inside it, or drop the group")
+    }
     for (e in edges) {
         for (end in listOf(e.from, e.to)) {
             if (end !in nodeIds) add("edge ${e.from} -> ${e.to}: node \"$end\" does not exist")

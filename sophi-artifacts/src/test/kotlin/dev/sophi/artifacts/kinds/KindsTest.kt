@@ -87,6 +87,14 @@ class KindsTest : FunSpec({
             c.canonical shouldBe diagram("""{"type":"architecture","nodes":[{"id":"a","label":"A","group":"g"}],"groups":[{"id":"g","label":"G"}]}""").let { (it as Checked.Ok).canonical }
         }
     }
+    test("an empty group is invalid and says to set group on its nodes") {
+        invalid(diagram("""{"type":"architecture","nodes":[{"id":"a","label":"A"}],"groups":[{"id":"g","label":"G"}]}"""),
+            "group \"g\" is empty: set \"group\":\"g\" on the nodes inside it")
+    }
+    test("a group holding only a child group is not empty") {
+        diagram("""{"type":"architecture","nodes":[{"id":"a","label":"A","group":"kid"}],
+            "groups":[{"id":"outer","label":"O"},{"id":"kid","label":"K","parent":"outer"}]}""").shouldBeInstanceOf<Checked.Ok>()
+    }
     test("a parent naming a real group called root is kept") {
         val c = diagram("""{"type":"architecture","nodes":[{"id":"a","label":"A","group":"g"}],
             "groups":[{"id":"root","label":"R"},{"id":"g","label":"G","parent":"root"}]}""")
