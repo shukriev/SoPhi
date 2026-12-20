@@ -49,6 +49,7 @@
         <module>sophi-calendar</module>
         <module>sophi-artifacts</module>
         <module>sophi-flows</module>
+        <module>sophi-office</module>
         <module>sophi-cli</module>
         <module>sophi-web</module>
         <module>sophi-sdk</module>
@@ -230,6 +231,11 @@
             <dependency>
                 <groupId>com.sophiloop</groupId>
                 <artifactId>sophi-flows</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.sophiloop</groupId>
+                <artifactId>sophi-office</artifactId>
                 <version>${project.version}</version>
             </dependency>
             <dependency>
@@ -496,6 +502,7 @@ java.util.logging.FileHandler.formatter = com.arcadedb.log.LogFormatter
                                 <artifact>sophi-gateway</artifact>
                                 <artifact>sophi-gateway-discord</artifact>
                                 <artifact>sophi-calendar</artifact>
+                                <artifact>sophi-office</artifact>
                                 <artifact>sophi-cli</artifact>
                                 <artifact>sophi-web</artifact>
                             </excludeArtifacts>
