@@ -25,17 +25,21 @@ class SideChatTest : FunSpec({
         sideSeed(branch).map { it.id } shouldBe listOf("u1", "a1", "u2", "a2")
     }
 
-    test("undo records keep only the undo metadata of rounds that changed files") {
+    test("the undo record merges the side rounds that changed files into one, so one /undo reverts them all") {
         val side = listOf(
             e("u", EntryRole.USER),
-            e("r1", EntryRole.ASSISTANT, mapOf("replay" to "false", "toolCalls" to "[]", "checkpoint" to "abc", "checkpointMs" to "3")),
-            e("r2", EntryRole.ASSISTANT, mapOf("replay" to "false", "toolCalls" to "[]")),
-            e("r3", EntryRole.ASSISTANT, mapOf("replay" to "false", "moves" to "[]")),
+            e("r1", EntryRole.ASSISTANT, mapOf("replay" to "false", "toolCalls" to "[]", "checkpoint" to "abc", "checkpointMs" to "3", "outsideCommands" to "[\"x\"]")),
+            e("r2", EntryRole.ASSISTANT, mapOf("replay" to "false", "toolCalls" to "[]", "outsideCommands" to "[\"z\"]")),
+            e("r3", EntryRole.ASSISTANT, mapOf("replay" to "false", "moves" to "[{\"from\":\"/a\",\"to\":\"/b\"}]")),
+            e("r4", EntryRole.ASSISTANT, mapOf("replay" to "false", "checkpoint" to "def", "checkpointMs" to "4", "moves" to "[{\"from\":\"/c\",\"to\":\"/d\"}]", "outsideCommands" to "[\"y\"]")),
         )
-        sideUndoRecords(side) shouldBe listOf(
-            mapOf("replay" to "false", "checkpoint" to "abc", "checkpointMs" to "3"),
-            mapOf("replay" to "false", "moves" to "[]"),
+        sideUndoRecord(side) shouldBe mapOf(
+            "replay" to "false", "checkpoint" to "abc", "checkpointMs" to "3",
+            "moves" to "[{\"from\":\"/a\",\"to\":\"/b\"},{\"from\":\"/c\",\"to\":\"/d\"}]",
+            "outsideCommands" to "[\"x\",\"z\",\"y\"]",
         )
+        sideUndoRecord(side.take(3)) shouldBe mapOf("replay" to "false", "checkpoint" to "abc", "checkpointMs" to "3", "outsideCommands" to "[\"x\",\"z\"]")
+        sideUndoRecord(side.take(1)) shouldBe null
     }
 
     test("/side answers with the chat's recent context and leaves the chat and session list untouched") {
