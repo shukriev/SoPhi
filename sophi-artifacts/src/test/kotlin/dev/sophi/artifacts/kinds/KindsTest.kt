@@ -80,6 +80,22 @@ class KindsTest : FunSpec({
     test("mindmap with groups") {
         invalid(diagram("""{"type":"mindmap","nodes":[{"id":"r","label":"R"}],"groups":[{"id":"g","label":"G"}]}"""), "no groups")
     }
+    test("a blank, none, root or null group parent means a top-level group") {
+        for (p in listOf("\"\"", "\" \"", "\"none\"", "\"None\"", "\"root\"", "null")) {
+            val c = diagram("""{"type":"architecture","nodes":[{"id":"a","label":"A","group":"g"}],"groups":[{"id":"g","label":"G","parent":$p}]}""")
+            c.shouldBeInstanceOf<Checked.Ok>()
+            c.canonical shouldBe diagram("""{"type":"architecture","nodes":[{"id":"a","label":"A","group":"g"}],"groups":[{"id":"g","label":"G"}]}""").let { (it as Checked.Ok).canonical }
+        }
+    }
+    test("a parent naming a real group called root is kept") {
+        val c = diagram("""{"type":"architecture","nodes":[{"id":"a","label":"A","group":"g"}],
+            "groups":[{"id":"root","label":"R"},{"id":"g","label":"G","parent":"root"}]}""")
+        (c as Checked.Ok).canonical shouldContain "\"parent\":\"root\""
+    }
+    test("mindmap nodes must all hang off the root") {
+        invalid(diagram("""{"type":"mindmap","nodes":[{"id":"r","label":"R"},{"id":"a","label":"A"},{"id":"b","label":"B"}],
+            "edges":[{"from":"a","to":"b"},{"from":"b","to":"a"}]}"""), "node \"a\": not reachable from the root \"r\"")
+    }
     test("30 bad nodes give exactly 10 problems") {
         val nodes = (1..30).joinToString(",") { """{"id":"n$it","label":""}""" }
         problems(diagram("""{"type":"flowchart","nodes":[$nodes]}""")) shouldHaveSize 10
@@ -96,7 +112,9 @@ class KindsTest : FunSpec({
     }
     test("a diagram slide with an unknown id") {
         val c = deck("""{"slides":[{"id":"s1","layout":"title","title":"Hi"},{"id":"s2","layout":"diagram","diagram":"art-12345678"}]}""")
-        problems(c) shouldBe listOf("slide \"s2\": diagram \"art-12345678\" not found")
+        problems(c) shouldBe listOf(
+            "slide \"s2\": diagram \"art-12345678\" not found; create the diagram first with artifact_create and use the id it returns"
+        )
     }
     test("no slides") { invalid(deck("""{"slides":[]}"""), "1 to 60 slides") }
     test("duplicate slide ids") { invalid(deck("""{"slides":[{"id":"s1","layout":"quote","quote":"q"},{"id":"s1","layout":"quote","quote":"q"}]}"""), "slide \"s1\": id is used twice") }

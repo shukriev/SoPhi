@@ -52,8 +52,13 @@ private suspend fun ArtifactListener.tell(meta: ArtifactMeta, created: Boolean) 
 }
 
 private const val KINDS_HELP =
-    "diagram: boxes and arrows (flowchart: steps and decisions; architecture: systems in nested groups; mindmap: " +
-        "ideas around one root). deck: slides. page: free HTML when neither fits (no network)."
+    "diagram: boxes and arrows. flowchart: steps; a decision is shape diamond with yes/no edge labels, e.g. " +
+        "nodes [{\"id\":\"paid\",\"label\":\"Paid?\",\"shape\":\"diamond\"},...], edges [{\"from\":\"paid\",\"to\":\"ship\",\"label\":\"yes\"}," +
+        "{\"from\":\"paid\",\"to\":\"remind\",\"label\":\"no\"}]. architecture: systems in groups; omit parent for a top-level " +
+        "group; every node in a group sets group, e.g. groups [{\"id\":\"cloud\",\"label\":\"Cloud\"}], nodes [{\"id\":\"api\"," +
+        "\"label\":\"API\",\"group\":\"cloud\"},{\"id\":\"db\",\"label\":\"DB\",\"group\":\"cloud\",\"shape\":\"cylinder\"}]. " +
+        "mindmap: ideas around one root. deck: slides; set theme (light or dark) as asked; a diagram slide uses the id " +
+        "returned by an earlier artifact_create. page: free HTML when neither fits (no network)."
 
 // Kept short: every request carries these schemas (ToolPrefixSizeTest). Kinds.check enforces the limits and its
 // errors teach the rest.

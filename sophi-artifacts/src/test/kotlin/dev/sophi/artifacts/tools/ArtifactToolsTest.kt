@@ -132,6 +132,18 @@ class ArtifactToolsTest : FunSpec({
         r.tool("artifact_read").effects("{}") shouldBe emptySet()
     }
 
+    test("create teaches groups, decisions, kinds, theme and diagram slides") {
+        val t = Rig().tool("artifact_create")
+        val text = t.description + t.parametersJson
+        text shouldContain "omit parent for a top-level group"
+        text shouldContain "every node in a group sets group"
+        text shouldContain "diamond"
+        text shouldContain "yes/no"
+        text shouldContain "architecture"
+        text shouldContain "theme"
+        text shouldContain "id returned by an earlier artifact_create"
+    }
+
     test("schemas are valid JSON and never mention a token or url") {
         Rig().tools.forEach {
             Json.parseToJsonElement(it.parametersJson)

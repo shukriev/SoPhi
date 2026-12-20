@@ -21,7 +21,8 @@ object Kinds {
     /** [raw] is an object, or a string holding JSON (diagram, deck) or HTML (page). */
     fun check(kind: Kind, raw: JsonElement, isDiagram: (String) -> Boolean): Checked = when (kind) {
         Kind.PAGE -> page(raw)
-        Kind.DIAGRAM -> structured(raw, Diagram.serializer(), "diagram") { d ->
+        Kind.DIAGRAM -> structured(raw, Diagram.serializer(), "diagram") { raw ->
+            val d = raw.topLevelGroupsCleared()
             d.problems() to { json.encodeToString(Diagram.serializer(), d.withDefaults()) }
         }
         Kind.DECK -> structured(raw, Deck.serializer(), "deck") { d ->

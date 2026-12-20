@@ -41,7 +41,7 @@ internal fun Deck.problems(isDiagram: (String) -> Boolean): List<String> = build
             "two-column" -> { need("title", s.title); need("left", s.left); need("right", s.right) }
             "diagram" -> {
                 need("diagram", s.diagram)
-                if (!s.diagram.isNullOrEmpty() && !isDiagram(s.diagram)) add("$at: diagram \"${s.diagram}\" not found")
+                if (!s.diagram.isNullOrEmpty() && !isDiagram(s.diagram)) add("$at: diagram \"${s.diagram}\" not found; create the diagram first with artifact_create and use the id it returns")
             }
             "quote" -> need("quote", s.quote)
             else -> add("$at: layout \"${s.layout}\" must be one of ${SLIDE_LAYOUTS.joinToString()}")

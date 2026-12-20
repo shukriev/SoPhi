@@ -14,6 +14,8 @@ import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.URI
 import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermissions
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64
@@ -92,7 +94,7 @@ object ArtifactServer {
         Thread { server.start() }.apply { isDaemon = true; start(); join() }
 
         val file = store.root.resolve("server.json")
-        Files.writeString(file, json.encodeToString(ServerInfo.serializer(), ServerInfo(port, token, pid)))
+        writeOwnerOnly(file, json.encodeToString(ServerInfo.serializer(), ServerInfo(port, token, pid)))
         val cleanup = {
             runCatching { if (Files.readString(file).contains(token)) Files.deleteIfExists(file) }
             Unit
@@ -105,6 +107,18 @@ object ArtifactServer {
             runCatching { Runtime.getRuntime().removeShutdownHook(hook) }
         }
     }
+}
+
+/**
+ * Writes [text] to [file] readable by its owner only: created 0600 on POSIX (macOS, Linux). On Windows the file sits in
+ * the user profile, whose ACL already keeps other users out.
+ */
+internal fun writeOwnerOnly(file: Path, text: String, posix: Boolean = "posix" in file.fileSystem.supportedFileAttributeViews()) {
+    if (posix) {
+        Files.deleteIfExists(file)
+        Files.createFile(file, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")))
+    }
+    Files.writeString(file, text)
 }
 
 private class Routes(private val store: ArtifactStore, private val port: Int, private val token: String) {

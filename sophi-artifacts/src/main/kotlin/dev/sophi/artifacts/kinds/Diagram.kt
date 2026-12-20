@@ -25,6 +25,17 @@ val DIAGRAM_DIRECTIONS = listOf("TB", "LR")
 val NODE_SHAPES = listOf("box", "round", "diamond", "cylinder")
 private val ITEM_ID = Regex("^[A-Za-z0-9_-]{1,40}$")
 
+private val NO_PARENT = setOf("", "none", "root", "null")
+
+/** Models write `"parent": ""`, `"none"` or `"root"` for a top-level group; read those as no parent (unless a group has that id). */
+internal fun Diagram.topLevelGroupsCleared(): Diagram {
+    val ids = groups.map { it.id }.toSet()
+    return copy(groups = groups.map { g ->
+        val p = g.parent?.trim() ?: return@map g
+        if (p !in ids && p.lowercase() in NO_PARENT) g.copy(parent = null) else g
+    })
+}
+
 /** Every rule a diagram breaks, in order; the caller caps the list. */
 internal fun Diagram.problems(): List<String> = buildList {
     if (type !in DIAGRAM_TYPES) add("type \"$type\" must be one of ${DIAGRAM_TYPES.joinToString()}")
@@ -70,6 +81,14 @@ internal fun Diagram.problems(): List<String> = buildList {
         }
         nodes.filter { (incoming[it.id] ?: 0) > 1 }.forEach {
             add("node \"${it.id}\": a mindmap node has one parent, found ${incoming[it.id]}")
+        }
+        val root = roots.singleOrNull()
+        if (root != null) {
+            val children = edges.groupBy({ it.from }, { it.to })
+            val reached = mutableSetOf(root.id)
+            val todo = ArrayDeque(listOf(root.id))
+            while (todo.isNotEmpty()) children[todo.removeFirst()].orEmpty().forEach { if (reached.add(it)) todo += it }
+            nodes.filter { it.id !in reached }.forEach { add("node \"${it.id}\": not reachable from the root \"${root.id}\"") }
         }
     }
 }
