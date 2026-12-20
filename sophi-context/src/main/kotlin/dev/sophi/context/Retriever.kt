@@ -15,6 +15,7 @@ data class Weights(
     val rolePrior: Map<String, Double> = mapOf("SOURCE" to 1.0, "INSTRUCTION" to 1.0, "DOC" to 0.9, "CONFIG" to 0.9, "TEST" to 0.6, "GENERATED" to 0.2),
     val nameBoost: Double = 1.5,
     val perDirectory: Int = 3,
+    val perFile: Int = 1,
     val candidates: Int = 300,
     val rrfK: Int = 60,
     val vectorK: Int = 50
@@ -28,7 +29,9 @@ class Retriever(
     private val store: ArcadeStore,
     private val weights: Weights = Weights(),
     /** Query → embedding; null (or a null/failed result) = lexical only (spec §8 "Embeddings unavailable"). */
-    private val queryVector: ((String) -> FloatArray?)? = null
+    private val queryVector: ((String) -> FloatArray?)? = null,
+    /** Chunk text → the hit's snippet. */
+    private val passage: (String) -> String = ::snippet
 ) {
 
     fun search(query: String, projectIds: List<String>, limit: Int = 8): List<SearchHit> {
@@ -38,7 +41,8 @@ class Retriever(
             try { fuse(query, lexical, projectIds, qv) } catch (e: InterruptedException) { Thread.currentThread().interrupt(); null } catch (e: Exception) { null }
         } ?: lexical
         val perDir = HashMap<String, Int>()
-        return ranked.distinctBy { it.projectId to it.path }
+        val perFile = HashMap<Pair<String, String>, Int>()
+        return ranked.filter { h -> perFile.merge(h.projectId to h.path, 1, Int::plus)!! <= weights.perFile }
             .filter { h -> perDir.merge(h.projectId + "/" + h.path.substringBeforeLast('/', ""), 1, Int::plus)!! <= weights.perDirectory }
             .take(limit)
     }
@@ -75,7 +79,7 @@ class Retriever(
             if (terms.any { it in nameTerms }) s *= weights.nameBoost
             s *= weights.rolePrior[r["role"] as String] ?: 1.0
             SearchHit(r["projectId"] as String, path, (r["startLine"] as Number).toInt(), (r["endLine"] as Number).toInt(),
-                label, r["role"] as String, s, snippet(r["text"] as String))
+                label, r["role"] as String, s, passage(r["text"] as String))
         }.filter { it.score > 0 }.sortedByDescending { it.score }
     }
 
@@ -92,12 +96,13 @@ class Retriever(
         lexical.forEachIndexed { i, h -> fused[Triple(h.projectId, h.path, h.startLine)] = h to 1.0 / (weights.rrfK + i + 1) }
         rows.forEach { r ->
             val h = SearchHit(r["projectId"] as String, r["path"] as String, (r["startLine"] as Number).toInt(), (r["endLine"] as Number).toInt(),
-                r["label"] as String?, r["role"] as String, 0.0, snippet(r["text"] as String))
+                r["label"] as String?, r["role"] as String, 0.0, passage(r["text"] as String))
             val add = 1.0 / (weights.rrfK + rank.getValue(r["chunkHash"] as String))
             fused.merge(Triple(h.projectId, h.path, h.startLine), h to add) { old, _ -> old.first to old.second + add }
         }
         return fused.values.sortedByDescending { it.second }.map { (h, s) -> h.copy(score = s) }
     }
 
-    private fun snippet(text: String) = text.lines().filter { it.isNotBlank() }.take(2).joinToString("\n") { it.trim().take(160) }
 }
+
+private fun snippet(text: String) = text.lines().filter { it.isNotBlank() }.take(2).joinToString("\n") { it.trim().take(160) }

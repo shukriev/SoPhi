@@ -26,7 +26,10 @@ class ContextEngine(
     private val git: GitProbe = GitProbe.system,
     private val scanInterval: Long = 30_000,
     private val drainEveryMillis: Long = 2_000,
-    private val embedder: ChunkEmbedder? = ChunkEmbedder.fromKnobs(System.getenv())
+    private val embedder: ChunkEmbedder? = ChunkEmbedder.fromKnobs(System.getenv()),
+    /** The ArcadeDB database on the shared host: `context` for code, `knowledge` for [KnowledgeBase]. */
+    val database: String = DATABASE,
+    private val newIndexer: (ArcadeStore, () -> Boolean) -> Indexer = { s, cancelled -> Indexer(s, git, cancelled = cancelled) }
 ) : AutoCloseable {
 
     companion object {
@@ -41,7 +44,7 @@ class ContextEngine(
 
     @Volatile private var lease: SharedArcadeHost.Lease? = null
     private val started = AtomicBoolean(false)
-    private val writerLock: Any = writers.computeIfAbsent(root.toAbsolutePath().normalize()) { Any() }
+    private val writerLock: Any = writers.computeIfAbsent(root.toAbsolutePath().normalize().resolve(database)) { Any() }
     @Volatile private var closed = false
     @Volatile private var lastError = 0L
     private val opened = CountDownLatch(1)
@@ -64,9 +67,9 @@ class ContextEngine(
                 val l = SharedArcadeHost.acquire(root, engineVersion = "sophi-context/$SCHEMA_VERSION")
                 var registered = false
                 try {
-                    l.host.register(DATABASE, SCHEMA_VERSION); registered = true
-                    l.host.withStore(DATABASE) { ContextSchema.ensure(it) }
-                } catch (e: Exception) { if (registered) l.host.unregister(DATABASE); l.close(); throw e }
+                    l.host.register(database, SCHEMA_VERSION); registered = true
+                    l.host.withStore(database) { ContextSchema.ensure(it) }
+                } catch (e: Exception) { if (registered) l.host.unregister(database); l.close(); throw e }
                 synchronized(this) { lease = l }   // paired with release()
                 if (closed) release()
             } catch (e: IncompatibleHostException) {
@@ -85,7 +88,7 @@ class ContextEngine(
 
     fun <T> withStoreOrNull(block: (ArcadeStore) -> T): T? {
         val h = lease?.host ?: return null
-        return try { h.withStore(DATABASE, block) } catch (e: InterruptedException) {
+        return try { h.withStore(database, block) } catch (e: InterruptedException) {
             Thread.currentThread().interrupt(); null
         } catch (e: Exception) {
             val now = System.currentTimeMillis()
@@ -138,7 +141,7 @@ class ContextEngine(
         val projects = if (closed) null else projectsOrNull()
         return IndexStatus(ready = projects != null, reason = if (projects != null) null else unavailableReason ?: NOT_READY,
             role = lease?.host?.role?.let { if (it == Role.HOST) "host" else "client" }, projects = projects ?: emptyList(),
-            diskBytes = dirSize(root.resolve("databases").resolve(DATABASE)))
+            diskBytes = dirSize(root.resolve("databases").resolve(database)))
     }
 
     /** Best effort: ArcadeDB creates/deletes files while we walk, so unreadable or vanished entries are skipped. */
@@ -157,6 +160,9 @@ class ContextEngine(
     }
 
     fun requestScan(projectId: String) { withStoreOrNull { requestScan(it, projectId) } }
+
+    /** The query embedding, or null (no local embedder, or it failed): callers then search by words. */
+    fun queryVector(query: String): FloatArray? = embedder?.queryVector(query)
 
     /** [vectors] = false keeps the BM25 scale (the hint's gate is calibrated on it). The query is embedded outside the store call. */
     fun search(query: String, projectIds: List<String>, limit: Int = 8, vectors: Boolean = true): List<SearchHit>? {
@@ -210,7 +216,7 @@ class ContextEngine(
     private fun release() {
         val l = lease ?: return
         lease = null
-        runCatching { l.host.unregister(DATABASE) }
+        runCatching { l.host.unregister(database) }
         l.close()
     }
 
@@ -230,8 +236,8 @@ class ContextEngine(
         if (h.role != Role.HOST) { hostTermPrepared = false; embedPrepared = false; embedIdleUntil = 0; return }
         synchronized(writerLock) {
             if (closed || lease?.host !== h) return   // closed or released while waiting for the lock
-            h.withStore(DATABASE) { s ->
-            val indexer = Indexer(s, git, cancelled = { closed })
+            h.withStore(database) { s ->
+            val indexer = newIndexer(s) { closed }
             if (!hostTermPrepared) { indexer.rebuildIfStale(SCHEMA_VERSION); hostTermPrepared = true }
             s.documents(ContextSchema.REQUEST).sortedBy { (it["requestedAt"] as Number?)?.toLong() ?: 0L }.forEach { req ->
                 if (closed) return@withStore
