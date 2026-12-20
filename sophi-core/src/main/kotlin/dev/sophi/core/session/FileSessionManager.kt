@@ -41,6 +41,7 @@ class FileSessionManager(private val sessionsDir: Path) : SessionManager {
         // the process's lock on it, so nothing may open the file while a save holds the lock.
         val APPEND_LOCK = Any()
         const val CACHED_SESSIONS = 16
+        const val TURN_SUFFIX = ".turn.json"
     }
 
     /** What each session's file held when this manager last read or wrote it: its size, and the latest version per entry id. */
@@ -208,6 +209,22 @@ class FileSessionManager(private val sessionsDir: Path) : SessionManager {
         synchronized(APPEND_LOCK) { onDisk.remove(sessionId) }
         Files.deleteIfExists(sessionsDir.resolve("$sessionId.jsonl"))
         Files.deleteIfExists(sessionsDir.resolve("$sessionId.meta.json"))
+        Files.deleteIfExists(sessionsDir.resolve("$sessionId$TURN_SUFFIX"))
         sessionsDir.resolve("$sessionId.results").toFile().deleteRecursively() // ResultStore's kept results
+    }
+
+    override fun markTurn(sessionId: String, marker: TurnMarker?) {
+        validateId(sessionId)
+        val file = sessionsDir.resolve("$sessionId$TURN_SUFFIX")
+        if (marker == null) Files.deleteIfExists(file) else atomicWrite(file, json.encodeToString(marker))
+    }
+
+    override fun turnMarkers(): Map<String, TurnMarker> {
+        if (!sessionsDir.exists()) return emptyMap()
+        return sessionsDir.listDirectoryEntries("*$TURN_SUFFIX").mapNotNull { file ->
+            val id = file.fileName.toString().removeSuffix(TURN_SUFFIX)
+            // A file deleted between the listing and the read is a turn that just ended.
+            runCatching { id to json.decodeFromString<TurnMarker>(file.readText()) }.getOrNull()
+        }.toMap()
     }
 }

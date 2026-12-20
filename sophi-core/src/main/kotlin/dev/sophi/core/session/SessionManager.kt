@@ -8,4 +8,8 @@ interface SessionManager {
     fun saveConfigSnapshot(sessionId: String, model: String, systemPrompt: String?) {}
     fun rename(sessionId: String, title: String) {}
     fun delete(sessionId: String) {}
+    /** Writes the running turn's [TurnMarker] for [sessionId], or deletes it when null. See [trackTurn]. */
+    fun markTurn(sessionId: String, marker: TurnMarker?) {}
+    /** Every turn marker on disk, by session id: running turns and interrupted ones. See [interruptedTurns]. */
+    fun turnMarkers(): Map<String, TurnMarker> = emptyMap()
 }
