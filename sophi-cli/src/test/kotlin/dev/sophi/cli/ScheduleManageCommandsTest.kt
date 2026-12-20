@@ -254,4 +254,16 @@ class ScheduleManageCommandsTest : FunSpec({
         handler.handle("/schedule banana", AgentSession(id = "s1"))
         out shouldBe listOf("Usage: /schedule run <task-id>", "Unknown /schedule subcommand: banana  Available: list log run test pause resume remove")
     }
+    test("schedule test says why there was no reading, and looks at the id before building anything") {
+        val home = tempdir().toPath()
+        val store = TaskStore(home.resolve("tasks.json"))
+        store.add(check("gone").copy(cwd = "/no/such/dir"))
+        store.add(ScheduledTask(id = "digest", name = "digest", trigger = Trigger.Manual, mode = TaskMode.Recurring, prompt = "p"))
+        val ok = tempdir().toPath().resolve("settings.json")
+        inHome(ScheduleTestCommand(settingsFile = ok), "--schedule-dir \"$home\" gone").stdout.trim() shouldBe "gone: cwd /no/such/dir is not a directory"
+        // A bad schedule-workdir fails the runtime build: an unknown id or a non-check must be answered before it.
+        val bad = tempdir().toPath().resolve("settings.json").also { java.nio.file.Files.writeString(it, """{"schedule-workdir":"relative/work"}""") }
+        inHome(ScheduleTestCommand(settingsFile = bad), "--schedule-dir \"$home\" nope").let { it.statusCode shouldBe 0; it.stdout.trim() shouldBe "No task found with id nope" }
+        inHome(ScheduleTestCommand(settingsFile = bad), "--schedule-dir \"$home\" digest").stdout.trim() shouldBe "digest is not a check; only checks can be tested"
+    }
 })

@@ -632,4 +632,26 @@ class ScheduleTaskToolTest : FunSpec({
         runBlocking { tool.execute("""{"action":"update","task_id":"$id","mcp_servers":["github-work"]}""") } shouldBe msg
         s.list().single().mcpServers shouldBe null
     }
+    test("always allow saved from an http check create covers only http check creates without grants") {
+        val tool = ScheduleTaskTool(store(), runLog())
+        fun args(extra: String) = """{"action":"create","name":"c","trigger_type":"interval","every_seconds":60,$extra}"""
+        val http = args(""""mode":"check","check_type":"http","target":"http://x.test"""")
+        val always = dev.sophi.core.permissions.PermissionRules.alwaysAllowRules(tool.name, tool.permissionSubjects(http))!!
+        val dir = tempdir().toPath()
+        val rules = dev.sophi.core.permissions.PermissionRules(always, emptyList(), dir.resolve("p.json"), dir.resolve("t.json"), emptySet())
+        fun decide(a: String) = rules.decide(tool.name, tool.permissionSubjects(a))
+        decide(args(""""mode":"check","check_type":"http","target":"http://y.test"""")) shouldBe dev.sophi.core.permissions.Effect.ALLOW
+        decide(args(""""mode":"check","check_type":"command","target":"rm -rf ~"""")) shouldBe null
+        decide(args(""""mode":"recurring","prompt":"p"""")) shouldBe null
+        decide(args(""""mode":"recurring","prompt":"p","tool_grants":["bash"]""")) shouldBe null
+        decide("""{"action":"update","task_id":"t","check_type":"command","target":"x"}""") shouldBe null
+        tool.permissionSubjects("not json") shouldBe null
+    }
+
+    test("a command check with no cwd runs in the creating folder") {
+        val s = store()
+        val dir = tempdir().toPath()
+        create(ScheduleTaskTool(s, runLog(), workingDir = dir), """"check_type":"command","target":"echo 1"""")
+        s.list().single().cwd shouldBe dir.toString()
+    }
 })

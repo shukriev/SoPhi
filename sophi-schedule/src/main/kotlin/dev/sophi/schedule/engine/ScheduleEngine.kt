@@ -472,6 +472,8 @@ class ScheduleEngine(
     private suspend fun runCheck(task: ScheduledTask, mode: TaskMode.Check, startedAtMs: Long, tally: UsageTally): RunRecord {
         val (reading, stopped) = probeCheck(task, mode)
         if (reading == null) return RunRecord(task.id, startedAtMs, System.currentTimeMillis(), stopped!!, "")
+        // ponytail: read here, appended only after the run, so a manual and a scheduled run overlapping can both see a
+        // fresh FIRING and alert twice; take a per-task file lock around read-to-append if duplicate alerts are reported.
         val past = runLog.forTask(task.id)
         val event = alertEvent(past, reading.state, mode.confirmRuns)
         var out = reading.copy(event = event)
@@ -504,12 +506,15 @@ class ScheduleEngine(
         }.let { (it as? LLMResponse.Text)?.content }?.let(::oneLine)?.ifBlank { null }
     } catch (e: CancellationException) { throw e } catch (e: Exception) { null }
 
-    /** Probes once and reports what the run would see, event included; writes and sends nothing. */
-    suspend fun testCheck(taskId: String): CheckReading? {
+    /**
+     * Probes once and reports what the run would see, event included; writes and sends nothing. The reading, or the
+     * outcome (Failed or Skipped) that stopped the probe, as [probeCheck] gives them; null = no such check.
+     */
+    suspend fun testCheck(taskId: String): Pair<CheckReading?, RunOutcome?>? {
         val task = taskStore.get(taskId) ?: return null
         val mode = task.mode as? TaskMode.Check ?: return null
-        val reading = withTimeout(taskTimeoutMs) { probeCheck(task, mode).first } ?: return null
-        return reading.copy(event = alertEvent(runLog.forTask(task.id), reading.state, mode.confirmRuns))
+        val (reading, stopped) = withTimeout(taskTimeoutMs) { probeCheck(task, mode) }
+        return reading?.copy(event = alertEvent(runLog.forTask(task.id), reading.state, mode.confirmRuns)) to stopped
     }
 
     private suspend fun replayChangePlan(task: ScheduledTask, planId: String, startedAtMs: Long): RunRecord {

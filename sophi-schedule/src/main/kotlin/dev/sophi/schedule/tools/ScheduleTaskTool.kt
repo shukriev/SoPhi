@@ -106,6 +106,19 @@ class ScheduleTaskTool(
             ?: return RuleVerdict.LOW_RISK
         return if (args.grantingPower) RuleVerdict.HIGH_RISK else RuleVerdict.LOW_RISK
     }
+    /**
+     * One subject naming what the call can do: `create check http`, `create recurring grants bash`, `update target cwd`.
+     * So "always allow" for one kind of create never covers a command check, another mode, grants or a power-granting update.
+     */
+    override fun permissionSubjects(argumentsJson: String): List<dev.sophi.core.permissions.PermissionSubject>? {
+        val a = runCatching { json.decodeFromString(ManageTaskArgs.serializer(), argumentsJson) }.getOrNull() ?: return null
+        val changed = if (a.action != "update") emptyList() else listOfNotNull(
+            "url".takeIf { a.url != null }, "check_type".takeIf { a.checkType != null }, "target".takeIf { a.target != null },
+            "pattern".takeIf { a.pattern != null }, "cwd".takeIf { a.cwd != null }, "runbook".takeIf { a.runbook != null })
+        val grants = a.toolGrants?.takeIf { it.isNotEmpty() }?.sorted()?.let { "grants " + it.joinToString(" ") }
+        val words = listOfNotNull(a.action, a.mode.takeIf { a.action == "create" }, a.checkType.takeIf { a.action == "create" }) + changed + listOfNotNull(grants)
+        return listOf(dev.sophi.core.permissions.PermissionSubject(words.joinToString(" ") { oneLine(it) }))
+    }
     override val description =
         "Create, list, update, pause, resume, or remove a scheduled or goal-based background task, " +
             "and inspect its run history (outcome + duration of each past run). " +
@@ -219,7 +232,8 @@ class ScheduleTaskTool(
         if (args.mode != "check" && args.hasCheckFields) return "Error: check_type, target, pattern, alert_when, confirm_runs, cwd, alert_via, explain, runbook are for mode=check only"
         if (args.mode == "check" && !args.toolGrants.isNullOrEmpty()) return NO_CHECK_GRANTS
         if (args.mode == "check" && args.mcpServers != null) return NO_CHECK_MCP
-        val cwd = if (args.mode == "check") args.cwd?.let { checkCwd(it) } else null
+        // A command check with no cwd runs where it was made, so a chat `/schedule run` and the scheduler read the same.
+        val cwd = if (args.mode == "check") args.cwd?.let { checkCwd(it) } ?: workingDir.toString().takeIf { args.checkType == "command" } else null
         val prompt = args.prompt ?: (if (args.mode == "watch") "Watch ${args.url} for changes" else null)
             ?: (if (args.mode == "check") "Check ${oneLine(args.target.orEmpty()).take(200)}" else null)
             ?: return "Error: 'prompt' is required for action=create"

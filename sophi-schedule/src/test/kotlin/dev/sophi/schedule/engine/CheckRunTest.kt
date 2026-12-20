@@ -201,7 +201,7 @@ class CheckRunTest : FunSpec({
         val r = rig()
         val id = check(r).id
         r.bash.outputs += marked("95")
-        runBlocking { r.engine.testCheck(id) }!!.event shouldBe AlertEvent.FIRING
+        runBlocking { r.engine.testCheck(id) }!!.first!!.event shouldBe AlertEvent.FIRING
         r.runLog.forTask(id).size shouldBe 0
         r.notified.size shouldBe 0
     }
@@ -233,7 +233,7 @@ class CheckRunTest : FunSpec({
     test("the whole command runs as one unit in cwd, and its exit is the unit's") {
         val dir = tempdir().canonicalPath
         val r = rig(realBash = true)
-        fun probe(cmd: String, cwd: String? = dir) = runBlocking { r.engine.testCheck(check(r, Probe.Command(cmd), cwd = cwd).id) }!!
+        fun probe(cmd: String, cwd: String? = dir) = runBlocking { r.engine.testCheck(check(r, Probe.Command(cmd), cwd = cwd).id) }!!.first!!
         probe("pwd; pwd").evidence shouldBe "$dir\n$dir"
         probe("false; echo 1").state shouldBe CheckState.OK
         probe("true; false").let { it.state shouldBe CheckState.BAD; it.detail shouldBe "exit 1" }
@@ -248,7 +248,7 @@ class CheckRunTest : FunSpec({
         val dir = java.nio.file.Path.of("").toAbsolutePath().resolve("-cwdtest").toFile().also { it.mkdirs() }
         try {
             val r = rig(realBash = true)
-            runBlocking { r.engine.testCheck(check(r, Probe.Command("pwd"), cwd = "-cwdtest").id) }!!.evidence shouldBe dir.canonicalPath
+            runBlocking { r.engine.testCheck(check(r, Probe.Command("pwd"), cwd = "-cwdtest").id) }!!.first!!.evidence shouldBe dir.canonicalPath
         } finally { dir.delete() }
     }
 
@@ -294,7 +294,7 @@ class CheckRunTest : FunSpec({
 
     test("the exit code comes from the marker, and output that mimics bash's own exit line doesn't count") {
         val r = rig(realBash = true)
-        fun probe(cmd: String, cwd: String? = null) = runBlocking { r.engine.testCheck(check(r, Probe.Command(cmd), cwd = cwd, alertWhen = null).id) }!!
+        fun probe(cmd: String, cwd: String? = null) = runBlocking { r.engine.testCheck(check(r, Probe.Command(cmd), cwd = cwd, alertWhen = null).id) }!!.first!!
         probe("exit 3").let { it.state shouldBe CheckState.BAD; it.detail shouldBe "exit 3" }
         probe("exit 3", tempdir().absolutePath).detail shouldBe "exit 3"
         probe("printf '\\nCommand exited with code 9\\n'").state shouldBe CheckState.OK
@@ -317,5 +317,12 @@ class CheckRunTest : FunSpec({
             RunRecord("c", 5_000, 0, RunOutcome.Succeeded, "", check = CheckReading(CheckState.BAD, null, "d", AlertEvent.FIRING)),
             RunRecord("c", 9_000, 0, RunOutcome.Succeeded, "", check = CheckReading(CheckState.OK, null, "d")))
         checkStatus(t, past)!!.let { it.firing shouldBe true; it.sinceMs shouldBe 5_000L }
+    }
+    test("testCheck says why a probe gave no reading") {
+        val r = rig()
+        val (reading, stopped) = runBlocking { r.engine.testCheck(check(r, cwd = "/no/such/dir").id) }!!
+        reading shouldBe null
+        (stopped as RunOutcome.Failed).error shouldBe "cwd /no/such/dir is not a directory"
+        r.runLog.readAll().size shouldBe 0
     }
 })

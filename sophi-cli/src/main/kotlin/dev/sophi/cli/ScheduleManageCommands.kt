@@ -73,13 +73,20 @@ internal suspend fun scheduleRun(engine: ScheduleEngine, store: TaskStore, id: S
     return engine.runNow(id)?.let { scheduleRunLines(task, it) } ?: listOf("No task found with id ${oneLine(id)}")
 }
 
+/** Why [id] can't be tested (no such task, or not a check); null = it can. */
+internal fun notTestable(store: TaskStore, id: String): String? {
+    val task = store.get(id) ?: return "No task found with id ${oneLine(id)}"
+    return if (task.mode !is TaskMode.Check) "${oneLine(id)} is not a check; only checks can be tested" else null
+}
+
 /** Probes check [id] once; writes and sends nothing. */
 internal suspend fun scheduleTest(engine: ScheduleEngine, store: TaskStore, id: String): String {
-    val task = store.get(id) ?: return "No task found with id ${oneLine(id)}"
-    if (task.mode !is TaskMode.Check) return "${oneLine(id)} is not a check; only checks can be tested"
-    return try {
-        engine.testCheck(id)?.let(::scheduleTestLine) ?: "${oneLine(id)}: the probe gave no reading (sophi schedule run ${oneLine(id)} logs why)"
-    } catch (e: TimeoutCancellationException) { "${oneLine(id)}: the probe timed out" }
+    notTestable(store, id)?.let { return it }
+    val (reading, stopped) = try { engine.testCheck(id) } catch (e: TimeoutCancellationException) { return "${oneLine(id)}: the probe timed out" }
+        ?: return "No task found with id ${oneLine(id)}"
+    if (reading != null) return scheduleTestLine(reading)
+    val why = (stopped as? RunOutcome.Failed)?.error ?: (stopped as? RunOutcome.Skipped)?.reason ?: "the probe gave no reading"
+    return "${oneLine(id)}: ${oneLine(why)}"
 }
 
 class ScheduleRunCommand(
@@ -114,6 +121,8 @@ class ScheduleTestCommand(private val settingsFile: Path = DEFAULT_SETTINGS_FILE
     override fun run() = runBlocking {
         val warn = { m: String -> echo(oneLine(m), err = true) }
         val home = Path.of(scheduleDirStr)
+        // Before building a runtime: a typo or a non-check needs none.
+        notTestable(TaskStore(home.resolve("tasks.json")), id)?.let { return@runBlocking echo(it) }
         val saved = CliSettingsStore(settingsFile, onWarning = warn).saved()
         val sophi = Path.of(System.getProperty("user.home"), ".sophi")
         val (engine) = buildScheduleEngine(

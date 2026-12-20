@@ -12,8 +12,8 @@ bar:┃|t: confirm_runs: 2
 bar:┃|t: alert_via: ["discord"]
 bar:┃
 bar:┃|t: |key: A |t: Allow once
-bar:┃|t: |key: B |t: Allow for this session  |f:allows manage_scheduled_task (any call) until sophi exits
-bar:┃|t: |key: C |t: Always allow  |f:saves manage_scheduled_task (any call) to .sophi/permissions.json
+bar:┃|t: |key: B |t: Allow for this session  |f:allows manage_scheduled_task create check http until sophi exits
+bar:┃|t: |key: C |t: Always allow  |f:saves manage_scheduled_task create check http to .sophi/permissions.json
 bar:┃|t: |key: D |t: Deny
 bar:┃
 t:  |f:Press A to D · Enter or Esc denies
