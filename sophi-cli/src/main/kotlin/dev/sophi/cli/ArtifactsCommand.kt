@@ -17,6 +17,7 @@ import dev.sophi.artifacts.export.fileBase
 import dev.sophi.artifacts.export.freeFile
 import dev.sophi.artifacts.export.standaloneHtml
 import dev.sophi.artifacts.export.toMermaid
+import dev.sophi.artifacts.export.toPptx
 import dev.sophi.artifacts.kinds.Kinds
 import com.github.ajalt.clikt.parameters.options.required
 import java.nio.file.Files
@@ -181,7 +182,7 @@ class ArtifactsBuildCommand(
     }
 }
 
-private val EXPORTS = mapOf(Kind.DIAGRAM to listOf("mermaid", "html"), Kind.DECK to listOf("html"), Kind.PAGE to listOf("html"))
+private val EXPORTS = mapOf(Kind.DIAGRAM to listOf("mermaid", "html"), Kind.DECK to listOf("html", "pptx"), Kind.PAGE to listOf("html"))
 private val EXTENSIONS = mapOf("mermaid" to "mmd", "html" to "html", "pptx" to "pptx")
 
 class ArtifactsExportCommand : CliktCommand(name = "export", help = "Save an artifact as a file: Mermaid (diagram), a standalone HTML file, or PowerPoint (deck)") {
@@ -209,6 +210,15 @@ class ArtifactsExportCommand : CliktCommand(name = "export", help = "Save an art
                         .mapNotNull { d -> store.latest(d)?.let { d to it.source } }.toMap()
                 } else emptyMap()
                 Files.writeString(file, standaloneHtml(meta, v, diagrams))
+            }
+            "pptx" -> {
+                val deck = Kinds.deck(v.source)
+                val diagrams = deck.slides.mapNotNull { it.diagram }.distinct()
+                    .mapNotNull { d -> store.latest(d)?.let { d to Kinds.diagram(it.source) } }.toMap()
+                if (deck.slides.any { it.layout == "diagram" }) {
+                    echo("Diagram slides list their boxes here; for the pictures, export from the page (sophi artifacts open $id).")
+                }
+                toPptx(deck, emptyMap(), file, diagrams)
             }
         }
         echo("Saved $file")

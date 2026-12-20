@@ -245,4 +245,26 @@ class ArtifactServerTest : FunSpec({
         postBytes(url, ByteArray(MAX_EXPORT_BYTES + 1), r.origin, "image/svg+xml").statusCode() shouldBe 413
         Files.list(out).use { it.count() } shouldBe 0L
     }
+
+    test("a PowerPoint export takes the page's diagram pictures as JSON") {
+        val store = ArtifactStore(tempdir().toPath())
+        val out = tempdir().toPath()
+        val h = ArtifactServer.ensure(store, exportDir = out).also { handles += it }
+        val r = Rig(store, h)
+        val d = store.create(Kind.DIAGRAM, "F", "s1", flow, Author.SOPHI).id
+        val deck = """{"theme":"light","slides":[{"id":"s1","layout":"diagram","title":"Arch","diagram":"$d"}]}"""
+        val id = store.create(Kind.DECK, "Pitch", "s1", deck, Author.SOPHI).id
+        val img = java.io.ByteArrayOutputStream().also {
+            javax.imageio.ImageIO.write(java.awt.image.BufferedImage(40, 20, java.awt.image.BufferedImage.TYPE_INT_RGB), "png", it)
+        }.toByteArray()
+        val url = "${r.origin}/api/$id/export?format=pptx&t=${h.token}"
+        val b64 = java.util.Base64.getEncoder().encodeToString(img)
+        post(url, """{"pngs":{"$d":"$b64"}}""", r.origin).statusCode() shouldBe 200
+        val ppt = Files.newInputStream(out.resolve("Pitch.pptx")).use { org.apache.poi.xslf.usermodel.XMLSlideShow(it) }
+        ppt.slides[0].shapes.filterIsInstance<org.apache.poi.xslf.usermodel.XSLFPictureShape>().size shouldBe 1
+        post(url, """{"pngs":{"$d":"bm90IGEgcG5n"}}""", r.origin).statusCode() shouldBe 422
+        post(url, """{"pngs":{}}""", r.origin, "text/plain").statusCode() shouldBe 403
+        val diagramUrl = "${r.origin}/api/$d/export?format=pptx&t=${h.token}"
+        post(diagramUrl, """{"pngs":{}}""", r.origin).statusCode() shouldBe 400
+    }
 })

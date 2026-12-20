@@ -31,6 +31,7 @@ import java.nio.file.StandardOpenOption
 import dev.sophi.artifacts.export.downloadsDir
 import dev.sophi.artifacts.export.fileBase
 import dev.sophi.artifacts.export.freeFile
+import dev.sophi.artifacts.export.toPptx
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
 import java.security.MessageDigest
@@ -86,7 +87,9 @@ const val MAX_POST_BYTES = 1024 * 1024
 const val MAX_EXPORT_BYTES = 20 * 1024 * 1024
 
 /** What the page may export, and the content type each comes as. */
-private val EXPORT_TYPES = mapOf("svg" to "image/svg+xml", "png" to "image/png")
+private val EXPORT_TYPES = mapOf("svg" to "image/svg+xml", "png" to "image/png", "pptx" to "application/json")
+
+private val PNG_MAGIC = byteArrayOf(0x89.toByte(), 'P'.code.toByte(), 'N'.code.toByte(), 'G'.code.toByte())
 
 /** Files under `artifacts/web/` the server hands out at `/static/<name>`; nothing else. */
 val STATIC_FILES: Map<String, String> = mapOf(
@@ -294,8 +297,40 @@ private class Routes(private val store: ArtifactStore, private val port: Int, pr
             return send(ex, 413, "too large")
         }
         val meta = store.get(artifactId) ?: return send(ex, 404, "not found")
-        val file = saveExport(meta, format!!) { Files.write(it, bytes, StandardOpenOption.CREATE_NEW) }
+        if ((format == "pptx") != (meta.kind == Kind.DECK)) return send(ex, 400, "a ${meta.kind.wire} doesn't export as $format")
+        val file = if (format == "pptx") {
+            pptx(ex, meta, bytes) ?: return
+        } else {
+            saveExport(meta, format!!) { Files.write(it, bytes, StandardOpenOption.CREATE_NEW) }
+        }
         send(ex, 200, buildJsonObject { put("saved", file.toString()) }.toString(), "application/json")
+    }
+
+    /** A deck as PowerPoint, with `{"pngs": {"<diagram id>": "<base64 PNG>"}}` from the page for its diagram slides. */
+    private fun pptx(ex: HttpExchange, meta: ArtifactMeta, body: ByteArray): Path? {
+        fun problem(text: String): Path? {
+            send(ex, 422, buildJsonObject { put("problems", JsonArray(listOf(JsonPrimitive(text)))) }.toString(), "application/json")
+            return null
+        }
+        val deck = Kinds.deck(store.latest(meta.id)?.source ?: return problem("not found"))
+        val pngs = runCatching { Json.parseToJsonElement(body.decodeToString()).jsonObject["pngs"]?.jsonObject.orEmpty() }
+            .getOrElse { return problem("bad JSON") }
+            .mapValues { (id, v) ->
+                val png = runCatching { Base64.getDecoder().decode((v as JsonPrimitive).content) }.getOrNull()
+                if (png == null || !png.copyOf(4).contentEquals(PNG_MAGIC)) return problem("the picture for $id is not a PNG")
+                png
+            }
+        val ids = deck.slides.mapNotNull { it.diagram }.toSet()
+        val diagrams = ids.mapNotNull { id -> store.latest(id)?.let { id to Kinds.diagram(it.source) } }.toMap()
+        return saveExport(meta, "pptx") { target ->
+            val tmp = Files.createTempFile(exportDir, ".sophi-", ".pptx")
+            try {
+                toPptx(deck, pngs.filterKeys { it in ids }, tmp, diagrams)
+                Files.move(tmp, target)
+            } finally {
+                Files.deleteIfExists(tmp)
+            }
+        }
     }
 
     /** Writes into a free name in the export folder; a name taken meanwhile tries the next one. */

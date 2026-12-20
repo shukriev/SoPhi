@@ -8,6 +8,7 @@ import dev.sophi.artifacts.Kind
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldMatch
 import kotlinx.serialization.json.Json
@@ -128,5 +129,17 @@ class ArtifactsCommandTest : FunSpec({
         exportCmd().test("export --root \"${store.root}\" $id --format mermaid --out \"${tempdir()}/x.mmd\"").let {
             it.statusCode shouldBe 1; it.output shouldBe "A page exports as: html.\n"
         }
+    }
+
+    test("export of a deck as pptx lists the diagram's boxes and says the pictures come from the page") {
+        val store = ArtifactStore(tempdir().toPath())
+        val d = store.create(Kind.DIAGRAM, "Flow", null, flow, Author.SOPHI).id
+        val id = store.create(Kind.DECK, "Pitch", null, """{"theme":"light","slides":[{"id":"s1","layout":"diagram","title":"T","diagram":"$d"}]}""", Author.SOPHI).id
+        val file = tempdir().toPath().resolve("p.pptx")
+        exportCmd().test("export --root \"${store.root}\" $id --format pptx --out \"$file\"").let {
+            it.statusCode shouldBe 0
+            it.output shouldBe "Diagram slides list their boxes here; for the pictures, export from the page (sophi artifacts open $id).\nSaved $file\n"
+        }
+        java.nio.file.Files.size(file) shouldNotBe 0L
     }
 })
