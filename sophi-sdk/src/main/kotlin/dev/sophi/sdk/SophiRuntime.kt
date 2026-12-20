@@ -113,6 +113,8 @@ public class SophiRuntime @InternalSophiApi internal constructor(
     private val runbookService: RunbookService? = null,
     /** Null unless [RuntimeBuilder.reports] was called. */
     @property:ExperimentalSophiApi public val reportStore: dev.sophi.core.reports.ReportStore? = null,
+    /** Closed by [close] when [RuntimeBuilder.knowledge] was given `owned = true`. */
+    private val knowledgeBase: dev.sophi.context.KnowledgeBase? = null,
 ) {
     /** The model and prompt turns run with; [switchModel] changes the model. */
     @Volatile public var config: AgentConfig = config
@@ -149,6 +151,7 @@ public class SophiRuntime @InternalSophiApi internal constructor(
         mcpClientManager?.close()
         memoryPlugin?.close()
         contextEngine?.close()
+        knowledgeBase?.close()
         jobs?.close()
         bashSandbox?.close()
     }

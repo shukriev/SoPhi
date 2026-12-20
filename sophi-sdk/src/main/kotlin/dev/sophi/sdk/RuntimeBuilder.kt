@@ -167,6 +167,7 @@ public class RuntimeBuilder {
     private var auditSink: AuditSink? = null
     private var permissionRules: dev.sophi.core.permissions.PermissionRules? = null
     private var contextConfig: Triple<ContextEngine, ProjectOf, Boolean>? = null
+    private var knowledgeConfig: Triple<dev.sophi.context.KnowledgeBase, dev.sophi.context.tools.StoresOf, Boolean>? = null
     private var subagentDelegationEnabled: Boolean = false
     private var subagentWorktrees: Boolean = false
     private var subagentBackgroundPolicy: ConfirmationPolicy = ConfirmationPolicy.DENY_ALL
@@ -186,6 +187,13 @@ public class RuntimeBuilder {
      */
     public fun context(engine: ContextEngine, owned: Boolean = true, project: ProjectOf): RuntimeBuilder =
         apply { contextConfig = Triple(engine, project, owned) }
+
+    /**
+     * Gives the agent `search_knowledge` over named knowledge stores (roadmap C2). [stores] returns the stores a
+     * session may search (a CLI `--kb`, a companion Mode). With [owned] the runtime closes [kb] on [SophiRuntime.close].
+     */
+    public fun knowledge(kb: dev.sophi.context.KnowledgeBase, owned: Boolean = true, stores: dev.sophi.context.tools.StoresOf): RuntimeBuilder =
+        apply { knowledgeConfig = Triple(kb, stores, owned) }
 
     public fun plugin(p: SophiPlugin): RuntimeBuilder = apply { plugins.add(p) }
     public fun confirmationPolicy(policy: ConfirmationPolicy): RuntimeBuilder = apply { confirmationPolicy = policy }
@@ -487,6 +495,7 @@ public class RuntimeBuilder {
                 globalInstructions = contextGlobalInstructions))
             plugins.add(HintPlugin(engine, project, budget, HintGate(), knob("SOPHI_CONTEXT_HINT", "gated", "always", "off")))
         }
+        knowledgeConfig?.let { (kb, stores, _) -> registry.register(dev.sophi.context.tools.searchKnowledgeTool(kb, stores = stores)) }
         userAsker?.let { registry.register(dev.sophi.core.tools.AskUserTool(it)) }
         if (codeModeEnabled) registry.register(dev.sophi.core.tools.CodeModeTool())
         desktop?.let { d -> dev.sophi.core.tools.desktopTools(d, builtinToolsConfig?.root ?: Path.of("").toAbsolutePath()).forEach { registry.register(it) } }
@@ -705,6 +714,7 @@ public class RuntimeBuilder {
             deferOver, checkpointStore, auditSink, permissionRules, bashSandbox, metered, jobs,
             credentialStore.takeIf { mcpClientManager == null }, oauth, planFirstSettings, subagents, guardian,
             runbookService, reportStore,
+            knowledgeConfig?.takeIf { it.third }?.first,
         ).also { built = it }
     }
 }
