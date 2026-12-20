@@ -72,4 +72,13 @@ class FixturesTest : FunSpec({
         System.out.flush()
         Thread.sleep(Long.MAX_VALUE)
     }
+
+    // Hand check (A6 Task 4): SOPHI_ARTIFACTS_EXPORT_DIR=<dir> mvn -o -pl sophi-artifacts test -Dtest=FixturesTest
+    // writes the budget fixture as budget.xlsx and budget.csv, to open in Excel, Numbers and LibreOffice.
+    test("write sheet exports for a hand check").config(enabled = System.getenv("SOPHI_ARTIFACTS_EXPORT_DIR") != null) {
+        val dir = java.nio.file.Path.of(System.getenv("SOPHI_ARTIFACTS_EXPORT_DIR"))
+        val sheet = Kinds.sheet((Kinds.check(Kind.SHEET, JsonPrimitive(fixture("budget.json"))) { false } as Checked.Ok).canonical)
+        dev.sophi.artifacts.export.toXlsx(sheet, dir.resolve("budget.xlsx"))
+        Files.write(dir.resolve("budget.csv"), dev.sophi.artifacts.export.toCsv(sheet))
+    }
 })

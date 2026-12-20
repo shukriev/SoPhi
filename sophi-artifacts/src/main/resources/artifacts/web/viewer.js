@@ -171,11 +171,15 @@ function exportsFor(kind) {
     if (kind === 'deck') await ex.printDeck(shown(), loadSource); else ex.printDiagram();
   }];
   if (kind === 'deck') return [pdf, ['PowerPoint', () => saveDeckPptx(shown())]];
-  if (kind === 'sheet') return [];
+  if (kind === 'sheet') return [['CSV', () => saveExport('csv', 'application/json', '{}')], ['Excel', () => saveExport('xlsx', 'application/json', '{}')]];
   if (kind === 'chart') {
+    // A chart whose data moved has nothing to draw: say so rather than save nothing.
+    const drawn = (make) => async () => {
+      try { await make(await import('./export.js')); } catch (e) { toolbar.note(`Not saved: ${e.message}`, 0); }
+    };
     return [
-      ['SVG', async () => { const ex = await import('./export.js'); await saveExport('svg', 'image/svg+xml', (await ex.chartSvg(shown(), loadSource)).text); }],
-      ['PNG', async () => { const ex = await import('./export.js'); await saveExport('png', 'image/png', await ex.chartPng(shown(), loadSource)); }],
+      ['SVG', drawn(async (ex) => saveExport('svg', 'image/svg+xml', (await ex.chartSvg(shown(), loadSource)).text))],
+      ['PNG', drawn(async (ex) => saveExport('png', 'image/png', await ex.chartPng(shown(), loadSource)))],
     ];
   }
   return [

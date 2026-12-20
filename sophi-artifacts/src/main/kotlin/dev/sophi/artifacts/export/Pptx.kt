@@ -44,16 +44,20 @@ internal fun fitSize(lines: List<String>, box: Rectangle2D, start: Double): Doub
     return generateSequence(start) { it - 2 }.takeWhile { it >= MIN_PT }.firstOrNull { height(it) <= box.height - 10 } ?: MIN_PT
 }
 
+/** POI logs through log4j-api; with no log4j behind it, it would print a warning on every first export. */
+internal fun quietPoiLogging() {
+    if (System.getProperty("log4j2.loggerContextFactory") == null) {
+        System.setProperty("log4j2.loggerContextFactory", "org.apache.logging.log4j.simple.SimpleLoggerContextFactory")
+    }
+}
+
 /**
  * Writes [deck] as a PowerPoint file. A diagram or chart slide shows its picture from [diagramPngs] (by artifact id, made
  * by the page), else a
  * list of the boxes in [diagrams], else a line saying it isn't available. Notes go into the speaker notes.
  */
 fun toPptx(deck: Deck, diagramPngs: Map<String, ByteArray>, out: Path, diagrams: Map<String, Diagram> = emptyMap()) {
-    // POI logs through log4j-api; with no log4j behind it, it would print a warning on every first export.
-    if (System.getProperty("log4j2.loggerContextFactory") == null) {
-        System.setProperty("log4j2.loggerContextFactory", "org.apache.logging.log4j.simple.SimpleLoggerContextFactory")
-    }
+    quietPoiLogging()
     XMLSlideShow().use { ppt ->
         ppt.pageSize = Dimension(W.toInt(), H.toInt())
         val master = ppt.slideMasters.first()

@@ -71,10 +71,9 @@ private const val KINDS_HELP =
         "\"label\":\"DB\",\"shape\":\"cylinder\"}], edges [{\"from\":\"api\",\"to\":\"db\"}], groups [{\"id\":\"cloud\"," +
         "\"label\":\"Cloud\",\"nodes\":[\"api\",\"db\"]}]; a node sits in one group. " +
         "mindmap: ideas around one root. deck: slides; set theme (light or dark) as asked; a diagram slide uses the id " +
-        "returned by an earlier artifact_create. sheet: a table; rows hold cell text, one per column; a formula starts " +
-        "with =, e.g. =SUM(B2:B9) or =B2*C2 (row 1 is the column names, data starts at row 2; SUM AVERAGE MIN MAX " +
-        "COUNT COUNTA ROUND IF ABS). chart: bar, line, area, pie or scatter, from a sheet (sheet id, x and series " +
-        "column names) or inline data; a deck chart slide uses the chart id. page: free HTML when nothing else fits (no network)."
+        "returned by an earlier artifact_create. sheet: rows of cell text, one per column; formulas like =SUM(B2:B9) " +
+        "or =B2*C2 (row 1 is the column names; SUM AVERAGE MIN MAX COUNT COUNTA ROUND IF ABS). chart: from a sheet " +
+        "(sheet id; x and series are its column names) or inline data. page: free HTML when nothing else fits (no network)."
 
 // Kept short: every request carries these schemas (ToolPrefixSizeTest). Kinds.check enforces the limits and its
 // errors teach the rest.
@@ -110,8 +109,7 @@ private const val SHEET_SCHEMA = """{"type":"object","properties":{
 
 private const val CHART_SCHEMA = """{"type":"object","properties":{
   "type":{"type":"string","enum":["bar","line","area","pie","scatter"]},"title":{"type":"string"},
-  "sheet":{"type":"string","description":"sheet id"},"x":{"type":"string","description":"label column"},
-  "series":{"type":"array","items":{"type":"string"},"description":"value columns"},
+  "sheet":{"type":"string"},"x":{"type":"string"},"series":{"type":"array","items":{"type":"string"}},
   "data":{"type":"object","properties":{"labels":{"type":"array","items":{"type":"string"}},
     "series":{"type":"array","items":{"type":"object","properties":{"name":{"type":"string"},"values":{"type":"array","items":{"type":"number"}}}}}}},
   "stacked":{"type":"boolean"}},"required":["type"]}"""

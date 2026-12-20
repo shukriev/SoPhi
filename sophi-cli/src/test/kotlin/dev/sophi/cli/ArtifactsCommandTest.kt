@@ -142,4 +142,19 @@ class ArtifactsCommandTest : FunSpec({
         }
         java.nio.file.Files.size(file) shouldNotBe 0L
     }
+
+    test("a sheet exports as csv and xlsx; a chart says it exports from the page") {
+        val store = ArtifactStore(tempdir().toPath())
+        val id = store.create(Kind.SHEET, "Budget", null, """{"columns":[{"name":"A"}],"rows":[["=1+1"]]}""", Author.SOPHI).id
+        val out = tempdir().toPath()
+        exportCmd().test("export --root \"${store.root}\" $id --format csv --out \"${out.resolve("b.csv")}\"").statusCode shouldBe 0
+        java.nio.file.Files.readString(out.resolve("b.csv")) shouldBe "\uFEFFA\r\n2\r\n"
+        exportCmd().test("export --root \"${store.root}\" $id --format xlsx --out \"${out.resolve("b.xlsx")}\"").statusCode shouldBe 0
+        java.nio.file.Files.size(out.resolve("b.xlsx")) shouldNotBe 0L
+        val chart = store.create(Kind.CHART, "C", null, """{"type":"bar","sheet":"$id","x":"A","series":["A"]}""", Author.SOPHI).id
+        exportCmd().test("export --root \"${store.root}\" $chart --format csv --out \"${out.resolve("c.csv")}\"").let {
+            it.statusCode shouldBe 1
+            it.output shouldBe "A chart exports as SVG or PNG from the page: sophi artifacts open $chart, then Export.\n"
+        }
+    }
 })

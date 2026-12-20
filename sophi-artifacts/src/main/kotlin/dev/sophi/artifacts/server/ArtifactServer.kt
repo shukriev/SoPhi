@@ -31,7 +31,9 @@ import java.nio.file.StandardOpenOption
 import dev.sophi.artifacts.export.downloadsDir
 import dev.sophi.artifacts.export.fileBase
 import dev.sophi.artifacts.export.freeFile
+import dev.sophi.artifacts.export.toCsv
 import dev.sophi.artifacts.export.toPptx
+import dev.sophi.artifacts.export.toXlsx
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
 import java.security.MessageDigest
@@ -87,7 +89,9 @@ const val MAX_POST_BYTES = 1024 * 1024
 const val MAX_EXPORT_BYTES = 20 * 1024 * 1024
 
 /** What the page may export, and the content type each comes as. */
-private val EXPORT_TYPES = mapOf("svg" to "image/svg+xml", "png" to "image/png", "pptx" to "application/json")
+private val EXPORT_TYPES = mapOf(
+    "svg" to "image/svg+xml", "png" to "image/png", "pptx" to "application/json", "csv" to "application/json", "xlsx" to "application/json",
+)
 
 private val PNG_MAGIC = byteArrayOf(0x89.toByte(), 'P'.code.toByte(), 'N'.code.toByte(), 'G'.code.toByte())
 
@@ -301,10 +305,23 @@ private class Routes(private val store: ArtifactStore, private val port: Int, pr
             return send(ex, 413, "too large")
         }
         val meta = store.get(artifactId) ?: return send(ex, 404, "not found")
-        val can = when (meta.kind) { Kind.DECK -> setOf("pptx"); Kind.DIAGRAM, Kind.CHART -> setOf("svg", "png"); else -> emptySet() }
+        val can = when (meta.kind) {
+            Kind.DECK -> setOf("pptx")
+            Kind.DIAGRAM, Kind.CHART -> setOf("svg", "png")
+            Kind.SHEET -> setOf("csv", "xlsx")
+            Kind.PAGE -> emptySet()
+        }
         if (format !in can) return send(ex, 400, "a ${meta.kind.wire} doesn't export as $format")
         val file = if (format == "pptx") {
             pptx(ex, meta, bytes) ?: return
+        } else if (meta.kind == Kind.SHEET) {
+            // Made here from the saved sheet; the page sends nothing but the ask.
+            val sheet = Kinds.sheet(store.latest(meta.id)?.source ?: return send(ex, 404, "not found"))
+            if (format == "csv") saveExport(meta, "csv") { Files.write(it, toCsv(sheet), StandardOpenOption.CREATE_NEW) }
+            else saveExport(meta, "xlsx") { target ->
+                val tmp = Files.createTempFile(exportDir, ".sophi-", ".xlsx")
+                try { toXlsx(sheet, tmp); Files.move(tmp, target) } finally { Files.deleteIfExists(tmp) }
+            }
         } else {
             saveExport(meta, format!!) { Files.write(it, bytes, StandardOpenOption.CREATE_NEW) }
         }

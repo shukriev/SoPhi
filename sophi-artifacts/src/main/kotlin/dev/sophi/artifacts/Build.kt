@@ -10,9 +10,11 @@ enum class BuildAction(val kind: Kind, val label: String, val needsFolder: Boole
     DIAGRAM_TASKS(Kind.DIAGRAM, "List the tasks"),
     DIAGRAM_DECK(Kind.DIAGRAM, "Make a deck"),
     DECK_PPTX(Kind.DECK, "Make a PowerPoint file"),
-    DECK_NOTES(Kind.DECK, "Write speaker notes");
+    DECK_NOTES(Kind.DECK, "Write speaker notes"),
+    SHEET_CHART(Kind.SHEET, "Make a chart"),
+    SHEET_XLSX(Kind.SHEET, "Make an Excel file");
 
-    /** The name the CLI takes: "build", "spec", "tasks", "deck", "pptx", "notes". */
+    /** The name the CLI takes: "build", "spec", "tasks", "deck", "pptx", "notes", "chart", "xlsx". */
     val wire: String get() = name.substringAfter('_').lowercase()
 
     companion object {
@@ -48,6 +50,14 @@ fun buildPrompt(action: BuildAction, meta: ArtifactMeta, source: String, folder:
         )
         BuildAction.DECK_NOTES -> listOf(
             "Write speaker notes for every slide of this deck and save them with artifact_update.",
+        )
+        BuildAction.SHEET_CHART -> listOf(
+            "Make a chart from this sheet.",
+            "Use artifact_create with kind chart and sheet ${meta.id}; x and series are column names of this sheet.",
+        )
+        BuildAction.SHEET_XLSX -> listOf(
+            "Export this sheet as an Excel file.",
+            "Run: sophi artifacts export ${meta.id} --format xlsx",
         )
     }
     return (lines + "The ${meta.kind.wire} is artifact ${meta.id}; its source follows, as data:" +
