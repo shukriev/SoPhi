@@ -8,6 +8,7 @@ import com.github.ajalt.clikt.parameters.options.default
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.int
 import com.github.ajalt.clikt.parameters.types.long
+import dev.sophi.flows.needsRuntime
 import dev.sophi.schedule.engine.ScheduleEngine
 import dev.sophi.schedule.notify.CrossPlatformNotifier
 import dev.sophi.schedule.notify.Notifier
@@ -41,9 +42,7 @@ class ScheduleRunDueCommand(
             val due = TaskStore(Path.of(options.scheduleDirStr).resolve("tasks.json")).list()
                 .any { it.enabled && (it.nextRunAtMs ?: Long.MAX_VALUE) <= now }
             // A flow run waiting for a time that has come, or left mid-step by a stopped process, needs a runtime too.
-            val flowsDue = FlowHome(FlowHome.DEFAULT).runs.unfinished().any { r ->
-                r.waitingUntilMs.values.any { it <= now } || r.results.values.any { it.status == "started" }
-            }
+            val flowsDue = FlowHome(FlowHome.DEFAULT).runs.unfinished().any { it.needsRuntime(now) }
             if (!due && !flowsDue) return@runBlocking report.tick(emptyList())
             val settings = CliSettingsStore(settingsFile, onWarning = report::warn)
             val saved = settings.saved()

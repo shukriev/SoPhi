@@ -38,4 +38,13 @@ class RunStoreTest : FunSpec({
         s.list("art-00000001").map { it.id } shouldBe listOf("run-00000003", "run-00000001")
         s.unfinished().map { it.id } shouldBe listOf("run-00000002", "run-00000001")
     }
+
+    test("a run needs a runtime when its wait is over or a step was cut off, not while it waits on a timer") {
+        val waiting = run("run-00000001", status = RunStatus.WAITING_FOR_TIME)
+            .copy(results = mapOf("w" to StepOutcome("started")), waitingUntilMs = mapOf("w" to 5_000L))
+        waiting.needsRuntime(now = 4_999) shouldBe false
+        waiting.needsRuntime(now = 5_000) shouldBe true
+        run("run-00000002").copy(results = mapOf("a" to StepOutcome("started"))).needsRuntime(now = 0) shouldBe true
+        run("run-00000003", status = RunStatus.WAITING_FOR_YOU).copy(results = mapOf("a" to StepOutcome("asked"))).needsRuntime(now = 0) shouldBe false
+    }
 })

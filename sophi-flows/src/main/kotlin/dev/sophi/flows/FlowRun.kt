@@ -52,3 +52,8 @@ fun restartQuestion(step: Step) = "SoPhi was stopped while running ${step.label}
 /** The question a waiting step puts to you, and its choices (empty: any answer). */
 fun FlowRun.pendingQuestion(stepId: String): Pair<String, List<String>>? =
     results[stepId]?.takeIf { it.status == "asked" || it.status == "unsure" }?.let { it.result to it.choices.orEmpty() }
+
+/** True when this run needs a runtime at [now]: a wait whose time has come, or a step left mid-run by a stopped process
+ * (a wait step is "started" for as long as it waits). */
+fun FlowRun.needsRuntime(now: Long): Boolean =
+    waitingUntilMs.values.any { it <= now } || results.any { (id, o) -> o.status == "started" && id !in waitingUntilMs }
