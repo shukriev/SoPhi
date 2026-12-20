@@ -8,6 +8,8 @@ import dev.sophi.ai.api.StreamEvent
 import dev.sophi.ai.api.TokenUsage
 import dev.sophi.ai.providers.unavailableReason
 import dev.sophi.core.agent.TurnEvent
+import dev.sophi.core.session.SessionIdContext
+import dev.sophi.core.session.UsageSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
@@ -34,18 +36,18 @@ public class CostMeter(private val price: (model: String) -> ModelInfo?, @Volati
     /** Whether [model] is billed at all, i.e. the catalog has its price. */
     public fun priced(model: String): Boolean = price(model)?.priced == true
 
-    public fun record(model: String, usage: TokenUsage): Unit = record(price(model), usage)
+    public fun record(model: String, usage: TokenUsage): Double? = record(price(model), usage)
 
     /** USD for one request of [model]; 0 when it isn't priced. Does not add to the session total. */
     @ExperimentalSophiApi
     public fun costOf(model: String, usage: TokenUsage): Double =
         price(model)?.takeIf { it.priced }?.let { cost(it, usage) } ?: 0.0
 
-    /** [usage] priced at [info]; nothing when it isn't priced. */
+    /** [usage] priced at [info] and added to the total; returns that cost, null (and adds nothing) when it isn't priced. */
     @Synchronized
-    public fun record(info: ModelInfo?, usage: TokenUsage) {
-        if (info?.priced != true) return
-        total += cost(info, usage)
+    public fun record(info: ModelInfo?, usage: TokenUsage): Double? {
+        if (info?.priced != true) return null
+        return cost(info, usage).also { total += it }
     }
 
     /** The stop message once the budget is spent, else null. A session that has cost nothing is never over, even with a $0 budget. */
@@ -102,6 +104,9 @@ public class MeteredProvider(private val delegate: LLMProvider, public val meter
     /** Tried in order when the active model is unavailable. Empty: no fallback, an error fails the request. */
     @Volatile public var fallbacks: List<FallbackModel> = emptyList()
 
+    /** Where each request's usage is also written; null = nowhere. [RuntimeBuilder.usageLedger] sets it. */
+    @Volatile public var ledger: UsageLedger? = null
+
     override val name: String get() = delegate.name
 
     /** The model a request naming [model] is billed as: the start model is sent to [activeModel] (`/model`). */
@@ -124,9 +129,16 @@ public class MeteredProvider(private val delegate: LLMProvider, public val meter
         return (f.provider ?: delegate) to sent.copy(model = f.model)
     }
 
-    private fun record(at: Int, model: String, usage: TokenUsage) {
+    private suspend fun record(at: Int, model: String, usage: TokenUsage, startMs: Long) {
         val f = fallbacks.getOrNull(at - 1)
-        if (f?.provider != null) meter.record(f.price, usage) else meter.record(model, usage)
+        val usd = if (f?.provider != null) meter.record(f.price, usage) else meter.record(model, usage)
+        val ledger = ledger ?: return
+        val ctx = currentCoroutineContext()
+        val now = System.currentTimeMillis()
+        ledger.append(UsageRecord(
+            now, ctx[SessionIdContext]?.sessionId, model, (f?.provider ?: delegate).name,
+            usage.inputTokens, usage.outputTokens, usage.cacheReadTokens, usd, now - startMs, UsageSource.of(ctx),
+        ))
     }
 
     /** Moves [turn] to the next model after [reason]; false when the chain is used up. */
@@ -147,10 +159,11 @@ public class MeteredProvider(private val delegate: LLMProvider, public val meter
         while (true) {
             val at = turn?.at ?: 0
             val (p, r) = target(at, sent)
+            val startMs = System.currentTimeMillis()
             val response = p.complete(r)
             when (response) {
-                is LLMResponse.Text -> record(at, r.model, response.usage)
-                is LLMResponse.ToolUse -> record(at, r.model, response.usage)
+                is LLMResponse.Text -> record(at, r.model, response.usage, startMs)
+                is LLMResponse.ToolUse -> record(at, r.model, response.usage, startMs)
                 is LLMResponse.Error -> {
                     val reason = response.cause?.let(::unavailableReason)
                     if (turn != null && reason != null && next(turn, sent.model, reason)) continue
@@ -168,6 +181,7 @@ public class MeteredProvider(private val delegate: LLMProvider, public val meter
             val (p, r) = target(at, sent)
             var usage: TokenUsage? = null
             var started = false
+            val startMs = System.currentTimeMillis()
             try {
                 p.stream(r).collect { e ->
                     started = true
@@ -180,7 +194,7 @@ public class MeteredProvider(private val delegate: LLMProvider, public val meter
                 val reason = if (started || e is CancellationException) null else unavailableReason(e)
                 if (turn == null || reason == null || !next(turn, sent.model, reason)) throw e
             } finally {
-                usage?.let { record(at, r.model, it) }
+                usage?.let { record(at, r.model, it, startMs) }
             }
         }
     }

@@ -92,6 +92,10 @@ public class RuntimeBuilder {
     public var metered: MeteredProvider? = null
     /** Stops the session's work once it has cost [maxUsd] dollars: the turn ends with TurnStopReason.BudgetExceeded. */
     public fun budget(maxUsd: Double): RuntimeBuilder = apply { this.maxUsd = maxUsd }
+    private var usageLedger: UsageLedger? = null
+    /** Writes one line per model request (tokens, cost when priced, time, session, chat/schedule/subagent) to [ledger]. Off by default. */
+    @ExperimentalSophiApi
+    public fun usageLedger(ledger: UsageLedger = UsageLedger()): RuntimeBuilder = apply { usageLedger = ledger }
     private var fallbacks: List<FallbackModel> = emptyList()
     /**
      * Models to try, in order, when the session's model is unavailable (server down, model not loaded, 5xx):
@@ -463,6 +467,7 @@ public class RuntimeBuilder {
         }
         val metered = hostMeter ?: MeteredProvider.wrap(given, model, modelCatalog, priced, catalogProvider)
         maxUsd?.let { metered.meter.maxUsd = it }
+        usageLedger?.let { metered.ledger = it }
         if (fallbacks.isNotEmpty()) metered.fallbacks = fallbacks
         val inner: LLMProvider = if (hostMeter != null) given else metered
         val p = inner.let { s2 -> system1Config?.let { (home, warn) -> system1FromHome(s2, home, warn) } ?: s2 }
