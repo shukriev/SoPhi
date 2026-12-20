@@ -163,6 +163,18 @@ class MirrorTest(unittest.TestCase):
         with self.assertRaisesRegex(MirrorError, "sophiloopp"):
             mirror.check_hf_access({"name": "me", "orgs": [{"name": "sophiloop"}]}, "sophiloopp")
 
+    def test_hf_access_needs_a_token_that_can_write_to_the_org(self):
+        org = lambda role: [{"name": "sophiloop", "roleInOrg": role}]  # noqa: E731
+        fine = lambda perms: {"accessToken": {"role": "fineGrained", "fineGrained": {  # noqa: E731
+            "scoped": [{"entity": {"type": "org", "name": "sophiloop"}, "permissions": perms}]}}}
+        mirror.check_hf_access({"name": "me", "orgs": org("admin"), "auth": {"accessToken": {"role": "write"}}}, "sophiloop")
+        mirror.check_hf_access({"name": "me", "orgs": org("write"), "auth": fine(["repo.content.read", "repo.write"])}, "sophiloop")
+        for who in ({"name": "me", "orgs": org("read"), "auth": {"accessToken": {"role": "write"}}},
+                    {"name": "me", "orgs": org("admin"), "auth": {"accessToken": {"role": "read"}}},
+                    {"name": "me", "orgs": org("admin"), "auth": fine(["repo.content.read"])}):
+            with self.assertRaisesRegex(MirrorError, "sophiloop"):
+                mirror.check_hf_access(who, "sophiloop")
+
     def test_release_found_among_drafts_and_a_draft_stops(self):
         rels = [{"tag_name": "mirror-v1", "draft": False, "assets": [{"name": "t.zip", "digest": "sha256:" + A}]}]
         self.assertEqual(mirror.find_release(rels, "mirror-v1"), {"t.zip": A})
