@@ -92,4 +92,12 @@ class ForeignHooksPluginTest : FunSpec({
         val slow = runHook(hook("Stop", command = "sleep 5", timeout = 1), "{}", dir)
         slow.warning!! shouldContain "timed out"
     }
+
+    test("a hook that ignores a big stdin still times out on time").config(enabled = !ForeignHooks.windows) {
+        // Unix only: sh text. 1 MB is far over any pipe buffer, so a blocking write would hang until sleep ends.
+        val started = System.nanoTime()
+        val slow = runHook(hook("PostToolUse", command = "sleep 10", timeout = 1), "x".repeat(1_000_000), createTempDirectory("hooks"))
+        slow.warning!! shouldContain "timed out"
+        ((System.nanoTime() - started) / 1_000_000_000 < 5) shouldBe true
+    }
 })

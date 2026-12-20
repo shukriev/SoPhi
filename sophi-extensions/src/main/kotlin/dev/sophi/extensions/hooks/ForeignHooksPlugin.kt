@@ -12,6 +12,7 @@ import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
 import kotlinx.serialization.json.JsonElement
@@ -33,7 +34,10 @@ suspend fun runHook(hook: ForeignHook, stdin: String, cwd: Path): HookAnswer = r
     try {
         val out = CompletableFuture.supplyAsync { process.inputStream.readBytes().decodeToString() }
         val err = CompletableFuture.supplyAsync { process.errorStream.readBytes().decodeToString() }
-        try { process.outputStream.use { it.write(stdin.toByteArray()) } } catch (_: IOException) { } // a hook that doesn't read stdin
+        // Own thread: a hook that doesn't read a big stdin would block the write and so the timeout.
+        thread(isDaemon = true, name = "hook-stdin") {
+            try { process.outputStream.use { it.write(stdin.toByteArray()) } } catch (_: IOException) { } // a hook that doesn't read stdin
+        }
         if (!process.waitFor(hook.timeoutSeconds, TimeUnit.SECONDS)) {
             return@runInterruptible HookAnswer(warning = "timed out after ${hook.timeoutSeconds}s")
         }
