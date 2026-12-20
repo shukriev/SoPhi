@@ -109,6 +109,11 @@ internal fun buildScheduleEngine(
         checkpoints(onWarning = onWarning)
         agentsDir(agentsDir)
         auditLog()
+        // Priced like an interactive session, so `sophi usage` shows what scheduled runs cost.
+        priced = resolved.cloud
+        catalogProvider = resolved.catalogProvider
+        modelCatalog = loadModelCatalog(onWarning)
+        usageLedger(dev.sophi.sdk.UsageLedger(onWarning = onWarning))
         permissionRules(workspaceRoot)
         reports(reportsDir.also { d -> reportsDirWarning(d)?.let(onWarning) }, { from, to -> calendarDayEvents(calendar(), from, to) }, scheduleDir = scheduleDir)
         tool(dev.sophi.schedule.tools.ProposeImprovementTool())
