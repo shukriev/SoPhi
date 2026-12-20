@@ -59,10 +59,13 @@ public class OpenAiApi(private val runtime: SophiRuntime) {
     // Two requests continuing one session would each load and save it, losing the slower one's entries.
     private val locks = ConcurrentHashMap<String, Mutex>()
 
+    /** [DEFAULT_OPENAI_MODEL], then every agent definition's name. */
+    public fun modelIds(): List<String> = listOf(DEFAULT_OPENAI_MODEL) + runtime.agentDefinitions.map { it.name }
+
     public fun models(): String = buildJsonObject {
         put("object", "list")
         put("data", buildJsonArray {
-            (listOf(DEFAULT_OPENAI_MODEL) + runtime.agentDefinitions.map { it.name }).forEach { id ->
+            modelIds().forEach { id ->
                 add(buildJsonObject { put("id", id); put("object", "model"); put("created", 0); put("owned_by", "sophi") })
             }
         })
