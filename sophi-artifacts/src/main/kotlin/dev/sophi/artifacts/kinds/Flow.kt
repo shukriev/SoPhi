@@ -46,7 +46,10 @@ private val CLOCK = Regex("^([01][0-9]|2[0-3]):[0-5][0-9]$")
 internal var conditionProblem: (String) -> String? = { null }
 
 /** The step a run starts at: the one no link points to. Null unless there is exactly one. */
-fun Flow.first(): Step? = steps.filter { s -> links.none { it.to == s.id } }.singleOrNull()
+fun Flow.first(): Step? = roots().singleOrNull()
+
+/** Steps nothing leads to: no link points at them and they handle no step's error. */
+internal fun Flow.roots(): List<Step> = steps.filter { s -> links.none { it.to == s.id } && steps.none { it.onError == s.id } }
 
 /** Every rule a flow breaks, in order; the caller caps the list. */
 internal fun Flow.problems(): List<String> = buildList {
@@ -106,9 +109,9 @@ internal fun Flow.problems(): List<String> = buildList {
         }
         if (s.type == "parallel" && o.size < 2 && i.size < 2) add("$at: a parallel gateway splits (2+ links out) or joins (2+ links in)")
     }
-    val roots = steps.filter { s -> into[s.id].isNullOrEmpty() }
+    val roots = roots()
     if (steps.isNotEmpty() && roots.size != 1) {
-        add("a flow needs exactly one first step (one nothing links to), found ${roots.size}" +
+        add("a flow needs exactly one first step (one nothing leads to), found ${roots.size}" +
             if (roots.isEmpty()) " (a loop back to the start needs a step before it)" else ": " + roots.take(5).joinToString { "\"${it.id}\"" })
     }
     val first = roots.singleOrNull()

@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" id="Definitions_1hq0w7c" targetNamespace="http://bpmn.io/schema/bpmn" exporter="Camunda Modeler" exporterVersion="5.31.0">
+  <bpmn:process id="Process_0weekly" name="Weekly report" isExecutable="true">
+    <bpmn:startEvent id="StartEvent_1" name="Mondays 9:00">
+      <bpmn:outgoing>Flow_1</bpmn:outgoing>
+      <bpmn:timerEventDefinition id="TimerEventDefinition_0a">
+        <bpmn:timeCycle xsi:type="bpmn:tFormalExpression">0 9 * * 1</bpmn:timeCycle>
+      </bpmn:timerEventDefinition>
+    </bpmn:startEvent>
+    <bpmn:parallelGateway id="Gateway_split">
+      <bpmn:incoming>Flow_1</bpmn:incoming>
+      <bpmn:outgoing>Flow_2</bpmn:outgoing>
+      <bpmn:outgoing>Flow_3</bpmn:outgoing>
+    </bpmn:parallelGateway>
+    <bpmn:task id="Activity_mail" name="Sum up the mail">
+      <bpmn:incoming>Flow_2</bpmn:incoming>
+      <bpmn:outgoing>Flow_4</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:task id="Activity_cal" name="Sum up the calendar">
+      <bpmn:incoming>Flow_3</bpmn:incoming>
+      <bpmn:outgoing>Flow_5</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:parallelGateway id="Gateway_join">
+      <bpmn:incoming>Flow_4</bpmn:incoming>
+      <bpmn:incoming>Flow_5</bpmn:incoming>
+      <bpmn:outgoing>Flow_6</bpmn:outgoing>
+    </bpmn:parallelGateway>
+    <bpmn:intermediateCatchEvent id="Event_wait" name="Wait 15 minutes">
+      <bpmn:incoming>Flow_6</bpmn:incoming>
+      <bpmn:outgoing>Flow_7</bpmn:outgoing>
+      <bpmn:timerEventDefinition id="TimerEventDefinition_0b">
+        <bpmn:timeDuration xsi:type="bpmn:tFormalExpression">PT15M</bpmn:timeDuration>
+      </bpmn:timerEventDefinition>
+    </bpmn:intermediateCatchEvent>
+    <bpmn:endEvent id="Event_end">
+      <bpmn:incoming>Flow_7</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:sequenceFlow id="Flow_1" sourceRef="StartEvent_1" targetRef="Gateway_split" />
+    <bpmn:sequenceFlow id="Flow_2" sourceRef="Gateway_split" targetRef="Activity_mail" />
+    <bpmn:sequenceFlow id="Flow_3" sourceRef="Gateway_split" targetRef="Activity_cal" />
+    <bpmn:sequenceFlow id="Flow_4" sourceRef="Activity_mail" targetRef="Gateway_join" />
+    <bpmn:sequenceFlow id="Flow_5" sourceRef="Activity_cal" targetRef="Gateway_join" />
+    <bpmn:sequenceFlow id="Flow_6" sourceRef="Gateway_join" targetRef="Event_wait" />
+    <bpmn:sequenceFlow id="Flow_7" sourceRef="Event_wait" targetRef="Event_end" />
+  </bpmn:process>
+</bpmn:definitions>
