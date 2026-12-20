@@ -78,3 +78,50 @@ svg.diagram .edge-label text { font-size: 12px; fill: var(--muted); }
   background: rgba(0, 0, 0, 0.75); color: #f2f2f5; white-space: pre-wrap;
 }
 .deck .counter { position: absolute; right: 16px; bottom: 12px; font-size: 13px; color: #8a8a92; font-variant-numeric: tabular-nums; }
+
+/* Toolbar */
+#toolbar {
+  position: fixed; top: 10px; right: 10px; z-index: 20; display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+  max-width: 60vw; padding: 6px; border-radius: 8px; background: var(--node); border: 1px solid var(--group-stroke);
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.12); font: 13px var(--font); color: var(--fg);
+}
+#toolbar button {
+  font: inherit; color: inherit; background: transparent; border: 1px solid var(--group-stroke); border-radius: 6px;
+  padding: 4px 10px; cursor: pointer;
+}
+#toolbar button:hover, #toolbar button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+#toolbar button[hidden], #toolbar [hidden] { display: none; }
+#toolbar .version { color: var(--muted); font-variant-numeric: tabular-nums; padding: 0 4px; }
+#toolbar .ask-menu { display: flex; gap: 4px; flex-basis: 100%; justify-content: flex-end; }
+#toolbar .note { flex-basis: 100%; text-align: right; color: var(--fg); }
+
+/* Editing */
+.overlay-input {
+  position: absolute; z-index: 30; font: 15px var(--font); padding: 4px 6px; color: var(--fg); background: var(--node);
+  border: 2px solid var(--accent); border-radius: 4px; resize: both;
+}
+svg.diagram.editing .node { cursor: pointer; }
+svg.diagram.editing .node.selected rect, svg.diagram.editing .node.selected polygon, svg.diagram.editing .node.selected path {
+  stroke: var(--accent); stroke-width: 3;
+}
+svg.diagram.editing .group.selected rect { stroke: var(--accent); stroke-width: 2; }
+svg.diagram .handle { fill: var(--accent); stroke: var(--node); stroke-width: 2; cursor: crosshair; }
+svg.diagram .edge.drawing { stroke: var(--accent); stroke-dasharray: 6 4; }
+
+.deck.editing { flex-direction: row; align-items: stretch; justify-content: flex-start; }
+.deck.editing .sorter {
+  flex: none; width: 180px; overflow-y: auto; padding: 60px 8px 8px; display: flex; flex-direction: column; gap: 6px;
+  background: rgba(0, 0, 0, 0.06);
+}
+.deck .thumb {
+  font: 13px var(--font); text-align: left; padding: 8px; border-radius: 6px; border: 1px solid var(--group-stroke);
+  background: var(--s-bg); color: var(--s-fg); cursor: grab; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.deck .thumb.current { border-color: var(--s-accent); box-shadow: 0 0 0 2px var(--s-accent); }
+.deck .thumb.add { text-align: center; cursor: pointer; }
+.deck .edit-main { flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 60px 16px 16px; gap: 8px; }
+.deck .slide-controls select { font: 13px var(--font); }
+.deck .stage-frame { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+.deck .notes-edit { flex: none; height: 90px; font: 14px var(--font); padding: 8px; resize: vertical; }
+.deck .editable { cursor: text; outline: 1px dashed transparent; }
+.deck .editable:hover { outline-color: var(--s-accent); }

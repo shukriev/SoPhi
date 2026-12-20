@@ -59,6 +59,9 @@ val STATIC_FILES: Map<String, String> = mapOf(
     "viewer.js" to "text/javascript; charset=utf-8",
     "diagram.js" to "text/javascript; charset=utf-8",
     "deck.js" to "text/javascript; charset=utf-8",
+    "toolbar.js" to "text/javascript; charset=utf-8",
+    "edit-diagram.js" to "text/javascript; charset=utf-8",
+    "edit-deck.js" to "text/javascript; charset=utf-8",
     "vendor/dagre.min.js" to "text/javascript; charset=utf-8",
 )
 
@@ -175,6 +178,7 @@ private class Routes(private val store: ArtifactStore, private val port: Int, pr
                 val body = buildJsonObject {
                     put("meta", Json.encodeToJsonElement(dev.sophi.artifacts.ArtifactMeta.serializer(), meta))
                     put("version", v.n)
+                    put("by", v.by.name.lowercase())
                     put("source", v.source)
                 }
                 send(ex, 200, body.toString(), "application/json")
@@ -218,6 +222,8 @@ private class Routes(private val store: ArtifactStore, private val port: Int, pr
             else -> {
                 val base = (body["base"] as? JsonPrimitive)?.intOrNull ?: return send(ex, 400, "base is required")
                 val source = body["source"] ?: return send(ex, 400, "source is required")
+                // A stale base reloads the page whatever the edit, so say that first.
+                if (base != meta.latest) return send(ex, 409, """{"latest":${meta.latest}}""", "application/json")
                 when (val c = Kinds.check(meta.kind, source) { store.get(it)?.kind == Kind.DIAGRAM }) {
                     is Checked.Invalid -> send(ex, 422, buildJsonObject {
                         put("problems", JsonArray(c.problems.map { JsonPrimitive(it) }))

@@ -23,6 +23,44 @@ function slideIndexFromHash(count) {
   return Number.isFinite(n) ? Math.min(Math.max(n - 1, 0), count - 1) : 0;
 }
 
+/** Draws one slide into [parent]; returns its element. Text goes in through textContent only. */
+export function drawSlide(parent, s, loadDiagram) {
+  const slide = h('section', `slide layout-${s.layout}`, null, parent);
+  switch (s.layout) {
+    case 'title':
+      h('h1', null, s.title, slide);
+      if (s.subtitle) h('p', 'subtitle', s.subtitle, slide);
+      break;
+    case 'bullets':
+      h('h2', null, s.title, slide);
+      list(s.bullets, 'bullets', slide);
+      break;
+    case 'two-column': {
+      h('h2', null, s.title, slide);
+      const cols = h('div', 'columns', null, slide);
+      list(s.left, 'left', cols);
+      list(s.right, 'right', cols);
+      break;
+    }
+    case 'diagram': {
+      if (s.title) h('h2', null, s.title, slide);
+      const host = h('div', 'diagram-host', null, slide);
+      loadDiagram(s.diagram).then(
+        (d) => { if (host.isConnected) renderDiagram(host, d, { interactive: false }); },
+        () => { host.textContent = `Diagram ${s.diagram} isn't available.`; },
+      );
+      break;
+    }
+    case 'quote':
+      h('blockquote', null, s.quote, slide);
+      if (s.subtitle) h('p', 'attribution', s.subtitle, slide);
+      break;
+    default:
+      if (s.title) h('h2', null, s.title, slide);
+  }
+  return slide;
+}
+
 /** Draws [deck] into [container]; loadDiagram(id) resolves a diagram source. Returns a cleanup function. */
 export function renderDeck(container, deck, { loadDiagram }) {
   const slides = deck.slides || [];
@@ -36,39 +74,7 @@ export function renderDeck(container, deck, { loadDiagram }) {
   function draw() {
     const s = slides[index];
     stage.replaceChildren();
-    const slide = h('section', `slide layout-${s.layout}`, null, stage);
-    switch (s.layout) {
-      case 'title':
-        h('h1', null, s.title, slide);
-        if (s.subtitle) h('p', 'subtitle', s.subtitle, slide);
-        break;
-      case 'bullets':
-        h('h2', null, s.title, slide);
-        list(s.bullets, 'bullets', slide);
-        break;
-      case 'two-column': {
-        h('h2', null, s.title, slide);
-        const cols = h('div', 'columns', null, slide);
-        list(s.left, 'left', cols);
-        list(s.right, 'right', cols);
-        break;
-      }
-      case 'diagram': {
-        if (s.title) h('h2', null, s.title, slide);
-        const host = h('div', 'diagram-host', null, slide);
-        loadDiagram(s.diagram).then(
-          (d) => { if (host.isConnected) renderDiagram(host, d, { interactive: false }); },
-          () => { host.textContent = `Diagram ${s.diagram} isn't available.`; },
-        );
-        break;
-      }
-      case 'quote':
-        h('blockquote', null, s.quote, slide);
-        if (s.subtitle) h('p', 'attribution', s.subtitle, slide);
-        break;
-      default:
-        if (s.title) h('h2', null, s.title, slide);
-    }
+    drawSlide(stage, s, loadDiagram);
     notes.textContent = s.notes || 'No notes for this slide.';
     counter.textContent = `${index + 1} / ${slides.length}`;
     history.replaceState(null, '', `${location.pathname}${location.search}#${index + 1}`);

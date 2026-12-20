@@ -1,17 +1,39 @@
 // The artifact viewer: loads the artifact, draws it with the renderer for its kind, and follows new versions.
+// Diagrams and decks can be edited: each edit saves the whole source after a quiet moment, on the version shown.
+import { createToolbar } from './toolbar.js';
+
 const token = new URLSearchParams(location.search).get('t') || '';
 const id = location.pathname.split('/').pop();
 const view = document.getElementById('view');
 const banner = document.getElementById('banner');
 const OFFLINE = "SoPhi isn't running. This is the last version it showed.";
+const SAVE_AFTER_MS = 600;
 
 let shown = 0;
 let cleanup = null;
+let current = null; // the last loaded {meta, version, by, source}
+let editing = false;
+let pending = null; // the unsaved source, while an edit waits to save
+let saveTimer = null;
+let saving = false;
+let toolbar = null;
+
+const q = (path) => `${path}?t=${encodeURIComponent(token)}`;
 
 async function getJson(path) {
-  const r = await fetch(`${path}?t=${encodeURIComponent(token)}`, { cache: 'no-store' });
+  const r = await fetch(q(path), { cache: 'no-store' });
   if (!r.ok) throw new Error(`${path}: ${r.status}`);
   return r.json();
+}
+
+/** POSTs JSON; resolves {status, body} for any answer the server gives. */
+async function postJson(path, body) {
+  const r = await fetch(q(path), {
+    method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  });
+  let data = {};
+  try { data = await r.json(); } catch (e) { /* not JSON */ }
+  return { status: r.status, body: data };
 }
 
 async function loadSource(artifactId) {
@@ -22,7 +44,7 @@ async function loadSource(artifactId) {
 async function render(data) {
   if (cleanup) { cleanup(); cleanup = null; }
   view.replaceChildren();
-  view.className = `kind-${data.meta.kind}`;
+  view.className = `kind-${data.meta.kind}${editing ? ' editing' : ''}`;
   document.title = `${data.meta.title} · SoPhi`;
   if (data.meta.kind === 'page') {
     const frame = document.createElement('iframe');
@@ -30,12 +52,61 @@ async function render(data) {
     frame.setAttribute('title', data.meta.title);
     frame.src = `/p/${id}?t=${encodeURIComponent(token)}`;
     view.append(frame);
-  } else if (data.meta.kind === 'diagram') {
-    const { renderDiagram } = await import('./diagram.js');
-    cleanup = renderDiagram(view, JSON.parse(data.source));
+    return;
+  }
+  const source = pending ?? JSON.parse(data.source);
+  const hooks = { onChange, onSelect: (item) => toolbar?.setSelection(item), loadDiagram: loadSource };
+  if (data.meta.kind === 'diagram') {
+    if (editing) {
+      const { editDiagram } = await import('./edit-diagram.js');
+      cleanup = editDiagram(view, source, hooks);
+    } else {
+      const { renderDiagram } = await import('./diagram.js');
+      cleanup = renderDiagram(view, source);
+    }
   } else if (data.meta.kind === 'deck') {
-    const { renderDeck } = await import('./deck.js');
-    cleanup = renderDeck(view, JSON.parse(data.source), { loadDiagram: loadSource });
+    if (editing) {
+      const { editDeck } = await import('./edit-deck.js');
+      cleanup = editDeck(view, source, hooks);
+    } else {
+      const { renderDeck } = await import('./deck.js');
+      cleanup = renderDeck(view, source, { loadDiagram: loadSource });
+    }
+  }
+}
+
+function onChange(source) {
+  pending = source;
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(save, SAVE_AFTER_MS);
+}
+
+async function save() {
+  if (saving || pending == null) return;
+  saving = true;
+  const source = pending;
+  try {
+    const { status, body } = await postJson(`/api/${id}`, { base: shown, source });
+    if (status === 200) {
+      if (pending === source) pending = null;
+      shown = body.latest;
+      current = { ...current, version: body.latest, by: 'you', source: JSON.stringify(source) };
+      toolbar.setVersion(shown, 'you');
+    } else if (status === 409) {
+      pending = null;
+      await load();
+      toolbar.note('SoPhi updated this');
+    } else if (status === 422) {
+      // Keep the edit on screen, unsaved; the next edit tries again.
+      toolbar.note(`Not saved: ${(body.problems || [])[0] || 'the change is not valid'}`, 0);
+    } else {
+      toolbar.note(`Not saved (error ${status}).`, 0);
+    }
+  } catch (e) {
+    setOffline(true);
+  } finally {
+    saving = false;
+    if (pending != null && pending !== source) save();
   }
 }
 
@@ -47,14 +118,36 @@ function setOffline(offline) {
 async function load() {
   const data = await getJson(`/api/${id}`);
   shown = data.version;
+  current = data;
+  if (!toolbar && data.meta.kind !== 'page') toolbar = createToolbar(document.body, { onMode, onUndo, onAsk });
+  toolbar?.setVersion(data.version, data.by);
   await render(data);
+}
+
+function onMode(on) {
+  editing = on;
+  if (!on) toolbar.setSelection(null);
+  if (current) render(current);
+}
+
+async function onUndo() {
+  clearTimeout(saveTimer);
+  pending = null;
+  const { status } = await postJson(`/api/${id}/undo`, {});
+  if (status === 409) toolbar.note('Nothing to undo.');
+  await load();
+}
+
+async function onAsk(verb, item) {
+  toolbar.note('Asking needs a newer SoPhi.');
 }
 
 async function poll() {
   try {
     const { latest } = await getJson(`/api/${id}/v`);
     setOffline(false);
-    if (latest !== shown) await load();
+    // While an edit waits to save, its save answers 409 if SoPhi changed it meanwhile.
+    if (latest !== shown && pending == null && !saving) await load();
   } catch (e) {
     setOffline(true);
   }

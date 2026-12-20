@@ -68,6 +68,7 @@ class ArtifactServerTest : FunSpec({
         store.save(id, 1, "<p>two</p>", Author.YOU)
         get("$base/api/$id/v?t=${h.token}").body() shouldBe """{"latest":2}"""
         get("$base/api/$id?t=${h.token}").body() shouldContain "<p>two</p>"
+        get("$base/api/$id?t=${h.token}").body() shouldContain "\"by\":\"you\""
         get("$base/api/art-00000000?t=${h.token}").statusCode() shouldBe 404
         get("$base/api/$id").statusCode() shouldBe 403
     }
@@ -139,6 +140,7 @@ class ArtifactServerTest : FunSpec({
             it.statusCode() shouldBe 409
             it.body() shouldBe """{"latest":2}"""
         }
+        post(r.api(id), """{"base":1,"source":{"type":"pie","nodes":[]}}""", r.origin).statusCode() shouldBe 409
     }
 
     test("an invalid source gives its problems") {

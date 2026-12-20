@@ -55,9 +55,9 @@ function size(lines, shape) {
   return { width: Math.max(w, 60), height: Math.max(h, 40) };
 }
 
-function drawNode(parent, n, shape) {
+function drawNode(parent, n, shape, id) {
   const { x, y, width: w, height: h } = n;
-  const g = el('g', { class: `node shape-${shape}` }, parent);
+  const g = el('g', { class: `node shape-${shape}`, 'data-node': id }, parent);
   if (shape === 'diamond') {
     el('polygon', { points: `${x},${y - h / 2} ${x + w / 2},${y} ${x},${y + h / 2} ${x - w / 2},${y}` }, g);
   } else if (shape === 'cylinder') {
@@ -103,10 +103,11 @@ function groupDepth(groups) {
 }
 
 /**
- * Lays out and draws [d] into [container]. Interactive diagrams zoom on wheel and pan on drag.
+ * Lays out and draws [d] into [container]. Interactive diagrams zoom on wheel and pan on drag; when [editing], drags
+ * that start on a node or a handle are left to the editor. Nodes and groups carry data-node / data-group ids.
  * Returns a cleanup function.
  */
-export function renderDiagram(container, d, { interactive = true } = {}) {
+export function renderDiagram(container, d, { interactive = true, editing = false } = {}) {
   const dagre = window.dagre;
   const groups = d.groups || [];
   const edges = d.edges || [];
@@ -153,7 +154,7 @@ export function renderDiagram(container, d, { interactive = true } = {}) {
     const y = n.y - n.height / 2 - top;
     const w = n.width + pad * 2;
     const h = n.height + top + pad;
-    const box = el('g', { class: 'group' }, groupLayer);
+    const box = el('g', { class: 'group', 'data-group': grp.id }, groupLayer);
     el('rect', { x, y, width: w, height: h, rx: 10, ry: 10 }, box);
     const t = el('text', { x: x + 12, y: y + 20, class: 'group-label' }, box);
     t.textContent = grp.label;
@@ -177,7 +178,7 @@ export function renderDiagram(container, d, { interactive = true } = {}) {
   const nodeLayer = el('g', { class: 'nodes' }, svg);
   for (const n of d.nodes) {
     const node = g.node(`n:${n.id}`);
-    drawNode(nodeLayer, node, node.shape);
+    drawNode(nodeLayer, node, node.shape, n.id);
     grow(node.x - node.width / 2, node.y - node.height / 2, node.x + node.width / 2, node.y + node.height / 2);
   }
 
@@ -206,14 +207,15 @@ export function renderDiagram(container, d, { interactive = true } = {}) {
     apply();
   };
   let drag = null;
-  const onDown = (ev) => { drag = { x: ev.clientX, y: ev.clientY, vb: { ...vb }, s: toGraph(ev).s }; svg.setPointerCapture(ev.pointerId); svg.classList.add('dragging'); };
+  const mine = (ev) => editing && ev.target.closest && ev.target.closest('.node, .handle, .group');
+  const onDown = (ev) => { if (mine(ev)) return; drag = { x: ev.clientX, y: ev.clientY, vb: { ...vb }, s: toGraph(ev).s }; svg.setPointerCapture(ev.pointerId); svg.classList.add('dragging'); };
   const onMove = (ev) => {
     if (!drag) return;
     vb = { ...drag.vb, x: drag.vb.x - (ev.clientX - drag.x) * drag.s, y: drag.vb.y - (ev.clientY - drag.y) * drag.s };
     apply();
   };
   const onUp = () => { drag = null; svg.classList.remove('dragging'); };
-  const onDbl = () => { vb = { ...fit }; apply(); };
+  const onDbl = (ev) => { if (mine(ev)) return; vb = { ...fit }; apply(); };
   svg.addEventListener('wheel', onWheel, { passive: false });
   svg.addEventListener('pointerdown', onDown);
   svg.addEventListener('pointermove', onMove);
