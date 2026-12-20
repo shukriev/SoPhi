@@ -71,7 +71,10 @@ public class OpenAiApi(private val runtime: SophiRuntime) {
         })
     }.toString()
 
-    /** Checks [body] and picks the session (continued when [sessionId] names one, else a fresh one). Throws [OpenAiError]. */
+    /**
+     * Checks [body] and picks the session: continued when [sessionId] (the header) or else the body's `user` field
+     * names one, else a fresh one. Throws [OpenAiError].
+     */
     public suspend fun start(body: String, sessionId: String?): Chat {
         val req = runCatching { Json.parseToJsonElement(body).jsonObject }.getOrNull()
             ?: throw OpenAiError(400, "The body must be a JSON object", "invalid_request_error")
@@ -84,7 +87,8 @@ public class OpenAiApi(private val runtime: SophiRuntime) {
         }.orEmpty()
         if (messages.lastOrNull()?.first != "user")
             throw OpenAiError(400, "The last message must be from the user", "invalid_request_error")
-        val continued = sessionId?.takeIf { it.isNotBlank() }?.let { id -> runCatching { runtime.sessionManager.load(id) }.getOrNull() }
+        val id = sessionId?.takeIf { it.isNotBlank() } ?: (req["user"] as? JsonPrimitive)?.contentOrNull
+        val continued = id?.takeIf { it.isNotBlank() }?.let { runCatching { runtime.sessionManager.load(it) }.getOrNull() }
         val session = continued ?: runtime.sessionManager.create("openai: ${messages.last().second.take(40)}")
         val stream = (req["stream"] as? JsonPrimitive)?.booleanOrNull == true
         return Chat(session.id, session.takeIf { continued == null }, model, agent, turnInput(messages, continued != null), stream)
