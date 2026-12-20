@@ -5,8 +5,10 @@ import com.github.ajalt.clikt.parameters.arguments.argument
 import com.github.ajalt.clikt.parameters.options.default
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.int
+import dev.sophi.core.tools.oneLine
 import dev.sophi.schedule.store.RunLog
 import dev.sophi.schedule.store.TaskStore
+import java.nio.file.Files
 import java.nio.file.Path
 
 class ScheduleList(private val home: Path, private val echo: (String) -> Unit) {
@@ -88,4 +90,21 @@ class ScheduleRemoveCommand : CliktCommand(name = "remove") {
     private val scheduleDirStr: String by option("--schedule-dir").default(defaultScheduleDir().toString())
     private val id by argument()
     override fun run() = ScheduleRemove(Path.of(scheduleDirStr), id) { echo(it) }.run()
+}
+
+class ScheduleInstallCronCommand : CliktCommand(
+    name = "install-cron",
+    help = "Print the crontab line that runs 'sophi schedule run-due' every minute (Linux, or macOS without launchd)"
+) {
+    private val sophiBin: String? by option("--sophi-bin", help = "Absolute path to the sophi executable (default: the launcher that started this)")
+    private val workdir: String? by option("--workdir", help = "Folder the scheduler runs in (default: schedule-workdir setting, else ~/.sophi/schedule/work)")
+
+    override fun run() {
+        val bin = launcherPath(sophiBin)
+        val dir = workdir?.let { Path.of(it) } ?: scheduleWorkdir(savedSettings(), daemon = false)!!
+        val log = schedulerLog()
+        Files.createDirectories(log.parent)
+        echo(oneLine(cronLine(bin, dir, System.getenv("PATH") ?: "", log)))
+        echo("Add it with: crontab -e")
+    }
 }

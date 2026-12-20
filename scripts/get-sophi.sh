@@ -50,6 +50,7 @@ mv "$share_dir/sophi.jar.part" "$share_dir/sophi.jar"
 
 cat > "$bin_dir/sophi" <<EOF
 #!/bin/sh
+export SOPHI_LAUNCHER="$bin_dir/sophi"
 exec java --enable-native-access=ALL-UNNAMED -jar "$share_dir/sophi.jar" "\$@"
 EOF
 chmod +x "$bin_dir/sophi"
