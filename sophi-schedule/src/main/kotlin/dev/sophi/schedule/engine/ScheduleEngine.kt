@@ -252,14 +252,15 @@ class ScheduleEngine(
     private val providerName: String? = null,
 ) {
     @Volatile private var checkedInterrupted = false
+    /** Shared by clock-due and webhook runs, so a burst of webhook calls can't run past [maxConcurrentTasks]. */
+    private val slots = Semaphore(maxConcurrentTasks)
 
     suspend fun tickOnce(nowMs: Long = System.currentTimeMillis()): List<RunRecord> {
         // Before the due list: a resumed run records itself, so its task isn't also due and run from scratch.
         if (!checkedInterrupted) { checkedInterrupted = true; resumeInterrupted() }
         val due = taskStore.list().filter { it.enabled && it.nextRunAtMs != null && it.nextRunAtMs <= nowMs }
-        val semaphore = Semaphore(maxConcurrentTasks)
         return coroutineScope {
-            due.map { task -> async { semaphore.withPermit { runTask(task) } } }.awaitAll()
+            due.map { task -> async { slots.withPermit { runTask(task) } } }.awaitAll()
         }
     }
 
@@ -304,13 +305,17 @@ class ScheduleEngine(
         }
     }
 
-    /** One run of [taskId] started by a webhook (WebhookServer): the same unattended run, with [body] fenced after the prompt. */
+    /**
+     * One run of [taskId] started by a webhook (WebhookServer), waiting for a [maxConcurrentTasks] slot. [body] reaches
+     * the model fenced, beside the prompt and never in it: hooks, memory and the saved session see only the owner's text.
+     */
     suspend fun runWebhook(taskId: String, body: String): RunRecord? {
         val task = taskStore.get(taskId) ?: return null
-        return runTask(task.copy(prompt = webhookPrompt(task.prompt, body)))
+        return slots.withPermit { runTask(task, outsideData = webhookData(body)) }
     }
 
-    private suspend fun runTask(task: ScheduledTask, resume: InterruptedTurn? = null): RunRecord {
+    /** [outsideData] is fenced text from outside (a webhook body) for this run only; null for a clock or manual run. */
+    private suspend fun runTask(task: ScheduledTask, resume: InterruptedTurn? = null, outsideData: String? = null): RunRecord {
         val startedAtMs = System.currentTimeMillis()
         var sessionId: String? = null
         // Read once per run: the budget, the check's state, the failure streak and the repeat-skip rule all come from it.
@@ -385,9 +390,11 @@ class ScheduleEngine(
                     coroutineScope { withContext(DenialLimit(coroutineContext.job).also { limit = it }) { when (val mode = task.mode) {
                     is TaskMode.Recurring -> {
                         val extra = pluginContext.takeIf { it.isNotEmpty() }?.joinToString("\n\n")
-                        val effectiveConfig = config.copy(systemPrompt = listOfNotNull(config.systemPrompt, extra, QUIET_INSTRUCTION).joinToString("\n\n"))
+                        val effectiveConfig = config.copy(systemPrompt = listOfNotNull(config.systemPrompt, extra, QUIET_INSTRUCTION,
+                            dev.sophi.core.tools.DATA_FENCE_NOTE.takeIf { outsideData != null }).joinToString("\n\n"))
                         val result = withContext(SessionIdContext(session.id) + dev.sophi.core.session.UsageSource.SCHEDULE + dev.sophi.core.tools.Unattended + reportCtx + (recorder ?: EmptyCoroutineContext)) {
-                            loop.turn(session, runPrompt, effectiveConfig) { track(it) }
+                            // The preamble rides on this request only; the session stores the task's prompt alone.
+                            loop.turn(session, runPrompt, effectiveConfig, turnPreamble = outsideData) { track(it) }
                         }
                         // A turn the loop stopped for budget didn't finish: not a success (modelStop gives the reason).
                         val budgetStop = result.tip?.metadata?.get("stopReason") == dev.sophi.core.agent.TurnStopReason.BudgetExceeded.name
@@ -412,7 +419,8 @@ class ScheduleEngine(
                         val runner = PlanRunner(loop, sessionManager, tally, planner, critic, runnerConfig, planLog = planLog)
                         val result = withContext(SessionIdContext(session.id) + dev.sophi.core.session.UsageSource.SCHEDULE + dev.sophi.core.tools.Unattended + reportCtx + (recorder ?: EmptyCoroutineContext)) {
                             // ponytail: a goal run isn't tracked per tool call; a resume restarts the goal with the continuation.
-                            runner.run(session.id, runPrompt, mode.stopCondition, context = pluginContext + GOAL_QUIET_CONTEXT)
+                            runner.run(session.id, runPrompt, mode.stopCondition, context = pluginContext + GOAL_QUIET_CONTEXT +
+                                listOfNotNull(outsideData?.let { "${dev.sophi.core.tools.DATA_FENCE_NOTE}\n$it" }))
                         }
                         replans = result.replans.size
                         decompositions = result.decompositions.size
