@@ -155,7 +155,7 @@ object Expr {
                         }
                         out += Tok("str", sb.toString(), col); i = j + 1
                     }
-                    c.isDigit() || c == '-' && src.getOrNull(i + 1)?.isDigit() == true -> {
+                    c in '0'..'9' || c == '-' && src.getOrNull(i + 1)?.let { it in '0'..'9' } == true -> {
                         val m = Regex("-?\\d+(\\.\\d+)?").find(src, i)!!
                         out += Tok("num", m.value, col); i += m.value.length
                     }
@@ -164,7 +164,7 @@ object Expr {
                         val op = if (two in setOf("==", "!=", "<=", ">=")) two else if (c in "<>") c.toString() else fail(col, "\"$c\" is not an operator (use == or !=)")
                         out += Tok("op", op, col); i += op.length
                     }
-                    c.isLetter() -> {
+                    c in 'a'..'z' || c in 'A'..'Z' -> {
                         val w = Regex("[A-Za-z]+").find(src, i)!!.value
                         if (w !in setOf("and", "or", "not", "contains", "matches")) fail(col, "unknown word \"$w\" (quote text, use \${step.result} for a value)")
                         out += Tok("word", w, col); i += w.length

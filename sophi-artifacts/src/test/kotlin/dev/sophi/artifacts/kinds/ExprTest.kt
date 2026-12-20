@@ -55,6 +55,11 @@ class ExprTest : FunSpec({
         error("\${a.size} == 1") shouldContain "column 1"
         error("(\"a\" == \"a\"") shouldContain "column 12"
     }
+    test("non-ASCII letters and digits are a parse error, not a crash") {
+        error("é == \"x\"") shouldContain "column 1"
+        error("\"x\" == ٣") shouldContain "column 8"
+        error("-٣ == 1") shouldContain "column 1"
+    }
     test("over 500 characters is refused") { error("\"" + "x".repeat(500) + "\"") shouldContain "500" }
     test("the variables a condition reads") {
         Expr.vars(Expr.parse("\${a.result} == \"x\" or \${b.answer} contains \"y\"").getOrThrow()) shouldBe setOf("a", "b")
