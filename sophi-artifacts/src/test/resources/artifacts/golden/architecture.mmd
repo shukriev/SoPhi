@@ -1,0 +1,25 @@
+flowchart LR
+  subgraph client["Clients"]
+    web["Web app"]
+    mobile["Mobile app"]
+  end
+  subgraph cloud["Cloud"]
+    subgraph backend["Backend"]
+      gw["API gateway"]
+      auth["Auth service"]
+      pay["Payments service"]
+    end
+    subgraph data["Data"]
+      db[("Postgres")]
+      cache[("Redis cache")]
+    end
+  end
+  stripe["Card processor"]
+  web -->|"HTTPS"| gw
+  mobile -->|"HTTPS"| gw
+  gw --> auth
+  gw --> pay
+  auth --> db
+  auth --> cache
+  pay --> db
+  pay -->|"charges"| stripe

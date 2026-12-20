@@ -13,6 +13,13 @@ import dev.sophi.artifacts.BuildAction
 import dev.sophi.artifacts.buildPrompt
 import dev.sophi.artifacts.Kind
 import dev.sophi.artifacts.export.downloadsDir
+import dev.sophi.artifacts.export.fileBase
+import dev.sophi.artifacts.export.freeFile
+import dev.sophi.artifacts.export.standaloneHtml
+import dev.sophi.artifacts.export.toMermaid
+import dev.sophi.artifacts.kinds.Kinds
+import com.github.ajalt.clikt.parameters.options.required
+import java.nio.file.Files
 import dev.sophi.artifacts.server.ArtifactServer
 import dev.sophi.artifacts.tools.ArtifactListener
 import dev.sophi.core.tools.Desktop
@@ -171,5 +178,39 @@ class ArtifactsBuildCommand(
         val source = store.latest(id)?.source ?: run { echo("No artifact $id."); throw ProgramResult(1) }
         // Plan-first on every change for this turn: you see the plan and approve it before anything is written.
         chat(listOf("--plan-first", "every") + listOfNotNull(meta.sessionId?.let { "--session" }, meta.sessionId), buildPrompt(a, meta, source, folder))
+    }
+}
+
+private val EXPORTS = mapOf(Kind.DIAGRAM to listOf("mermaid", "html"), Kind.DECK to listOf("html"), Kind.PAGE to listOf("html"))
+private val EXTENSIONS = mapOf("mermaid" to "mmd", "html" to "html", "pptx" to "pptx")
+
+class ArtifactsExportCommand : CliktCommand(name = "export", help = "Save an artifact as a file: Mermaid (diagram), a standalone HTML file, or PowerPoint (deck)") {
+    private val root by rootOption()
+    private val id by argument()
+    private val format by option("--format", help = "mermaid, html or pptx").choice("mermaid", "html", "pptx").required()
+    private val out by option("--out", help = "The file to write (default: a new file in your Downloads folder)")
+    private val force by option("--force", help = "Replace --out if it exists").flag()
+
+    override fun run() {
+        val store = storeAt(root)
+        val meta = store.get(id) ?: run { echo("No artifact $id."); throw ProgramResult(1) }
+        val formats = EXPORTS.getValue(meta.kind)
+        if (format !in formats) { echo("A ${meta.kind.wire} exports as: ${formats.joinToString()}."); throw ProgramResult(1) }
+        val v = store.latest(id) ?: run { echo("No artifact $id."); throw ProgramResult(1) }
+        val file = out?.let { userPath(it) }
+            ?: downloadsDir().also { Files.createDirectories(it) }.let { freeFile(it, fileBase(meta.title, meta.id), EXTENSIONS.getValue(format)) }
+        if (out != null && Files.exists(file) && !force) { echo("$file already exists. Add --force to replace it."); throw ProgramResult(1) }
+        Files.createDirectories(file.parent)
+        when (format) {
+            "mermaid" -> Files.writeString(file, toMermaid(Kinds.diagram(v.source)))
+            "html" -> {
+                val diagrams = if (meta.kind == Kind.DECK) {
+                    Kinds.deck(v.source).slides.mapNotNull { it.diagram }.distinct()
+                        .mapNotNull { d -> store.latest(d)?.let { d to it.source } }.toMap()
+                } else emptyMap()
+                Files.writeString(file, standaloneHtml(meta, v, diagrams))
+            }
+        }
+        echo("Saved $file")
     }
 }

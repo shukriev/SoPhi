@@ -8,6 +8,7 @@ import dev.sophi.artifacts.Kind
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldMatch
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
@@ -98,5 +99,34 @@ class ArtifactsCommandTest : FunSpec({
         val home = tempdir().toPath().toString()
         userPath("~/auth", home) shouldBe java.nio.file.Path.of(home, "auth")
         userPath("~", home) shouldBe java.nio.file.Path.of(home)
+    }
+
+    val flow = """{"type":"flowchart","direction":"TB","nodes":[{"id":"a","label":"A"},{"id":"b","label":"B"}],"edges":[{"from":"a","to":"b"}]}"""
+    fun exportCmd() = ArtifactsCommand().subcommands(ArtifactsExportCommand())
+
+    test("export writes Mermaid and standalone HTML, and won't replace a file without --force") {
+        val store = ArtifactStore(tempdir().toPath())
+        val id = store.create(Kind.DIAGRAM, "Flow", null, flow, Author.SOPHI).id
+        val out = tempdir().toPath()
+        val mmd = out.resolve("flow.mmd")
+        exportCmd().test("export --root \"${store.root}\" $id --format mermaid --out \"$mmd\"").let {
+            it.statusCode shouldBe 0; it.output shouldBe "Saved $mmd\n"
+        }
+        java.nio.file.Files.readString(mmd) shouldBe "flowchart TB\n  a[\"A\"]\n  b[\"B\"]\n  a --> b\n"
+        exportCmd().test("export --root \"${store.root}\" $id --format mermaid --out \"$mmd\"").let {
+            it.statusCode shouldBe 1; it.output shouldBe "$mmd already exists. Add --force to replace it.\n"
+        }
+        exportCmd().test("export --root \"${store.root}\" $id --format mermaid --out \"$mmd\" --force").statusCode shouldBe 0
+        val html = out.resolve("flow.html")
+        exportCmd().test("export --root \"${store.root}\" $id --format html --out \"$html\"").statusCode shouldBe 0
+        java.nio.file.Files.readString(html) shouldContain "connect-src 'none'"
+    }
+
+    test("export of a format the kind has not exits 1") {
+        val store = ArtifactStore(tempdir().toPath())
+        val id = store.create(Kind.PAGE, "P", null, "<p>x</p>", Author.SOPHI).id
+        exportCmd().test("export --root \"${store.root}\" $id --format mermaid --out \"${tempdir()}/x.mmd\"").let {
+            it.statusCode shouldBe 1; it.output shouldBe "A page exports as: html.\n"
+        }
     }
 })
