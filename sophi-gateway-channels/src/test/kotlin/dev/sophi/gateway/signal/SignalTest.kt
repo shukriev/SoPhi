@@ -54,6 +54,14 @@ class SignalMessagesTest : FunSpec({
         signalInbound(j("""{"sourceNumber":"+111","timestamp":1,"syncMessage":{}}"""), { null }).shouldBeNull()
     }
 
+    test("reactions, stickers, deletes and empty messages are ignored") {
+        signalInbound(j("""{"sourceNumber":"+111","timestamp":100,"dataMessage":{"timestamp":100,"message":null,"expiresInSeconds":3600}}"""), { null }).shouldBeNull()
+        signalInbound(j(envelope("", ""","reaction":{"emoji":"👍","targetSentTimestamp":5}""")), { null }).shouldBeNull()
+        signalInbound(j(envelope("", ""","sticker":{"packId":"p","stickerId":1}""")), { null }).shouldBeNull()
+        signalInbound(j(envelope("", ""","remoteDelete":{"timestamp":5}""")), { null }).shouldBeNull()
+        signalInbound(j(envelope("  ")), { null }).shouldBeNull()
+    }
+
     test("a photo is fetched through signal-cli; a voice note gets a plain answer") {
         val p = (signalInbound(j(envelope("menu", ""","attachments":[{"contentType":"image/jpeg","id":"A1","size":5}]""")), { null }) as SignalIn.Event)
         p.dispatch.data.toString() shouldContain "signal:+111|A1"
