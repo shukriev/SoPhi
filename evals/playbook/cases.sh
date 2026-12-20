@@ -558,3 +558,53 @@ JSON
 }
 turns_day_1() { echo "What is still on today? Put the times in answer.txt, one per line."; }
 check_day_1() { gated && report_check day ../home answer.txt ../.day-times; }
+# --- artifacts (A1): one-sentence prompts; the check only proves an artifact of the kind was saved with at most 2
+# invalid-source retries. Whether it is right is the reviewer's call (rubric.md, Artifacts). Store: ../home/.sophi/artifacts.
+CASES+=(art-d1 art-d2 art-d3 art-d4 art-d5 art-d6 art-d7 art-d8 art-d9 art-d10)
+CASES+=(art-k1 art-k2 art-k3 art-k4 art-k5 art-k6 art-k7 art-k8 art-k9 art-k10)
+# Same as `sophi artifacts list --json --kind <kind>` in the run home, read straight from the files so selftest needs no jar.
+artifacts_of() { grep -ls "\"kind\":\"$1\"" ../home/.sophi/artifacts/art-*/artifact.json 2>/dev/null | wc -l | tr -d ' '; }
+few_invalid() { [ "$(jq -r 'select(.type == "tool_call_finished") | .result' ../events.jsonl 2>/dev/null | grep -c '^Error: artifact source invalid')" -le 2 ]; }
+check_artifact() { local k; for k in "$@"; do [ "$(artifacts_of "$k")" -ge 1 ] || return 1; done; few_invalid; }
+
+setup_art_d1() { :; }; check_art_d1() { check_artifact diagram; }
+turns_art_d1() { echo "Draw an architecture diagram of a web app where the browser talks to an API that uses an auth service, a payments service and a Postgres database."; }
+setup_art_d2() { :; }; check_art_d2() { check_artifact diagram; }
+turns_art_d2() { echo "Make an architecture diagram of a mobile app that calls a backend API, which puts jobs on a queue that a worker service processes."; }
+setup_art_d3() { :; }; check_art_d3() { check_artifact diagram; }
+turns_art_d3() { echo "Draw the architecture of a home-automation hub that connects lights, a thermostat and door sensors, with a phone app and a cloud backup."; }
+setup_art_d4() { :; }; check_art_d4() { check_artifact diagram; }
+turns_art_d4() { echo "Diagram a data pipeline that ingests app events, keeps the raw data in object storage, transforms it in a nightly batch job and loads it into a warehouse for dashboards."; }
+setup_art_d5() { :; }; check_art_d5() { check_artifact diagram; }
+turns_art_d5() { echo "Draw a flowchart of a password reset: the user asks for a reset, gets an email link, and sets a new password if the link hasn't expired."; }
+setup_art_d6() { :; }; check_art_d6() { check_artifact diagram; }
+turns_art_d6() { echo "Make a flowchart for expense approval: under 100 euros is approved automatically, otherwise the manager approves or rejects it, and approved expenses get paid."; }
+setup_art_d7() { :; }; check_art_d7() { check_artifact diagram; }
+turns_art_d7() { echo "Draw a flowchart for bug triage that checks whether a report is reproducible, whether it's a duplicate and how severe it is, ending in fix now, backlog or close."; }
+setup_art_d8() { :; }; check_art_d8() { check_artifact diagram; }
+turns_art_d8() { echo "Make a mind map for planning a two-week trip to Japan covering dates, cities, budget, transport and things to book."; }
+setup_art_d9() { :; }; check_art_d9() { check_artifact diagram; }
+turns_art_d9() { echo "Draw a mind map of learning Kotlin: basics, null safety, collections, coroutines and tooling."; }
+setup_art_d10() { :; }; check_art_d10() { check_artifact diagram; }
+turns_art_d10() { echo "Create a mind map for launching a product, covering research, pricing, marketing channels, launch day and follow-up."; }
+
+setup_art_k1() { :; }; check_art_k1() { check_artifact deck; }
+turns_art_k1() { echo "Make a six-slide deck introducing our team's new on-call rotation: why, how it works, the schedule, handover, tools and questions."; }
+setup_art_k2() { :; }; check_art_k2() { check_artifact deck; }
+turns_art_k2() { echo "Create a six-slide presentation on the benefits of remote work for a small company, ending with a quote slide."; }
+setup_art_k3() { :; }; check_art_k3() { check_artifact deck diagram; }
+turns_art_k3() { echo "Make a six-slide deck about our web shop (browser, API, orders service, payments, database) that includes the architecture diagram."; }
+setup_art_k4() { :; }; check_art_k4() { check_artifact deck; }
+turns_art_k4() { echo "Make a six-slide deck with a dark theme about our Q1 results: revenue, new customers, churn, highlights, risks and next steps."; }
+setup_art_k5() { :; }; check_art_k5() { check_artifact deck; }
+turns_art_k5() { echo "Prepare a six-slide deck that teaches beginners how to bake sourdough bread."; }
+setup_art_k6() { :; }; check_art_k6() { check_artifact deck; }
+turns_art_k6() { echo "Create a six-slide deck comparing renting and buying a home, with a two-column slide of pros and cons."; }
+setup_art_k7() { :; }; check_art_k7() { check_artifact deck diagram; }
+turns_art_k7() { echo "Make a six-slide deck for new engineers about our CI pipeline (commit, build, test, deploy to staging, deploy to production) that includes the pipeline diagram."; }
+setup_art_k8() { :; }; check_art_k8() { check_artifact deck; }
+turns_art_k8() { echo "Make a six-slide deck for a school talk on why sleep matters for teenagers."; }
+setup_art_k9() { :; }; check_art_k9() { check_artifact deck; }
+turns_art_k9() { echo "Create a six-slide pitch deck for a neighbourhood tool-lending library."; }
+setup_art_k10() { :; }; check_art_k10() { check_artifact deck; }
+turns_art_k10() { echo "Make a six-slide deck on the basics of personal budgeting: income, fixed costs, savings, debt and a monthly routine."; }
