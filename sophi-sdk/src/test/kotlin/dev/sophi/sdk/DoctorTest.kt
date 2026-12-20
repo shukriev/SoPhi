@@ -129,11 +129,11 @@ class DoctorTest : FunSpec({
             checkScheduler(d, plist(bin), mac, launchctl = { 0 }).single { !it.ok }.detail shouldContain "boom"
         }
         test("an old error followed by a clean run-due line is not reported") {
-            val d = dir("2026-12-17T10:55:00 run-due: 1 due, 1 failed (t_1: boom)", "2026-12-17T10:56:00 run-due: 0 due, 0 failed")
+            val d = dir("2026-12-17T10:55:00 run-due: 1 due, 1 failed (t_1: boom)", "2026-12-17T10:56:00 run-due: 1 due, 0 failed")
             checkScheduler(d, plist(bin), mac, launchctl = { 0 }).all { it.ok } shouldBe true
         }
         test("an error after the last clean line is reported, the older one is not") {
-            val d = dir("x old-error", "2026-12-17T10:56:00 run-due: 0 due, 0 failed", "2026-12-17T10:57:00 run-due: 1 due, 1 failed (t_2: fresh)")
+            val d = dir("x old-error", "2026-12-17T10:56:00 run-due: 2 due, 0 failed", "2026-12-17T10:57:00 run-due: 1 due, 1 failed (t_2: fresh)")
             val c = checkScheduler(d, plist(bin), mac, launchctl = { 0 }).single { !it.ok }
             c.detail shouldContain "fresh"
             c.detail shouldNotContain "old-error"
@@ -142,11 +142,26 @@ class DoctorTest : FunSpec({
             val warned = schedulerTickLine(1, emptyList(), 1)
             val d = dir("alert send failed: discord 500", "2026-12-17T10:55:00 $warned")
             checkScheduler(d, plist(bin), mac, launchctl = { 0 }).single { !it.ok }.detail shouldContain "discord 500"
-            val d2 = dir("alert send failed: discord 500", "2026-12-17T10:55:00 $warned", "2026-12-17T10:56:00 ${schedulerTickLine(0, emptyList(), 0)}")
+            val d2 = dir("alert send failed: discord 500", "2026-12-17T10:55:00 $warned", "2026-12-17T10:56:00 ${schedulerTickLine(1, emptyList(), 0)}")
             checkScheduler(d2, plist(bin), mac, launchctl = { 0 }).all { it.ok } shouldBe true
         }
+        test("an idle tick neither clears a problem nor counts as one") {
+            val warning = "2026-12-17T10:55:00 run-due: alert via telegram failed for t_1: telegram answered 401"
+            val warned = "2026-12-17T10:55:01 ${schedulerTickLine(1, emptyList(), 1)}"
+            val idle = "2026-12-17T10:56:00 ${schedulerTickLine(0, emptyList(), 0)}"
+            val stillBad = checkScheduler(dir(warning, warned, idle, idle), plist(bin), mac, launchctl = { 0 }).single { !it.ok }
+            stillBad.detail shouldContain "telegram answered 401"
+            stillBad.detail shouldNotContain "0 due"
+            val cleared = dir(warning, warned, idle, "2026-12-17T10:58:00 ${schedulerTickLine(1, emptyList(), 0)}", idle)
+            checkScheduler(cleared, plist(bin), mac, launchctl = { 0 }).all { it.ok } shouldBe true
+            checkScheduler(dir(idle, idle, idle), plist(bin), mac, launchctl = { 0 }).all { it.ok } shouldBe true
+        }
         test("the tick line a writer produces round-trips through isCleanTick") {
-            isCleanTick(schedulerTickLine(0, emptyList(), 0)) shouldBe true
+            isCleanTick(schedulerTickLine(0, emptyList(), 0)) shouldBe false
+            isIdleTick(schedulerTickLine(0, emptyList(), 0)) shouldBe true
+            isIdleTick("2026-12-17T10:55:00 " + schedulerTickLine(0, emptyList(), 0)) shouldBe true
+            isIdleTick(schedulerTickLine(0, emptyList(), 1)) shouldBe false
+            isIdleTick(schedulerTickLine(1, emptyList(), 0)) shouldBe false
             isCleanTick("2026-12-17T10:55:00 " + schedulerTickLine(3, emptyList(), 0)) shouldBe true
             isCleanTick(schedulerTickLine(1, emptyList(), 1)) shouldBe false
             isCleanTick(schedulerTickLine(1, listOf("t_1: boom"), 0)) shouldBe false

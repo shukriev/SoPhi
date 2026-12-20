@@ -92,6 +92,20 @@ class ScheduleEngineWiringTest : FunSpec({
         discord shouldBe emptyList()
     }
 
+    test("onAlertError hears a failed channel send; the fallback still fires") {
+        val dir = tempdir().toPath()
+        val rt = runtime(dir)
+        val (task, tasks) = fireCheck(rt, dir, listOf("discord"))
+        val plain = mutableListOf<String>()
+        val errors = mutableListOf<String>()
+        val engine = rt.scheduleEngine(tasks, RunLog(dir.resolve("runs.jsonl")), Notifier { _, r -> plain += r.summary },
+            alertChannels = mapOf("discord" to Notifier { _, _ -> error("discord answered 500") }),
+            onAlertError = { errors += it })
+        runBlocking { engine.runNow(task.id) }
+        errors.single() shouldContain "discord answered 500"
+        plain.single() shouldContain "Alert firing: disk"
+    }
+
     test("runRunbook reaches the engine: a firing check calls it") {
         val dir = tempdir().toPath()
         val rt = runtime(dir)

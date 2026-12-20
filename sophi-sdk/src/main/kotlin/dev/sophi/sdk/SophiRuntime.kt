@@ -589,6 +589,8 @@ public class SophiRuntime @InternalSophiApi internal constructor(
         alertChannels: Map<String, Notifier> = emptyMap(),
         /** Runs a firing check's runbook; null = none. Must be cancellable (suspending or runInterruptible), or the engine's runbook timeout can't stop it. */
         runRunbook: (suspend (String, ScheduledTask, CheckReading) -> String)? = null,
+        /** Hears each failed alert send (one line, no secret); null = stderr. Used only with [alertChannels]. */
+        onAlertError: ((String) -> Unit)? = null,
     ): ScheduleEngine {
         val p = requireNotNull(provider) {
             "provider was not set on this SophiRuntime — build it via RuntimeBuilder"
@@ -602,7 +604,8 @@ public class SophiRuntime @InternalSophiApi internal constructor(
             provider = p,
             fullRegistry = toolRegistry,
             sessionManager = sessionManager,
-            notifier = if (alertChannels.isEmpty()) notifier else AlertRouter(alertChannels, fallback = notifier),
+            notifier = if (alertChannels.isEmpty()) notifier
+                else onAlertError?.let { AlertRouter(alertChannels, fallback = notifier, onError = it) } ?: AlertRouter(alertChannels, fallback = notifier),
             model = config.model,
             contextWindowTokens = contextWindowTokens,
             agentDefinitions = agentDefinitions,

@@ -15,7 +15,6 @@ import dev.sophi.schedule.notify.ALERT_DISCORD_ENV
 import dev.sophi.schedule.notify.ALERT_DISCORD_SECRET
 import dev.sophi.schedule.notify.ALERT_TELEGRAM_ENV
 import dev.sophi.schedule.notify.ALERT_TELEGRAM_SECRET
-import dev.sophi.schedule.notify.AlertRouter
 import dev.sophi.schedule.notify.CrossPlatformNotifier
 import dev.sophi.schedule.notify.DiscordWebhookNotifier
 import dev.sophi.schedule.notify.Notifier
@@ -61,6 +60,8 @@ internal fun buildScheduleEngine(
     unavailable: String? = null,
     /** Alert channels by name ([alertNotifiers]); empty = every notification goes to the hub (or desktop). */
     alertChannels: Map<String, Notifier> = emptyMap(),
+    /** Where an alert goes when none of [alertChannels] took it. */
+    alertFallback: Notifier = CrossPlatformNotifier(),
 ): ScheduleRuntime {
     val provider = unavailable?.let(::UnavailableProvider) ?: buildProvider(resolved, apiKeyOption, llmTimeoutSeconds, llmMaxRetries)
     val model = resolved.model
@@ -107,10 +108,10 @@ internal fun buildScheduleEngine(
     val engine = runtime.scheduleEngine(
         taskStore = dev.sophi.schedule.store.TaskStore(scheduleDir.resolve("tasks.json")),
         runLog = dev.sophi.schedule.store.RunLog(scheduleDir.resolve("runs.jsonl")),
-        // The router is built here, not by scheduleEngine(alertChannels = …), so a failed send reaches onWarning
-        // (the scheduler log, counted on the tick line). Desktop is the fallback: the hub is a channel of its own.
-        notifier = if (alertChannels.isEmpty()) HubFallbackNotifier()
-            else AlertRouter(alertChannels, fallback = CrossPlatformNotifier(), onError = onWarning),
+        // With channels, desktop is the fallback (the hub is a channel of its own) and a failed send reaches onWarning.
+        notifier = if (alertChannels.isEmpty()) HubFallbackNotifier() else alertFallback,
+        alertChannels = alertChannels,
+        onAlertError = onWarning,
         taskTimeoutMs = taskTimeoutSeconds * 1000,
         maxTokens = maxTokens
     )
@@ -129,10 +130,18 @@ internal fun savedPlanFirst(store: CliSettingsStore = CliSettingsStore {}): Pair
 
 internal fun defaultScheduleDir(): Path = Path.of(System.getProperty("user.home"), ".sophi", "schedule")
 
-/** Where scheduled model runs act: the `schedule-workdir` setting, else `~/.sophi/schedule/work` (created); the daemon keeps its cwd (null) when unset. */
+/**
+ * Where scheduled model runs act: the `schedule-workdir` setting, else `~/.sophi/schedule/work` (created); the daemon
+ * keeps its cwd (null) when unset. A set value must be an existing absolute folder (`~/` allowed): a relative one
+ * would resolve against launchd's or cron's cwd, and a missing one would quietly give every run an empty root.
+ */
 internal fun scheduleWorkdir(saved: Map<String, String>, daemon: Boolean, home: Path = Path.of(System.getProperty("user.home"))): Path? {
     val set = saved["schedule-workdir"]?.trim()?.takeIf { it.isNotEmpty() }
-    if (set != null) return if (set == "~" || set.startsWith("~/")) home.resolve(set.removePrefix("~").removePrefix("/")) else Path.of(set)
+    if (set != null) {
+        val path = runCatching { if (set == "~" || set.startsWith("~/")) home.resolve(set.removePrefix("~").removePrefix("/")) else Path.of(set) }.getOrNull()
+        check(path != null && path.isAbsolute && Files.isDirectory(path)) { "schedule-workdir ${oneLine(set)} is not an existing absolute folder" }
+        return path
+    }
     if (daemon) return null
     return Files.createDirectories(home.resolve(".sophi/schedule/work"))
 }
@@ -171,7 +180,8 @@ internal fun alertDefaults(value: String?): List<String> =
 
 /**
  * [resolve] for scheduled runs: no model server is not fatal, so checks still probe and alert. Returns the
- * provider (a placeholder when none answered, never a cloud model) and the reason, if any; [log] gets both warnings and the reason.
+ * provider (a placeholder when none answered, never a cloud model) and the reason, if any, for the caller to report;
+ * [log] gets resolution's own warnings.
  */
 internal fun ProviderOptions.resolveForSchedule(
     log: (String) -> Unit,
@@ -181,7 +191,6 @@ internal fun ProviderOptions.resolveForSchedule(
     resolve(catalog, discover).also { r -> r.warnings.forEach(log) } to null
 } catch (e: UsageError) {
     val reason = e.message ?: "no model server"
-    log(reason)
     ResolvedProvider("local", null, model ?: "unavailable", 8192, null, emptyList()) to reason
 }
 
@@ -194,7 +203,8 @@ internal fun schedulerLine(msg: String, now: LocalDateTime = LocalDateTime.now()
 /**
  * Keeps the last [maxBytes] of [path], from a line start. Rewritten in place, not replaced: launchd's (or cron's
  * `>>`) handle on the file is this process's own stderr, and it must keep pointing at the log.
- * ponytail: a size trim, not rotation; add rotation if anyone keeps months of it.
+ * ponytail: a size trim, not rotation, and a racing run-due can lose a line during the trim; add rotation (or a lock)
+ * if anyone keeps months of it or needs every line.
  */
 internal fun trimLog(path: Path, maxBytes: Long = 1_000_000) {
     if (!Files.exists(path) || Files.size(path) <= maxBytes) return
@@ -210,6 +220,9 @@ internal class TickReport(private val print: (String) -> Unit = { System.err.pri
     private val warnings = java.util.concurrent.atomic.AtomicInteger()
 
     fun warn(msg: String) { warnings.incrementAndGet(); print(schedulerLine(msg)) }
+
+    /** Printed, not counted: a standing fact (say, an unreadable context window) that would keep every tick unclean. */
+    fun note(msg: String) = print(schedulerLine(msg))
 
     fun tick(records: List<RunRecord>) {
         val failed = records.mapNotNull { r -> (r.outcome as? RunOutcome.Failed)?.let { "${r.taskId}: ${it.error.lineSequence().first()}" } }

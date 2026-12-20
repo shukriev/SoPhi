@@ -13,6 +13,8 @@ import dev.sophi.sdk.ModelCatalog
 import dev.sophi.sdk.SCHEDULER_LOG
 import dev.sophi.sdk.checkScheduler
 import dev.sophi.sdk.isCleanTick
+import dev.sophi.sdk.isIdleTick
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.shouldBe
@@ -39,14 +41,37 @@ class ScheduleWiringTest : FunSpec({
 
     test("run-due's workdir is the setting, else ~/.sophi/schedule/work; the daemon keeps its cwd when unset") {
         val home = tempdir().toPath()
-        val set = mapOf("schedule-workdir" to "/srv/sophi-work")
-        scheduleWorkdir(set, daemon = false, home) shouldBe Path.of("/srv/sophi-work")
-        scheduleWorkdir(set, daemon = true, home) shouldBe Path.of("/srv/sophi-work")
+        val work = tempdir().toPath().toAbsolutePath()
+        val set = mapOf("schedule-workdir" to work.toString())
+        scheduleWorkdir(set, daemon = false, home) shouldBe work
+        scheduleWorkdir(set, daemon = true, home) shouldBe work
+        Files.createDirectories(home.resolve("w"))
         scheduleWorkdir(mapOf("schedule-workdir" to "~/w"), daemon = false, home) shouldBe home.resolve("w")
         val default = scheduleWorkdir(mapOf("schedule-workdir" to " "), daemon = false, home)
         default shouldBe home.resolve(".sophi/schedule/work")
         Files.isDirectory(default!!) shouldBe true
         scheduleWorkdir(emptyMap(), daemon = true, home) shouldBe null
+    }
+
+    test("a schedule-workdir that isn't an existing absolute folder is refused, not guessed at") {
+        val home = tempdir().toPath()
+        listOf("relative/work", "/nonexistent/sophi-work", "~/missing").forEach { v ->
+            shouldThrow<IllegalStateException> { scheduleWorkdir(mapOf("schedule-workdir" to v), daemon = false, home) }
+                .message shouldBe "schedule-workdir $v is not an existing absolute folder"
+            shouldThrow<IllegalStateException> { scheduleWorkdir(mapOf("schedule-workdir" to v), daemon = true, home) }
+        }
+        shouldThrow<IllegalStateException> { scheduleWorkdir(mapOf("schedule-workdir" to "x\u001b[2Jy"), daemon = false, home) }
+            .message shouldBe "schedule-workdir xy is not an existing absolute folder"
+    }
+
+    test("resolution warnings go to the log, with no unavailable reason") {
+        val logged = mutableListOf<String>()
+        val opts = ProviderHolder().apply { parse(listOf("--model", "m")) }.provider
+        val server = dev.sophi.ai.providers.LocalServer(null, "http://127.0.0.1:1/v1", listOf("m"))
+        val (resolved, reason) = opts.resolveForSchedule({ logged += it }, ModelCatalog.bundled(), discover = { server })
+        reason shouldBe null
+        resolved.model shouldBe "m"
+        logged.single() shouldContain "context window"
     }
 
     test("no local server gives the unavailable placeholder and its reason, not a throw") {
@@ -55,7 +80,7 @@ class ScheduleWiringTest : FunSpec({
         val (resolved, reason) = opts.resolveForSchedule({ logged += it }, ModelCatalog.bundled(), discover = { null })
         resolved shouldBe ResolvedProvider("local", null, "unavailable", 8192, null, emptyList())
         reason!! shouldContain NO_LOCAL_SERVER_MESSAGE
-        logged.single() shouldContain NO_LOCAL_SERVER_MESSAGE
+        logged shouldBe emptyList() // the caller counts the reason as a warning; resolveForSchedule only returns it
         val named = ProviderHolder().apply { parse(listOf("--model", "qwen3-8b")) }.provider
         named.resolveForSchedule({}, ModelCatalog.bundled(), discover = { null }).first.model shouldBe "qwen3-8b"
     }
@@ -115,7 +140,7 @@ class ScheduleWiringTest : FunSpec({
         schedulerLine("boom\n\u001b[31mred") shouldEndWith " run-due: boom red"
     }
 
-    test("a warning before the tick line is reported by doctor; a clean tick reads back clean") {
+    test("a warning before the tick line is reported by doctor; a working clean tick reads back clean; a note isn't counted") {
         fun doctorLog(write: (TickReport) -> Unit): Pair<Boolean, List<String>> {
             val dir = tempdir().toPath()
             val log = dir.resolve(SCHEDULER_LOG).also { Files.createDirectories(it.parent) }
@@ -131,9 +156,17 @@ class ScheduleWiringTest : FunSpec({
         val (failedOk, failedLines) = doctorLog { it.tick(listOf(failed)) }
         failedOk shouldBe false
         failedLines.single() shouldEndWith "run-due: 1 due, 1 failed (t_9: boom)"
-        val (cleanOk, clean) = doctorLog { it.tick(emptyList()) }
+        val ok = dev.sophi.schedule.model.RunRecord("t_8", 0, 1, dev.sophi.schedule.model.RunOutcome.Succeeded, "")
+        val (cleanOk, clean) = doctorLog { it.tick(listOf(ok)) }
         cleanOk shouldBe true
         isCleanTick(clean.single()) shouldBe true
+        val (notedOk, noted) = doctorLog { it.note("Couldn't read the server's context window; assuming 8192."); it.tick(listOf(ok)) }
+        notedOk shouldBe true
+        noted.first() shouldContain "run-due: Couldn't read"
+        isCleanTick(noted.last()) shouldBe true
+        val (idleOk, idle) = doctorLog { it.tick(emptyList()) }
+        idleOk shouldBe true
+        isIdleTick(idle.single()) shouldBe true
     }
 
     test("buildScheduleEngine fails a task closed when its subagentType matches no definition loaded from agentsDir") {

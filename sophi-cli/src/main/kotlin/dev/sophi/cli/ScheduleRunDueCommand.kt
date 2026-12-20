@@ -7,12 +7,20 @@ import com.github.ajalt.clikt.parameters.options.default
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.int
 import com.github.ajalt.clikt.parameters.types.long
+import dev.sophi.schedule.notify.CrossPlatformNotifier
+import dev.sophi.schedule.notify.Notifier
 import dev.sophi.schedule.store.TaskStore
 import dev.sophi.sdk.SCHEDULER_LOG
 import kotlinx.coroutines.runBlocking
 import java.nio.file.Path
 
-class ScheduleRunDueCommand : CliktCommand(
+class ScheduleRunDueCommand(
+    /** The alert channels for these saved settings (tests swap in their own). */
+    private val alerts: (Map<String, String>) -> Map<String, Notifier> = { alertNotifiers(it, alertCredentialStore()) },
+    /** Where an alert goes when no channel took it. */
+    private val alertFallback: Notifier = CrossPlatformNotifier(),
+    private val settingsFile: Path = DEFAULT_SETTINGS_FILE,
+) : CliktCommand(
     name = "run-due",
     help = "Run any scheduled/goal tasks that are currently due, then exit. Intended to be invoked by launchd/cron."
 ) {
@@ -48,9 +56,13 @@ class ScheduleRunDueCommand : CliktCommand(
             val due = TaskStore(Path.of(scheduleDirStr).resolve("tasks.json")).list()
                 .any { it.enabled && (it.nextRunAtMs ?: Long.MAX_VALUE) <= now }
             if (!due) return@runBlocking report.tick(emptyList())
-            val saved = CliSettingsStore(onWarning = report::warn).saved()
-            val (resolved, unavailable) = provider.resolveForSchedule(report::warn, loadModelCatalog(report::warn))
-            val (planFirst, trustHints) = savedPlanFirst()
+            val settings = CliSettingsStore(settingsFile, onWarning = report::warn)
+            val saved = settings.saved()
+            val workdir = scheduleWorkdir(saved, daemon = false)!!
+            // Resolution's warnings are standing facts (printed, not counted); no model server is worth a look.
+            val (resolved, unavailable) = provider.resolveForSchedule(report::note, loadModelCatalog(report::note))
+            unavailable?.let(report::warn)
+            val (planFirst, trustHints) = savedPlanFirst(settings)
             val (engine, _) = buildScheduleEngine(
                 resolved, provider.apiKey,
                 Path.of(scheduleDirStr), Path.of(sessionsDirStr), Path.of(agentsDirStr), braveApiKeyOption,
@@ -59,9 +71,10 @@ class ScheduleRunDueCommand : CliktCommand(
                 llmTimeoutSeconds = provider.timeoutSeconds, llmMaxRetries = provider.maxRetries,
                 mcpConfigPath = defaultScheduleMcpConfig(),
                 planFirst = planFirst, trustReadOnlyHints = trustHints,
-                workspaceRoot = scheduleWorkdir(saved, daemon = false)!!,
+                workspaceRoot = workdir,
                 unavailable = unavailable,
-                alertChannels = alertNotifiers(saved, alertCredentialStore()),
+                alertChannels = alerts(saved),
+                alertFallback = alertFallback,
             )
             report.tick(engine.tickOnce(now))
         } catch (e: Throwable) {

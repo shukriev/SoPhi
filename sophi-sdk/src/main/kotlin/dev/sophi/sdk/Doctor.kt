@@ -133,7 +133,7 @@ private fun launchctlFailed(launchctl: (List<String>) -> Int): Boolean =
 /** The scheduler's own log, relative to the schedule dir; run-due writes it and the launchd plist points at it. */
 public const val SCHEDULER_LOG: String = "logs/scheduler.log"
 
-private val CLEAN_TICK = Regex("""^(\S+ )?run-due: \d+ due, 0 failed$""")
+private val CLEAN_TICK = Regex("""^(\S+ )?run-due: [1-9]\d* due, 0 failed$""")
 
 /**
  * The line `sophi schedule run-due` writes to the scheduler log at the end of every tick (the writer prepends its
@@ -146,9 +146,15 @@ public fun schedulerTickLine(due: Int, failed: List<String>, warnings: Int): Str
         (if (warnings > 0) ", $warnings warning${if (warnings == 1) "" else "s"}" else "") +
         (if (failed.isNotEmpty()) " (${failed.joinToString("; ")})" else "")
 
-/** True for a [schedulerTickLine] with no failures and no warnings, with or without the writer's timestamp prefix. */
+/** True for a [schedulerTickLine] that ran at least one task with no failures and no warnings, with or without the writer's timestamp prefix. */
 @InternalSophiApi
 public fun isCleanTick(line: String): Boolean = CLEAN_TICK.matches(line)
+
+private val IDLE_TICK = Regex("""^(\S+ )?run-due: 0 due, 0 failed$""")
+
+/** True for a [schedulerTickLine] with nothing due and nothing to report: proof the scheduler is alive, and nothing else. */
+@InternalSophiApi
+public fun isIdleTick(line: String): Boolean = IDLE_TICK.matches(line)
 
 private val PLIST_BINARY = Regex("""<key>ProgramArguments</key>\s*<array>\s*<string>([^<]*)</string>""")
 private const val SCHEDULER_FIX = "run `sophi schedule install-launchd`"
@@ -180,8 +186,9 @@ public fun checkScheduler(
     val log = scheduleDir.resolve(SCHEDULER_LOG)
     // ponytail: reads the whole log; run-due trims it to 1 MB.
     val lines = if (Files.exists(log)) String(Files.readAllBytes(log), Charsets.UTF_8).lines().filter { it.isNotBlank() } else emptyList()
-    // Judged by content: only what came after the last clean run-due tick is a live problem.
-    val problems = lines.takeLastWhile { !isCleanTick(it) }.takeLast(50)
+    // Judged by content: only what came after the last clean run-due tick is a live problem. Idle ticks (written every
+    // minute with nothing due) neither clear a problem nor count as one.
+    val problems = lines.filterNot(::isIdleTick).takeLastWhile { !isCleanTick(it) }.takeLast(50)
     checks += if (problems.isEmpty()) DoctorCheck("scheduler log", true, "no errors since the last clean run-due")
     else DoctorCheck("scheduler log", false, oneLine(problems.takeLast(3).joinToString(" | ")).take(300), "see ${oneLine(log.toString())}")
     return checks
