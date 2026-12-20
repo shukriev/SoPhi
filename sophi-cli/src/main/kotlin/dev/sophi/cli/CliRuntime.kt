@@ -81,6 +81,8 @@ data class CliOptions(
     val trustReadOnlyHints: Boolean = true,
     /** Also read Claude Code's and `.agents` `<name>/SKILL.md` skills (read only). */
     val otherAgentSkills: Boolean = true,
+    /** Run Claude Code and Codex command hooks from these places (`--other-agent-hooks`); null = off. */
+    val hookDirs: HookDirs? = null,
     /** Review destructive calls nobody approved with [guardianModel] (null = the session's model). */
     val guardian: Boolean = false,
     val guardianModel: String? = null,
@@ -262,6 +264,11 @@ internal suspend fun buildCliRuntime(
         onMcpSignInNeeded { server -> onWarning(dev.sophi.mcp.auth.signInNotice(server)) }
         if (mcpConfigPath.exists()) mcpConfig(mcpConfigPath)
         planFirst(opts.planFirst, opts.trustReadOnlyHints)
+        opts.hookDirs?.let { dirs ->
+            val loaded = loadForeignHooks(dirs)
+            loaded.notice?.let(onWarning)
+            if (loaded.hooks.isNotEmpty()) plugin(dev.sophi.extensions.hooks.ForeignHooksPlugin(loaded.hooks, dirs.cwd, onWarning))
+        }
         if (opts.guardian) guardian(opts.guardianModel, opts.llmTimeoutSeconds.seconds)
         opts.readCheck?.let { readCheck(it, opts.guardianModel, opts.llmTimeoutSeconds.seconds) }
         // Memory (Jane's Theory, experimental): resolve --memory's dependent flags here, but

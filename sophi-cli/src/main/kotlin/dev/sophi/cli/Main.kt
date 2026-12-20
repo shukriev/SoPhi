@@ -23,6 +23,7 @@ fun main(args: Array<String>) {
             FlowCommand(),
             SecretCommand().subcommands(SecretSetCommand(), SecretListCommand(), SecretRemoveCommand()),
             MemoryCommand(),
+            HooksCommand().subcommands(HooksListCommand(), HooksTrustCommand()),
             LessonsCommand().subcommands(LessonsListCommand(), LessonsArchiveCommand(), LessonsForgetCommand()),
             FeedbackCommand().subcommands(FeedbackListCommand(), FeedbackDeleteCommand()),
             ContextCommand().subcommands(ContextAddCommand(), ContextListCommand(), ContextRemoveCommand(), ContextGlobalCommand(), ContextResetCommand(), ContextEvalCommand()),
