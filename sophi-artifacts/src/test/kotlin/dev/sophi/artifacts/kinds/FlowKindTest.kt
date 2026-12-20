@@ -120,7 +120,11 @@ class FlowKindTest : FunSpec({
             """{"from":"a","to":"x"},{"from":"x","to":"a","condition":"${'$'}{a.result} == \"again\""},{"from":"x","to":"e","default":true}"""),
             "exactly one first step")
     }
-    xtest("a condition that doesn't parse") {
+    test("a condition that reads a step that doesn't exist") {
+        invalid(flow("""{"id":"x","type":"exclusive","label":"X"},$end,{"id":"e2","type":"end","label":"E2"}""",
+            """{"from":"x","to":"e","default":true},{"from":"x","to":"e2","condition":"${'$'}{nope.result} == \"1\""}"""), "link x -> e2: condition reads step \"nope\"")
+    }
+    test("a condition that doesn't parse") {
         invalid(flow("""{"id":"x","type":"exclusive","label":"X"},$end,{"id":"e2","type":"end","label":"E2"}""",
             """{"from":"x","to":"e","default":true},{"from":"x","to":"e2","condition":"${'$'}{x.result} =="}"""), "link x -> e2: condition")
     }

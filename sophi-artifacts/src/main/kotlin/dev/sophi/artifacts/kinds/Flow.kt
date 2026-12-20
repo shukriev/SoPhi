@@ -42,9 +42,6 @@ const val MAX_FLOW_STEPS = 100
 private val STEP_ID = Regex("^[A-Za-z0-9_-]{1,40}$")
 private val CLOCK = Regex("^([01][0-9]|2[0-3]):[0-5][0-9]$")
 
-/** Checks a gateway condition; null when it parses. Set by the expression parser (Task 3). */
-internal var conditionProblem: (String) -> String? = { null }
-
 /** The step a run starts at: the one no link points to. Null unless there is exactly one. */
 fun Flow.first(): Step? = roots().singleOrNull()
 
@@ -91,7 +88,12 @@ internal fun Flow.problems(): List<String> = buildList {
         for (end in listOf(l.from, l.to)) if (end !in byId) add("link ${l.from} -> ${l.to}: step \"$end\" does not exist")
         val gated = l.condition != null || l.ask != null || l.default
         if (gated && byId[l.from]?.type != "exclusive") add("link ${l.from} -> ${l.to}: only links from an exclusive gateway take a condition, ask or default")
-        l.condition?.let { c -> conditionProblem(c)?.let { add("link ${l.from} -> ${l.to}: condition $it") } }
+        l.condition?.let { c ->
+            Expr.parse(c).fold(
+                onSuccess = { n -> Expr.vars(n).filter { it !in byId }.forEach { add("link ${l.from} -> ${l.to}: condition reads step \"$it\", which does not exist") } },
+                onFailure = { add("link ${l.from} -> ${l.to}: condition ${it.message}") },
+            )
+        }
     }
     if (steps.none { it.type == "end" }) add("a flow needs at least one end step")
     val out = links.groupBy { it.from }
