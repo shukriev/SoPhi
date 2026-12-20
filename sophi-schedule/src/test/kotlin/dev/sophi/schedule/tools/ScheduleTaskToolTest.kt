@@ -49,6 +49,27 @@ class ScheduleTaskToolTest : FunSpec({
         s.get(task.id)!!.trigger shouldBe Trigger.Webhook(token)
     }
 
+    test("a webhook watch is refused with a reason, on create and on update: a watch would drop the body") {
+        val s = store()
+        val tool = ScheduleTaskTool(s, runLog())
+        runBlocking { tool.execute("""{"action":"create","name":"w","trigger_type":"webhook","mode":"watch","url":"https://example.com"}""") } shouldContain
+            "Error: a watch task can't have trigger_type=webhook"
+        s.list() shouldBe emptyList()
+        runBlocking { tool.execute("""{"action":"create","name":"w","trigger_type":"manual","mode":"watch","url":"https://example.com"}""") }
+        val watch = s.list().single()
+        runBlocking { tool.execute("""{"action":"update","task_id":"${watch.id}","trigger_type":"webhook"}""") } shouldContain
+            "Error: a watch task can't have trigger_type=webhook"
+        s.get(watch.id)!!.trigger shouldBe Trigger.Manual
+    }
+
+    test("a scheduled plan replay can't be switched to a webhook trigger") {
+        val s = store()
+        val task = s.add(ScheduledTask(name = "plan", trigger = Trigger.Once(1L), mode = TaskMode.Recurring, prompt = "p", changePlanId = "plan_1"))
+        runBlocking { ScheduleTaskTool(s, runLog()).execute("""{"action":"update","task_id":"${task.id}","trigger_type":"webhook"}""") } shouldContain
+            "Error: a scheduled plan replay can't have trigger_type=webhook"
+        s.get(task.id)!!.trigger shouldBe Trigger.Once(1L)
+    }
+
     test("create with trigger_type=interval and mode=recurring persists a task") {
         val s = store()
         val tool = ScheduleTaskTool(s, runLog())

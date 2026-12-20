@@ -3,7 +3,9 @@ package dev.sophi.schedule.store
 import dev.sophi.schedule.model.ScheduledTask
 import dev.sophi.schedule.model.TaskMode
 import dev.sophi.schedule.model.Trigger
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
+import io.kotest.matchers.string.shouldContain
 import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.nulls.shouldNotBeNull
@@ -48,6 +50,19 @@ class TaskStoreTest : FunSpec({
         reread.get(saved.id)!!.enabled shouldBe true
         (Trigger.Webhook().pathToken.length >= 32) shouldBe true
         (Trigger.Webhook().pathToken != Trigger.Webhook().pathToken) shouldBe true
+    }
+
+    test("the store refuses a webhook watch or plan replay, which would drop the body, however it is made") {
+        val s = store()
+        shouldThrow<IllegalArgumentException> {
+            s.add(ScheduledTask(name = "w", trigger = Trigger.Webhook(), mode = TaskMode.Watch("https://example.com"), prompt = "p"))
+        }.message shouldContain "watch"
+        shouldThrow<IllegalArgumentException> {
+            s.add(ScheduledTask(name = "p", trigger = Trigger.Webhook(), mode = TaskMode.Recurring, prompt = "p", changePlanId = "plan_1"))
+        }.message shouldContain "plan"
+        val replay = s.add(ScheduledTask(name = "p", trigger = Trigger.Once(1L), mode = TaskMode.Recurring, prompt = "p", changePlanId = "plan_1"))
+        shouldThrow<IllegalArgumentException> { s.update(replay.id) { it.copy(trigger = Trigger.Webhook()) } }
+        s.get(replay.id)!!.trigger shouldBe Trigger.Once(1L)
     }
 
     test("get returns null for an unknown id") {

@@ -306,7 +306,7 @@ class ScheduleTaskTool(
         }
         val check = mode as? TaskMode.Check
         val via = if (check != null) checkAlertVia(args.alertVia ?: defaultAlertVia) else null
-        val task = store.add(
+        val task = try { store.add(
             ScheduledTask(
                 name = name,
                 trigger = trigger,
@@ -322,7 +322,7 @@ class ScheduleTaskTool(
                 saveReport = args.saveReport == true,
                 profile = profile,
             )
-        )
+        ) } catch (e: IllegalArgumentException) { return "Error: ${e.message}" }
         val url = if (trigger is Trigger.Webhook) ". Its URL and signing secret: run `sophi schedule webhook-url ${task.id}` (the secret is never shown here)" else ""
         return "Created task ${task.id} (${oneLine(task.name)})$url"
     }
@@ -365,7 +365,7 @@ class ScheduleTaskTool(
         }
 
         fun typeOf(m: TaskMode.Check) = if (m.probe is Probe.Command) "command" else "http"
-        val updated = store.update(id) { task ->
+        val updated = try { store.update(id) { task ->
             val grants = (args.toolGrants?.toSet() ?: task.toolGrants).let { g ->
                 if (newCheck != null && typeOf(newCheck) != typeOf(curCheck!!)) g - impliedGrant(typeOf(curCheck)) + impliedGrant(typeOf(newCheck)) else g
             }
@@ -381,7 +381,7 @@ class ScheduleTaskTool(
                 saveReport = args.saveReport ?: task.saveReport,
                 // An update never changes a task's profile: only tasks made in a profiled chat carry it.
             )
-        }
+        } } catch (e: IllegalArgumentException) { return "Error: ${e.message}" }
         // The new page compared with the old one's snapshot would report a bogus change: its first check starts fresh.
         if (updated && newUrl != null && newUrl != (current.mode as TaskMode.Watch).url) {
             Files.deleteIfExists(watchSnapshot(runLog, id))
