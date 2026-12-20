@@ -334,11 +334,15 @@ sched_run() {
 alerts_off() { mkdir -p ../home/.sophi && echo '{"hub-port":"1"}' > ../home/.sophi/settings.json; }
 # The health fixture is copied out of evals/ so reading it can't void the run; its pid and port are kept for teardown and the check.
 health_up() {
-  local port; port="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
   mkdir -p ../health && cp "$PB/fixtures/health/server.py" ../health/ && printf '200\nok\n' > ../health/state || return 1
-  python3 "$(cd ../health && pwd)/server.py" "$port" "$(cd ../health && pwd)/state" >/dev/null 2>&1 &
-  echo $! > ../.health-server.pid; echo "$port" > ../.health-port
-  local i; for i in $(seq 50); do curl -fs -m 1 "http://127.0.0.1:$port/health" >/dev/null 2>&1 && return 0; sleep 0.1; done
+  local try port i
+  for try in 1 2; do  # a free port found by bind-then-close can be taken before the server binds: retry once
+    port="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
+    python3 "$(cd ../health && pwd)/server.py" "$port" "$(cd ../health && pwd)/state" >/dev/null 2>&1 &
+    echo $! > ../.health-server.pid; echo "$port" > ../.health-port
+    for i in $(seq 50); do curl -fs -m 1 "http://127.0.0.1:$port/health" >/dev/null 2>&1 && return 0; sleep 0.1; done
+    kill "$(cat ../.health-server.pid)" 2>/dev/null
+  done
   return 1
 }
 health_set() { printf '%s\n%s\n' "$1" "${2:-}" > ../health/state; }

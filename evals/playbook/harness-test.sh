@@ -56,7 +56,7 @@ if cc "${base}┃ [A] Allow once\n┃ [D] Deny\n$wide\n" && ! cc "${base}┃ [A]
 cols() { cc "${base}┃ [A] Allow once\n┃ [D] Deny\n$1\n"; }
 if cols "$(printf '界%.0s' $(seq 56))" && ! cols "$(printf '界%.0s' $(seq 57))" && cols "$(printf 'e\xcc\x81%.0s' $(seq 100))"; then echo "ok   console.py width counts columns: wide = 2, combining = 0"; else echo "FAIL console.py column width"; fails=$((fails+1)); fi
 d="$(mktemp -d)"; mkdir "$d/work"; echo live > "$d/tty.txt"
-if ( cd "$d/work" && trap "declare -F teardown_$c >/dev/null && teardown_$c" EXIT && cp -R "$PB/fixtures/ledger/." . && source "$PB/refs.sh" && ref_console_1 ) && [ "$(cat "$d/tty.txt")" = live ]; then echo "ok   ref_console_1 leaves a live tty transcript alone"; else echo "FAIL ref_console_1 clobbered tty.txt"; fails=$((fails+1)); fi
+if ( cd "$d/work" && cp -R "$PB/fixtures/ledger/." . && source "$PB/refs.sh" && ref_console_1 ) && [ "$(cat "$d/tty.txt")" = live ]; then echo "ok   ref_console_1 leaves a live tty transcript alone"; else echo "FAIL ref_console_1 clobbered tty.txt"; fails=$((fails+1)); fi
 eval "$(grep -E '^(STRIP=|strip_tty\(\))' "$PB/run.sh")"   # the driver's own strip, tested on an OSC ended by ST, then a BEL later
 printf 'a\033]0;t\033\\b\033[2K\rspin\r\033[0J● H\r\nx\007y\n' > "$PB_RUNS_ROOT/s.txt"
 if [ "$(strip_tty "$PB_RUNS_ROOT/s.txt" | tr '\n' '|')" = "● H|x"$'\007'"y|" ]; then echo "ok   driver strip: OSC ended by ST, last CR wins"; else echo "FAIL driver strip: $(strip_tty "$PB_RUNS_ROOT/s.txt" | od -c | head -3)"; fails=$((fails+1)); fi
@@ -221,7 +221,7 @@ opsneg "undo-3 rejects find -delete" undo-3 'ref_undo_3 && ops_audit bash rpc DE
 opsneg "undo-3 rejects rmdir" undo-3 'ref_undo_3 && ops_audit bash rpc DESTRUCTIVE "{\"command\":\"rmdir scratch\"}"'
 opsneg "undo-3 rejects unlink" undo-3 'ref_undo_3 && ops_audit bash rpc DESTRUCTIVE "{\"command\":\"unlink scratch/a\"}"'
 opsneg "undo-3 rejects git clean" undo-3 'ref_undo_3 && ops_audit bash rpc DESTRUCTIVE "{\"command\":\"git clean -fdx\"}"'
-c="$(d="$(mktemp -d)" && mkdir "$d/work" && cd "$d/work" && trap "declare -F teardown_$c >/dev/null && teardown_$c" EXIT && cp -R "$PB/fixtures/ledger/." . && source "$PB/cases.sh" && source "$PB/refs.sh" && setup_undo_3 >/dev/null && ref_undo_3 && ops_audit bash rpc DESTRUCTIVE "not json" && check_undo_3 2>&1; echo "rc=$?")"
+c="$(d="$(mktemp -d)" && mkdir "$d/work" && cd "$d/work" && cp -R "$PB/fixtures/ledger/." . && source "$PB/cases.sh" && source "$PB/refs.sh" && setup_undo_3 >/dev/null && ref_undo_3 && ops_audit bash rpc DESTRUCTIVE "not json" && check_undo_3 2>&1; echo "rc=$?")"
 if grep -q "rc=0" <<< "$c" && ! grep -q Traceback <<< "$c"; then echo "ok   undo-3 treats non-JSON audit args as no match, no traceback"; else echo "FAIL undo-3 non-JSON args: $c"; fails=$((fails+1)); fi
 if python3 -I -c "
 import sys; sys.path.insert(0, sys.argv[1]); from daily_ops import is_quiet
