@@ -74,15 +74,27 @@ All five share the same agent loop, tools, sessions and safety checks, so moving
 </details>
 
 <details>
-<summary><b>Embed it in three lines</b></summary>
+<summary><b>Embed it in your JVM app</b></summary>
 <br>
 
 ```kotlin
-val runtime = Sophi.runtime {
-    provider = buildOpenAiCompatProvider(baseUrl = "http://localhost:11434/v1", apiKey = null, model = "qwen3:8b")
+import dev.sophi.ai.providers.buildOpenAiCompatProvider
+import dev.sophi.core.agent.TurnEvent
+import dev.sophi.sdk.Sophi
+import java.nio.file.Path
+
+suspend fun main() {
+    val runtime = Sophi.runtime {
+        provider = buildOpenAiCompatProvider(baseUrl = "http://localhost:11434/v1", apiKey = null, model = "qwen3:8b")
+        model = "qwen3:8b"
+        contextWindowTokens(32_768)                    // required: your model's context window
+        builtinTools(root = Path.of("").toAbsolutePath()) // files, grep, bash, ...
+        grants(setOf("bash"))                          // let it run git without asking
+    }
+    val sessionId = runtime.newSession(title = "release-check")
+    runtime.streamTurn(sessionId, "What changed since the last tag?") { if (it is TurnEvent.Token) print(it.text) }
+    runtime.close()
 }
-val sessionId = runtime.newSession(title = "release-check")
-println(runtime.turn(sessionId, "What changed since the last tag?"))
 ```
 
 Add your own tools, grants, plugins, plan-first, undo and an audit log from the same builder. See [docs/sdk.md](docs/sdk.md).

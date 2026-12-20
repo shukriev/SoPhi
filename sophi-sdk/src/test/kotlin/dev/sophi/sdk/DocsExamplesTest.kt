@@ -4,6 +4,17 @@ package dev.sophi.sdk
 import dev.sophi.sdk.Sophi
 import dev.sophi.ai.providers.buildOpenAiCompatProvider
 import dev.sophi.ai.providers.buildClaudeProvider
+import java.nio.file.Path
+// README.md imports, verbatim.
+import dev.sophi.core.agent.TurnEvent
+import dev.sophi.ai.api.LLMProvider
+import dev.sophi.ai.api.LLMResponse
+import dev.sophi.ai.api.TokenUsage
+import dev.sophi.ai.api.ToolCall
+import dev.sophi.ai.api.CompletionRequest
+import dev.sophi.ai.api.MessageRole
+import io.mockk.every
+import io.mockk.mockk
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.shouldBe
@@ -47,8 +58,9 @@ class DocsExamplesTest : FunSpec({
             systemPrompt = "You are a build assistant."
             contextWindowTokens(32_768)              // required: your model's context window, in tokens
 
+            builtinTools(root = Path.of("").toAbsolutePath()) // read_file, grep, bash, ...
             tool(MyCustomTool())                     // implement dev.sophi.core.tools.Tool
-            grants(setOf("read_file"))               // tool names this runtime may use without confirmation
+            grants(setOf("bash"))                    // tool names this runtime may use without confirmation
         }
 
         val sessionId = runtime.newSession(title = "release-check")
@@ -70,7 +82,51 @@ class DocsExamplesTest : FunSpec({
         }
     }
 
+    test("every line of the kotlin block in README.md is in this test") {
+        val here = File("src/test/kotlin/dev/sophi/sdk/DocsExamplesTest.kt").readLines().map { it.trim() }.toSet()
+        val block = Regex("```kotlin\\n(.*?)```", RegexOption.DOT_MATCHES_ALL)
+            .findAll(File("../README.md").readText()).single().groupValues[1]
+        // `suspend fun main() {` becomes readmeExample's header below.
+        block.lines().map { it.trim() }.filter { it.isNotEmpty() && it != "suspend fun main() {" }.filterNot { it in here } shouldBe emptyList()
+    }
+
+    test("README.md example runs: bash runs git without asking, and the answer streams") {
+        val rounds = listOf<LLMResponse>(
+            LLMResponse.ToolUse(listOf(ToolCall("c1", "bash", """{"command":"git describe --tags --abbrev=0"}""")), TokenUsage(1, 0)),
+            LLMResponse.Text("Since the last tag: the doctor command.", TokenUsage(1, 1)),
+        )
+        val requests = mutableListOf<CompletionRequest>()
+        val fake = mockk<LLMProvider>()
+        every { fake.stream(any()) } answers { requests += firstArg<CompletionRequest>(); rounds[requests.size - 1].toStreamFlow() }
+        val printed = readmeExample(tempdir().toPath(), fake)
+
+        printed shouldBe "Since the last tag: the doctor command."
+        // The model saw git's real answer, not a denial: bash ran ungated.
+        val lastTag = ProcessBuilder("git", "describe", "--tags", "--abbrev=0").start().inputStream.bufferedReader().readText().trim()
+        val toolResult = requests[1].messages.single { it.role == MessageRole.TOOL }.content
+        (lastTag.isNotEmpty() && lastTag in toolResult) shouldBe true
+    }
+
     test("docs/sdk.md example 3 compiles and runs") {
         MyCustomTool().execute("{}") shouldBe "result"
     }
 })
+
+/** README.md's example, verbatim; extra lines only: a temp sessions dir, the fake provider, and capturing what it prints. */
+private suspend fun readmeExample(sessions: Path, fake: LLMProvider): String {
+    val out = StringBuilder()
+    fun print(text: String) { out.append(text) }
+    val runtime = Sophi.runtime {
+        sessionsDir = sessions
+        provider = buildOpenAiCompatProvider(baseUrl = "http://localhost:11434/v1", apiKey = null, model = "qwen3:8b")
+        provider = fake
+        model = "qwen3:8b"
+        contextWindowTokens(32_768)                    // required: your model's context window
+        builtinTools(root = Path.of("").toAbsolutePath()) // files, grep, bash, ...
+        grants(setOf("bash"))                          // let it run git without asking
+    }
+    val sessionId = runtime.newSession(title = "release-check")
+    runtime.streamTurn(sessionId, "What changed since the last tag?") { if (it is TurnEvent.Token) print(it.text) }
+    runtime.close()
+    return out.toString()
+}
