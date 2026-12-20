@@ -336,7 +336,8 @@ public class SophiRuntime @InternalSophiApi internal constructor(
             onLoopStart()
             val (updated, plan, hinted) = planFirstScopeWithReads(session.id, input) {
                 // A fresh place in the fallback chain per turn: the next turn tries the session's model again.
-                withContext(FallbackTurn { onEvent(it) }) {
+                // The session id goes on the context here too, so every caller's tools know their session (rpc set none).
+                withContext(FallbackTurn { onEvent(it) } + dev.sophi.core.session.SessionIdContext(session.id)) {
                     agentLoop.streamTurn(session, input, turnConfig, preamble, inbox, images) { event ->
                         if (event is TurnEvent.Token) partial.append(event.text)
                         onEvent(event)
