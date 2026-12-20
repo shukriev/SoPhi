@@ -24,16 +24,17 @@ interface Desktop {
 
 /**
  * The machine's own desktop through its commands: osascript/pbpaste/pbcopy/open on macOS, notify-send/xclip/xdg-open
- * on Linux when installed. [run] takes a command and its stdin and returns the exit code and stdout.
+ * on Linux when installed, and the URL protocol handler (rundll32) for opening on Windows. [run] takes a command and its stdin and returns the exit code and stdout.
  */
 class SystemDesktop(private val os: String, private val run: suspend (List<String>, String?) -> Pair<Int, String>) : Desktop {
     private val mac = os.startsWith("Mac")
+    private val windows = os.startsWith("Windows")
     private fun onPath(cmd: String) = System.getenv("PATH").orEmpty().split(File.pathSeparator).any { File(it, cmd).canExecute() }
     private val notifySend = !mac && onPath("notify-send")
 
     override val canNotify = true // falls back to the terminal bell
     override val canClipboard = mac || onPath("xclip")
-    override val canOpen = mac || onPath("xdg-open")
+    override val canOpen = mac || windows || onPath("xdg-open")
 
     private fun quoted(s: String) = "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 
@@ -58,7 +59,13 @@ class SystemDesktop(private val os: String, private val run: suspend (List<Strin
     }
 
     override suspend fun open(target: String) {
-        check(listOf(if (mac) "open" else "xdg-open", target))
+        check(
+            when {
+                mac -> listOf("open", target)
+                windows -> listOf("rundll32", "url.dll,FileProtocolHandler", target)
+                else -> listOf("xdg-open", target)
+            },
+        )
     }
 
     companion object {
