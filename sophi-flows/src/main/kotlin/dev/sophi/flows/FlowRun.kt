@@ -1,0 +1,52 @@
+package dev.sophi.flows
+
+import dev.sophi.artifacts.kinds.Step
+import kotlinx.serialization.Serializable
+
+@Serializable
+enum class RunStatus { RUNNING, WAITING_FOR_YOU, WAITING_FOR_TIME, DONE, FAILED, STOPPED;
+    val finished get() = this == DONE || this == FAILED || this == STOPPED
+}
+
+/**
+ * One step's state in a run. [status]: started (running now, or cut off by a restart), done, failed, asked (a user step
+ * waiting for your answer; [result] holds the question), unsure (a tool step cut off by a restart: did it run?) or retry.
+ */
+@Serializable
+data class StepOutcome(
+    val status: String,
+    val result: String = "",
+    val answer: String? = null,
+    val attempts: Int = 0,
+    val restarts: Int = 0,
+    val choices: List<String>? = null,
+)
+
+/**
+ * A run of one flow version ([version], approved as [versionHash]); it finishes on that version whatever happens to the
+ * flow meanwhile. [tokens]: the steps it is at (a join holds one per branch that arrived). [triggered]: started by a
+ * timer or a watch, so nobody is there to approve anything.
+ */
+@Serializable
+data class FlowRun(
+    val id: String,
+    val flowId: String,
+    val version: Int,
+    val versionHash: String,
+    val startedAtMs: Long,
+    val status: RunStatus,
+    val tokens: List<String>,
+    val results: Map<String, StepOutcome>,
+    val stepsTaken: Int,
+    val waitingUntilMs: Map<String, Long> = emptyMap(),
+    val error: String? = null,
+    val triggered: Boolean = false,
+)
+
+val RESTART_CHOICES = listOf("Yes, it finished", "No, run it again", "Stop the flow")
+
+fun restartQuestion(step: Step) = "SoPhi was stopped while running ${step.label}. Did it finish?"
+
+/** The question a waiting step puts to you, and its choices (empty: any answer). */
+fun FlowRun.pendingQuestion(stepId: String): Pair<String, List<String>>? =
+    results[stepId]?.takeIf { it.status == "asked" || it.status == "unsure" }?.let { it.result to it.choices.orEmpty() }
