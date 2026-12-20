@@ -32,6 +32,23 @@ class ScheduleTaskToolTest : FunSpec({
         ScheduleTaskTool(store(), runLog()).effects("""{"action":"create"}""") shouldBe setOf(dev.sophi.core.tools.EffectKind.WRITES)
     }
 
+    test("create with trigger_type=webhook makes a webhook task, needs approval, and points at the CLI, not the secret") {
+        val s = store()
+        val tool = ScheduleTaskTool(s, runLog())
+        val args = """{"action":"create","name":"gh","prompt":"triage","trigger_type":"webhook","mode":"recurring"}"""
+        tool.riskLevel(args) shouldBe dev.sophi.core.tools.RiskLevel.DESTRUCTIVE
+        tool.ruleVerdict(args) shouldBe dev.sophi.core.tools.RuleVerdict.HIGH_RISK
+        val result = runBlocking { tool.execute(args) }
+        val task = s.list().single()
+        (task.trigger is Trigger.Webhook) shouldBe true
+        result shouldContain "sophi schedule webhook-url ${task.id}"
+        runBlocking { tool.execute("""{"action":"list"}""") } shouldContain "webhook"
+        val token = (task.trigger as Trigger.Webhook).pathToken
+        tool.riskLevel("""{"action":"update","task_id":"${task.id}","trigger_type":"webhook"}""") shouldBe dev.sophi.core.tools.RiskLevel.DESTRUCTIVE
+        runBlocking { tool.execute("""{"action":"update","task_id":"${task.id}","trigger_type":"webhook","name":"gh2"}""") }
+        s.get(task.id)!!.trigger shouldBe Trigger.Webhook(token)
+    }
+
     test("create with trigger_type=interval and mode=recurring persists a task") {
         val s = store()
         val tool = ScheduleTaskTool(s, runLog())
