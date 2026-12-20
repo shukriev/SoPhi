@@ -212,4 +212,15 @@ class ArtifactToolsTest : FunSpec({
         val t = Rig().tool("artifact_create")
         (t.description + t.parametersJson) shouldContain "=SUM(B2:B9)"
     }
+
+    test("a chart from a sheet; when its column goes, read says the data moved") {
+        val r = Rig()
+        r.run("artifact_create", """{"kind":"sheet","title":"Sales","sheet":{"columns":[{"name":"Month"},{"name":"Revenue"}],"rows":[["Jan","5"]]}}""")
+        val sheet = r.store.list().single().id
+        r.run("artifact_create", """{"kind":"chart","title":"Revenue","chart":{"type":"bar","sheet":"$sheet","x":"Month","series":["Revenue"]}}""") shouldStartWith "Created chart"
+        val chart = r.store.list().first { it.kind == Kind.CHART }.id
+        r.run("artifact_update", """{"id":"$sheet","base":1,"sheet":{"columns":[{"name":"Month"}],"rows":[["Jan"]]}}""") shouldStartWith "Saved"
+        val o = Json.parseToJsonElement(r.run("artifact_read", """{"id":"$chart"}""")).jsonObject
+        o["problem"]!!.jsonPrimitive.content shouldBe "This chart's data moved: column \"Revenue\" no longer exists"
+    }
 })

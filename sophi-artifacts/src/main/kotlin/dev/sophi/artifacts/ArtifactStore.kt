@@ -135,4 +135,7 @@ class ArtifactStore(val root: Path = DEFAULT_ROOT) {
             ch.lock().use { block() }
         }
     }
+
+    /** [id]'s kind and latest source, for artifacts that point at others (a chart's sheet, a deck's chart). */
+    fun find(id: String): Pair<Kind, String>? = get(id)?.let { m -> latest(id)?.let { m.kind to it.source } }
 }

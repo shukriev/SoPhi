@@ -1,5 +1,6 @@
 package dev.sophi.artifacts
 
+import dev.sophi.artifacts.kinds.Chart
 import dev.sophi.artifacts.kinds.Deck
 import dev.sophi.artifacts.kinds.Diagram
 import dev.sophi.artifacts.kinds.Kinds
@@ -18,6 +19,7 @@ object EditList {
                 Kind.DECK -> deck(Kinds.deck(before), Kinds.deck(after))
                 Kind.PAGE -> listOf("changed the page")
                 Kind.SHEET -> sheet(Kinds.sheet(before), Kinds.sheet(after))
+                Kind.CHART -> chart(Kinds.chart(before), Kinds.chart(after))
             }
         }.getOrElse { listOf("changed the ${kind.wire}") }
         return if (lines.size <= MAX_LINES) lines else lines.take(MAX_LINES) + "…and ${lines.size - MAX_LINES} more changes"
@@ -127,6 +129,17 @@ object EditList {
             }
         }
         addAll(cells)
+    }
+
+    private fun chart(a: Chart, b: Chart): List<String> = buildList {
+        if (a.type != b.type) add("changed the chart to a ${b.type} chart")
+        if (a.title != b.title) add("changed the chart title to ${q(b.title ?: "")}")
+        if (a.stacked != b.stacked) add(if (b.stacked) "stacked the series" else "unstacked the series")
+        if (a.x != b.x) add("changed the x column to ${q(b.x ?: "")}")
+        b.series.filter { it !in a.series }.forEach { add("added series ${q(it)}") }
+        a.series.filter { it !in b.series }.forEach { add("removed series ${q(it)}") }
+        if (a.sheet != b.sheet || a.data != b.data) add("changed the chart's data")
+        if (isEmpty()) add("changed the chart")
     }
 
     /** (old row, new row) pairs: a null side is a removed or added row. */

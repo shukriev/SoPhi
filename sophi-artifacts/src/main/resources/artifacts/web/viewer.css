@@ -108,6 +108,64 @@ svg.diagram .edge-label text { font-size: 12px; fill: var(--muted); }
 .sheet-menu label { padding: 6px 8px; color: var(--muted); }
 @media (prefers-color-scheme: dark) { .sheet td.err { color: #ff8a7a; } }
 
+/* Chart. Categorical palette from the dataviz skill, fixed order, 8 slots; validated with its validate_palette.js on
+   the viewer's surfaces (light #f6f6f4 / #ffffff: passes, 4 slots under 3:1 so the legend, tooltips and data table
+   carry values; dark #18181b / #1c1c22: all checks pass). Dark follows the system, or the deck's theme. */
+.chart {
+  --c-surface: #ffffff; --c-ink: #191919; --c-ink2: #666666; --c-grid: #e7e7e7; --c-axis: #c2c2c2;
+  --s0: #257de0; --s1: #f47230; --s2: #00b894; --s3: #f2a600; --s4: #ee7fac; --s5: #008a17; --s6: #6a4ce2; --s7: #ec4647;
+}
+@media (prefers-color-scheme: dark) { .chart { --c-surface: #191919; --c-ink: #efefef; --c-ink2: #9c9c9c; --c-grid: #303030; --c-axis: #474747;
+  --s0: #338ced; --s1: #e76624; --s2: #00a888; --s3: #d28e05; --s4: #e24d8b; --s5: #0aac23; --s6: #9887ef; --s7: #eb6263; } }
+.theme-light .chart { --c-surface: #ffffff; --c-ink: #191919; --c-ink2: #666666; --c-grid: #e7e7e7; --c-axis: #c2c2c2;
+  --s0: #257de0; --s1: #f47230; --s2: #00b894; --s3: #f2a600; --s4: #ee7fac; --s5: #008a17; --s6: #6a4ce2; --s7: #ec4647; }
+.theme-dark .chart { --c-surface: #191919; --c-ink: #efefef; --c-ink2: #9c9c9c; --c-grid: #303030; --c-axis: #474747;
+  --s0: #338ced; --s1: #e76624; --s2: #00a888; --s3: #d28e05; --s4: #e24d8b; --s5: #0aac23; --s6: #9887ef; --s7: #eb6263; }
+.kind-chart .chart { position: absolute; inset: 0; padding: 56px 24px 16px; overflow: auto; display: flex; flex-direction: column; gap: 12px; }
+.chart { position: relative; font-family: var(--font); color: var(--c-ink); }
+.chart-svg { width: 100%; flex: 1; min-height: 240px; max-height: 80vh; display: block; }
+.chart-svg .surface { fill: var(--c-surface); }
+.chart-svg text { font-family: var(--font); font-size: 12px; fill: var(--c-ink2); font-variant-numeric: tabular-nums; }
+.chart-svg text.title { font-size: 16px; font-weight: 600; fill: var(--c-ink); }
+.chart-svg text.empty { font-size: 16px; }
+.chart-svg .grid { stroke: var(--c-grid); stroke-width: 1; }
+.chart-svg .baseline { stroke: var(--c-axis); stroke-width: 1; }
+.chart-svg .crosshair { stroke: var(--c-ink2); stroke-width: 1; }
+.chart-svg .hit { fill: transparent; }
+.chart-svg .fill { stroke: var(--c-surface); stroke-width: 1; }
+.chart-svg .slice { stroke-width: 2; }
+.chart-svg .stroke { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.chart-svg .area { fill-opacity: 0.1; stroke: none; }
+.chart-svg .dot { stroke: var(--c-surface); stroke-width: 2; }
+.chart-svg .marks path:hover, .chart-svg .marks path:focus { opacity: 0.8; outline: none; }
+.chart .fill.s0, .chart .area.s0, .chart .dot.s0 { fill: var(--s0); } .chart .stroke.s0 { stroke: var(--s0); } .chart .key.s0 { background: var(--s0); }
+.chart .fill.s1, .chart .area.s1, .chart .dot.s1 { fill: var(--s1); } .chart .stroke.s1 { stroke: var(--s1); } .chart .key.s1 { background: var(--s1); }
+.chart .fill.s2, .chart .area.s2, .chart .dot.s2 { fill: var(--s2); } .chart .stroke.s2 { stroke: var(--s2); } .chart .key.s2 { background: var(--s2); }
+.chart .fill.s3, .chart .area.s3, .chart .dot.s3 { fill: var(--s3); } .chart .stroke.s3 { stroke: var(--s3); } .chart .key.s3 { background: var(--s3); }
+.chart .fill.s4, .chart .area.s4, .chart .dot.s4 { fill: var(--s4); } .chart .stroke.s4 { stroke: var(--s4); } .chart .key.s4 { background: var(--s4); }
+.chart .fill.s5, .chart .area.s5, .chart .dot.s5 { fill: var(--s5); } .chart .stroke.s5 { stroke: var(--s5); } .chart .key.s5 { background: var(--s5); }
+.chart .fill.s6, .chart .area.s6, .chart .dot.s6 { fill: var(--s6); } .chart .stroke.s6 { stroke: var(--s6); } .chart .key.s6 { background: var(--s6); }
+.chart .fill.s7, .chart .area.s7, .chart .dot.s7 { fill: var(--s7); } .chart .stroke.s7 { stroke: var(--s7); } .chart .key.s7 { background: var(--s7); }
+.chart-message { margin: auto; max-width: 40em; font-size: 16px; color: var(--c-ink2); text-align: center; }
+.chart-tip {
+  position: absolute; z-index: 5; pointer-events: none; padding: 6px 10px; border-radius: 6px; font-size: 13px; background: var(--c-surface);
+  color: var(--c-ink); border: 1px solid var(--c-grid); box-shadow: 0 2px 10px rgba(0, 0, 0, 0.15);
+}
+.chart-tip[hidden] { display: none; }
+.chart-tip .tip-title { color: var(--c-ink2); margin-bottom: 2px; }
+.chart-tip .tip-row { display: flex; align-items: center; gap: 6px; }
+.chart-tip .key { display: inline-block; width: 12px; height: 2px; }
+.chart-tip .tip-name { color: var(--c-ink2); }
+.chart-table { flex: none; font-size: 13px; color: var(--fg); }
+.chart-table summary { cursor: pointer; color: var(--muted); }
+.chart-table table { border-collapse: collapse; margin-top: 6px; }
+.chart-table th, .chart-table td { border: 1px solid var(--group-stroke); padding: 3px 8px; text-align: right; font-variant-numeric: tabular-nums; }
+.chart-table th { font-weight: 600; text-align: left; }
+.deck .chart-host { flex: 1; min-height: 0; font-size: 24px; color: var(--s-muted); }
+.deck .chart-host .chart { height: 100%; display: flex; }
+.deck .chart-host .chart-svg { max-height: none; }
+.deck .chart-svg .surface { fill: var(--s-bg); }
+
 /* Toolbar */
 #toolbar {
   position: fixed; top: 10px; right: 10px; z-index: 20; display: flex; flex-wrap: wrap; align-items: center; gap: 6px;

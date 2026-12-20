@@ -6,6 +6,8 @@ import dev.sophi.artifacts.Author
 import dev.sophi.artifacts.Kind
 import dev.sophi.artifacts.SaveResult
 import dev.sophi.artifacts.kinds.CellValue
+import dev.sophi.artifacts.kinds.ChartData
+import dev.sophi.artifacts.kinds.Charts
 import dev.sophi.artifacts.kinds.Checked
 import dev.sophi.artifacts.kinds.Formula
 import dev.sophi.artifacts.kinds.Sheet
@@ -49,7 +51,7 @@ private fun JsonObject.str(key: String): String? = (this[key] as? JsonPrimitive)
 /** Validates the property that belongs to [kind]: (canonical, null) or (null, error text for the model). */
 private fun source(store: ArtifactStore, kind: Kind, a: JsonObject): Pair<String?, String?> {
     val raw: JsonElement = a[kind.property] ?: return null to "Error: kind ${kind.wire} needs the \"${kind.property}\" property"
-    return when (val c = Kinds.check(kind, raw) { store.get(it)?.kind == Kind.DIAGRAM }) {
+    return when (val c = Kinds.check(kind, raw, store::find) { store.get(it)?.kind == Kind.DIAGRAM }) {
         is Checked.Ok -> c.canonical to null
         is Checked.Invalid -> null to INVALID_SOURCE + ":\n- " + c.problems.joinToString("\n- ")
     }
@@ -71,7 +73,8 @@ private const val KINDS_HELP =
         "mindmap: ideas around one root. deck: slides; set theme (light or dark) as asked; a diagram slide uses the id " +
         "returned by an earlier artifact_create. sheet: a table; rows hold cell text, one per column; a formula starts " +
         "with =, e.g. =SUM(B2:B9) or =B2*C2 (row 1 is the column names, data starts at row 2; SUM AVERAGE MIN MAX " +
-        "COUNT COUNTA ROUND IF ABS). page: free HTML when nothing else fits (no network)."
+        "COUNT COUNTA ROUND IF ABS). chart: bar, line, area, pie or scatter, from a sheet (sheet id, x and series " +
+        "column names) or inline data; a deck chart slide uses the chart id. page: free HTML when nothing else fits (no network)."
 
 // Kept short: every request carries these schemas (ToolPrefixSizeTest). Kinds.check enforces the limits and its
 // errors teach the rest.
@@ -92,10 +95,10 @@ private const val DECK_SCHEMA = """{"type":"object","properties":{
   "theme":{"type":"string","enum":["light","dark"]},
   "slides":{"type":"array","items":{"type":"object","properties":{
     "id":{"type":"string"},
-    "layout":{"type":"string","enum":["title","bullets","two-column","diagram","quote"],"description":"title: title, subtitle; bullets: title, bullets; two-column: title, left, right; diagram: diagram id; quote: quote"},
+    "layout":{"type":"string","enum":["title","bullets","two-column","diagram","chart","quote"],"description":"title: title, subtitle; bullets: title, bullets; two-column: title, left, right; diagram: diagram id; chart: chart id; quote: quote"},
     "title":{"type":"string"},"subtitle":{"type":"string"},
     "bullets":{"type":"array","items":{"type":"string"}},"left":{"type":"array","items":{"type":"string"}},
-    "right":{"type":"array","items":{"type":"string"}},"diagram":{"type":"string"},"quote":{"type":"string"},
+    "right":{"type":"array","items":{"type":"string"}},"diagram":{"type":"string"},"chart":{"type":"string"},"quote":{"type":"string"},
     "notes":{"type":"string"}},"required":["id","layout"]}}},
   "required":["theme","slides"]}"""
 
@@ -105,17 +108,26 @@ private const val SHEET_SCHEMA = """{"type":"object","properties":{
   "rows":{"type":"array","items":{"type":"array","items":{"type":"string"}}}},
   "required":["columns","rows"]}"""
 
+private const val CHART_SCHEMA = """{"type":"object","properties":{
+  "type":{"type":"string","enum":["bar","line","area","pie","scatter"]},"title":{"type":"string"},
+  "sheet":{"type":"string","description":"sheet id"},"x":{"type":"string","description":"label column"},
+  "series":{"type":"array","items":{"type":"string"},"description":"value columns"},
+  "data":{"type":"object","properties":{"labels":{"type":"array","items":{"type":"string"}},
+    "series":{"type":"array","items":{"type":"object","properties":{"name":{"type":"string"},"values":{"type":"array","items":{"type":"number"}}}}}}},
+  "stacked":{"type":"boolean"}},"required":["type"]}"""
+
 class CreateArtifactTool(private val store: ArtifactStore, private val listener: ArtifactListener) : Tool {
     override val name = "artifact_create"
     override val description =
         "Make something the user sees right away when a picture or slides say more than text. $KINDS_HELP " +
             "Fill the property named after the kind (page: html)."
     override val parametersJson = """{"type":"object","properties":{
-      "kind":{"type":"string","enum":["diagram","deck","sheet","page"]},
+      "kind":{"type":"string","enum":["diagram","deck","sheet","chart","page"]},
       "title":{"type":"string"},
       "diagram":$DIAGRAM_SCHEMA,
       "deck":$DECK_SCHEMA,
       "sheet":$SHEET_SCHEMA,
+      "chart":$CHART_SCHEMA,
       "html":{"type":"string"}},
       "required":["kind","title"]}"""
 
@@ -148,6 +160,7 @@ class UpdateArtifactTool(private val store: ArtifactStore, private val listener:
       "diagram":{"type":"object"},
       "deck":{"type":"object"},
       "sheet":{"type":"object"},
+      "chart":{"type":"object"},
       "html":{"type":"string"},
       "patch":{"type":"object"}},
       "required":["id","base"]}"""
@@ -230,6 +243,10 @@ class ReadArtifactTool(private val store: ArtifactStore) : Tool {
                 put("id", meta.id); put("kind", meta.kind.wire); put("title", meta.title); put("version", v.n)
                 put("source", source)
                 if (meta.kind == Kind.SHEET) sheetValues(Kinds.sheet(v.source))
+                if (meta.kind == Kind.CHART) {
+                    val data = Charts.data(Kinds.chart(v.source)) { s -> store.find(s)?.takeIf { it.first == Kind.SHEET }?.let { Kinds.sheet(it.second) } }
+                    if (data is ChartData.Moved) put("problem", data.message)
+                }
             }.toString()
         }
         val session = currentCoroutineContext()[SessionIdContext]?.sessionId

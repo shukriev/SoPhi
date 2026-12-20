@@ -72,6 +72,9 @@ async function render(data) {
       const { renderDeck } = await import('./deck.js');
       cleanup = renderDeck(view, source, { loadDiagram: loadSource });
     }
+  } else if (data.meta.kind === 'chart') {
+    const { renderChart } = await import('./chart.js');
+    cleanup = renderChart(view, source, { load: loadSource });
   } else if (data.meta.kind === 'sheet') {
     if (editing) {
       const { editSheet } = await import('./edit-sheet.js');
@@ -169,6 +172,12 @@ function exportsFor(kind) {
   }];
   if (kind === 'deck') return [pdf, ['PowerPoint', () => saveDeckPptx(shown())]];
   if (kind === 'sheet') return [];
+  if (kind === 'chart') {
+    return [
+      ['SVG', async () => { const ex = await import('./export.js'); await saveExport('svg', 'image/svg+xml', (await ex.chartSvg(shown(), loadSource)).text); }],
+      ['PNG', async () => { const ex = await import('./export.js'); await saveExport('png', 'image/png', await ex.chartPng(shown(), loadSource)); }],
+    ];
+  }
   return [
     ['SVG', async () => { const ex = await import('./export.js'); await saveExport('svg', 'image/svg+xml', ex.diagramSvg(shown()).text); }],
     ['PNG', async () => { const ex = await import('./export.js'); await saveExport('png', 'image/png', await ex.diagramPng(shown())); }],
@@ -176,12 +185,15 @@ function exportsFor(kind) {
   ];
 }
 
-/** Draws each diagram the deck shows as PNG here, then the server writes the PowerPoint file with them. */
+/** Draws each diagram and chart the deck shows as PNG here, then the server writes the PowerPoint file with them. */
 async function saveDeckPptx(deck) {
   const ex = await import('./export.js');
   const pngs = {};
   for (const did of new Set((deck.slides || []).map((s) => s.diagram).filter(Boolean))) {
     try { pngs[did] = base64(await ex.diagramPng(await loadSource(did))); } catch (e) { /* that slide lists its boxes */ }
+  }
+  for (const cid of new Set((deck.slides || []).map((s) => s.chart).filter(Boolean))) {
+    try { pngs[cid] = base64(await ex.chartPng(await loadSource(cid), loadSource)); } catch (e) { /* that slide says it isn't available */ }
   }
   await saveExport('pptx', 'application/json', JSON.stringify({ pngs }));
 }

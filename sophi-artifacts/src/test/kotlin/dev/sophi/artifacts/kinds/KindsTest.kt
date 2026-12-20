@@ -13,7 +13,7 @@ import kotlinx.serialization.json.JsonPrimitive
 class KindsTest : FunSpec({
     val none: (String) -> Boolean = { false }
     fun j(s: String): JsonElement = Json.parseToJsonElement(s)
-    fun diagram(s: String) = Kinds.check(Kind.DIAGRAM, j(s), none)
+    fun diagram(s: String) = Kinds.check(Kind.DIAGRAM, j(s), isDiagram = none)
     fun problems(c: Checked): List<String> = (c as Checked.Invalid).problems
     fun invalid(c: Checked, part: String) {
         c.shouldBeInstanceOf<Checked.Invalid>()
@@ -30,7 +30,7 @@ class KindsTest : FunSpec({
     }
 
     test("the same diagram as a JSON string gives the same canonical") {
-        Kinds.check(Kind.DIAGRAM, JsonPrimitive(flow), none) shouldBe diagram(flow)
+        Kinds.check(Kind.DIAGRAM, JsonPrimitive(flow), isDiagram = none) shouldBe diagram(flow)
     }
 
     test("a mindmap defaults to LR") {
@@ -39,7 +39,7 @@ class KindsTest : FunSpec({
     }
 
     test("broken JSON text is invalid, not a crash") {
-        invalid(Kinds.check(Kind.DIAGRAM, JsonPrimitive("{nope"), none), "not valid JSON")
+        invalid(Kinds.check(Kind.DIAGRAM, JsonPrimitive("{nope"), isDiagram = none), "not valid JSON")
     }
 
     test("missing nodes is invalid") { invalid(diagram("""{"type":"flowchart"}"""), "nodes") }
@@ -133,7 +133,7 @@ class KindsTest : FunSpec({
     }
 
     // Deck
-    fun deck(s: String, isDiagram: (String) -> Boolean = none) = Kinds.check(Kind.DECK, j(s), isDiagram)
+    fun deck(s: String, isDiagram: (String) -> Boolean = none) = Kinds.check(Kind.DECK, j(s), isDiagram = isDiagram)
     val goodDeck = """{"slides":[{"id":"s1","layout":"title","title":"Hi"},{"id":"s2","layout":"bullets","title":"T","bullets":["a"]},
         {"id":"s3","layout":"two-column","title":"T","left":["a"],"right":["b"]},{"id":"s4","layout":"diagram","diagram":"art-0000abcd"},
         {"id":"s5","layout":"quote","quote":"Q"}]}"""
@@ -159,7 +159,7 @@ class KindsTest : FunSpec({
     test("bad theme") { invalid(deck("""{"theme":"neon","slides":[{"id":"s1","layout":"quote","quote":"q"}]}"""), "theme \"neon\"") }
 
     // Sheet
-    fun sheet(s: String) = Kinds.check(Kind.SHEET, j(s), none)
+    fun sheet(s: String) = Kinds.check(Kind.SHEET, j(s), isDiagram = none)
     test("a valid sheet is ok; numbers in local formats become canonical in number, currency and auto columns") {
         val c = sheet("""{"columns":[{"name":"Item","type":"text"},{"name":"Cost","type":"currency"},{"name":"Qty"},{"name":"Total","type":"number"}],
             "rows":[["1,5","€1.234,50","1 234","=B2*C2"]]}""")
@@ -202,8 +202,8 @@ class KindsTest : FunSpec({
 
     // Page
     test("a page is ok and its canonical is the html") {
-        Kinds.check(Kind.PAGE, JsonPrimitive("<h1>x</h1>"), none) shouldBe Checked.Ok("<h1>x</h1>")
+        Kinds.check(Kind.PAGE, JsonPrimitive("<h1>x</h1>"), isDiagram = none) shouldBe Checked.Ok("<h1>x</h1>")
     }
-    test("an empty page is invalid") { invalid(Kinds.check(Kind.PAGE, JsonPrimitive(""), none), "empty") }
-    test("a page over 512 KiB is invalid") { invalid(Kinds.check(Kind.PAGE, JsonPrimitive("x".repeat(512 * 1024 + 1)), none), "512 KiB") }
+    test("an empty page is invalid") { invalid(Kinds.check(Kind.PAGE, JsonPrimitive(""), isDiagram = none), "empty") }
+    test("a page over 512 KiB is invalid") { invalid(Kinds.check(Kind.PAGE, JsonPrimitive("x".repeat(512 * 1024 + 1)), isDiagram = none), "512 KiB") }
 })

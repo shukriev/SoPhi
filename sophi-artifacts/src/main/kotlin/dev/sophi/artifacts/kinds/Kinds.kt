@@ -22,15 +22,23 @@ private const val MAX_PROBLEMS = 10
 object Kinds {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true; explicitNulls = false }
 
-    /** [raw] is an object, or a string holding JSON (diagram, deck, sheet) or HTML (page). */
-    fun check(kind: Kind, raw: JsonElement, isDiagram: (String) -> Boolean): Checked = when (kind) {
+    /**
+     * [raw] is an object, or a string holding JSON (diagram, deck, sheet, chart) or HTML (page). [find] gives another
+     * artifact's kind and latest source, for a chart's sheet and a deck's charts.
+     */
+    fun check(
+        kind: Kind,
+        raw: JsonElement,
+        find: (String) -> Pair<Kind, String>? = { null },
+        isDiagram: (String) -> Boolean,
+    ): Checked = when (kind) {
         Kind.PAGE -> page(raw)
         Kind.DIAGRAM -> structured(raw, Diagram.serializer(), "diagram") { raw ->
             val d = raw.lenient()
             d.problems() to { json.encodeToString(Diagram.serializer(), d.withDefaults()) }
         }
         Kind.DECK -> structured(raw, Deck.serializer(), "deck") { d ->
-            d.problems(isDiagram) to { json.encodeToString(Deck.serializer(), d.withDefaults()) }
+            d.problems(isDiagram) { find(it)?.first == Kind.CHART } to { json.encodeToString(Deck.serializer(), d.withDefaults()) }
         }
         Kind.SHEET -> structured(raw, Sheet.serializer(), "sheet", ::cellsAsText) { s ->
             val canonical = json.encodeToString(Sheet.serializer(), s.withDefaults())
@@ -38,12 +46,17 @@ object Kinds {
             val size = if (bytes > MAX_SHEET_BYTES) listOf("a sheet is at most 100 KB of source (this one is ${bytes / 1024} KB); drop rows or split it") else emptyList()
             (s.problems() + size) to { canonical }
         }
+        Kind.CHART -> structured(raw, Chart.serializer(), "chart") { c ->
+            c.problems { id -> find(id)?.takeIf { it.first == Kind.SHEET }?.let { sheet(it.second) } } to
+                { json.encodeToString(Chart.serializer(), c) }
+        }
     }
 
     /** Decodes stored canonical text, for renderers and tools that read it back. */
     fun diagram(canonical: String): Diagram = json.decodeFromString(Diagram.serializer(), canonical)
     fun deck(canonical: String): Deck = json.decodeFromString(Deck.serializer(), canonical)
     fun sheet(canonical: String): Sheet = json.decodeFromString(Sheet.serializer(), canonical)
+    fun chart(canonical: String): Chart = json.decodeFromString(Chart.serializer(), canonical)
 
     /** Models write numbers, true/false and null in rows; a cell is text, so read them as text. */
     private fun cellsAsText(e: JsonElement): JsonElement {

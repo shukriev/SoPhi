@@ -77,7 +77,7 @@ internal fun askText(kind: Kind, source: String, verb: String, itemId: String): 
             else -> null
         }
     }
-    Kind.PAGE, Kind.SHEET -> null
+    Kind.PAGE, Kind.SHEET, Kind.CHART -> null
 }
 
 /** The biggest body a POST may carry. */
@@ -104,6 +104,7 @@ val STATIC_FILES: Map<String, String> = mapOf(
     "formula.js" to "text/javascript; charset=utf-8",
     "sheet.js" to "text/javascript; charset=utf-8",
     "edit-sheet.js" to "text/javascript; charset=utf-8",
+    "chart.js" to "text/javascript; charset=utf-8",
     "vendor/dagre.min.js" to "text/javascript; charset=utf-8",
 )
 
@@ -273,7 +274,7 @@ private class Routes(private val store: ArtifactStore, private val port: Int, pr
                 val source = body["source"] ?: return send(ex, 400, "source is required")
                 // A stale base reloads the page whatever the edit, so say that first.
                 if (base != meta.latest) return send(ex, 409, """{"latest":${meta.latest}}""", "application/json")
-                when (val c = Kinds.check(meta.kind, source) { store.get(it)?.kind == Kind.DIAGRAM }) {
+                when (val c = Kinds.check(meta.kind, source, store::find) { store.get(it)?.kind == Kind.DIAGRAM }) {
                     is Checked.Invalid -> send(ex, 422, buildJsonObject {
                         put("problems", JsonArray(c.problems.map { JsonPrimitive(it) }))
                     }.toString(), "application/json")
@@ -300,7 +301,8 @@ private class Routes(private val store: ArtifactStore, private val port: Int, pr
             return send(ex, 413, "too large")
         }
         val meta = store.get(artifactId) ?: return send(ex, 404, "not found")
-        if ((format == "pptx") != (meta.kind == Kind.DECK)) return send(ex, 400, "a ${meta.kind.wire} doesn't export as $format")
+        val can = when (meta.kind) { Kind.DECK -> setOf("pptx"); Kind.DIAGRAM, Kind.CHART -> setOf("svg", "png"); else -> emptySet() }
+        if (format !in can) return send(ex, 400, "a ${meta.kind.wire} doesn't export as $format")
         val file = if (format == "pptx") {
             pptx(ex, meta, bytes) ?: return
         } else {
@@ -323,8 +325,8 @@ private class Routes(private val store: ArtifactStore, private val port: Int, pr
                 if (png == null || !png.copyOf(4).contentEquals(PNG_MAGIC)) return problem("the picture for $id is not a PNG")
                 png
             }
-        val ids = deck.slides.mapNotNull { it.diagram }.toSet()
-        val diagrams = ids.mapNotNull { id -> store.latest(id)?.let { id to Kinds.diagram(it.source) } }.toMap()
+        val ids = deck.slides.flatMap { listOfNotNull(it.diagram, it.chart) }.toSet()
+        val diagrams = deck.slides.mapNotNull { it.diagram }.toSet().mapNotNull { id -> store.latest(id)?.let { id to Kinds.diagram(it.source) } }.toMap()
         return saveExport(meta, "pptx") { target ->
             val tmp = Files.createTempFile(exportDir, ".sophi-", ".pptx")
             try {
