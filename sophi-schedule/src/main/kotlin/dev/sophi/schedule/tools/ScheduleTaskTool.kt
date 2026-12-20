@@ -391,6 +391,7 @@ class ScheduleTaskTool(
         is Trigger.Once -> "once at epoch ${trigger.atMs}ms"
         is Trigger.Cron -> "cron '${trigger.expression}'"
         is Trigger.Manual -> "manual"
+        is Trigger.Webhook -> "webhook"
     }
 
     private fun list(): String {

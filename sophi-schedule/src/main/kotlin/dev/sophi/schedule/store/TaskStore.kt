@@ -81,14 +81,14 @@ class TaskStore(private val path: Path) {
         is Trigger.Interval -> System.currentTimeMillis() + trigger.everySeconds * 1000
         is Trigger.Once -> trigger.atMs
         is Trigger.Cron -> CronSchedules.nextFireTimeAfter(trigger.expression, System.currentTimeMillis())
-        is Trigger.Manual -> null
+        is Trigger.Manual, is Trigger.Webhook -> null
     }
 
     private fun rescheduleNextRunAt(trigger: Trigger, finishedAtMs: Long): Long? = when (trigger) {
         is Trigger.Interval -> finishedAtMs + trigger.everySeconds * 1000
         is Trigger.Once -> null
         is Trigger.Cron -> CronSchedules.nextFireTimeAfter(trigger.expression, finishedAtMs)
-        is Trigger.Manual -> null
+        is Trigger.Manual, is Trigger.Webhook -> null
     }
 
     private fun readAll(): List<ScheduledTask> {

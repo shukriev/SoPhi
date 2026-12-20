@@ -36,6 +36,20 @@ class TaskStoreTest : FunSpec({
         saved.nextRunAtMs.shouldBeNull()
     }
 
+    test("a Webhook trigger keeps its path token, is never due, and stays enabled after a run") {
+        val path = tempdir().toPath().resolve("tasks.json")
+        val saved = TaskStore(path).add(ScheduledTask(
+            name = "t", trigger = Trigger.Webhook("abc123"), mode = TaskMode.Recurring, prompt = "p"))
+        saved.nextRunAtMs.shouldBeNull()
+        val reread = TaskStore(path)
+        reread.get(saved.id)!!.trigger shouldBe Trigger.Webhook("abc123")
+        reread.recordRun(saved.id, 1000L)
+        reread.get(saved.id)!!.nextRunAtMs.shouldBeNull()
+        reread.get(saved.id)!!.enabled shouldBe true
+        (Trigger.Webhook().pathToken.length >= 32) shouldBe true
+        (Trigger.Webhook().pathToken != Trigger.Webhook().pathToken) shouldBe true
+    }
+
     test("get returns null for an unknown id") {
         store().get("no-such-id") shouldBe null
     }
