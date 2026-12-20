@@ -79,7 +79,7 @@ object ProjectFiles {
         "html" to "html", "css" to "css", "sql" to "sql", "txt" to "text", "properties" to "properties"
     )
 
-    private fun isSecret(name: String) = name == ".env" || name.startsWith(".env.") ||
+    internal fun isSecret(name: String) = name == ".env" || name.startsWith(".env.") ||
         name in setOf(".npmrc", ".netrc", ".pgpass", ".envrc") ||
         name.lowercase().let { "credentials" in it || "secret" in it } ||
         name.substringAfterLast('.', "").lowercase() in setOf("pem", "key", "p12", "pfx", "jks", "keystore", "tfvars") ||
