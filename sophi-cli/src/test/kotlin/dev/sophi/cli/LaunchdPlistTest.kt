@@ -52,7 +52,7 @@ class LaunchdPlistTest : FunSpec({
 
     test("cronLine refuses a % or a newline in any value, naming it") {
         val ok = Path.of("/w")
-        for (bad in listOf("a%b", "a\nb")) {
+        for (bad in listOf("a%b", "a\nb", "a\rb")) {
             shouldThrow<UsageError> { cronLine("/b/s", Path.of("/w/$bad"), "/p", Path.of("/l")) }.message shouldContain "/w/a"
             shouldThrow<UsageError> { cronLine("/b/$bad", ok, "/p", Path.of("/l")) }
             shouldThrow<UsageError> { cronLine("/b/s", ok, "/p:$bad", Path.of("/l")) }
@@ -67,7 +67,7 @@ class LaunchdPlistTest : FunSpec({
     }
 
     test("an explicit --workdir must be an existing absolute folder") {
-        shouldThrow<UsageError> { installWorkdir("relative/dir") }
+        shouldThrow<UsageError> { installWorkdir("relative/dir") }.message shouldContain "--workdir"
         shouldThrow<UsageError> { installWorkdir("/nonexistent/zzz") }
         val d = java.nio.file.Files.createTempDirectory("wd")
         installWorkdir(d.toString()) shouldBe d

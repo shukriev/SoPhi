@@ -123,6 +123,10 @@ class DoctorTest : FunSpec({
             c.all { it.ok } shouldBe true
             c.any { it.detail.contains("scheduler not needed") } shouldBe true
         }
+        test("no tasks but an installed plist is still checked") {
+            val c = checkScheduler(bare(), plist("/nonexistent/sophi"), mac, launchctl = { 0 })
+            c.any { !it.ok && it.detail.contains("/nonexistent/sophi") } shouldBe true
+        }
         test("only disabled tasks count as no scheduled tasks") {
             val d = bare()
             val store = dev.sophi.schedule.store.TaskStore(d.resolve("tasks.json"))

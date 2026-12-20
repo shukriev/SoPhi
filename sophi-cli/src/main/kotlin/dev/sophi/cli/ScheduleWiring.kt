@@ -135,12 +135,12 @@ internal fun defaultScheduleDir(): Path = Path.of(System.getProperty("user.home"
  * keeps its cwd (null) when unset. A set value must be an existing absolute folder (`~/` allowed): a relative one
  * would resolve against launchd's or cron's cwd, and a missing one would quietly give every run an empty root.
  */
-internal fun scheduleWorkdir(saved: Map<String, String>, daemon: Boolean, home: Path = Path.of(System.getProperty("user.home"))): Path? {
+internal fun scheduleWorkdir(saved: Map<String, String>, daemon: Boolean, home: Path = Path.of(System.getProperty("user.home")), label: String = "schedule-workdir"): Path? {
     val set = saved["schedule-workdir"]?.trim()?.takeIf { it.isNotEmpty() }
     if (set != null) {
         val path = runCatching { if (set == "~" || set.startsWith("~/")) home.resolve(set.removePrefix("~").removePrefix("/")) else Path.of(set) }.getOrNull()
         // A UsageError: the daemon prints it as a plain Clikt error; run-due's catch-all logs it as a crashed line.
-        if (path == null || !path.isAbsolute || !Files.isDirectory(path)) throw UsageError("schedule-workdir ${oneLine(set)} is not an existing absolute folder")
+        if (path == null || !path.isAbsolute || !Files.isDirectory(path)) throw UsageError("$label ${oneLine(set)} is not an existing absolute folder")
         return path
     }
     if (daemon) return null

@@ -73,7 +73,7 @@ object LaunchdPlist {
 
 /** `--workdir`, held to the same rule as the schedule-workdir setting; unset falls back to the setting, then the default folder. */
 internal fun installWorkdir(option: String?): Path =
-    scheduleWorkdir(if (option != null) mapOf("schedule-workdir" to option) else savedSettings(), daemon = false)!!
+    scheduleWorkdir(if (option != null) mapOf("schedule-workdir" to option) else savedSettings(), daemon = false, label = "--workdir")!!
 
 internal fun savedSettings(): Map<String, String> = CliSettingsStore(DEFAULT_SETTINGS_FILE, onWarning = {}).saved()
 

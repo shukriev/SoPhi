@@ -172,12 +172,13 @@ public fun checkScheduler(
     launchctl: (List<String>) -> Int = { runBounded(it, LAUNCHCTL_TIMEOUT) },
 ): List<DoctorCheck> {
     val checks = mutableListOf<DoctorCheck>()
-    // Nobody to run for: a Mac that never scheduled anything is not a problem.
-    val needed = runCatching { dev.sophi.schedule.store.TaskStore(scheduleDir.resolve("tasks.json")).list().any { it.enabled } }.getOrDefault(true)
     if (os.startsWith("Mac")) {
+        // Nobody to run for and nothing installed: a Mac that never scheduled anything is not a problem. An installed job must be healthy either way.
+        val skip = !Files.exists(plistPath) &&
+            !runCatching { dev.sophi.schedule.store.TaskStore(scheduleDir.resolve("tasks.json")).list().any { it.enabled } }.getOrDefault(true)
         val binary = runCatching { PLIST_BINARY.find(Files.readString(plistPath))?.groupValues?.get(1)?.replace("&lt;", "<")?.replace("&gt;", ">")?.replace("&amp;", "&") }.getOrNull()
         checks += when {
-            !needed -> DoctorCheck("scheduler", true, "no scheduled tasks; scheduler not needed")
+            skip -> DoctorCheck("scheduler", true, "no scheduled tasks; scheduler not needed")
             !Files.exists(plistPath) -> DoctorCheck("scheduler", false, "launchd job not installed (${oneLine(plistPath.toString())} is missing)", SCHEDULER_FIX)
             binary == null -> DoctorCheck("scheduler", false, "${oneLine(plistPath.toString())} has no program to run", SCHEDULER_FIX)
             !Files.isExecutable(Path.of(binary)) -> DoctorCheck("scheduler", false, "launchd job runs ${oneLine(binary)}, which is missing", SCHEDULER_FIX)
