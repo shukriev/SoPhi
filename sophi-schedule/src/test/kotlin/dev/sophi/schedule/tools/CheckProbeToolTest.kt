@@ -18,8 +18,10 @@ import io.kotest.matchers.nulls.shouldNotBeNull
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.net.ConnectException
 import java.net.InetSocketAddress
 import java.net.ServerSocket
+import java.net.Socket
 import java.time.Duration
 import kotlin.system.measureTimeMillis
 
@@ -85,8 +87,13 @@ class CheckProbeToolTest : FunSpec({
     }
 
     test("connection refused is a BAD reading, not an error") {
-        val port = ServerSocket(0).use { it.localPort }
-        val out = probe(CheckProbeTool(), http("http://127.0.0.1:$port/"))
+        // macOS times out on a bound-but-not-listening socket, so holding the port isn't possible; instead pick a free
+        // port and confirm it refuses right now, so the window for another process to take it is microseconds.
+        fun refusedPort(): Int = (1..20).firstNotNullOf {
+            val p = ServerSocket(0).use { s -> s.localPort }
+            p.takeIf { runCatching { Socket("127.0.0.1", p).close() }.exceptionOrNull() is ConnectException }
+        }
+        val out = probe(CheckProbeTool(), http("http://127.0.0.1:${refusedPort()}/"))
         out shouldNotStartWith "Error: "
         val r = read(out)
         r.state shouldBe CheckState.BAD
