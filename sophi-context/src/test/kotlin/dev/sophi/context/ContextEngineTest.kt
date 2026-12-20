@@ -132,4 +132,14 @@ class ContextEngineTest : FunSpec({
         e.search("automobile", listOf(id))!!.first().path shouldBe "cars/Garage.kt"
         e.search("automobile", listOf(id), vectors = false) shouldBe emptyList()
     }
+
+    test("an engine on another database shares the host but not the projects") {
+        val db = tempdir().toPath()
+        val ctx = engine(db)
+        val other = autoClose(ContextEngine(db, GitProbe.none, drainEveryMillis = 100, database = "other").start()).also { it.awaitReady(10_000) shouldBe true }
+        val r = repo(); r.write("README.md", "# Widget\n")
+        ctx.register(r, auto = true).shouldBeInstanceOf<RegisterResult.Registered>()
+        ctx.projects().size shouldBe 1
+        other.projects() shouldBe emptyList()
+    }
 })

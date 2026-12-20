@@ -267,4 +267,17 @@ class IndexerTest : FunSpec({
         s.documents(ContextSchema.SYMBOL) shouldBe emptyList()
         s.documents(ContextSchema.RELATION) shouldBe emptyList()
     }
+
+    test("list and extract hooks pick the files and turn their bytes into text") {
+        val (s, _, root) = setup()
+        root.write("a.bin", "ignored")
+        root.write("b.bin", "raw")
+        val ix = Indexer(s, GitProbe.none,
+            list = { r, only -> Listing(listOf(FileEntry(only ?: "b.bin", Files.size(r.resolve("b.bin")), 1L, Role.DOC, "text")), false) },
+            extract = { _, bytes -> "converted " + String(bytes) + " walrus" })
+        s.command("UPDATE Project SET only = 'b.bin' WHERE id = 'p1'")
+        ix.scan("p1")
+        s.query("SELECT path FROM File").map { it["path"] } shouldBe listOf("b.bin")
+        (s.query("SELECT text FROM Chunk").single()["text"] as String) shouldBe "converted raw walrus"
+    }
 })
