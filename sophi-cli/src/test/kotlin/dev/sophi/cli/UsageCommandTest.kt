@@ -60,6 +60,16 @@ class UsageCommandTest : FunSpec({
         duration(7_380_000) shouldBe "2h 3m"
     }
 
+    test("rounding never prints a unit's limit: 59.95s is 1m 0s, 999,950 is 1.0M") {
+        duration(59_949) shouldBe "59.9s"
+        duration(59_950) shouldBe "1m 0s"
+        duration(59_999) shouldBe "1m 0s"
+        duration(3_599_999) shouldBe "1h 0m"
+        count(999_949) shouldBe "999.9k"
+        count(999_950) shouldBe "1.0M"
+        count(999_999) shouldBe "1.0M"
+    }
+
     test("since is the start of that day in the zone; anything else is a usage error") {
         sinceMs("2026-12-20", UTC) shouldBe at("2026-12-20T00:00:00")
         sinceMs("2026-12-20", ZoneOffset.ofHours(2)) shouldBe at("2026-12-19T22:00:00")
