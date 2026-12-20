@@ -25,15 +25,17 @@ import java.util.Locale
 /** 999 as is, then `12.3k`, then `2.5M`. */
 internal fun count(n: Long): String = when {
     n < 1000 -> n.toString()
-    n < 1_000_000 -> String.format(Locale.ROOT, "%.1fk", n / 1000.0)
+    n < 999_950 -> String.format(Locale.ROOT, "%.1fk", n / 1000.0) // 999,950 would round to "1000.0k"
     else -> String.format(Locale.ROOT, "%.1fM", n / 1_000_000.0)
 }
 
 /** `4.2s` under a minute, `3m 5s` under an hour, else `2h 3m`. */
 internal fun duration(ms: Long): String {
-    val s = ms / 1000
+    // Round to tenths first, so 59,950 ms is "1m 0s", not "60.0s".
+    val tenths = (ms + 50) / 100
+    val s = tenths / 10
     return when {
-        s < 60 -> String.format(Locale.ROOT, "%.1fs", ms / 1000.0)
+        s < 60 -> "$s.${tenths % 10}s"
         s < 3600 -> "${s / 60}m ${s % 60}s"
         else -> "${s / 3600}h ${s % 3600 / 60}m"
     }
