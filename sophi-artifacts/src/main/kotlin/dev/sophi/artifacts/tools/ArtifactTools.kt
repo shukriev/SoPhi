@@ -61,7 +61,8 @@ private const val KINDS_HELP =
         "\"label\":\"DB\",\"shape\":\"cylinder\"}], edges [{\"from\":\"api\",\"to\":\"db\"}], groups [{\"id\":\"cloud\"," +
         "\"label\":\"Cloud\",\"nodes\":[\"api\",\"db\"]}]; a node sits in one group. " +
         "mindmap: ideas around one root. deck: slides; set theme (light or dark) as asked; a diagram slide uses the id " +
-        "returned by an earlier artifact_create. page: free HTML when neither fits (no network)."
+        "returned by an earlier artifact_create. page: free HTML when neither fits (no network). " +
+        "flow: a process SoPhi runs step by step (only when asked for a flow or automation)."
 
 // Kept short: every request carries these schemas (ToolPrefixSizeTest). Kinds.check enforces the limits and its
 // errors teach the rest.
@@ -77,6 +78,20 @@ private const val DIAGRAM_SCHEMA = """{"type":"object","properties":{
     "id":{"type":"string"},"label":{"type":"string"},"parent":{"type":"string","description":"group id"},
     "nodes":{"type":"array","items":{"type":"string"},"description":"ids of the nodes inside"}},"required":["id","label","nodes"]}}},
   "required":["type","nodes","edges"]}"""
+
+// Step fields by type: agent goal; tool tool+args; user question+choices; wait waitMinutes or until (HH:mm).
+private const val FLOW_SCHEMA = """{"type":"object","properties":{
+  "name":{"type":"string"},
+  "start":{"type":"object","properties":{"type":{"type":"string","enum":["manual","timer","watch"]},"cron":{"type":"string"},"url":{"type":"string"}},"required":["type"]},
+  "steps":{"type":"array","items":{"type":"object","properties":{
+    "id":{"type":"string"},"type":{"type":"string","enum":["agent","tool","user","exclusive","parallel","wait","end"]},"label":{"type":"string"},
+    "goal":{"type":"string"},"tool":{"type":"string"},"args":{"type":"object"},"question":{"type":"string"},
+    "choices":{"type":"array","items":{"type":"string"}},"waitMinutes":{"type":"integer"},"until":{"type":"string"},
+    "retries":{"type":"integer"},"onError":{"type":"string"}},"required":["id","type","label"]}},
+  "links":{"type":"array","items":{"type":"object","properties":{
+    "from":{"type":"string"},"to":{"type":"string"},"condition":{"type":"string","description":"e.g. ${'$'}{check.result} contains \"late\""},
+    "ask":{"type":"string","description":"yes/no question for the model"},"default":{"type":"boolean"}},"required":["from","to"]}}},
+  "required":["name","start","steps","links"]}"""
 
 private const val DECK_SCHEMA = """{"type":"object","properties":{
   "theme":{"type":"string","enum":["light","dark"]},
@@ -95,10 +110,11 @@ class CreateArtifactTool(private val store: ArtifactStore, private val listener:
         "Make something the user sees right away when a picture or slides say more than text. $KINDS_HELP " +
             "Fill the property named after the kind (page: html)."
     override val parametersJson = """{"type":"object","properties":{
-      "kind":{"type":"string","enum":["diagram","deck","page"]},
+      "kind":{"type":"string","enum":["diagram","deck","page","flow"]},
       "title":{"type":"string"},
       "diagram":$DIAGRAM_SCHEMA,
       "deck":$DECK_SCHEMA,
+      "flow":$FLOW_SCHEMA,
       "html":{"type":"string"}},
       "required":["kind","title"]}"""
 
@@ -106,7 +122,7 @@ class CreateArtifactTool(private val store: ArtifactStore, private val listener:
 
     override suspend fun execute(argumentsJson: String): String {
         val a = args(argumentsJson)
-        val kind = Kind.parse(a.str("kind")) ?: return "Error: kind must be diagram, deck or page"
+        val kind = Kind.parse(a.str("kind")) ?: return "Error: kind must be diagram, deck, page or flow"
         val title = a.str("title")?.trim()?.takeIf { it.isNotEmpty() } ?: return "Error: title is required"
         val (canonical, error) = source(store, kind, a)
         if (canonical == null) return error!!
@@ -123,13 +139,15 @@ class UpdateArtifactTool(private val store: ArtifactStore, private val listener:
     override val description =
         "Change an artifact: either replace the whole source (same shape as artifact_create) or send a patch. " +
             "Diagram patch: {nodes:{upsert:[node],remove:[id]},edges:{add:[edge],remove:[{from,to}]},groups:{upsert,remove},type,direction}. " +
-            "Deck patch: {slides:{upsert:[slide],remove:[id]},order:[every slide id],theme}. base: the version you read or made."
+            "Deck patch: {slides:{upsert:[slide],remove:[id]},order:[every slide id],theme}. " +
+            "Flow patch: {steps:{upsert,remove},links:{add,remove:[{from,to}]},name,start}. base: the version you read or made."
     override val parametersJson = """{"type":"object","properties":{
       "id":{"type":"string"},
       "base":{"type":"integer"},
       "title":{"type":"string"},
       "diagram":{"type":"object"},
       "deck":{"type":"object"},
+      "flow":{"type":"object"},
       "html":{"type":"string"},
       "patch":{"type":"object"}},
       "required":["id","base"]}"""

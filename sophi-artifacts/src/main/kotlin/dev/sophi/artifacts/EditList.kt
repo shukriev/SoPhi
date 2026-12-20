@@ -2,6 +2,7 @@ package dev.sophi.artifacts
 
 import dev.sophi.artifacts.kinds.Deck
 import dev.sophi.artifacts.kinds.Diagram
+import dev.sophi.artifacts.kinds.Flow
 import dev.sophi.artifacts.kinds.Kinds
 import dev.sophi.artifacts.kinds.Slide
 
@@ -15,6 +16,7 @@ object EditList {
                 Kind.DIAGRAM -> diagram(Kinds.diagram(before), Kinds.diagram(after))
                 Kind.DECK -> deck(Kinds.deck(before), Kinds.deck(after))
                 Kind.PAGE -> listOf("changed the page")
+                Kind.FLOW -> flow(Kinds.flow(before), Kinds.flow(after))
             }
         }.getOrElse { listOf("changed the ${kind.wire}") }
         return if (lines.size <= MAX_LINES) lines else lines.take(MAX_LINES) + "…and ${lines.size - MAX_LINES} more changes"
@@ -58,6 +60,30 @@ object EditList {
         }
         // An arrow that went with its box needs no line of its own.
         oldEdges.filterKeys { it !in newEdges && it.first in newNodes && it.second in newNodes }.values.forEach { add("removed the arrow ${node(it.from)} → ${node(it.to)}") }
+    }
+
+    private fun flow(a: Flow, b: Flow): List<String> = buildList {
+        if (a.name != b.name) add("renamed the flow to ${q(b.name)}")
+        if (a.start != b.start) add("changed how it starts to ${b.start.type}")
+        val old = a.steps.associateBy { it.id }
+        val new = b.steps.associateBy { it.id }
+        fun step(id: String) = q(new[id]?.label ?: old[id]?.label ?: id)
+        for (s in b.steps) {
+            val o = old[s.id]
+            when {
+                o == null -> add("added step ${q(s.label)}")
+                o.label != s.label -> add("renamed ${q(o.label)} to ${q(s.label)}")
+                o != s -> add("changed step ${q(s.label)}")
+            }
+        }
+        a.steps.filter { it.id !in new }.forEach { add("removed step ${q(it.label)}") }
+        val oldLinks = a.links.associateBy { it.from to it.to }
+        val newLinks = b.links.associateBy { it.from to it.to }
+        for ((k, l) in newLinks) {
+            val o = oldLinks[k]
+            if (o == null) add("connected ${step(l.from)} → ${step(l.to)}") else if (o != l) add("changed the link ${step(l.from)} → ${step(l.to)}")
+        }
+        oldLinks.filterKeys { it !in newLinks && it.first in new && it.second in new }.values.forEach { add("removed the link ${step(it.from)} → ${step(it.to)}") }
     }
 
     private fun Slide.name() = title ?: quote?.take(40) ?: id

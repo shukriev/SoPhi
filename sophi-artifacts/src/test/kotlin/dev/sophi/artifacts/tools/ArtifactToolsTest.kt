@@ -55,6 +55,15 @@ class ArtifactToolsTest : FunSpec({
         r.run("artifact_create", """{"kind":"deck","title":"D","deck":{"slides":[{"id":"s1","layout":"title","title":"Hi"}]}}""") shouldStartWith "Created deck"
     }
 
+    test("create a flow, then patch a step's label") {
+        val r = Rig()
+        r.run("artifact_create", """{"kind":"flow","title":"Morning","flow":${dev.sophi.artifacts.kinds.MORNING_CHECK}}""") shouldStartWith "Created flow"
+        val id = r.store.list().single().id
+        r.run("artifact_update", """{"id":"$id","base":1,"patch":{"steps":{"upsert":[{"id":"look","type":"agent","label":"Look","goal":"g"}]}}}""") shouldBe
+            "Saved $id version 2."
+        r.tool("artifact_create").parametersJson shouldContain "\"flow\""
+    }
+
     test("update on the current base saves; a stale base is a conflict") {
         val r = Rig()
         r.run("artifact_create", """{"kind":"diagram","title":"Flow","diagram":$flow}""")

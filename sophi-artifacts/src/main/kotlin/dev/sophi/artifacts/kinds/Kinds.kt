@@ -28,11 +28,15 @@ object Kinds {
         Kind.DECK -> structured(raw, Deck.serializer(), "deck") { d ->
             d.problems(isDiagram) to { json.encodeToString(Deck.serializer(), d.withDefaults()) }
         }
+        Kind.FLOW -> structured(raw, Flow.serializer(), "flow") { f ->
+            f.problems() to { json.encodeToString(Flow.serializer(), f) }
+        }
     }
 
     /** Decodes stored canonical text, for renderers and tools that read it back. */
     fun diagram(canonical: String): Diagram = json.decodeFromString(Diagram.serializer(), canonical)
     fun deck(canonical: String): Deck = json.decodeFromString(Deck.serializer(), canonical)
+    fun flow(canonical: String): Flow = json.decodeFromString(Flow.serializer(), canonical)
 
     private fun page(raw: JsonElement): Checked {
         val html = (raw as? JsonPrimitive)?.takeIf { it.isString }?.content

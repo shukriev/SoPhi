@@ -7,9 +7,10 @@ import kotlinx.serialization.Serializable
 enum class Kind {
     @SerialName("diagram") DIAGRAM,
     @SerialName("deck") DECK,
-    @SerialName("page") PAGE;
+    @SerialName("page") PAGE,
+    @SerialName("flow") FLOW;
 
-    /** The name the model and the CLI use: "diagram", "deck", "page". */
+    /** The name the model and the CLI use: "diagram", "deck", "page", "flow". */
     val wire: String get() = name.lowercase()
 
     companion object {
@@ -31,7 +32,7 @@ data class ArtifactMeta(
     val latest: Int,
 )
 
-/** One saved version. [source] is canonical text: JSON for diagram and deck, HTML for a page. */
+/** One saved version. [source] is canonical text: JSON for diagram, deck and flow, HTML for a page. */
 @Serializable
 data class Version(
     val n: Int,

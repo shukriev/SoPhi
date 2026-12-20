@@ -77,6 +77,13 @@ internal fun askText(kind: Kind, source: String, verb: String, itemId: String): 
             else -> null
         }
     }
+    Kind.FLOW -> Kinds.flow(source).steps.firstOrNull { it.id == itemId }?.label?.let {
+        when (verb) {
+            "explain" -> "Explain the flow step \"$it\""
+            "improve" -> "Improve the flow step \"$it\""
+            else -> null
+        }
+    }
     Kind.PAGE -> null
 }
 
