@@ -103,6 +103,15 @@ public class RuntimeBuilder {
      * None by default. Only what is listed here is ever tried, so a cloud model is used only if you list one.
      */
     public fun fallback(vararg models: FallbackModel): RuntimeBuilder = apply { fallbacks = models.toList() }
+
+    private var maskForCloud: ((String) -> Boolean)? = null
+    /**
+     * Opt-in: before a request goes to a model [isCloud] says is in the cloud, personal data (email, phone, IBAN,
+     * card, national IDs) is replaced by placeholders (`[EMAIL_1]`), and replies and tool calls come back with the real
+     * values. A model [isCloud] says is local is never masked; `isLocalBaseUrl` helps decide. Covers the session's
+     * provider and each fallback's own; with [metered] set the host wraps its own provider in `MaskingProvider` instead.
+     */
+    public fun maskPersonalData(isCloud: (model: String) -> Boolean): RuntimeBuilder = apply { maskForCloud = isCloud }
     public var maxTokens: Int = 4096
     public var temperature: Double = 0.7
     public var systemPrompt: String? = null
@@ -469,8 +478,10 @@ public class RuntimeBuilder {
     public fun build(): SophiRuntime {
         val model = requireNotNull(model) { "model must be set before calling build()" }
         // Innermost of the wrappers, so a judgment System 1 serves locally is never billed or refused.
-        val given = requireNotNull(provider) { "provider must be set before calling build()" }
         val hostMeter = metered
+        val vault = dev.sophi.core.privacy.PersonalDataVault()
+        fun masked(p: LLMProvider) = maskForCloud?.takeIf { hostMeter == null }?.let { dev.sophi.core.privacy.MaskingProvider(p, it, vault) } ?: p
+        val given = masked(requireNotNull(provider) { "provider must be set before calling build()" })
         // A budget nothing is priced against would never trip: say so now, not after the bill.
         if (maxUsd != null && hostMeter == null) {
             check(priced || fallbacks.any { it.price?.priced == true }) { "budget(maxUsd) needs priced = true: a provider that isn't priced costs nothing, so the budget never trips" }
@@ -479,7 +490,7 @@ public class RuntimeBuilder {
         val metered = hostMeter ?: MeteredProvider.wrap(given, model, modelCatalog, priced, catalogProvider)
         maxUsd?.let { metered.meter.maxUsd = it }
         usageLedger?.let { metered.ledger = it }
-        if (fallbacks.isNotEmpty()) metered.fallbacks = fallbacks
+        if (fallbacks.isNotEmpty()) metered.fallbacks = fallbacks.map { f -> f.copy(provider = f.provider?.let(::masked)) }
         val inner: LLMProvider = if (hostMeter != null) given else metered
         val p = inner.let { s2 -> system1Config?.let { (home, warn) -> system1FromHome(s2, home, warn) } ?: s2 }
         val window = requireNotNull(contextWindowTokens) {
