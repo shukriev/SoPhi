@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.future.await
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -147,7 +148,8 @@ class TelegramClient(
         val request = HttpRequest.newBuilder(URI("$api/bot${token()}/$method"))
             .header("Content-Type", "application/json").timeout(timeout)
             .POST(HttpRequest.BodyPublishers.ofString(body.toString())).build()
-        val response = http.send(request, HttpResponse.BodyHandlers.ofString())
+        // Async, so stopping mid-poll cancels the request instead of waiting out the long poll.
+        val response = http.sendAsync(request, HttpResponse.BodyHandlers.ofString()).await()
         val reply = runCatching { channelJson.parseToJsonElement(response.body()).jsonObject }.getOrNull()
         if (reply == null || (reply["ok"] as? JsonPrimitive)?.booleanOrNull != true) {
             // Never the URL: it holds the token.
