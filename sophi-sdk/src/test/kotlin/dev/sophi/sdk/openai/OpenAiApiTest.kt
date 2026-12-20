@@ -92,6 +92,25 @@ class OpenAiApiTest : FunSpec({
         requests.last().messages.size shouldBe 3
     }
 
+    test("the user field continues a session when there is no session header") {
+        val rt = runtime()
+        val api = OpenAiApi(rt)
+        val first = api.start(chatBody("sophi", "user" to "remember 42"), null).also { it.complete() }
+        val body = """{"model":"sophi","user":"${first.sessionId}","messages":[{"role":"user","content":"remember 42"},{"role":"assistant","content":"ok"},{"role":"user","content":"which number?"}]}"""
+        val second = api.start(body, null)
+        second.sessionId shouldBe first.sessionId
+        second.complete()
+        requests.last().messages.last().content shouldBe "which number?"
+    }
+
+    test("the session header wins over the user field") {
+        val rt = runtime()
+        val api = OpenAiApi(rt)
+        val first = api.start(chatBody("sophi", "user" to "a"), null).also { it.complete() }
+        val chat = api.start("""{"model":"sophi","user":"someone-else","messages":[{"role":"user","content":"b"}]}""", first.sessionId)
+        chat.sessionId shouldBe first.sessionId
+    }
+
     test("an unknown session id starts a fresh session") {
         val chat = OpenAiApi(runtime()).start(chatBody("sophi", "user" to "hi"), "no-such-session")
         (chat.sessionId == "no-such-session") shouldBe false
