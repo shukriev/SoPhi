@@ -4,6 +4,7 @@ import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.parameters.groups.provideDelegate
 import com.github.ajalt.clikt.parameters.options.default
 import com.github.ajalt.clikt.parameters.options.flag
+import com.github.ajalt.clikt.parameters.options.multiple
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.options.versionOption
 import com.github.ajalt.clikt.parameters.types.choice
@@ -288,6 +289,11 @@ class SophiCli(
             "Anthropic's API (billed). Comma-separated; none by default."
     ).default("")
 
+    private val kbStores: List<String> by option(
+        "--kb",
+        help = "Search this knowledge store in the chat (search_knowledge cites file and page); repeatable. Add files with `sophi kb add`."
+    ).multiple()
+
     private val mode: String by option(
         "--mode",
         help = "interactive (default); rpc: JSON lines on stdin/stdout for programs (scripts, the eval playbook); " +
@@ -332,6 +338,7 @@ class SophiCli(
             maxCostUsd = maxCostUsd,
             guardian = guardian,
             guardianModel = guardianModel?.takeIf { it.isNotBlank() },
+            kbStores = kbStores,
             readCheck = readCheck?.let { if (it == "hold") dev.sophi.core.tools.GateMode.ENFORCE else dev.sophi.core.tools.GateMode.valueOf(it.uppercase()) },
         )
 

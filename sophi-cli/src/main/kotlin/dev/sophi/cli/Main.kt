@@ -24,6 +24,7 @@ fun main(args: Array<String>) {
             LessonsCommand().subcommands(LessonsListCommand(), LessonsArchiveCommand(), LessonsForgetCommand()),
             FeedbackCommand().subcommands(FeedbackListCommand(), FeedbackDeleteCommand()),
             ContextCommand().subcommands(ContextAddCommand(), ContextListCommand(), ContextRemoveCommand(), ContextGlobalCommand(), ContextResetCommand(), ContextEvalCommand()),
+            KbCommand().subcommands(KbAddCommand(), KbListCommand(), KbRemoveCommand(), KbSearchCommand()),
             ExportCommand(),
             ModelsCommand().subcommands(ModelsInspectCommand()),
             System1Command().subcommands(System1RenderCommand(), System1ParseCommand()),
