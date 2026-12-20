@@ -186,4 +186,22 @@ class BashJobsTest : FunSpec({
         Files.readString(pidFile).split(" ").size shouldBe 2
         f.jobs.close()
     }
+
+    test("an interactive job takes input and answers once it goes quiet") {
+        val f = Fx()
+        runBlocking {
+            f.jobs.start("s", "cat", shellProcess("cat"), interactive = true)
+            f.jobs.send("s", "j1", "ping\n") shouldBe null
+            f.jobs.output("s", "j1", waitSeconds = 5, quietMs = 200) shouldBe "running\nping"
+        }
+        f.jobs.close()
+    }
+
+    test("input to a job without stdin, or another session's job, is refused") {
+        val f = Fx()
+        f.bg("sleep 30")
+        f.jobs.send("s", "j1", "x") shouldStartWith "j1 doesn't take input"
+        f.jobs.send("other", "j1", "x") shouldBe "no such job j1"
+        f.jobs.close()
+    }
 })
