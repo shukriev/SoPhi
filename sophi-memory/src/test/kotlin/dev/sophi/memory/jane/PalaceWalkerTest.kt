@@ -68,6 +68,31 @@ class PalaceWalkerTest : FunSpec({
         queries.indices.filter { i -> "m7" in recalled[i] } shouldBe listOf(7)
     }
 
+    test("on e5-instruct embeddings with its calibrated thresholds, recall keeps answers and drops unrelated memories") {
+        val fx = Json.parseToJsonElement(javaClass.getResource("/e5-instruct-recall-fixture.json")!!.readText()).jsonObject
+        fun vecs(key: String) = fx.getValue(key).jsonArray.map { v -> v.jsonArray.map { it.jsonPrimitive.float }.toFloatArray() }
+        val queries = fx.getValue("queries").jsonArray.map { it.jsonPrimitive.content }
+        val texts = fx.getValue("memories").jsonArray.map { it.jsonPrimitive.content }
+        val (q, m) = vecs("q") to vecs("m")
+        val store = PalaceStore(tempdir().toPath())
+        texts.forEachIndexed { i, text ->
+            // Index 7 is a health fact: SENSITIVE.
+            val sens = if (i == 7) Sensitivity.SENSITIVE else Sensitivity.PERSONAL
+            store.upsertMemory(Memory("m$i", text, Room.KNOWLEDGE, 0.8, SalienceSignals(0.0, 0.0, 0.0, 0.0, 1.0),
+                sens, Provenance.USER_DIRECT, 0L, 0L, "s"))
+            store.putEmbedding("m$i", "multilingual-e5-large-instruct", m[i])
+        }
+        val walker = PalaceWalker(store, UserProfile(store), fake, JanesPalaceConfig(neighborsPerHit = 0).forEmbedder("multilingual-e5-large-instruct"))
+        val recalled = queries.indices.map { i ->
+            walker.walk(RecallQuery("s1", queries[i], DAY), q[i])?.memoryIds.orEmpty().toSet()
+        }
+        // Same texts as the nomic case; e5 scores everything ~0.3 higher, so nomic's floors would filter nothing.
+        // Calibrated (EmbedderCalibration.kt): 11 of 12 answers and 13 unrelated on 2026-12-19, vs >= 10 and 18 on nomic.
+        queries.indices.count { i -> "m$i" in recalled[i] } shouldBeGreaterThanOrEqual 11
+        queries.indices.sumOf { i -> recalled[i].count { it != "m$i" } } shouldBeLessThanOrEqual 15
+        queries.indices.filter { i -> "m7" in recalled[i] } shouldBe listOf(7)
+    }
+
     // Review finding: the relative floor was capped at the best match over ALL memories. When that best match
     // was SENSITIVE and failed its own stricter floor, ordinary memories were capped at a score none reached.
     test("a sensitive best match that fails its floor does not empty ordinary recall") {

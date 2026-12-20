@@ -96,7 +96,10 @@ data class JanesPalaceConfig(
     val sharedRoot: Path? = null,
     /** False: recall writes no last-recall.txt and no recall records. For a palace several people share
      *  (the household), where those would keep one person's question and session for the others to see. */
-    val keepRecallTrail: Boolean = true
+    val keepRecallTrail: Boolean = true,
+    /** Put before recall and search queries, never before stored memories: an instruction-tuned embedder
+     *  (e5-instruct) embeds a question differently from the text that answers it. Set by [forEmbedder]. */
+    val queryPrefix: String = ""
 ) {
     companion object {
         val DEFAULT_HOME: Path = Path.of(System.getProperty("user.home"), ".sophi", "memory")
