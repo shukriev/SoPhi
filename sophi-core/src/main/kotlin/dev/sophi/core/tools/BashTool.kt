@@ -138,7 +138,7 @@ class BashTool(
         // held until the command ends, so a sandbox switch mid-command doesn't pull its container away
         val lease = sandbox?.lease(builder.command())
         try {
-            run(builder.apply { lease?.let { command(it.command) } }, timeoutSeconds)
+            run(builder.apply { lease?.let { command(it.command); environment().putAll(it.environment) } }, timeoutSeconds)
         } finally {
             lease?.release()
         }
@@ -150,7 +150,7 @@ class BashTool(
             "wouldn't stop it inside the container. Switch /settings sandbox to seatbelt or off, or run it in the foreground."
         val builder = shellProcess(command).directory(root.toFile())
         val lease = sandbox?.lease(builder.command())
-        lease?.let { builder.command(it.command) }
+        lease?.let { builder.command(it.command); builder.environment().putAll(it.environment) }
         val session = kotlin.coroutines.coroutineContext[dev.sophi.core.session.SessionIdContext]?.sessionId ?: "default"
         val started = try {
             jobs.start(session, command, builder) { lease?.release() }

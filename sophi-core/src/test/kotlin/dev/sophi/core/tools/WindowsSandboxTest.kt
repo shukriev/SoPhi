@@ -2,6 +2,7 @@ package dev.sophi.core.tools
 
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.ints.shouldBeLessThan
 import io.kotest.matchers.string.shouldContain
 import kotlinx.coroutines.runBlocking
 import java.nio.file.Path
@@ -19,15 +20,27 @@ class WindowsSandboxTest : FunSpec({
             "a \"b c\" \"d\\\"e\" f\\ \"g h\\\\\" \"i\\\\\\\"j\" \"\" k\\l"
     }
 
-    test("the wrapped command is PowerShell running the low-integrity helper with the command line inside") {
-        val argv = WindowsSandbox(Path.of("C:\\ws"), Path.of("C:\\Temp\\sophi-low")).wrap(listOf("powershell.exe", "-Command", "dir 'a b'"))
+    test("the wrapped command is PowerShell running the low-integrity helper; the command line and temp folder go in the environment") {
+        val box = WindowsSandbox(Path.of("C:\\ws"), Path.of("C:\\Temp\\sophi-low"))
+        val argv = box.wrap(listOf("powershell.exe", "-Command", "dir 'a b'"))
         argv.dropLast(1) shouldBe listOf("powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand")
         val script = String(Base64.getDecoder().decode(argv.last()), Charsets.UTF_16LE)
         script shouldContain "S-1-16-4096" // low integrity
         script shouldContain "0x2000" // kill the whole tree when the job closes
-        val b64 = { s: String -> Base64.getEncoder().encodeToString(s.toByteArray()) }
-        script shouldContain b64("powershell.exe -Command \"dir 'a b'\"")
-        script shouldContain b64("C:\\Temp\\sophi-low")
+        script shouldContain SANDBOX_COMMAND_ENV
+        box.environment(listOf("powershell.exe", "-Command", "dir 'a b'")) shouldBe mapOf(
+            SANDBOX_COMMAND_ENV to "powershell.exe -Command \"dir 'a b'\"",
+            SANDBOX_TEMP_ENV to "C:\\Temp\\sophi-low",
+        )
+    }
+
+    test("a long command doesn't grow the command line past Windows' 32,767-character limit") {
+        val box = WindowsSandbox(Path.of("C:\\ws"))
+        val long = "x".repeat(30_000)
+        val argv = box.wrap(listOf("powershell.exe", "-Command", long))
+        windowsCommandLine(argv).length shouldBeLessThan 32_767
+        argv shouldBe box.wrap(listOf("true")) // the command isn't in it at all
+        box.environment(listOf("powershell.exe", "-Command", long))[SANDBOX_COMMAND_ENV]!! shouldContain long
     }
 
     test("the labels the workspace and the sandbox temp folder get: low, inherited by files and folders") {
@@ -55,6 +68,9 @@ class WindowsSandboxTest : FunSpec({
                 outside.exists() shouldBe false
                 tool.run(if (shellIsPowerShell) "New-Item -ItemType File inside | Out-Null; 'made'" else "touch inside && echo made") shouldContain "made"
                 ws.resolve("inside").exists() shouldBe true
+                // longer than -EncodedCommand could carry: the command line goes in through the environment
+                val long = "x".repeat(12_000)
+                tool.run(if (shellIsPowerShell) "'$long'.Length" else "printf %s $long | wc -c") shouldContain "12000"
             } finally { elsewhere.toFile().deleteRecursively() }
         }
     }

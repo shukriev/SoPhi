@@ -80,7 +80,10 @@ class BashSandbox(
         return null
     }
 
-    /** [command] wrapped for the current mode; throws rather than run a Docker-mode command on the host. */
+    /**
+     * [command] wrapped for the current mode; throws rather than run a Docker-mode command on the host.
+     * Windows' native sandbox also needs [lease]'s environment: run commands through [lease].
+     */
     fun wrap(command: List<String>): List<String> {
         val s = state
         return when (s.mode) {
@@ -96,15 +99,16 @@ class BashSandbox(
         }
     }
 
-    /** A command [lease]d to run; [release] when it has finished. */
-    class Lease(val command: List<String>, val release: () -> Unit)
+    /** A command [lease]d to run, with what to add to its [environment]; [release] when it has finished. */
+    class Lease(val command: List<String>, val environment: Map<String, String> = emptyMap(), val release: () -> Unit)
 
     /** Like [wrap], but a Docker container being switched away keeps running until this command is released. */
     fun lease(command: List<String>): Lease {
         val s = state
+        if (s.mode == SandboxMode.NATIVE && os == HostOs.WINDOWS) return Lease(windows.wrap(command), windows.environment(command)) {}
         if (s.mode != SandboxMode.DOCKER) return Lease(wrap(command)) {}
         val docker = checkNotNull(s.docker?.takeUnless { closed }) { "the Docker sandbox is closed" }
-        return Lease(docker.acquire(command), docker::release)
+        return Lease(docker.acquire(command), release = docker::release)
     }
 
     @Synchronized

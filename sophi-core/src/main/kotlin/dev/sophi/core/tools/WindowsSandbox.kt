@@ -5,6 +5,10 @@ import java.nio.file.Path
 import java.util.Base64
 import java.util.concurrent.TimeUnit
 
+/** Where [WindowsSandbox.environment] hands the helper the command line and the temp folder. */
+const val SANDBOX_COMMAND_ENV = "SOPHI_SANDBOX_COMMAND"
+const val SANDBOX_TEMP_ENV = "SOPHI_SANDBOX_TEMP"
+
 /** [argv] as one Windows command line, quoted so CommandLineToArgvW (and the C runtime) split it back the same. */
 fun windowsCommandLine(argv: List<String>): String = argv.joinToString(" ") { arg ->
     if (arg.isNotEmpty() && arg.none { it == ' ' || it == '\t' || it == '"' }) return@joinToString arg
@@ -95,6 +99,17 @@ public static class SophiLowBox {
 }
 """.trimIndent()
 
+private val HELPER_SCRIPT = "\$ErrorActionPreference = 'Stop'\n" +
+    "Add-Type -TypeDefinition @'\n$HELPER_CS\n'@\n" +
+    // read, then removed, so the command doesn't inherit them
+    "\$cl = \$env:$SANDBOX_COMMAND_ENV; \$env:TEMP = \$env:$SANDBOX_TEMP_ENV; \$env:TMP = \$env:TEMP\n" +
+    "Remove-Item Env:$SANDBOX_COMMAND_ENV, Env:$SANDBOX_TEMP_ENV -ErrorAction SilentlyContinue\n" +
+    "if (-not \$cl -or -not \$env:TEMP) { [Console]::Error.WriteLine('sandbox: no command given'); exit 1 }\n" +
+    "try { exit [SophiLowBox]::Run(\$cl) } catch { [Console]::Error.WriteLine('sandbox: ' + \$_.Exception.Message); exit 1 }\n"
+
+private val HELPER_ARGV = listOf("powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+    "-EncodedCommand", Base64.getEncoder().encodeToString(HELPER_SCRIPT.toByteArray(Charsets.UTF_16LE)))
+
 /**
  * Windows' sandbox around each command: a restricted, Low-integrity token in a kill-on-close Job
  * object. Low integrity is Windows' "no write up": the command reads what the user can, but writes
@@ -110,17 +125,15 @@ class WindowsSandbox(
     private val root: Path,
     private val lowTemp: Path = Path.of(System.getProperty("java.io.tmpdir"), "sophi-low"),
 ) {
-    /** [command] run by the low-integrity helper. */
-    fun wrap(command: List<String>): List<String> {
-        val b64 = { s: String -> Base64.getEncoder().encodeToString(s.toByteArray()) }
-        val script = "\$ErrorActionPreference = 'Stop'\n" +
-            "Add-Type -TypeDefinition @'\n$HELPER_CS\n'@\n" +
-            "\$env:TEMP = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${b64(lowTemp.toString())}')); \$env:TMP = \$env:TEMP\n" +
-            "\$cl = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${b64(windowsCommandLine(command))}'))\n" +
-            "try { exit [SophiLowBox]::Run(\$cl) } catch { [Console]::Error.WriteLine('sandbox: ' + \$_.Exception.Message); exit 1 }\n"
-        return listOf("powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
-            "-EncodedCommand", Base64.getEncoder().encodeToString(script.toByteArray(Charsets.UTF_16LE)))
-    }
+    /**
+     * The low-integrity helper, the same for every command: the command line comes from [environment], because
+     * inside -EncodedCommand it grows about 3.5 times and a few KB of command would pass Windows' 32,767-character limit.
+     */
+    fun wrap(command: List<String>): List<String> = HELPER_ARGV
+
+    /** What the process running [wrap] needs in its environment: the command line and where TEMP/TMP point. */
+    fun environment(command: List<String>): Map<String, String> =
+        mapOf(SANDBOX_COMMAND_ENV to windowsCommandLine(command), SANDBOX_TEMP_ENV to lowTemp.toString())
 
     /** What gives the workspace and [lowTemp] a Low label, inherited by everything in them. */
     fun labelCommands(): List<List<String>> =
