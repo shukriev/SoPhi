@@ -6,6 +6,7 @@ import org.apache.poi.xslf.usermodel.XMLSlideShow
 import org.apache.poi.xslf.usermodel.XSLFTextShape
 import org.apache.poi.xslf.usermodel.XSLFSheet
 import org.apache.poi.xslf.usermodel.XSLFSimpleShape
+import org.openxmlformats.schemas.presentationml.x2006.main.CTShape
 import java.awt.Dimension
 import java.awt.geom.Rectangle2D
 import java.io.InputStream
@@ -35,13 +36,18 @@ fun writeDeck(slides: List<Slide>, out: OutputStream) = XMLSlideShow().use { ppt
     ppt.write(out)
 }
 
-/** 16:9 (960x540 pt) instead of POI's 4:3 default; the template's placeholders are stretched to match. */
+/**
+ * 16:9 (960x540 pt) instead of POI's 4:3 default; the template's placeholders are stretched to match.
+ * Only shapes with their own xfrm are scaled: an inheriting layout placeholder's anchor *is* the
+ * master's xfrm (POI fetches it up the chain), so setting it would rescale the master once per layout.
+ */
 private fun widen(ppt: XMLSlideShow) {
     val old = ppt.pageSize
     val scale = 960.0 / old.width
     ppt.pageSize = Dimension(960, 540)
     val master = ppt.slideMasters[0]
-    (listOf<XSLFSheet>(master) + master.slideLayouts).flatMap { it.shapes }.filterIsInstance<XSLFSimpleShape>().forEach { s ->
+    (listOf<XSLFSheet>(master) + master.slideLayouts).flatMap { it.shapes }.filterIsInstance<XSLFSimpleShape>()
+        .filter { (it.xmlObject as? CTShape)?.spPr?.isSetXfrm == true }.forEach { s ->
         s.anchor = s.anchor.let { Rectangle2D.Double(it.x * scale, it.y, it.width * scale, it.height) }
     }
 }

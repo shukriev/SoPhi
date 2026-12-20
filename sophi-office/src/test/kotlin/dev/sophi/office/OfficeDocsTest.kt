@@ -12,6 +12,7 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.util.Base64
 import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.assertions.withClue
 import org.apache.poi.sl.usermodel.Placeholder
 import org.apache.poi.xwpf.usermodel.Document
 
@@ -145,6 +146,18 @@ class OfficeDocsTest : FunSpec({
             ppt.pageSize.height shouldBe 540
             val title = ppt.slides[0].placeholders.first { it.textType == Placeholder.TITLE }
             (title.anchor.maxX > 800.0) shouldBe true
+        }
+    }
+    test("every shape on every deck slide, layout and master lies inside the 960x540 slide") {
+        val data = bytes { out -> writeDeck(listOf(Slide("Title only"), Slide("With bullets", listOf("a", "b"))), out) }
+        XMLSlideShow(ByteArrayInputStream(data)).use { ppt ->
+            val sheets = ppt.slides + ppt.slides.map { it.slideLayout } + ppt.slideMasters
+            sheets.flatMap { sh -> sh.shapes.map { sh to it } }.forEach { (sh, shape) ->
+                val a = shape.anchor
+                withClue("${sh.javaClass.simpleName} ${shape.shapeName} anchor $a") {
+                    (a.x >= 0.0 && a.y >= 0.0 && a.maxX <= 960.0 && a.maxY <= 540.0) shouldBe true
+                }
+            }
         }
     }
 })
