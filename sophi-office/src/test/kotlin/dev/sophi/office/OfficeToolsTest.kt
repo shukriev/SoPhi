@@ -22,6 +22,8 @@ class OfficeToolsTest : FunSpec({
 
     test("three tools; writes are DESTRUCTIVE file writes like write_file, reads are SAFE") {
         tools.keys shouldBe setOf("office_read", "office_write", "office_edit")
+        // Behind tool_search: the schemas stay out of every prompt until a turn needs them (ToolPrefixSizeTest).
+        tools.values.all { it.deferred } shouldBe true
         read.riskLevel("""{"path":"a.docx"}""") shouldBe RiskLevel.SAFE
         write.riskLevel("""{"path":"a.docx"}""") shouldBe RiskLevel.DESTRUCTIVE
         edit.riskLevel("""{"path":"a.docx"}""") shouldBe RiskLevel.DESTRUCTIVE

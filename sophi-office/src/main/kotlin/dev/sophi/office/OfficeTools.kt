@@ -47,6 +47,8 @@ private fun pathOf(argumentsJson: String): String? =
 
 /** Shared path handling: resolve inside root, known extension, permission subjects like read_file/write_file. */
 abstract class OfficeTool(protected val root: Path) : Tool {
+    /** Behind tool_search: three large schemas most turns never need stay out of the prompt. */
+    override val deferred = true
     override fun permissionSubjects(argumentsJson: String): List<PermissionSubject>? =
         pathOf(argumentsJson)?.let { pathSubject(root, root.resolve(it).normalize()) }?.let { listOf(it) }
 
