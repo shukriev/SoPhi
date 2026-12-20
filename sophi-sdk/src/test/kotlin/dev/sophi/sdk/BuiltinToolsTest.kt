@@ -42,6 +42,17 @@ class BuiltinToolsTest : FunSpec({
         names shouldContain "archive_extract"
     }
 
+    test("with background jobs, the terminal tools and lsp are registered, deferred; without, they are absent") {
+        val devTools = listOf("terminal_start", "terminal_send", "terminal_read", "lsp")
+        dev.sophi.core.tools.BashJobs(tempdir().toPath()).use { jobs ->
+            val tools = buildBuiltinTools(tempdir().toPath(), braveApiKey = null, jobs = jobs).filter { it.name in devTools }
+            tools.map { it.name }.sorted() shouldBe devTools.sorted()
+            tools.all { it.deferred } shouldBe true
+            tools.filterIsInstance<AutoCloseable>().forEach { it.close() }
+        }
+        buildBuiltinTools(tempdir().toPath(), braveApiKey = null).map { it.name }.filter { it in devTools } shouldBe emptyList()
+    }
+
     test("decompose_goal is a session-bound tool, so it is absent from the static builtin set") {
         val names = buildBuiltinTools(tempdir().toPath(), braveApiKey = null).map { it.name }
         names.contains("decompose_goal") shouldBe false
