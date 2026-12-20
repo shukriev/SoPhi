@@ -54,7 +54,9 @@ fun telegramDispatch(update: JsonObject, aliases: Aliases = Aliases()): DiscordA
         OTHER_CONTENT.any { it in m } -> Attachment("tg:none", "application/octet-stream", 0)
         else -> null
     }
-    return messageCreate(m.str("message_id") ?: return null, chat.str("id") ?: return null, from.str("id") ?: return null, name, text, attachment)
+    val chatId = chat.str("id") ?: return null
+    // message_id is only unique within a chat, and the gateway names inbox files after the id.
+    return messageCreate("$chatId-${m.str("message_id") ?: return null}", chatId, from.str("id") ?: return null, name, text, attachment)
 }
 
 /** sendMessage / editMessageText's body: plain text (no parse mode) and the buttons as an inline keyboard. */
