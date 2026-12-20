@@ -153,6 +153,7 @@ public class SophiRuntime @InternalSophiApi internal constructor(
         contextEngine?.close()
         knowledgeBase?.close()
         jobs?.close()
+        (toolRegistry.getOrNull("lsp") as? AutoCloseable)?.close()
         bashSandbox?.close()
     }
 
