@@ -15,6 +15,10 @@ import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import kotlinx.coroutines.delay
 import java.nio.file.Files
+import dev.sophi.schedule.model.RunOutcome
+import dev.sophi.schedule.model.RunRecord
+import dev.sophi.schedule.store.RunLog
+import io.kotest.matchers.string.shouldNotContain
 import java.nio.file.Path
 import kotlin.io.path.writeText
 import kotlin.time.Duration.Companion.milliseconds
@@ -94,5 +98,60 @@ class DoctorTest : FunSpec({
         }))
         shouldThrowAny { counter(server("broken")) }
         closed shouldBe true
+    }
+
+    context("checkScheduler") {
+        fun dir(vararg logLines: String): Path = Files.createTempDirectory("sched").also { d ->
+            if (logLines.isNotEmpty()) {
+                Files.createDirectories(d.resolve(SCHEDULER_LOG).parent)
+                d.resolve(SCHEDULER_LOG).writeText(logLines.joinToString("\n", postfix = "\n"))
+            }
+        }
+        fun plist(binary: String): Path = Files.createTempFile("p", ".plist").also {
+            it.writeText("<plist><dict><key>ProgramArguments</key><array><string>$binary</string><string>schedule</string></array></dict></plist>")
+        }
+        val bin = Files.createTempFile("sophi", "").also { it.toFile().setExecutable(true) }.toString()
+        val mac = "Mac OS X"
+
+        test("no plist on macOS is a problem with the install-launchd fix") {
+            val c = checkScheduler(dir(), Path.of("/nonexistent/x.plist"), mac, launchctl = { 0 }).single { !it.ok }
+            c.fix!! shouldContain "install-launchd"
+        }
+        test("a plist whose binary is missing is a problem") {
+            val c = checkScheduler(dir(), plist("/nonexistent/sophi"), mac, launchctl = { 0 })
+            c.any { !it.ok && it.detail.contains("/nonexistent/sophi") } shouldBe true
+        }
+        test("a plist that is not loaded is a problem") {
+            checkScheduler(dir(), plist(bin), mac, launchctl = { 1 }).any { !it.ok } shouldBe true
+        }
+        test("a good install is all ok") {
+            checkScheduler(dir("2026-12-17T10:55:00 run-due: 0 due, 0 failed"), plist(bin), mac, launchctl = { 0 }).all { it.ok } shouldBe true
+        }
+        test("error lines newer than the last good run are shown") {
+            val d = dir("2026-12-17T10:55:00 run-due: 1 due, 1 failed (t_1: boom)")
+            RunLog(d.resolve("runs.jsonl")).append(RunRecord("t", 0, 1, RunOutcome.Succeeded, "ok"))
+            Files.setLastModifiedTime(d.resolve(SCHEDULER_LOG), java.nio.file.attribute.FileTime.fromMillis(System.currentTimeMillis() + 60_000))
+            val c = checkScheduler(d, plist(bin), mac, launchctl = { 0 }).single { !it.ok }
+            c.detail shouldContain "boom"
+        }
+        test("error lines older than the last good run are not shown") {
+            val d = dir("2026-12-17T10:55:00 run-due: 1 due, 1 failed (t_1: boom)")
+            Files.setLastModifiedTime(d.resolve(SCHEDULER_LOG), java.nio.file.attribute.FileTime.fromMillis(1_000))
+            RunLog(d.resolve("runs.jsonl")).append(RunRecord("t", 0, 5_000, RunOutcome.Succeeded, "ok"))
+            checkScheduler(d, plist(bin), mac, launchctl = { 0 }).all { it.ok } shouldBe true
+        }
+        test("an escape in a log line is not printed") {
+            val d = dir("x \u001b[31mboom\u001b[0m")
+            checkScheduler(d, plist(bin), mac, launchctl = { 0 }).single { !it.ok }.detail shouldNotContain "\u001b"
+        }
+        test("on Linux only the log is checked") {
+            var called = false
+            val d = dir("2026-12-17T10:55:00 run-due: 1 due, 1 failed (t_1: boom)")
+            val cs = checkScheduler(d, Path.of("/nonexistent/x.plist"), "Linux", launchctl = { called = true; 1 })
+            called shouldBe false
+            cs.size shouldBe 1
+            cs.single().ok shouldBe false
+            checkScheduler(dir(), Path.of("/nonexistent/x.plist"), "Linux", launchctl = { 1 }).all { it.ok } shouldBe true
+        }
     }
 })

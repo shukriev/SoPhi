@@ -8,6 +8,10 @@ import dev.sophi.core.agent.BackgroundSubagents
 import dev.sophi.core.dryrun.ChangePlan
 import dev.sophi.core.dryrun.ChangePlanStore
 import dev.sophi.core.dryrun.PlanStatus
+import dev.sophi.schedule.model.AlertEvent
+import dev.sophi.schedule.model.CheckReading
+import dev.sophi.schedule.model.CheckState
+import dev.sophi.schedule.model.Probe
 import dev.sophi.schedule.model.RunOutcome
 import dev.sophi.schedule.model.RunRecord
 import dev.sophi.schedule.model.ScheduledTask
@@ -82,6 +86,50 @@ class BriefingTest : FunSpec({
             val out = outcomes(listOf(run("t3", now - h, RunOutcome.Succeeded, waiting, plan = "plan_42")), tasks, emptyList(), now - 24 * h, now, store)
             out.single().status shouldBe OutcomeStatus.DONE
             renderBriefing(out, emptyList(), now - 24 * h, now, ZoneOffset.UTC) shouldNotContain "Needs you"
+        }
+    }
+
+    context("checks") {
+        val checkTask = ScheduledTask(id = "c1", name = "acme-api health", trigger = Trigger.Manual,
+            mode = TaskMode.Check(Probe.Http("http://x")), prompt = "")
+        val detail = "HTTP 503 in 1184ms (expected 2xx)"
+        fun reading(at: Long, state: CheckState, event: AlertEvent?, d: String = detail, summary: String = "s") =
+            RunRecord("c1", at, at + 1000, RunOutcome.Succeeded, summary, check = CheckReading(state, null, d, event))
+        val sinceMs = now - 24 * h
+        val firingAt = sinceMs - 48 * h + 10 * h + 55 * 60_000 // 10:55 UTC two days before the window
+
+        test("a firing check is under Needs you whatever the window") {
+            val rs = listOf(reading(firingAt, CheckState.BAD, AlertEvent.FIRING, summary = "Alert firing: acme-api health · x"))
+            val out = outcomes(rs, listOf(checkTask), emptyList(), sinceMs, now)
+            val text = renderBriefing(out, listOf(checkTask), sinceMs, now, ZoneOffset.UTC, rs)
+            text shouldContain "Needs you (1)\n  - acme-api health: firing since ${java.time.Instant.ofEpochMilli(firingAt).atZone(ZoneOffset.UTC).toLocalTime().toString().take(5)}, $detail"
+            text shouldNotContain "Done"
+        }
+        test("a firing run inside the window is not also under Done") {
+            val rs = listOf(reading(now - h, CheckState.BAD, AlertEvent.FIRING, summary = "Alert firing: acme-api health · x"))
+            val out = outcomes(rs, listOf(checkTask), emptyList(), sinceMs, now)
+            out shouldBe emptyList()
+            renderBriefing(out, listOf(checkTask), sinceMs, now, ZoneOffset.UTC, rs) shouldNotContain "Done"
+        }
+        test("a resolved alert in the window is under Done") {
+            val rs = listOf(reading(now - 5 * h, CheckState.BAD, AlertEvent.FIRING, summary = "Alert firing: a"),
+                reading(now - h, CheckState.OK, AlertEvent.RESOLVED, "HTTP 200", "Alert resolved: acme-api health · HTTP 200 · bad for 4h"))
+            val out = outcomes(rs, listOf(checkTask), emptyList(), sinceMs, now)
+            val text = renderBriefing(out, listOf(checkTask), sinceMs, now, ZoneOffset.UTC, rs)
+            text shouldContain "Done (1)"
+            text shouldContain "Alert resolved: acme-api health"
+            text shouldNotContain "Needs you"
+        }
+        test("steady check runs stay out") {
+            val rs = listOf(reading(now - h, CheckState.OK, null, "HTTP 200", "Check steady: ok · HTTP 200"))
+            val out = outcomes(rs, listOf(checkTask), emptyList(), sinceMs, now)
+            renderBriefing(out, listOf(checkTask), sinceMs, now, ZoneOffset.UTC, rs) shouldContain "Nothing ran"
+        }
+        test("a reading with terminal escapes is printed as one clean line") {
+            val rs = listOf(reading(now - h, CheckState.BAD, AlertEvent.FIRING, "bad\u001b[31m\nred"))
+            val text = renderBriefing(emptyList(), listOf(checkTask), sinceMs, now, ZoneOffset.UTC, rs)
+            text shouldNotContain "\u001b"
+            text shouldContain "bad red"
         }
     }
 
