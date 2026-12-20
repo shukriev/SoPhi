@@ -120,6 +120,10 @@ class BuildCliRuntimeTest : FunSpec({
         )
     }
 
+    test("registers the artifact tools") {
+        build().registry.names() shouldContainAll listOf("artifact_create", "artifact_update", "artifact_read")
+    }
+
     test("a missing mcp.json neither throws nor registers MCP tools") {
         // MCP tools are namespaced "<server>__<tool>"; with no config file none should appear.
         build(writeMcpConfig = false).registry.names().none { it.contains("__") } shouldBe true

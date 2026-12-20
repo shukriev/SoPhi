@@ -5,6 +5,9 @@ import dev.sophi.ai.api.LLMProvider
 import dev.sophi.calendar.provider.CalendarProvider
 import dev.sophi.calendar.tools.buildCalendarProvider
 import dev.sophi.calendar.tools.calendarTools
+import dev.sophi.artifacts.ArtifactStore
+import dev.sophi.artifacts.tools.artifactTools
+import dev.sophi.core.tools.SystemDesktop
 import dev.sophi.context.ContextEngine
 import dev.sophi.core.agent.AgentLoop
 import dev.sophi.core.agent.LoopGuardPolicy
@@ -87,6 +90,8 @@ data class CliOptions(
     val alertChannels: List<String> = listOf("hub"),
     /** The Telegram chat alerts go to; null = telegram isn't a usable channel. */
     val alertTelegramChat: String? = null,
+    /** Open a new artifact in the browser (`--no-open-artifacts` only prints its link). Interactive terminals only. */
+    val openArtifacts: Boolean = true,
 )
 
 /**
@@ -179,6 +184,12 @@ internal suspend fun buildCliRuntime(
     // builder below (builtinTools()/schedule()), into this same registry.
     val calendarProvider = buildCalendarProvider()
     calendarTools(calendarProvider).forEach { registry.register(it) }
+    // Cards print where warnings do (above the live region); the viewer server starts with the first artifact.
+    val artifactStore = ArtifactStore()
+    artifactTools(
+        artifactStore,
+        CliArtifactListener(artifactStore, interactive && opts.openArtifacts, SystemDesktop.detect(), onWarning),
+    ).forEach { registry.register(it) }
 
     val mcpConfigPath = Path.of(opts.mcpConfigPath)
 

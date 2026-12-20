@@ -52,54 +52,45 @@ private suspend fun ArtifactListener.tell(meta: ArtifactMeta, created: Boolean) 
 }
 
 private const val KINDS_HELP =
-    "Kinds: \"diagram\" for boxes and arrows (flowchart for steps and decisions, architecture for systems in nested " +
-        "groups, mindmap for ideas around one root); \"deck\" for slides to present; \"page\" for free HTML/CSS/JS " +
-        "when neither fits (no network). Prefer diagram or deck."
+    "diagram: boxes and arrows (flowchart: steps and decisions; architecture: systems in nested groups; mindmap: " +
+        "ideas around one root). deck: slides. page: free HTML when neither fits (no network)."
 
-private const val DIAGRAM_SCHEMA = """{"type":"object","description":"For kind diagram. Layout is automatic.","properties":{
+// Kept short: every request carries these schemas (ToolPrefixSizeTest). Kinds.check enforces the limits and its
+// errors teach the rest.
+private const val DIAGRAM_SCHEMA = """{"type":"object","properties":{
   "type":{"type":"string","enum":["flowchart","architecture","mindmap"]},
-  "direction":{"type":"string","enum":["TB","LR"],"description":"TB top-down (default), LR left-right (mindmap default)"},
-  "nodes":{"type":"array","minItems":1,"maxItems":200,"items":{"type":"object","properties":{
-    "id":{"type":"string","pattern":"^[A-Za-z0-9_-]{1,40}$"},
-    "label":{"type":"string","minLength":1,"maxLength":200},
-    "group":{"type":"string","description":"id of a group (architecture)"},
-    "shape":{"type":"string","enum":["box","round","diamond","cylinder"],"description":"diamond for decisions, cylinder for stores"}},
-    "required":["id","label"]}},
+  "direction":{"type":"string","enum":["TB","LR"]},
+  "nodes":{"type":"array","items":{"type":"object","properties":{
+    "id":{"type":"string"},"label":{"type":"string"},"group":{"type":"string","description":"group id"},
+    "shape":{"type":"string","enum":["box","round","diamond","cylinder"]}},"required":["id","label"]}},
   "edges":{"type":"array","items":{"type":"object","properties":{
     "from":{"type":"string"},"to":{"type":"string"},"label":{"type":"string"}},"required":["from","to"]}},
-  "groups":{"type":"array","description":"Not for mindmap","items":{"type":"object","properties":{
-    "id":{"type":"string","pattern":"^[A-Za-z0-9_-]{1,40}$"},"label":{"type":"string"},"parent":{"type":"string","description":"id of the enclosing group"}},
-    "required":["id","label"]}}},
+  "groups":{"type":"array","items":{"type":"object","properties":{
+    "id":{"type":"string"},"label":{"type":"string"},"parent":{"type":"string","description":"group id"}},"required":["id","label"]}}},
   "required":["type","nodes"]}"""
 
-private const val DECK_SCHEMA = """{"type":"object","description":"For kind deck.","properties":{
+private const val DECK_SCHEMA = """{"type":"object","properties":{
   "theme":{"type":"string","enum":["light","dark"]},
-  "slides":{"type":"array","minItems":1,"maxItems":60,"items":{"type":"object","properties":{
+  "slides":{"type":"array","items":{"type":"object","properties":{
     "id":{"type":"string"},
-    "layout":{"type":"string","enum":["title","bullets","two-column","diagram","quote"],"description":"title: title (+subtitle); bullets: title + 1-12 bullets; two-column: title, left, right; diagram: diagram (an artifact id); quote: quote"},
+    "layout":{"type":"string","enum":["title","bullets","two-column","diagram","quote"],"description":"title: title, subtitle; bullets: title, bullets; two-column: title, left, right; diagram: diagram id; quote: quote"},
     "title":{"type":"string"},"subtitle":{"type":"string"},
-    "bullets":{"type":"array","items":{"type":"string"}},
-    "left":{"type":"array","items":{"type":"string"}},
-    "right":{"type":"array","items":{"type":"string"}},
-    "diagram":{"type":"string","description":"id of a diagram artifact, art-xxxxxxxx"},
-    "quote":{"type":"string"},
-    "notes":{"type":"string","description":"speaker notes"}},
-    "required":["id","layout"]}}},
+    "bullets":{"type":"array","items":{"type":"string"}},"left":{"type":"array","items":{"type":"string"}},
+    "right":{"type":"array","items":{"type":"string"}},"diagram":{"type":"string"},"quote":{"type":"string"},
+    "notes":{"type":"string"}},"required":["id","layout"]}}},
   "required":["slides"]}"""
-
-private const val HTML_SCHEMA = """{"type":"string","description":"For kind page: a whole HTML document, at most 512 KiB, no network"}"""
 
 class CreateArtifactTool(private val store: ArtifactStore, private val listener: ArtifactListener) : Tool {
     override val name = "artifact_create"
     override val description =
-        "Make an artifact the user sees right away, when a picture, slides or a small page says more than text. " +
-            "$KINDS_HELP Fill only the property named after the kind (page: html)."
+        "Make something the user sees right away when a picture or slides say more than text. $KINDS_HELP " +
+            "Fill the property named after the kind (page: html)."
     override val parametersJson = """{"type":"object","properties":{
       "kind":{"type":"string","enum":["diagram","deck","page"]},
       "title":{"type":"string"},
       "diagram":$DIAGRAM_SCHEMA,
       "deck":$DECK_SCHEMA,
-      "html":$HTML_SCHEMA},
+      "html":{"type":"string"}},
       "required":["kind","title"]}"""
 
     override fun effects(argumentsJson: String) = setOf(EffectKind.WRITES)
@@ -120,15 +111,14 @@ class CreateArtifactTool(private val store: ArtifactStore, private val listener:
 class UpdateArtifactTool(private val store: ArtifactStore, private val listener: ArtifactListener) : Tool {
     override val name = "artifact_update"
     override val description =
-        "Replace an artifact's whole source with a new version. base is the version you read or made; " +
-            "if it changed meanwhile, read it again and re-apply your change. Fill the property for its kind (page: html)."
+        "Replace an artifact's whole source (same shape as artifact_create). base: the version you read or made."
     override val parametersJson = """{"type":"object","properties":{
       "id":{"type":"string"},
-      "base":{"type":"integer","description":"the version your change is based on"},
+      "base":{"type":"integer"},
       "title":{"type":"string"},
-      "diagram":$DIAGRAM_SCHEMA,
-      "deck":$DECK_SCHEMA,
-      "html":$HTML_SCHEMA},
+      "diagram":{"type":"object"},
+      "deck":{"type":"object"},
+      "html":{"type":"string"}},
       "required":["id","base"]}"""
 
     override fun effects(argumentsJson: String) = setOf(EffectKind.WRITES)
@@ -156,7 +146,7 @@ class UpdateArtifactTool(private val store: ArtifactStore, private val listener:
 class ReadArtifactTool(private val store: ArtifactStore) : Tool {
     override val name = "artifact_read"
     override val description =
-        "Read an artifact's current source and version (with id), or list the artifacts of this chat and recent ones (no id)."
+        "Read an artifact's source and version, or with no id list this chat's and recent artifacts."
     override val parametersJson = """{"type":"object","properties":{"id":{"type":"string"}}}"""
 
     override fun effects(argumentsJson: String) = emptySet<EffectKind>()

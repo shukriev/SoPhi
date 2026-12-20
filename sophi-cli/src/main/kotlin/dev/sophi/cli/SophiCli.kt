@@ -263,6 +263,10 @@ class SophiCli(
         help = "Do not register this session with a running companion's hub — stays fully " +
             "local, same as every sophi-cli release before this flag existed."
     ).flag("--remote", default = false)
+    private val openArtifacts: Boolean by option(
+        "--open-artifacts",
+        help = "Open a diagram, deck or page SoPhi makes in your browser (default on; --no-open-artifacts only prints its link)."
+    ).flag("--no-open-artifacts", default = true)
     private val catalogRefresh: Boolean by option(
         "--catalog-refresh",
         help = "Refresh the model catalog (windows, prices, capabilities) from models.dev in the background, " +
@@ -319,6 +323,7 @@ class SophiCli(
             llmTimeoutSeconds = providerOptions.timeoutSeconds,
             hubPort = hubPort,
             noRemote = noRemote,
+            openArtifacts = openArtifacts,
             sessionIdToResume = sessionId,
             maxCostUsd = maxCostUsd,
             guardian = guardian,

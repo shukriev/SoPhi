@@ -41,6 +41,7 @@ fun main(args: Array<String>) {
             PluginInstallCommand(),
             PluginsCommand().subcommands(PluginsListCommand(), PluginsRemoveCommand()),
             VersionsCommand().subcommands(VersionsListCommand(), VersionsShowCommand(), VersionsRevertCommand()),
+            ArtifactsCommand().subcommands(ArtifactsListCommand(), ArtifactsOpenCommand(), ArtifactsUndoCommand(), ArtifactsRemoveCommand()),
             EvalsCommand().subcommands(EvalsRunCommand()),
             TournamentCommand().subcommands(TournamentRunCommand(), TournamentPromoteCommand(), TournamentStatusCommand()),
             ConfigCommand().subcommands(ConfigActivateCommand(), ConfigSeedCommand()),
