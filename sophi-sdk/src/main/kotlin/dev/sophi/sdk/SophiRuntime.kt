@@ -677,7 +677,13 @@ public class SophiRuntime @InternalSophiApi internal constructor(
             checkpoints = checkpointStore,
             runRunbook = runRunbook,
             // the scope is the scheduler's (unattended lookups, the task's rules); trust in read-only hints stays the configured setting
-            prepareRunbook = runbookService?.let { { call, scope -> prepareRunbook(call.name, call.params, scope = scope) } },
+            prepareRunbook = runbookService?.let { { call, scope, sid -> prepareRunbook(call.name, call.params, sid, scope) } },
+            waitingRunbookPlan = if (runbookService == null) null else planFirst?.let { settings ->
+                { taskId, name ->
+                    settings.store.list().filter { it.status == PlanStatus.PENDING && it.sessionId == "schedule:$taskId" && it.runbook?.substringBeforeLast('@') == name }
+                        .maxByOrNull { it.createdAtMs }
+                }
+            },
             price = { m, u -> costMeter.costOf(metered?.billedAs(m) ?: m, u) },
         )
     }

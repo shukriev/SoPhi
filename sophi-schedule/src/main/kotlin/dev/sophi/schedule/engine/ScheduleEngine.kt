@@ -6,9 +6,6 @@ import dev.sophi.core.dryrun.PlanFirst
 import dev.sophi.core.dryrun.PlanRecorder
 import dev.sophi.core.dryrun.PlanStatus
 import dev.sophi.core.dryrun.replayReport
-import dev.sophi.core.runbook.RunbookCall
-import dev.sophi.core.runbook.RunbookScope
-import dev.sophi.core.runbook.RunbookStopped
 import kotlin.coroutines.EmptyCoroutineContext
 import dev.sophi.core.tools.DenialLimit
 
@@ -33,9 +30,14 @@ import dev.sophi.core.agent.plan.PlanRunnerConfig
 import dev.sophi.core.agent.plan.StepCritic
 import dev.sophi.core.agent.plan.TreePlanner
 import dev.sophi.core.audit.AuditSink
+import dev.sophi.core.runbook.RunbookCall
+import dev.sophi.core.runbook.RunbookScope
+import dev.sophi.core.runbook.RunbookStopped
+import dev.sophi.core.session.AgentSession
 import dev.sophi.core.session.SessionIdContext
 import dev.sophi.core.session.SessionManager
 import dev.sophi.core.tools.ToolRegistry
+import dev.sophi.core.tools.Unattended
 import dev.sophi.core.tools.oneLine
 import dev.sophi.extensions.HookContext
 import dev.sophi.extensions.HookPoint
@@ -112,7 +114,6 @@ internal const val FAILURE_STREAK = 3
 /** The line a run leaves when it made a pending plan; the briefing lists it under Needs you. */
 internal fun planWaitingSummary(plan: ChangePlan): String =
     "Plan waiting for your approval: ${plan.steps.size} change${if (plan.steps.size == 1) "" else "s"} — sophi plans show ${plan.id}"
-
 
 /**
  * "Fails the same way": the error's first line with every digit-bearing token (counts, ports,
@@ -200,7 +201,9 @@ class ScheduleEngine(
     /** Replays an approved change plan (a task's [ScheduledTask.changePlanId]); null = this scheduler can't. */
     private val runChangePlan: (suspend (planId: String) -> ChangePlan)? = null,
     /** Prepares a runbook to a pending plan ([ScheduledTask.runbook], or a firing check's); never approved, never replayed here. Null = this scheduler can't. */
-    private val prepareRunbook: (suspend (RunbookCall, RunbookScope) -> ChangePlan)? = null,
+    private val prepareRunbook: (suspend (RunbookCall, RunbookScope, sessionId: String) -> ChangePlan)? = null,
+    /** The newest pending plan [runbook] prepared for [taskId] ([ScheduledTask.runbook] or a check's), or null; stops a re-fire piling up plans. */
+    private val waitingRunbookPlan: ((taskId: String, runbook: String) -> ChangePlan?)? = null,
     /** Plan-first for model runs: changes are recorded into a pending plan ([savePendingPlan]) instead of made. */
     private val planFirst: PlanFirst = PlanFirst.OFF,
     private val trustReadOnlyHints: Boolean = true,
@@ -408,8 +411,8 @@ class ScheduleEngine(
     private fun runbookScope(task: ScheduledTask): RunbookScope {
         val scoped = scopedRegistry(task)
         return RunbookScope(scoped, taskRules(task, permissions), unattended = true) { t, a ->
-            withContext(dev.sophi.core.tools.Unattended) {
-                loopFor(task, scoped).callTool(dev.sophi.core.session.AgentSession("schedule:${task.id}"), t, a)
+            withContext(Unattended) {
+                loopFor(task, scoped).callTool(AgentSession("schedule:${task.id}"), t, a)
             }
         }
     }
@@ -418,13 +421,15 @@ class ScheduleEngine(
     private suspend fun prepareFromRunbook(task: ScheduledTask, call: RunbookCall, startedAtMs: Long): RunRecord {
         fun record(outcome: RunOutcome, summary: String = "", pending: String? = null) =
             RunRecord(task.id, startedAtMs, System.currentTimeMillis(), outcome, summary, pendingPlanId = pending)
+        waitingRunbookPlan?.invoke(task.id, call.name)?.let { return record(RunOutcome.Succeeded, planWaitingSummary(it), it.id) }
         val prepare = prepareRunbook ?: return record(RunOutcome.Failed("runbook ${call.name} can't run: this scheduler has no plan-first runtime"))
         return try {
-            val plan = prepare(call, runbookScope(task))
+            val plan = prepare(call, runbookScope(task), "schedule:${task.id}")
             record(RunOutcome.Succeeded, planWaitingSummary(plan), plan.id)
         } catch (e: RunbookStopped) {
-            // the core already made the reason one capped line
-            if (e.nothingToChange) record(RunOutcome.Succeeded, e.message.orEmpty()) else record(RunOutcome.Failed(e.message ?: "runbook ${call.name} stopped"))
+            val why = alertLine(e.message ?: "runbook ${call.name} stopped")
+            // nothing to change is no news: quiet, like a model's NOTHING_TO_REPORT
+            if (e.nothingToChange) record(RunOutcome.Succeeded, "$NOTHING_TO_REPORT\n\n$why") else record(RunOutcome.Failed(why))
         } catch (e: CancellationException) { throw e } catch (e: Exception) {
             record(RunOutcome.Failed(alertLine(e.message ?: e::class.simpleName.orEmpty())))
         }
@@ -433,8 +438,9 @@ class ScheduleEngine(
     /** What a firing check's runbook says in its alert: the prepared plan, or why it stopped. Used unless the host gave [runRunbook]. */
     private val runbookStarter: (suspend (String, ScheduledTask, CheckReading) -> String)? = runRunbook ?: prepareRunbook?.let { prepare ->
         { name, task, _ ->
-            try {
-                "Plan waiting: ${prepare(RunbookCall(name), runbookScope(task)).id}"
+            val waiting = waitingRunbookPlan?.invoke(task.id, name)
+            if (waiting != null) "Plan waiting: ${waiting.id}" else try {
+                "Plan waiting: ${prepare(RunbookCall(name), runbookScope(task), "schedule:${task.id}").id}"
             } catch (e: RunbookStopped) { "stopped: ${e.message}" }
         }
     }
@@ -527,7 +533,7 @@ class ScheduleEngine(
         val (reading, stopped) = probeCheck(task, mode)
         if (reading == null) return RunRecord(task.id, startedAtMs, System.currentTimeMillis(), stopped!!, "")
         // ponytail: [past] is read when the run starts, appended only after it, so a manual and a scheduled run overlapping can both see a
-        // fresh FIRING and alert twice; take a per-task file lock around read-to-append if duplicate alerts are reported.
+        // fresh FIRING and alert twice; take a per-task file lock around read-to-append if duplicate alerts are reported (it can also prepare two runbook plans for one change).
         val event = alertEvent(past, reading.state, mode.confirmRuns)
         var out = reading.copy(event = event)
         val extra = mutableListOf<String>()
@@ -540,7 +546,7 @@ class ScheduleEngine(
             }
             mode.runbook?.let { name ->
                 val line = runbookStarter?.let { run ->
-                    try { withTimeoutOrNull(runbookTimeout) { alertLine(run(name, task, out)) } ?: "timed out" } catch (e: CancellationException) { throw e } catch (e: Exception) { "failed: ${alertLine(e.message ?: e::class.simpleName.orEmpty())}" }
+                    try { withTimeoutOrNull(runbookTimeout) { alertLine(run(name, task, out)) } ?: (waitingRunbookPlan?.invoke(task.id, name)?.let { "Plan waiting: ${it.id}" } ?: "timed out") } catch (e: CancellationException) { throw e } catch (e: Exception) { "failed: ${alertLine(e.message ?: e::class.simpleName.orEmpty())}" }
                 } ?: "not available"
                 extra += "runbook $name: $line"
             }

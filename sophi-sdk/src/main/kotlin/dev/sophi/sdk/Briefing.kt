@@ -53,14 +53,15 @@ internal fun outcomes(
     val names = tasks.associate { it.id to it.name }
     // Quiet runs (nothing to report, a watch with no change) aren't news; a firing alert is under Needs you.
     val scheduled = runs.filter { it.finishedAtMs in sinceMs..untilMs && !it.isQuiet() && it.check?.event != AlertEvent.FIRING }.map { r ->
-        val waiting = r.pendingPlanId?.takeIf { plans?.get(it)?.status == PlanStatus.PENDING }
+        val plan = r.pendingPlanId?.let { plans?.get(it) }?.takeIf { it.status == PlanStatus.PENDING }
+        val waiting = plan?.id
         val (status, detail) = when (val o = r.outcome) {
             RunOutcome.Succeeded, RunOutcome.GoalMet -> (if (waiting != null) OutcomeStatus.WAITING else OutcomeStatus.DONE) to r.summary
             RunOutcome.GoalExhausted -> OutcomeStatus.FAILED to "goal not met. ${r.summary}".trim()
             is RunOutcome.Failed -> OutcomeStatus.FAILED to o.error
             is RunOutcome.Skipped -> OutcomeStatus.SKIPPED to o.reason
         }
-        Outcome("schedule", r.taskId, names[r.taskId] ?: r.taskId, r.finishedAtMs, status, detail, r.sessionId, waiting, waiting?.let { plans?.get(it)?.runbook })
+        Outcome("schedule", r.taskId, names[r.taskId] ?: r.taskId, r.finishedAtMs, status, detail, r.sessionId, waiting, plan?.runbook)
     }
     val background = subagents.filter { it.startedAtMs in sinceMs..untilMs }.mapNotNull { s ->
         val status = when (s.status) {

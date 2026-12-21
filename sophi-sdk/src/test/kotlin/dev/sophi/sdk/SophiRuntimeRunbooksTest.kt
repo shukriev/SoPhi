@@ -113,11 +113,14 @@ class SophiRuntimeRunbooksTest : FunSpec({
         val engine = e.rt.scheduleEngine(store, dev.sophi.schedule.store.RunLog(home.resolve("runs.jsonl")), dev.sophi.schedule.notify.Notifier { _, _ -> })
         fun task(params: Map<String, String>) = store.add(dev.sophi.schedule.model.ScheduledTask(name = "leavers", trigger = dev.sophi.schedule.model.Trigger.Manual,
             mode = dev.sophi.schedule.model.TaskMode.Recurring, prompt = "offboard", runbook = dev.sophi.core.runbook.RunbookCall("offboard", params)))
-        val ok = kotlinx.coroutines.runBlocking { engine.runNow(task(mapOf("name" to "Ari Novak")).id) }!!
+        val ariTask = task(mapOf("name" to "Ari Novak"))
+        val ok = engine.runNow(ariTask.id)!!
         ok.outcome shouldBe dev.sophi.schedule.model.RunOutcome.Succeeded
         e.rt.plan(ok.pendingPlanId!!)!!.let { it.status shouldBe PlanStatus.PENDING; it.runbook shouldBe "offboard@1" }
         e.disable.calls shouldBe emptyList()
-        val missing = kotlinx.coroutines.runBlocking { engine.runNow(task(emptyMap()).id) }!!
+        engine.runNow(ariTask.id)!!.pendingPlanId shouldBe ok.pendingPlanId // still pending: not prepared again
+        e.rt.plan(ok.pendingPlanId!!)!!.sessionId shouldBe "schedule:${ariTask.id}"
+        val missing = engine.runNow(task(emptyMap()).id)!!
         (missing.outcome as dev.sophi.schedule.model.RunOutcome.Failed).error shouldContain "needs input name"
         e.rt.plans().size shouldBe 2 // quinnPlan and the one prepared; the missing input made none
     }
