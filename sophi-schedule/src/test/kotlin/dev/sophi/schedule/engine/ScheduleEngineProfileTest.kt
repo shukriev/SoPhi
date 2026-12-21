@@ -89,7 +89,7 @@ class ScheduleEngineProfileTest : FunSpec({
         outcome.shouldBeInstanceOf<RunOutcome.Failed>().error shouldContain "claude"
     }
 
-    test("a task made or updated in a profiled chat carries that profile") {
+    test("a task made in a profiled chat carries that profile; updating an existing task leaves its profile alone") {
         val home = tempdir().toPath()
         val store = TaskStore(home.resolve("tasks.json"))
         val tool = ScheduleTaskTool(store, RunLog(home.resolve("runs.jsonl")), profile = "researcher")
@@ -97,6 +97,9 @@ class ScheduleEngineProfileTest : FunSpec({
         store.list().single().profile shouldBe "researcher"
         val plain = store.add(ScheduledTask(name = "old", trigger = Trigger.Manual, mode = TaskMode.Recurring, prompt = "p"))
         runBlocking { tool.execute("""{"action":"update","task_id":"${plain.id}","prompt":"wider"}""") }
-        store.get(plain.id)!!.profile shouldBe "researcher"
+        store.get(plain.id)!!.profile shouldBe null
+        val other = store.add(ScheduledTask(name = "other", trigger = Trigger.Manual, mode = TaskMode.Recurring, prompt = "p", profile = "writer"))
+        runBlocking { tool.execute("""{"action":"update","task_id":"${other.id}","prompt":"edited"}""") }
+        store.get(other.id)!!.profile shouldBe "writer"
     }
 })

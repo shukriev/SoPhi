@@ -221,9 +221,9 @@ deny and ask `rules` are edited in the file. `sophi --profile research` starts
 with it: a flag you type beats its model or provider, and it beats your saved
 settings. A profile only narrows: the mode is the lower of yours and its, plan-first
 the stricter, its rules add to yours, and tools it doesn't list are never loaded,
-MCP ones included. A task scheduled from a profiled chat carries the profile and
-runs narrowed by it; `sophi schedule profile <task-id> <name>` (or `--none`) sets it,
-and a task whose profile is gone fails instead of running without it. Knowledge
+MCP ones included. A task created in a profiled chat carries the profile and
+runs narrowed by it; updating an existing task from such a chat leaves its profile as it was.
+`sophi schedule profile <task-id> <name>` (or `--none`) sets it, and a task whose profile is gone fails instead of running without it. Knowledge
 stores are kept by name only until they ship. Works the same on macOS, Linux and Windows.
 
 **Remote monitoring:** if `sophi-companion` is running, every `sophi-cli` session registers
