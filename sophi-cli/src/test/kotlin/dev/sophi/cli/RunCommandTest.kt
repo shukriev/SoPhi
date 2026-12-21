@@ -70,12 +70,23 @@ class RunCommandTest : FunSpec({
         }
     }
 
+    test("a usage error stops with exit 2 before any runtime is built") {
+        var built = false
+        val e = io.kotest.assertions.throwables.shouldThrow<com.github.ajalt.clikt.core.ProgramResult> {
+            RunCommand { built = true; error("no runtime for a usage error") }.parse(listOf("offboard", "--name", "a", "--param", "name=b"))
+        }
+        e.statusCode shouldBe 2
+        built shouldBe false
+    }
+
     test("parseRunArgs refuses a stray argument, a valueless key and a repeated key") {
         for ((rest, param, why) in listOf(
             Triple(listOf("--name", "a", "extra"), emptyList<String>(), "unexpected argument extra"),
             Triple(listOf("--name"), emptyList(), "--name needs a value"),
             Triple(listOf("--name", "--other", "b"), emptyList(), "--name needs a value"),
             Triple(listOf("--name", "a"), listOf("name=b"), "name was given twice"),
+            Triple(listOf("--name=a", "--name", "b"), emptyList(), "name was given twice"),
+            Triple(emptyList(), listOf("name=a", "name=b"), "name was given twice"),
         )) {
             val e = io.kotest.assertions.throwables.shouldThrow<IllegalArgumentException> { parseRunArgs(rest, param) }
             e.message shouldContain why

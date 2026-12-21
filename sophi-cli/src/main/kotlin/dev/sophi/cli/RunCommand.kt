@@ -93,7 +93,7 @@ internal suspend fun runAction(
     }
 }
 
-class RunCommand : CliktCommand(name = "run", help = "Run a saved runbook: look things up, then show the plan for approval", treatUnknownOptionsAsArgs = true) {
+class RunCommand(private val runtimeFactory: (String?) -> SophiRuntime = ::noModelRuntime) : CliktCommand(name = "run", help = "Run a saved runbook: look things up, then show the plan for approval", treatUnknownOptionsAsArgs = true) {
     private val name by argument(help = "The runbook name (sophi runbooks lists them)")
     private val rest by argument(help = "--<input> <value> for each runbook input").multiple()
     private val param by option("--param", help = "An input as name=value (repeatable)").multiple()
@@ -101,10 +101,11 @@ class RunCommand : CliktCommand(name = "run", help = "Run a saved runbook: look 
 
     override fun run() = runBlocking {
         val interactive = System.console() != null
-        val runtime = noModelRuntime(mcpConfig)
+        // usage errors first: no runtime, no MCP connections
         val inputs = try { parseRunArgs(rest, param) } catch (e: IllegalArgumentException) {
-            runtime.close(); echo(paint(Role.DEL, "✗ " + e.message)); throw ProgramResult(2)
+            echo(paint(Role.DEL, "✗ " + e.message)); throw ProgramResult(2)
         }
+        val runtime = runtimeFactory(mcpConfig)
         val code = try {
             runAction(runtime, name, inputs, interactive, if (interactive) LegacyReadLineInputSource() else NoEscInput) { echo(it) }
         } finally { runtime.close() }

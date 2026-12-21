@@ -38,7 +38,19 @@ class RunbooksCommandTest : FunSpec({
             runbooksAction(line.split(" "), f.rt, null, out::add) shouldBe false
             out.single() shouldContain "✗"
         }
-        runbooksAction(listOf("list"), f.rt, null) {} shouldBe true
+        runbooksAction(listOf("list"), f.rt, null, output = {}) shouldBe true
+    }
+
+    test("show masks the YAML and has no Saved headline") {
+        val f = runbookFixture()
+        act(f, "save plan_q offboard name=Quinn Tempest")
+        val out = mutableListOf<String>()
+        runbooksAction(listOf("show", "offboard"), f.rt, null, out::add) { it.replace("Quinn Tempest", "[REDACTED:secret]").replace("disable_user", "[REDACTED:secret]") } shouldBe true
+        val text = out.joinToString("\n")
+        text shouldContain "[REDACTED:secret]"
+        text shouldNotContain "disable_user"
+        text shouldNotContain "Saved"
+        text shouldContain "offboard v1 · run it with: sophi run offboard name=<value>"
     }
 
     test("a saved report masks its text, show masks YAML lines") {
@@ -47,6 +59,7 @@ class RunbooksCommandTest : FunSpec({
         val mask: (String) -> String = { it.replace("sekret-1", "[REDACTED:secret]") }
         saveReport(r, mask).joinToString("\n").let { it shouldContain "[REDACTED:secret]"; it shouldNotContain "sekret-1" }
         saveReport(dev.sophi.core.runbook.SaveResult.Refused("why sekret-1"), mask).joinToString("\n") shouldNotContain "sekret-1"
+        safeLines("a: sekret\n-1", { it.replace("sekret\n-1", "[REDACTED:secret]") }).joinToString("\n") shouldNotContain "sekret"
         safeLines("a: sekret-1\nb: \u001b[2J", mask).joinToString("\n").let { it shouldContain "[REDACTED:secret]"; it shouldNotContain "sekret-1"; it shouldNotContain "\u001b" }
     }
 

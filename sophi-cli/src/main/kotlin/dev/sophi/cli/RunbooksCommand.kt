@@ -26,12 +26,12 @@ internal fun saveReport(result: SaveResult, mask: (String) -> String = { it }): 
 }
 
 /** Text not written by Sophi (YAML, stop reasons): secrets masked, then cleaned for the terminal, line by line. */
-internal fun safeLines(text: String, mask: (String) -> String): List<String> = text.lines().map { modelLine(mask(it)) }
+internal fun safeLines(text: String, mask: (String) -> String): List<String> = mask(text).lines().map { modelLine(it) }
 
 /** `list` (default), `show`, `save`, `remove`. False = it failed (the reason was printed with `✗`). Shared with `/runbooks` (Task 11). */
-internal fun runbooksAction(words: List<String>, runtime: SophiRuntime, lastPlanId: String?, output: (String) -> Unit): Boolean {
+internal fun runbooksAction(words: List<String>, runtime: SophiRuntime, lastPlanId: String?, output: (String) -> Unit,
+    mask: (String) -> String = runtime::maskSecrets): Boolean {
     val name = words.getOrNull(1)
-    val mask = runtime::maskSecrets
     fun fail(why: String): Boolean { output(paint(Role.DEL, "✗ " + oneLine(mask(why)))); return false }
     try {
         when (words.firstOrNull() ?: "list") {
@@ -43,7 +43,9 @@ internal fun runbooksAction(words: List<String>, runtime: SophiRuntime, lastPlan
                 if (name == null) return fail(RUNBOOKS_USAGE)
                 val rb = runtime.runbook(name) ?: return fail("No runbook $name")
                 runtime.runbookText(rb.name)?.let { safeLines(it, mask).forEach(output) }
-                saveReport(SaveResult.Saved(rb, bindingsOf(rb), emptyList()), mask).forEach(output)
+                val inputs = rb.params.keys.joinToString("") { " ${oneLine(it)}=<value>" }
+                output(paint(Role.F, "${oneLine(rb.name)} v${rb.version} · run it with: sophi run ${oneLine(rb.name)}$inputs"))
+                saveReport(SaveResult.Saved(rb, bindingsOf(rb), emptyList()), mask).drop(1).forEach(output)
             }
             "save" -> {
                 val args = words.drop(1)
@@ -77,7 +79,7 @@ class RunbooksCommand : CliktCommand(name = "runbooks", help = "Saved runbooks: 
 
     override fun run() = runBlocking {
         val runtime = noModelRuntime(mcpConfig)
-        val ok = try { runbooksAction(words, runtime, lastPlanId = null) { echo(it) } } finally { runtime.close() }
+        val ok = try { runbooksAction(words, runtime, lastPlanId = null, output = { echo(it) }) } finally { runtime.close() }
         if (!ok) throw ProgramResult(1)
     }
 }
