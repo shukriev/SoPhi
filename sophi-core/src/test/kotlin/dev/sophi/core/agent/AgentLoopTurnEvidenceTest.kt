@@ -16,6 +16,7 @@ import dev.sophi.core.tools.ToolRegistry
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain as strContain
 import io.mockk.Runs
 import io.mockk.every
 import io.mockk.just
@@ -32,15 +33,25 @@ class AgentLoopTurnEvidenceTest : FunSpec({
         override suspend fun execute(argumentsJson: String) = "max 5"
     }
 
+    class FakeFetch : Tool {
+        override val name = "fetch_url"
+        override val description = "fetch"
+        override val parametersJson = "{}"
+        override suspend fun execute(argumentsJson: String) = "page text"
+    }
+
     class Probe : Tool {
         var ran = false
         var seen: List<SessionEntry>? = null
+        var later: List<SessionEntry>? = null
         override val name = "probe"
         override val description = "probe"
         override val parametersJson = "{}"
         override suspend fun execute(argumentsJson: String): String {
             ran = true
             seen = currentCoroutineContext()[TurnEvidence]?.entries?.invoke()
+            Thread.sleep(5)
+            later = currentCoroutineContext()[TurnEvidence]?.entries?.invoke()
             return "probed"
         }
     }
@@ -51,7 +62,7 @@ class AgentLoopTurnEvidenceTest : FunSpec({
         var n = 0
         every { p.stream(any()) } answers { rounds[(n++).coerceAtMost(rounds.size - 1)].toStreamFlow() }
         every { sm.save(any()) } just Runs
-        return AgentLoop(p, ToolRegistry().register(FakeRead()).register(probe), sm, contextWindowTokens = 100_000)
+        return AgentLoop(p, ToolRegistry().register(FakeRead()).register(FakeFetch()).register(probe), sm, contextWindowTokens = 100_000)
     }
 
     fun use(vararg c: ToolCall) = LLMResponse.ToolUse(c.toList(), TokenUsage(1, 0))
@@ -92,5 +103,22 @@ class AgentLoopTurnEvidenceTest : FunSpec({
         val probe = Probe()
         loop(probe, use(read), use(probeCall), done).turn(AgentSession("s"), "go", config) {}
         checkCitations("The cap is 5 [1].", listOf(ReportSource(1, "/tmp/notes.txt")), probe.seen!!) shouldBe emptyList()
+    }
+
+    test("a call in the same round as the probe is seen without its result: the result is recorded after the whole round ran") {
+        val probe = Probe()
+        val fetch = ToolCall("f1", "fetch_url", """{"url":"https://x.io"}""")
+        loop(probe, use(fetch, probeCall), done).turn(AgentSession("s"), "go", config) {}
+        probe.seen!!.none { it.role == EntryRole.TOOL_RESULT } shouldBe true
+        checkCitations("A claim [1].", listOf(ReportSource(1, "https://x.io")), probe.seen!!)
+            .single() strContain "was never fetched"
+    }
+
+    test("two snapshots of the same pending round carry the same timestamps") {
+        val probe = Probe()
+        loop(probe, use(read), use(probeCall), done).turn(AgentSession("s"), "go", config) {}
+        fun stamps(l: List<SessionEntry>) = l.filter { it.id.startsWith("pending-") }.map { it.timestamp }
+        stamps(probe.seen!!).isNotEmpty() shouldBe true
+        stamps(probe.later!!) shouldBe stamps(probe.seen!!)
     }
 })

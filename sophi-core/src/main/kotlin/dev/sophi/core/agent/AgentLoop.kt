@@ -82,7 +82,9 @@ import kotlin.coroutines.CoroutineContext
 private data class ToolCallRecord(val id: String, val name: String, val argumentsJson: String)
 
 internal data class PendingEntry(
-    val role: EntryRole, val content: String, val metadata: Map<String, String>
+    val role: EntryRole, val content: String, val metadata: Map<String, String>,
+    /** Fixed when the round is created, so every [TurnEvidence] snapshot of it agrees. */
+    val timestamp: Long = System.currentTimeMillis()
 )
 
 /** One turn's rounds so far, and whether they were already written to the session. */
@@ -360,7 +362,7 @@ class AgentLoop(
 
     /** A not-yet-saved round shaped like the entry [AgentSession.append] will make of it (same role, content and metadata). */
     private fun pendingEntry(index: Int, e: PendingEntry) =
-        SessionEntry(id = "pending-$index", role = e.role, content = e.content, timestamp = System.currentTimeMillis(), metadata = e.metadata)
+        SessionEntry(id = "pending-$index", role = e.role, content = e.content, timestamp = e.timestamp, metadata = e.metadata)
 
     /** The audit sink, rules, hooks and guardian a turn's tool calls answer to; fresh tool_search activations. */
     private suspend fun turnScope(): CoroutineContext {
