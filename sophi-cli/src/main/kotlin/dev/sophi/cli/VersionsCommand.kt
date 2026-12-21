@@ -19,6 +19,7 @@ private fun versionStoreHomeFor(type: ArtifactType, project: Boolean): Path = wh
     ArtifactType.CONFIG -> VersioningStores.DEFAULT_VERSIONING_HOME
     ArtifactType.AGENT_DEFINITION -> Path.of(System.getProperty("user.home"), ".sophi", "agents", ".versions")
     ArtifactType.MEMORY_CONSOLIDATION -> VersioningStores.DEFAULT_MEMORY_VERSIONS_HOME
+    ArtifactType.RUNBOOK -> Path.of(System.getProperty("user.home"), ".sophi", "runbooks", ".versions")
 }
 
 private fun parseType(raw: String): ArtifactType =

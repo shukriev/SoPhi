@@ -151,6 +151,11 @@ public class RuntimeBuilder {
         trustReadOnlyHints: Boolean = true,
         dir: Path = Path.of(System.getProperty("user.home"), ".sophi", "plans"),
     ): RuntimeBuilder = apply { planFirstSettings = PlanFirstSettings(mode, trustReadOnlyHints, dev.sophi.core.dryrun.ChangePlanStore(dir)) }
+    private var runbooksDir: Path = Path.of(System.getProperty("user.home"), ".sophi", "runbooks")
+
+    /** Where runbooks live (`<name>.yaml`, versions in `.versions`). They exist only with [planFirst]: a run ends at a pending plan. */
+    @ExperimentalSophiApi
+    public fun runbooks(dir: Path = Path.of(System.getProperty("user.home"), ".sophi", "runbooks")): RuntimeBuilder = apply { runbooksDir = dir }
     private var contextWindowTokens: Int? = null
     private var memoryConfig: MemoryConfig? = null
     private var agentsDirConfig: AgentsDirConfig? = null
@@ -666,7 +671,8 @@ public class RuntimeBuilder {
             loop, sm, pluginRegistry, effectiveConfig, manager, learningPlugin, registry, p, window,
             skillsDir, memoryPlugin, agentDefinitions, schedulesDir, contextConfig?.takeIf { it.third }?.first, compactionMode,
             deferOver, checkpointStore, auditSink, permissionRules, bashSandbox, metered, jobs,
-            credentialStore.takeIf { mcpClientManager == null }, oauth, planFirstSettings, subagents, guardian
+            credentialStore.takeIf { mcpClientManager == null }, oauth, planFirstSettings, subagents, guardian,
+            planFirstSettings?.let { RunbookService(dev.sophi.core.runbook.RunbookStore(runbooksDir), runbooksDir.resolve(".versions"), it.store, it.trustReadOnlyHints, auditSink) },
         )
     }
 }

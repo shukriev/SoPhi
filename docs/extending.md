@@ -74,6 +74,32 @@ Nothing changes before you approve, even calls a permission rule or grant would 
 
 `sophi plans` lists plans; `sophi plans show|approve|run|cancel <id>` (or `/plans ...` in a session). Plans live in `~/.sophi/plans`. Settings (`/settings`): `plan-first` = `outside` (default) / `every` (local changes too) / `off`, and `trust-read-only-hints` (default on: a tool its MCP server marks read-only runs without asking in these turns; list lookups in `safeTools` to rely on your own word instead). Scheduled runs use the servers in `~/.sophi/mcp.json`. SDK: `RuntimeBuilder.planFirst(mode)`, `TurnEvent.PlanReady`, `SophiRuntime.approvePlan` / `runPlan` / `cancelPlan` / `schedulePlan` / `planFirstScope`.
 
+### Runbooks: a plan you run again with new names
+
+A runbook is a plan-first plan saved with its inputs left open. Run it later with a different value and Sophi runs its lookups, fills in the ids, and leaves one pending plan for you to approve. No model is called to save or run one, and nothing is ever approved for you: a run, attended or scheduled, ends at a pending plan.
+
+A runbook is one file, `~/.sophi/runbooks/<name>.yaml` (the name is lowercase letters, digits and dashes):
+
+```yaml
+name: offboard
+description: Offboard a person
+params:
+  name: {}
+reads:
+  - id: r1
+    tool: idp__list_users
+steps:
+  - tool: idp__disable_user
+    args:
+      user_id: "{{r1[name=name].id}}"
+```
+
+Placeholders: `{{name}}` is an input, `{{r1.path}}` reads a lookup's result, `{{s1.path}}` reads an earlier step's result when the plan is replayed. A path is `.key`, `[0]`, or `[field=name]` (the one list entry whose `field` equals input `name`; none or several stops the run). Inputs are inserted once as plain text and never read as placeholders again.
+
+Save from a pending plan with `SophiRuntime.saveRunbook(planId, name, params)`, where `params` maps an input name to the value it had in that plan; Sophi finds that value in the plan's arguments and replaces it. Run with `prepareRunbook(name, params)`, which returns the pending plan (`plan.runbook` is `offboard@3`). Every save writes a new version to `~/.sophi/runbooks/.versions`, and a hand edit of the file is recorded as its own version the next time it is used, so `offboard@N` always names what ran. `removeRunbook` deletes the file and keeps the versions.
+
+Lookups and steps go through the same checks as any call: permission rules (a rule on a lookup's bound value stops the run), hooks, audit (`runbook.run`, then `plan.create`) and confirmation. Runbooks exist only with `planFirst(...)`; `RuntimeBuilder.runbooks(dir)` moves the directory.
+
 ### Large MCP servers (deferred tools)
 
 An MCP server that lists more than 10 tools is loaded on demand: the model sees only their names and calls `tool_search` to load the ones it needs for the turn, so the schemas stay out of the prompt. Change the limit with `"deferToolsOver"` at the top of `.sophi/mcp.json` (SDK: `RuntimeBuilder.deferToolsOver(n)` when no mcp.json is loaded).

@@ -109,6 +109,7 @@ public class SophiRuntime @InternalSophiApi internal constructor(
     public val subagents: dev.sophi.core.agent.BackgroundSubagents? = null,
     /** Holds what the read check kept from the model; null when neither [RuntimeBuilder.guardian] nor a read check is on. */
     private val guardian: dev.sophi.core.tools.LlmGuardian? = null,
+    private val runbookService: RunbookService? = null,
 ) {
     /** The model and prompt turns run with; [switchModel] changes the model. */
     @Volatile public var config: AgentConfig = config
@@ -432,6 +433,52 @@ public class SophiRuntime @InternalSophiApi internal constructor(
         settings.store.save(plan)
         auditPlan(plan, "plan.create", """{"plan":"${plan.id}","steps":${plan.steps.size}}""")
         return Triple(result, plan, emptyList())
+    }
+
+    private fun runbooksOrThrow(): RunbookService =
+        runbookService ?: throw IllegalStateException("runbooks need plan-first on this runtime")
+
+    @ExperimentalSophiApi
+    public fun runbooks(): List<dev.sophi.core.runbook.Runbook> = runbooksOrThrow().list()
+
+    @ExperimentalSophiApi
+    public fun runbook(name: String): dev.sophi.core.runbook.Runbook? = runbooksOrThrow().get(name)
+
+    /** Saves the pending plan [planId] as runbook [name] (the next version); [params] = input name to the value it had in that plan. No model call. */
+    @ExperimentalSophiApi
+    public fun saveRunbook(planId: String, name: String, params: Map<String, String>, description: String? = null): dev.sophi.core.runbook.SaveResult =
+        runbooksOrThrow().save(planOrThrow(planId), name, params, description)
+
+    /**
+     * Runs runbook [name]'s lookups and saves the result as a pending plan (never approved, never run); no model call.
+     * With no [scope], lookups go through the loop's full call pipeline (permission rules, hooks, audit, confirmation
+     * policy), which needs no turn. Throws [dev.sophi.core.runbook.RunbookStopped] when it stops.
+     */
+    @ExperimentalSophiApi
+    public suspend fun prepareRunbook(
+        name: String, params: Map<String, String>, sessionId: String? = null, scope: dev.sophi.core.runbook.RunbookScope? = null,
+    ): ChangePlan {
+        val service = runbooksOrThrow()
+        val sid = sessionId ?: "runbook:$name"
+        val use = scope ?: dev.sophi.core.runbook.RunbookScope(toolRegistry, permissionRules, unattended = false) { t, a ->
+            agentLoop.callTool(AgentSession(sid), t, a)
+        }
+        val bound = service.bind(name, params, use)
+        val actor = currentCoroutineContext()[ActorContext]
+        val plan = ChangePlan("plan_" + java.util.UUID.randomUUID(), System.currentTimeMillis(), bound.task, sid,
+            actor?.actorId ?: LOCAL_ACTOR, actor?.tenantId, bound.reads, bound.steps, runbook = bound.ref, notes = bound.notes)
+        // a cancel (the check's 60 s timeout) must not leave a plan without its audit entries
+        withContext(NonCancellable) {
+            plansOrThrow().save(plan)
+            service.auditRun(plan.id, bound.ref, sid, plan.actor, plan.tenant)
+            auditPlan(plan, "plan.create", """{"plan":"${plan.id}","steps":${plan.steps.size}}""")
+        }
+        return plan
+    }
+
+    @ExperimentalSophiApi
+    public fun removeRunbook(name: String) {
+        require(runbooksOrThrow().remove(name)) { "No runbook $name" }
     }
 
     public fun plans(): List<ChangePlan> = plansOrThrow().list()
