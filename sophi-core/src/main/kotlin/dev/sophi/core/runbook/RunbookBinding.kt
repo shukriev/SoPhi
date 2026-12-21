@@ -405,19 +405,18 @@ suspend fun bindRunbook(runbook: Runbook, params: Map<String, String>, scope: Ru
         scope.rules?.decide(tool.name, runCatching { tool.permissionSubjects(args) }.getOrNull(), tool.callEffects(args), unattended)
     /** Why [tool] with [args] is not a read here, or null. */
     fun notARead(tool: Tool, args: String): String? {
-        if (tool.name in STARTS_WORK) return "is not a read"
         return when (tool.reach(args)) {
             Reach.OUTSIDE_READ -> null
             Reach.OUTSIDE_HINTED_READ -> if (trustReadOnlyHints) null else "needs trust in read-only hints turned on"
-            Reach.LOCAL -> if (tool.riskLevel(args) == RiskLevel.SAFE &&
-                tool.callEffects(args).none { it == EffectKind.WRITES || it == EffectKind.PROCESS }) null else "is not a read"
+            Reach.LOCAL -> if (tool.name in LOCAL_READ_TOOLS && tool.riskLevel(args) == RiskLevel.SAFE &&
+                tool.callEffects(args).none { it == EffectKind.WRITES || it == EffectKind.PROCESS }) null else "is a local tool that isn't a known read"
             Reach.OUTSIDE_CHANGE -> "is not a read"
         }
     }
     runbook.reads.forEach { r ->
         val tool = toolOf(r.tool)
         val args = r.args.toString()
-        notARead(tool, args)?.let { before("lookup ${r.id} (${r.tool}) $it.") }
+        notARead(tool, args)?.let { before("lookup ${r.id} (${shown(r.tool)}) $it.") }
         if (decide(tool, args, scope.unattended) == Effect.DENY) before("lookup ${r.id} ${shown(r.tool)} is denied by a permission rule.")
     }
     runbook.steps.forEachIndexed { i, st ->
@@ -431,13 +430,13 @@ suspend fun bindRunbook(runbook: Runbook, params: Map<String, String>, scope: Ru
     withContext(own ?: EmptyCoroutineContext) {
         for (r in runbook.reads) {
             fun stop(why: String): Nothing =
-                throw RunbookStopped("Stopped: lookup ${r.id} ${shown(r.tool)}: $why. " + if (called) "No plan was made." else "Nothing ran.")
+                throw RunbookStopped("Stopped: lookup ${r.id} ${shown(r.tool)}: ${why.removeSuffix(".")}. " + if (called) "No plan was made." else "Nothing ran.")
             val args = try { bindArgs(r.args, values, results, replayed = false) } catch (e: BindingFailure) { stop(safe(e.message ?: "can't bind")) }
             val json = args.toString()
             if (STEP_REF.containsMatchIn(json)) stop("a lookup can't use a step's result")
             // the template was checked; the bound args decide the class of an arg-dependent tool
             val tool = toolOf(r.tool)
-            notARead(tool, json)?.let { throw RunbookStopped("Stopped: lookup ${r.id} (${r.tool}) $it. " + if (called) "No plan was made." else "Nothing ran.") }
+            notARead(tool, json)?.let { throw RunbookStopped("Stopped: lookup ${r.id} (${shown(r.tool)}) $it. " + if (called) "No plan was made." else "Nothing ran.") }
             if (decide(tool, json, scope.unattended) == Effect.DENY) stop("denied by a permission rule")
             val out = try {
                 called = true
@@ -481,8 +480,14 @@ suspend fun bindRunbook(runbook: Runbook, params: Map<String, String>, scope: Ru
 
 private val STEP_REF = Regex("""\{\{\s*s(\d+)""")
 
-/** Tools that start work of their own; never a lookup. */
-private val STARTS_WORK = setOf("save_runbook", "run_runbook", "task", "decompose_goal")
+/**
+ * The only LOCAL tools a lookup may be: strictly read-only built-ins. A LOCAL tool's SAFE only means "needs no confirmation"
+ * (some start subagents or models), so anything not listed stops. A new read-only built-in must be added here.
+ */
+private val LOCAL_READ_TOOLS = setOf(
+    "read_file", "glob", "grep", "find_symbol", "project_map", "get_current_datetime",
+    "archive_list", "list_calendars", "list_calendar_events", "get_calendar_event",
+)
 
 /** Untrusted text in a stop reason: one line, safe for a terminal, cut at 300 without splitting a surrogate pair. */
 private fun safe(s: String): String = oneLine(s).let { if (it.length <= 300) it else it.take(300).dropLastWhile { c -> c.isHighSurrogate() } }

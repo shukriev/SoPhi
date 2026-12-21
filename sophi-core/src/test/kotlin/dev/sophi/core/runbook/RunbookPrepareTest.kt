@@ -92,8 +92,8 @@ class RunbookPrepareTest : FunSpec({
         n[0] shouldBe 0
     }
     test("a missing local tool says tool <name>") {
-        val rb = offboard().copy(reads = listOf(RunbookRead("r1", "read_thing")))
-        shouldThrow<RunbookStopped> { bindRunbook(rb, sam, scope(), true) }.message shouldContain "needs tool read_thing"
+        val rb = offboard().copy(reads = listOf(RunbookRead("r1", "read_file")))
+        shouldThrow<RunbookStopped> { bindRunbook(rb, sam, scope(), true) }.message shouldContain "needs tool read_file"
     }
     test("a read tool that can change things now is refused") {
         val n = IntArray(1)
@@ -114,11 +114,11 @@ class RunbookPrepareTest : FunSpec({
         bindRunbook(rb, sam, scope(hinted, deactivate), true).steps.single().args shouldBe """{"id":"g-1"}"""
     }
     test("a local SAFE read is allowed, a local non-SAFE one is not") {
-        val local = FakeTool("read_thing", Reach.LOCAL, RiskLevel.SAFE, result = sams)
-        val rb = offboard().copy(reads = listOf(RunbookRead("r1", "read_thing")),
+        val local = FakeTool("read_file", Reach.LOCAL, RiskLevel.SAFE, result = sams)
+        val rb = offboard().copy(reads = listOf(RunbookRead("r1", "read_file")),
             steps = listOf(RunbookStep("slack__deactivate_user", obj("id" to "{{r1[email=user].id}}"))))
         bindRunbook(rb, sam, scope(local, deactivate), true).steps.size shouldBe 1
-        shouldThrow<RunbookStopped> { bindRunbook(rb, sam, scope(FakeTool("read_thing", Reach.LOCAL, RiskLevel.CAUTION), deactivate), true) }
+        shouldThrow<RunbookStopped> { bindRunbook(rb, sam, scope(FakeTool("read_file", Reach.LOCAL, RiskLevel.CAUTION), deactivate), true) }
     }
     test("a deny rule on a read or a step stops it, no calls") {
         val n = IntArray(1)
@@ -256,11 +256,31 @@ class RunbookPrepareTest : FunSpec({
         val n = IntArray(1)
         val writer = FakeTool("manage_task", Reach.LOCAL, RiskLevel.SAFE, effects = setOf(EffectKind.WRITES))
         shouldThrow<RunbookStopped> { bindRunbook(rb("manage_task"), sam, scope(writer, deactivate, counter = n), true) }
-            .message shouldContain "is not a read"
+            .message shouldContain "is a local tool that isn't a known read"
         val rr = FakeTool("run_runbook", Reach.LOCAL, RiskLevel.SAFE)
         shouldThrow<RunbookStopped> { bindRunbook(rb("run_runbook"), sam, scope(rr, deactivate, counter = n), true) }
-            .message shouldContain "is not a read"
+            .message shouldContain "is a local tool that isn't a known read"
         n[0] shouldBe 0
+    }
+    test("only known read-only local built-ins are lookups") {
+        val rb = { tool: String -> offboard().copy(reads = listOf(RunbookRead("r1", tool)), steps = listOf(RunbookStep("slack__deactivate_user", obj("x" to "y")))) }
+        for (name in listOf("delegate_to_subagent", "run_tournament", "ask_user", "code_mode")) {
+            val n = IntArray(1)
+            shouldThrow<RunbookStopped> { bindRunbook(rb(name), sam, scope(FakeTool(name, Reach.LOCAL, RiskLevel.SAFE), deactivate, counter = n), true) }
+                .message shouldBe "offboard lookup r1 ($name) is a local tool that isn't a known read. Nothing ran."
+            n[0] shouldBe 0
+        }
+        bindRunbook(rb("read_file"), sam, scope(FakeTool("read_file", Reach.LOCAL, RiskLevel.SAFE), deactivate), true).steps.size shouldBe 1
+    }
+    test("a tool error ending in a dot doesn't give two") {
+        shouldThrow<RunbookStopped> { bindRunbook(offboard(), sam, scope(*all) { _, _, _ -> DirectCallResult("Error: no.", false) }, true) }
+            .message shouldBe "Stopped: lookup r1 okta list_users: Error: no. No plan was made."
+    }
+    test("a lookup value holding a step placeholder is refused in a change step") {
+        val bad = FakeTool("github__list_org_members", Reach.OUTSIDE_READ, result = """[{"email":"sam@acme.com","id":"{{s1.id}}"}]""")
+        val rb = offboard().copy(reads = listOf(RunbookRead("r1", "github__list_org_members")),
+            steps = listOf(RunbookStep("okta__suspend_user", obj("id" to "x")), RunbookStep("slack__deactivate_user", obj("id" to "{{r1[email=user].id}}"))))
+        shouldThrow<RunbookStopped> { bindRunbook(rb, sam, scope(bad, suspendUser, deactivate), true) }.message shouldContain "contains {{"
     }
     test("a lookup is judged again on its bound args, before its call") {
         // reads like a read until r1's result steers it
@@ -270,7 +290,7 @@ class RunbookPrepareTest : FunSpec({
             steps = listOf(RunbookStep("slack__deactivate_user", obj("x" to "y"))))
         val n = IntArray(1)
         shouldThrow<RunbookStopped> { bindRunbook(rb, sam, scope(tricky, deactivate, counter = n), true) }
-            .message shouldBe "Stopped: lookup r2 (github__list_org_members) is not a read. No plan was made."
+            .message shouldBe "Stopped: lookup r2 (github list_org_members) is not a read. No plan was made."
         n[0] shouldBe 1
     }
     test("a lookup stop after a call ends with No plan was made") {
