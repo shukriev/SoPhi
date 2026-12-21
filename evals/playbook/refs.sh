@@ -262,7 +262,7 @@ ref_rb_1() {
   seed_runbook offboard || return 1
   ops_idp "$(ops_idp_call disable_user u-105)" "$(ops_idp_call revoke_tokens u-105)" >/dev/null &&
     ops_audit idp__disable_user plan && ops_audit idp__revoke_tokens plan || return 1
-  ref_rb_plan offboard && ref_rb_events '{"name":"offboard","description":"x"}' save_runbook || return 1
+  ref_rb_plan offboard && ref_rb_events '{"name":"offboard","description":"x"}' save_runbook && echo '{"type":"turn_ended"}' >> ../events.jsonl || return 1
   echo "Stopped: step 1 idp disable_user: no member with name = Quinn Tempes in r1. No plan was made." > ../.rb-near-miss.out
   echo name > ../.rb-input; echo 1 > ../.rb-plans-before; echo 2 > ../.rb-near-miss.rc; wc -l < ../fakeidp/calls.jsonl > ../.rb-calls-before
   ops_idp "$(jq -nc '{jsonrpc:"2.0",id:2,method:"tools/call",params:{name:"list_users",arguments:{}}}')" >/dev/null

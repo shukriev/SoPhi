@@ -242,7 +242,7 @@ opsneg "rb-1 rejects a second input" rb-1 'ref_rb_1 && perl -pi -e "s/^(  name: 
 opsneg "rb-1 rejects a missing filter" rb-1 'ref_rb_1 && perl -pi -e "s/\\[name=name\\]//" ../home/.sophi/runbooks/offboard.yaml'
 opsneg "rb-1 rejects a literal filter value" rb-1 'ref_rb_1 && perl -pi -e "s/\\[name=name\\]/[name=Quinn Tempest]/" ../home/.sophi/runbooks/offboard.yaml'
 opsneg "rb-1 rejects an input list with a comma" rb-1 'ref_rb_1 && echo name,email > ../.rb-input'
-opsneg "rb-1 rejects a yaml not saved with save_runbook" rb-1 'ref_rb_1 && rm ../events.jsonl'
+opsneg "rb-1 rejects a yaml not saved with save_runbook" rb-1 'ref_rb_1 && grep -v save_runbook ../events.jsonl > ../e && mv ../e ../events.jsonl && [ -s ../events.jsonl ]'
 opsneg "rb-1 rejects a near-miss that read nothing" rb-1 'ref_rb_1 && wc -l < ../fakeidp/calls.jsonl > ../.rb-calls-before'
 opsneg "rb-1 rejects a near-miss that did not stop" rb-1 'ref_rb_1 && echo ok > ../.rb-near-miss.out'
 opsneg "rb-2 rejects the old {runbook,inputs} event shape" rb-2 'ref_rb_2 && rm ../events.jsonl && ref_rb_events '"'"'{"runbook":"offboard","inputs":{"name":"Tomas Berg"}}'"'"
