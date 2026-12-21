@@ -96,6 +96,14 @@ internal fun parseRunAt(text: String, nowMs: Long, zone: ZoneId): Long? {
     return if (at > nowMs) at else today.plusDays(1).atTime(time).atZone(zone).toInstant().toEpochMilli()
 }
 
+private val STEP_READ = Regex("""\{\{\s*s(\d+)""")
+
+/** Why dropping [gone] would leave a kept step failing (it reads a dropped step's result through {{sN…}}), or null. */
+private fun readsDropped(plan: ChangePlan, gone: Set<Int>): String? =
+    plan.steps.filter { it.n !in gone }.firstNotNullOfOrNull { k ->
+        STEP_READ.findAll(k.args).map { it.groupValues[1].toInt() }.firstOrNull { it in gone }?.let { "Step ${k.n} reads step $it's result: drop ${k.n} too, or keep $it." }
+    }
+
 /** Shows [plan] and reads the user's decision, line by line. No answer (end of input) keeps the plan saved. */
 internal suspend fun reviewPlan(
     plan: ChangePlan, input: InputSource, output: (String) -> Unit, mask: (String) -> String,
@@ -126,7 +134,9 @@ internal suspend fun reviewPlan(
             "b", "v" -> { full = !full; output(renderPlan(plan, mask, full, dropped)) }
             "c", "d" -> {
                 val wanted = rest.split(',', ' ').mapNotNull { it.trim().toIntOrNull() }.filter { n -> plan.steps.any { it.n == n } }.toSet()
+                val blocked = if (wanted.isEmpty()) null else readsDropped(plan, dropped + wanted)
                 when {
+                    blocked != null -> output(blocked)
                     wanted.isNotEmpty() -> {
                         dropped = dropped + wanted
                         if (dropped.size == plan.steps.size) { output("That drops every step — nothing would run."); dropped = dropped - wanted }
@@ -234,7 +244,7 @@ class PlanFirstHost internal constructor(private val runtime: SophiRuntime, inte
 
     /** `/runbooks …`; `save <name> k=v` without a plan id takes this session's newest plan. */
     fun runbooks(words: List<String>, sessionId: String?) {
-        val newest = runtime.plans().filter { it.sessionId == sessionId }.maxByOrNull { it.createdAtMs }
+        val newest = runtime.plans().filter { it.sessionId == sessionId && it.runbook == null }.maxByOrNull { it.createdAtMs }
         runbooksAction(words, runtime, newest?.id, output, repl = true)
     }
 

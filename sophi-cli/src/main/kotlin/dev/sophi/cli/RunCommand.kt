@@ -53,7 +53,8 @@ internal fun parseRunArgs(rest: List<String>, param: List<String>): Map<String, 
 internal fun stopLines(e: RunbookStopped, repl: Boolean = false, mask: (String) -> String = { it }): List<String> {
     val msg = oneLine(mask(e.message ?: "stopped"))
     return buildList {
-        add(paint(Role.DEL, "✗ $msg"))
+        // nothing to change is no failure (exit 0): no ✗, not red
+        add(if (e.nothingToChange) paint(Role.M, msg) else paint(Role.DEL, "✗ $msg"))
         e.missingServer?.let {
             val server = oneLine(mask(it))
             add(paint(Role.M, if (repl) "  Add $server to .sophi/mcp.json or ~/.sophi/mcp.json and restart (a remote server then needs /mcp login $server), then run it again."
@@ -77,7 +78,8 @@ internal suspend fun runAction(
         if (interactive) runtime.runbook(name)?.takeIf { rb -> inputs.keys.all { it in rb.params } }?.params?.forEach { (p, spec) ->
             if (p !in params && spec.default == null) {
                 output("$p (${oneLine(mask(spec.description))}): ")
-                params[p] = input.readLine()?.trim().orEmpty()
+                // a blank answer or end of input is no answer: the run stops on the missing input
+                input.readLine()?.trim()?.takeIf { it.isNotEmpty() }?.let { params[p] = it }
             }
         }
         val plan = runtime.prepareRunbook(name, params, session?.id)
@@ -99,14 +101,21 @@ internal suspend fun runAction(
     }
 }
 
-class RunCommand(private val runtimeFactory: (String?) -> SophiRuntime = ::noModelRuntime) : CliktCommand(name = "run", help = "Run a saved runbook: look things up, then show the plan for approval", treatUnknownOptionsAsArgs = true) {
+/** Whether [console] (System.console()) is a terminal: JDK 22-24 return a console on piped stdin, and Console.isTerminal() (not in 21) tells. */
+internal fun consoleIsTerminal(console: Any?): Boolean =
+    console != null && runCatching { console.javaClass.getMethod("isTerminal").invoke(console) as Boolean }.getOrDefault(true)
+
+class RunCommand(
+    private val isInteractive: () -> Boolean = { consoleIsTerminal(System.console()) },
+    private val runtimeFactory: (String?) -> SophiRuntime = ::noModelRuntime,
+) : CliktCommand(name = "run", help = "Run a saved runbook: look things up, then show the plan for approval", treatUnknownOptionsAsArgs = true) {
     private val name by argument(help = "The runbook name (sophi runbooks lists them)")
     private val rest by argument(help = "--<input> <value> for each runbook input").multiple()
     private val param by option("--param", help = "An input as name=value (repeatable)").multiple()
     private val mcpConfig by option("--mcp-config", help = "MCP servers to run with (default: .sophi/mcp.json here, else ~/.sophi/mcp.json)")
 
     override fun run() = runBlocking {
-        val interactive = System.console() != null
+        val interactive = isInteractive()
         // usage errors first: no runtime, no MCP connections
         val inputs = try { parseRunArgs(rest, param) } catch (e: IllegalArgumentException) {
             echo(paint(Role.DEL, "✗ " + e.message)); throw ProgramResult(2)

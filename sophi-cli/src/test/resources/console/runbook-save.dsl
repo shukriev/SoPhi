@@ -1,9 +1,9 @@
 p:you ›|t: offboard Quinn Tempest
 ok:✓|t: |tool:idp list_users                                                                          |f:read-only, ran at once
-t:    |f:→ u-104…
+t:    |f:→ u-103…
 bar:●|t: |ny:Plan first · 1 change in 1 system waits for you
 bar:┃
-bar:┃|t: 1  idp  disable_user  user_id=u-104
+bar:┃|t: 1  idp  disable_user  user_id=u-103
 bar:┃
 bar:┃|t: |key: A |t: Approve
 bar:┃|t: |key: B |t: Save for later

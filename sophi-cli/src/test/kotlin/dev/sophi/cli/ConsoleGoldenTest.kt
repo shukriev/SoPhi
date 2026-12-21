@@ -181,7 +181,7 @@ class ConsoleGoldenTest : FunSpec({
     test("runbook-save") {
         withDslPalette {
             val plan = dev.sophi.core.dryrun.ChangePlan("plan_7f3c", 1L, "offboard Quinn Tempest", "s1", status = dev.sophi.core.dryrun.PlanStatus.DONE,
-                reads = listOf(rbRead("idp__list_users", "u-104…")), steps = listOf(rbStep(1, "idp__disable_user", """{"user_id":"u-104"}""")))
+                reads = listOf(rbRead("idp__list_users", "u-103…")), steps = listOf(rbStep(1, "idp__disable_user", """{"user_id":"u-103"}""")))
             val out = runbookRun("offboard Quinn Tempest", plan).toMutableList()
             out += paint(Role.F, saveHint(plan.id))
             out += paint(Role.P, YOU_PROMPT) + " /runbooks save plan_7f3c offboard name=Quinn Tempest"

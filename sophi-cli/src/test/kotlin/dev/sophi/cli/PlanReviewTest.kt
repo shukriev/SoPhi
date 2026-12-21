@@ -103,6 +103,17 @@ class PlanReviewTest : FunSpec({
         out.count { it == PLAN_KEYS } shouldBe 1
     }
 
+    test("dropping a step a kept step reads through {{sN}} is refused, naming both; dropping both is fine") {
+        val chain = plan(PlanStep(1, "okta__find_user", """{"email":"a"}""", RiskLevel.DESTRUCTIVE, false),
+            PlanStep(2, "okta__make_group", """{"user":"{{s1.id}}"}""", RiskLevel.DESTRUCTIVE, false),
+            PlanStep(3, "github__add", """{"group":"{{s2.id}}"}""", RiskLevel.DESTRUCTIVE, false)).copy(runbook = "x@1")
+        val out = mutableListOf<String>()
+        review(chain, listOf("c 2", "a"), out) shouldBe PlanChoice.Approve(emptySet())
+        out.joinToString("\n") shouldContain "Step 3 reads step 2's result"
+        review(chain, listOf("c 2,3", "a")) shouldBe PlanChoice.Approve(setOf(2, 3))
+        review(chain, listOf("c 3", "c 2", "a")) shouldBe PlanChoice.Approve(setOf(2, 3))
+    }
+
     test("a secret longer than the cut is masked before it is cut") {
         val secret = "sk-" + "a1b2".repeat(15) // 63 chars
         val p = plan(okta.copy(args = """{"id":"00u9f","token":"$secret"}"""))

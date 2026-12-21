@@ -1,10 +1,16 @@
 package dev.sophi.cli
 
 import dev.sophi.core.dryrun.PlanStatus
+import com.github.ajalt.clikt.testing.test
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
+
+/** Stand-ins for java.io.Console: JDK 21 has no isTerminal(), JDK 22+ has it. */
+class OldConsole
+class PipedConsole { fun isTerminal() = false }
+class TtyConsole { fun isTerminal() = true }
 
 class RunCommandTest : FunSpec({
     test("parseInputs") {
@@ -99,6 +105,35 @@ class RunCommandTest : FunSpec({
             e.message shouldContain why
             e.message shouldContain "Nothing ran."
         }
+    }
+
+    test("a blank answer or end of input at a prompt is a missing input, and the run stops") {
+        for (answers in listOf(listOf("  "), emptyList())) {
+            val f = fx(); val out = mutableListOf<String>()
+            runAction(f.rt, "offboard", emptyMap(), interactive = true, ScriptedInputSource(answers), out::add) shouldBe 2
+            out.joinToString("\n") shouldContain "needs input name"
+            f.rt.plans().map { it.id } shouldBe listOf("plan_q")
+        }
+    }
+
+    test("nothing to change is not printed as a failure") {
+        val text = stopLines(dev.sophi.core.runbook.RunbookStopped("Nothing to change.", nothingToChange = true)).joinToString("\n")
+        text shouldContain "Nothing to change"
+        text shouldNotContain "✗"
+    }
+
+    test("piped sophi run takes the not-a-terminal path whatever the console says") {
+        val f = fx()
+        val r = RunCommand(isInteractive = { false }) { f.rt }.test(listOf("offboard", "--name", "Ari Novak"))
+        r.statusCode shouldBe 0
+        r.stdout.trimEnd().lines().last() shouldContain "Saved for approval: sophi plans approve plan_"
+    }
+
+    test("a console counts as a terminal only if it says so (JDK 22+), and there is one") {
+        consoleIsTerminal(null) shouldBe false
+        consoleIsTerminal(OldConsole()) shouldBe true
+        consoleIsTerminal(PipedConsole()) shouldBe false
+        consoleIsTerminal(TtyConsole()) shouldBe true
     }
 
     test("a terminal asks for a missing input, then reviews") {

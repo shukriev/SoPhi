@@ -421,6 +421,15 @@ class SlashCommandsTest : FunSpec({
             output.joinToString("\n") shouldNotContain "sophi run"
         }
 
+        test("/runbooks save without an id skips a runbook's own plan, as save_runbook does") {
+            val f = runbookFixture()
+            val h = handlerFor(f)
+            f.rt.planFirst!!.store.save(QUINN_PLAN.copy(id = "plan_rb", createdAtMs = 9, runbook = "offboard@1"))
+            h.handle("/runbooks save quinn name=Quinn Tempest", AgentSession(id = "s"))
+            output.joinToString("\n") shouldContain "Saved quinn v1"
+            f.rt.runbook("quinn")!!.from shouldBe "plan_q"
+        }
+
         test("/runbooks lists; save without a plan id takes this session's newest plan; /help lists both") {
             val f = runbookFixture()
             val h = handlerFor(f)
