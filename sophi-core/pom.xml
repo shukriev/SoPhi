@@ -51,6 +51,10 @@
             <artifactId>kaml-jvm</artifactId>
         </dependency>
         <dependency>
+            <groupId>it.krzeminski</groupId>
+            <artifactId>snakeyaml-engine-kmp-jvm</artifactId>
+        </dependency>
+        <dependency>
             <groupId>io.kotest</groupId>
             <artifactId>kotest-runner-junit5</artifactId>
             <scope>test</scope>
