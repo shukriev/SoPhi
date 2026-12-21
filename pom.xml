@@ -343,6 +343,8 @@
                             <target>
                                 <delete dir="${test.tmpdir}" quiet="true"/>
                                 <mkdir dir="${test.tmpdir}"/>
+                                <delete dir="${project.build.directory}/test-home" quiet="true"/>
+                                <mkdir dir="${project.build.directory}/test-home"/>
                                 <!-- ArcadeDB logging for tests: production's config logs to ~/.sophi/log -->
                                 <echo file="${test.logconfig}">handlers = java.util.logging.ConsoleHandler, java.util.logging.FileHandler
 java.util.logging.ConsoleHandler.level = WARNING
@@ -361,9 +363,12 @@ java.util.logging.FileHandler.formatter = com.arcadedb.log.LogFormatter
                 <configuration>
                     <includes><include>**/*Test</include></includes>
                     <excludes><exclude>**/*IT</exclude></excludes>
-                    <!-- on the command line: the JDK caches java.io.tmpdir before surefire sets its properties -->
-                    <argLine>-Djava.io.tmpdir=${test.tmpdir}</argLine>
-                    <environmentVariables><TMPDIR>${test.tmpdir}</TMPDIR><JDK_JAVA_OPTIONS>${test.jdkopts}</JDK_JAVA_OPTIONS></environmentVariables>
+                    <!-- on the command line: the JDK caches java.io.tmpdir before surefire sets its properties.
+                         user.home too: defaults like ~/.sophi/audit.jsonl must never land in the developer's home. Not under
+                         the temp folder: on macOS that is /var/folders, which BashTool treats as always-allowed scratch -->
+                    <argLine>-Djava.io.tmpdir=${test.tmpdir} -Duser.home=${project.build.directory}/test-home</argLine>
+                    <!-- HOME as well, for the shells and programs tests start -->
+                    <environmentVariables><TMPDIR>${test.tmpdir}</TMPDIR><HOME>${project.build.directory}/test-home</HOME><JDK_JAVA_OPTIONS>${test.jdkopts}</JDK_JAVA_OPTIONS></environmentVariables>
                     <!-- kotest 5.x ClassGraph scans (@AutoScan, AbstractProjectConfig); nothing here uses
                          either, and on a loaded machine the scan stalled a test JVM for 40+ minutes -->
                     <systemPropertyVariables>
