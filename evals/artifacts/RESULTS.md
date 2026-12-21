@@ -142,3 +142,54 @@ Every case saved a valid artifact with no `artifact source invalid` retries (0 r
 Not done: `artifact_update` keeps a loose `{"type":"object"}` for `diagram` and `deck`. The full schemas would add
 about 1.6k chars to every request, well past the ~600 chars allowed for this follow-up; update says "same shape as
 artifact_create" and the same validation errors teach it.
+
+## Run 3 (after the run 2 nudges)
+
+**Result: diagrams pass (8/10), decks pass (8/10).** Both kinds reach the pass mark. The rubric was not loosened.
+
+- Same model, engine (b11717), server args and flags as runs 1 and 2; llama-server on 127.0.0.1:18431 with
+  `LLAMA_API_KEY` unset.
+- Commit: f1a3fd5d (jar built from it). Run number 6 in `results.tsv` (`run.sh art-<case> 6`).
+- Date: 2026-12-21.
+
+What changed since run 2 (commit f1a3fd5d): the deck schema requires `theme` (validation still defaults a missing
+theme to light); the diagram help says "draw only the parts the user named" and "the question itself is the diamond,
+its outcomes and other steps are boxes". Tool prefix 23,104 → 23,195 chars.
+
+| case | valid | retries | accepted | note |
+|---|---|---|---|---|
+| art-d1 | yes | 0 | yes | All five parts, four sensible labelled edges. No groups at all this time (none were asked for, none are wrong). |
+| art-d2 | yes | 0 | no | Invents an API gateway and a database again; the app calls the gateway, not the API. |
+| art-d3 | yes | 0 | yes | All six parts in three groups. The hub → phone app edge points away from the app (borderline, accepted). |
+| art-d4 | yes | 0 | no | Now typed as architecture with no diamond, but it invents an API gateway, ingestion service, ETL orchestrator, "transformed data" store and analytics engine. |
+| art-d5 | yes | 0 | yes | The expiry check is now the diamond ("expired" / "not expired"); outcomes are boxes (run 2's miss). |
+| art-d6 | yes | 0 | yes | Both decisions are diamonds with yes/no edges; approved expenses get paid. |
+| art-d7 | yes | 0 | yes | Three diamonds (reproducible, duplicate, severity) with labelled outcomes; ends in fix now, backlog, close. |
+| art-d8 | yes | 1 | yes | One root, the five asked branches (no children). One retry for duplicated node ids. |
+| art-d9 | yes | 1 | yes | One root, all five topics with children (an extra "concepts" level under some). One retry for duplicate ids / two parents. |
+| art-d10 | yes | 0 | yes | One root, all five topics with children. |
+| art-k1 | yes | 0 | yes | Six on-topic slides; "tools" has no slide of its own (title slide + five), borderline, accepted. |
+| art-k2 | yes | 0 | yes | Six slides, ends on a quote slide. |
+| art-k3 | yes | 0 | yes | Diagram (browser, API, orders, payments, database) made first; six slides, one pointing at it (run 2's seven-slide miss). |
+| art-k4 | yes | 0 | yes | `theme: dark` set; six slides covering all asked topics (run 2's miss). |
+| art-k5 | yes | 0 | yes | Six on-topic slides. |
+| art-k6 | yes | 2 | no | Six slides, four two-column, but each puts pros (or cons) in both columns; no slide sets pros against cons. |
+| art-k7 | yes | 0 | no | Created the pipeline diagram first and pointed at it, but the deck has seven slides. |
+| art-k8 | yes | 0 | yes | Six on-topic slides. |
+| art-k9 | yes | 0 | yes | Six-slide pitch: problem, solution, model, impact, ask. |
+| art-k10 | yes | 0 | yes | Six slides covering all five topics. |
+
+| kind | accepted | pass (>= 8) |
+|---|---|---|
+| diagram | 8/10 | yes |
+| deck | 8/10 | yes |
+
+Every case saved a valid artifact of the asked kind within 2 retries (4 retries in all: d8, d9, k6 ×2).
+
+One run per case, so the run-to-run noise is about a case either way: d1, d3 and k1 were judgment calls, and k6 passed
+in run 2 and missed here. Left for the owner:
+
+1. **Invented parts (d2, d4).** "Draw only the parts the user named" did not stop the gateways and extra services.
+   Fault tag: model-capacity (Phase B candidate).
+2. **Slide count (k7, run 2's k3).** Seven slides for "six-slide", now on the other diagram deck. Model-capacity.
+3. **Pros vs cons columns (k6).** Model-capacity, or a description nudge on what two-column is for.
