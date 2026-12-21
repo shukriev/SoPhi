@@ -33,6 +33,12 @@ data class KnowledgeSource(
     val noText: List<String>, val unreadable: List<String>, val missing: Boolean
 )
 
+/**
+ * How a knowledge search ranks: [ours] = this process's embedding model, [stored] = the one the index's vectors were
+ * made with (by whichever SoPhi holds the knowledge writer lock), [embedded] of [total] passages have a vector.
+ */
+data class SearchMode(val ours: String?, val stored: String?, val embedded: Int, val total: Int, val vectors: Boolean)
+
 sealed interface AddResult {
     data class Added(val source: KnowledgeSource) : AddResult
     data class Refused(val reason: String) : AddResult
@@ -109,8 +115,12 @@ object KnowledgeFiles {
 class KnowledgeBase(
     root: Path = ContextEngine.defaultRoot(),
     private val reader: DocumentReader = DocumentReader.PLAIN,
-    /** This process's embedder: SOPHI_CONTEXT_EMBED, else a local embedding model found running; null = word search. */
-    val embedder: ChunkEmbedder? = ChunkEmbedder.detect(System.getenv()),
+    /**
+     * Finds this process's embedder, given the model the index's vectors were made with (null = none yet), so every
+     * SoPhi sharing the index picks the same one when it can. Default: SOPHI_CONTEXT_EMBED, else a local embedding model
+     * found running, the stored one first. Returns null = word search.
+     */
+    private val embedder: (stored: String?) -> ChunkEmbedder? = { ChunkEmbedder.detect(System.getenv(), prefer = it) },
     drainEveryMillis: Long = 300,
     private val staleMillis: Long = 10_000
 ) : AutoCloseable {
@@ -128,7 +138,7 @@ class KnowledgeBase(
 
     // ownWriter: the index host may be a SoPhi without knowledge stores (the companion, a plain chat), so the
     // knowledge writer is elected on its own lock and may be a client.
-    val engine = ContextEngine(root, GitProbe.none, drainEveryMillis = drainEveryMillis, embedder = embedder, database = DATABASE,
+    val engine = ContextEngine(root, GitProbe.none, drainEveryMillis = drainEveryMillis, embedder = null, database = DATABASE,
         ownWriter = true, newIndexer = { s, cancelled ->
             Indexer(s, GitProbe.none, cancelled = cancelled, analyze = KnowledgeText::analyze, extract = extract,
                 list = { r, only -> KnowledgeFiles.list(r, only, reader.extensions) })
@@ -136,7 +146,34 @@ class KnowledgeBase(
 
     val extensions: Set<String> get() = reader.extensions
 
-    fun start(): KnowledgeBase = apply { engine.start() }
+    private val found = java.util.concurrent.CountDownLatch(1)
+
+    /** Opens the index, then finds the embedder in the background ([embedder] needs the stored model). */
+    fun start(): KnowledgeBase = apply {
+        engine.start()
+        Thread({
+            try { if (engine.awaitReady(30_000)) engine.embedder = embedder(engine.withStoreOrNull { ChunkEmbedder.stored(it) }?.first) }
+            finally { found.countDown() }
+        }, "sophi-kb-embedder").apply { isDaemon = true }.start()
+    }
+
+    /**
+     * How a search of [stores] ranks now: by meaning ([SearchMode.vectors]) only when this process embeds queries with
+     * the model the index's vectors were made with and some passages have one. Waits for the embedder to be found. null = not ready.
+     */
+    fun mode(stores: List<String>): SearchMode? {
+        found.await(30, java.util.concurrent.TimeUnit.SECONDS)
+        val ids = (rows() ?: return null).filter { it.store in stores }.map { it.id }
+        val e = engine.embedder
+        return engine.withStoreOrNull { s ->
+            fun count(where: String) = if (ids.isEmpty()) 0
+                else (s.query("SELECT count(*) AS n FROM ${ContextSchema.CHUNK} WHERE projectId IN ? $where", ids).single()["n"] as Number).toInt()
+            val stored = ChunkEmbedder.stored(s)
+            val embedded = count("AND vec = true")
+            val same = e != null && stored == (e.model to e.provider.dimensions)
+            SearchMode(e?.model, stored?.first, embedded, count(""), e != null && (ids.isEmpty() || (same && embedded > 0)))
+        }
+    }
     fun awaitReady(timeoutMillis: Long) = engine.awaitReady(timeoutMillis)
     val ready: Boolean get() = engine.ready
 
@@ -211,16 +248,22 @@ class KnowledgeBase(
     }
 
     /** Best passages in [stores], after a [refresh] of up to [waitMillis]; null = not ready. */
-    fun search(stores: List<String>, query: String, limit: Int, waitMillis: Long): List<Passage>? {
+    fun search(stores: List<String>, query: String, limit: Int, waitMillis: Long): List<Passage>? =
+        searchWithMode(stores, query, limit, waitMillis)?.first
+
+    /** [search], with how it ranked: [SearchMode.vectors] = false when the query could not be embedded either. */
+    fun searchWithMode(stores: List<String>, query: String, limit: Int, waitMillis: Long): Pair<List<Passage>, SearchMode>? {
         refresh(stores, waitMillis)
+        val mode = mode(stores) ?: return null
         val roots = (rows() ?: return null).filter { it.store in stores }.associate { it.id to it.root }
-        if (roots.isEmpty()) return emptyList()
-        val qv = engine.queryVector(query)
+        if (roots.isEmpty()) return emptyList<Passage>() to mode
+        val qv = if (mode.vectors) engine.queryVector(query) else null
         val hits = engine.withStoreOrNull { s ->
             Retriever(s, Weights(perFile = 3, perDirectory = limit), qv?.let { v -> { _: String -> v } }, passage = ::passage)
                 .search(query, roots.keys.toList(), limit)
         } ?: return null
-        return hits.map { h -> Passage(Path.of(roots.getValue(h.projectId)).resolve(h.path).toString(), h.startLine, h.endLine, h.snippet) }
+        return hits.map { h -> Passage(Path.of(roots.getValue(h.projectId)).resolve(h.path).toString(), h.startLine, h.endLine, h.snippet) } to
+            mode.copy(vectors = qv != null)
     }
 
     private fun passage(text: String): String = text.replace(Regex("\\s+"), " ").trim().let { if (it.length > 600) it.take(600) + "…" else it }

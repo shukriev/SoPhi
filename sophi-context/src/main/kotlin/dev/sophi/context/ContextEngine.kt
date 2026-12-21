@@ -30,7 +30,7 @@ class ContextEngine(
     private val git: GitProbe = GitProbe.system,
     private val scanInterval: Long = 30_000,
     private val drainEveryMillis: Long = 2_000,
-    private val embedder: ChunkEmbedder? = ChunkEmbedder.fromKnobs(System.getenv()),
+    embedder: ChunkEmbedder? = ChunkEmbedder.fromKnobs(System.getenv()),
     /** The ArcadeDB database on the shared host: `context` for code, `knowledge` for [KnowledgeBase]. */
     val database: String = DATABASE,
     private val newIndexer: (ArcadeStore, () -> Boolean) -> Indexer = { s, cancelled -> Indexer(s, git, cancelled = cancelled) },
@@ -51,6 +51,8 @@ class ContextEngine(
         private val writers = java.util.concurrent.ConcurrentHashMap<Path, Any>()
     }
 
+    /** Set once, null → found, by [KnowledgeBase] after it reads which model the index was embedded with. */
+    @Volatile internal var embedder: ChunkEmbedder? = embedder
     @Volatile private var lease: SharedArcadeHost.Lease? = null
     private val started = AtomicBoolean(false)
     private val writerLock: Any = writers.computeIfAbsent(root.toAbsolutePath().normalize().resolve(database)) { Any() }

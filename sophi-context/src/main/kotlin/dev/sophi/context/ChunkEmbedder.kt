@@ -43,22 +43,29 @@ class ChunkEmbedder(
         fun defaultUrls(): List<String> = defaultLocalCandidates().map { it.second }
 
         /**
-         * SOPHI_CONTEXT_EMBED wins ([fromKnobs]); otherwise the first loopback server in [urls] that lists an embedding
-         * model which answers one call within [timeout] (that call gives the dimensions). Other hosts are never asked.
+         * SOPHI_CONTEXT_EMBED wins ([fromKnobs]); otherwise the first embedding model listed by a loopback server in [urls]
+         * that answers one call within [timeout] (that call gives the dimensions), [prefer] (the model the index was
+         * embedded with) first on whichever server has it. Other hosts are never asked.
          */
         fun detect(env: Map<String, String>, urls: List<String> = defaultUrls(), timeout: Duration = Duration.ofMillis(500),
-                   log: (String) -> Unit = { System.err.println(it) }): ChunkEmbedder? {
+                   log: (String) -> Unit = { System.err.println(it) }, prefer: String? = null): ChunkEmbedder? {
             if (!env["SOPHI_CONTEXT_EMBED"].isNullOrBlank()) return fromKnobs(env, log)
-            for (url in urls.map { it.trim().trimEnd('/') }.distinct().filter(::isLoopback)) {
-                val server = discoverLocalServer(listOf(null to url), timeout) ?: continue
-                for (model in server.models.filter { id -> EMBEDDER_NAMES.any { it in id.lowercase() } }) {
-                    // ponytail: a model that takes longer than 4x timeout to load is missed until the next run.
-                    val dims = probeEmbeddingDimensions(url, model, timeout.multipliedBy(4)) ?: continue
-                    return create(url, model, dims, log = log)
-                }
+            val found = urls.map { it.trim().trimEnd('/') }.distinct().filter(::isLoopback).flatMap { url ->
+                discoverLocalServer(listOf(null to url), timeout)?.models.orEmpty()
+                    .filter { id -> EMBEDDER_NAMES.any { it in id.lowercase() } }.map { url to it }
+            }
+            for ((url, model) in found.sortedBy { it.second != prefer }) {
+                // ponytail: a model that takes longer than 4x timeout to load is missed until the next run.
+                val dims = probeEmbeddingDimensions(url, model, timeout.multipliedBy(4)) ?: continue
+                return create(url, model, dims, log = log)
             }
             return null
         }
+
+        /** The model and dims the store's vectors were made with (written by [prepare]); null = none yet. */
+        fun stored(store: ArcadeStore): Pair<String, Int>? =
+            store.query("SELECT model, dims FROM ${ContextSchema.META} WHERE id = ?", META_ID).firstOrNull()
+                ?.let { (it["model"] as String? ?: return null) to ((it["dims"] as Number?)?.toInt() ?: return null) }
 
         /** Chunk text must not leave the machine in M5 (spec §5.4): a non-loopback [baseUrl] is refused. */
         fun create(baseUrl: String, model: String, dims: Int, queryTimeoutMillis: Long = 2_000,

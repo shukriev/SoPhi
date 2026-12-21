@@ -13,6 +13,7 @@ import dev.sophi.context.ContextEngine
 import dev.sophi.context.DocumentReader
 import dev.sophi.context.KnowledgeBase
 import dev.sophi.context.RemoveResult
+import dev.sophi.context.SearchMode
 import dev.sophi.context.tools.formatPassages
 import dev.sophi.context.tools.noPassages
 import dev.sophi.office.DOCUMENT_EXTENSIONS
@@ -24,12 +25,22 @@ internal const val KB_NOT_READY_MSG = "knowledge index not ready (another SoPhi 
 internal const val KB_WORD_SEARCH = "Search mode: word search only — to search by meaning, run an embedding model " +
     "(e.g. nomic-embed-text) in LM Studio, Ollama or llama.cpp on this computer, or set SOPHI_CONTEXT_EMBED=<model>"
 
-// ponytail: names this process's embedder; when another SoPhi hosts the index, its embedder decides which vectors exist.
-internal fun searchMode(kb: KnowledgeBase) = kb.embedder?.let { "Search mode: meaning search with ${it.model}" } ?: KB_WORD_SEARCH
+/** The mode a search used (or, for `kb list`, would use now). */
+internal fun searchMode(m: SearchMode): String = when {
+    m.vectors -> "Search mode: meaning search with ${m.ours}" +
+        if (m.embedded < m.total) " (${m.embedded} of ${m.total} passages so far; the rest by words)" else ""
+    m.ours != null && m.ours == m.stored ->
+        if (m.embedded == 0) "Search mode: word search for now — ${m.ours} has not embedded these passages yet"
+        else "Search mode: word search this time — ${m.ours} did not answer in time"
+    m.stored != null -> "Search mode: word search only — the passages were embedded with ${m.stored}, which this SoPhi did not find running"
+    m.ours != null -> "Search mode: word search only — the passages have no vectors yet (another SoPhi may be keeping the index without an embedding model)"
+    else -> KB_WORD_SEARCH
+}
 
-/** A local embedding model for knowledge stores: SOPHI_CONTEXT_EMBED, else one running at [urls] (loopback only) or the default ports. */
-internal fun kbEmbedder(urls: List<String?>): ChunkEmbedder? =
-    ChunkEmbedder.detect(System.getenv(), urls.filterNotNull() + ChunkEmbedder.defaultUrls())
+/** A local embedding model for knowledge stores: SOPHI_CONTEXT_EMBED, else one running at [urls] (loopback only) or the default ports, [stored] first. */
+internal fun kbEmbedder(urls: List<String?>): (String?) -> ChunkEmbedder? = { stored ->
+    ChunkEmbedder.detect(System.getenv(), urls.filterNotNull() + ChunkEmbedder.defaultUrls(), prefer = stored)
+}
 
 /** PDF, Office and text files (sophi-office's reader). */
 val kbReader = DocumentReader(DOCUMENT_EXTENSIONS, ::documentText)
@@ -62,7 +73,7 @@ class KbList(private val kb: KnowledgeBase, private val echo: (String) -> Unit) 
                 if (unreadable > 0) ", $unreadable could not be read" else "")
             sources.forEach { s -> echo("  ${s.path}  ${when { s.missing -> "missing"; s.files == null -> "indexing…"; else -> files(s.files!!) }}") }
         }
-        echo(searchMode(kb))
+        kb.mode(all.map { it.store }.distinct())?.let { echo(searchMode(it)) }
     }
 }
 
@@ -79,9 +90,9 @@ class KbSearch(private val kb: KnowledgeBase, private val store: String, private
     fun run() {
         val sources = kb.sources() ?: run { echo(KB_NOT_READY_MSG); return }
         if (sources.none { it.store == store }) { echo(noStore(store)); return }
-        val hits = kb.search(listOf(store), query, limit.coerceIn(1, 20), 60_000) ?: run { echo(KB_NOT_READY_MSG); return }
+        val (hits, mode) = kb.searchWithMode(listOf(store), query, limit.coerceIn(1, 20), 60_000) ?: run { echo(KB_NOT_READY_MSG); return }
         echo(if (hits.isEmpty()) noPassages(listOf(store), query) else formatPassages(hits))
-        echo(searchMode(kb))
+        echo(searchMode(mode))
     }
 }
 
