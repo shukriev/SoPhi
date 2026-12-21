@@ -81,6 +81,15 @@ class BriefingTest : FunSpec({
         text shouldNotContain "too old"
     }
 
+    test("a waiting plan that came from a runbook names it") {
+        val store = ChangePlanStore(createTempDirectory("plans")).apply {
+            save(ChangePlan("plan_rb", 0, "t", "s", reads = emptyList(), steps = emptyList(), runbook = "offboard@3"))
+        }
+        val out = outcomes(listOf(run("t3", now - h, RunOutcome.Succeeded, waiting, plan = "plan_rb")), tasks, emptyList(), now - 24 * h, now, store)
+        renderBriefing(out, emptyList(), now - 24 * h, now, ZoneOffset.UTC) shouldContain
+            "Clean downloads left a plan for your approval (runbook offboard@3): sophi plans show plan_rb"
+    }
+
     test("a plan approved or cancelled since, or gone, no longer needs the user: the run counts as done") {
         for (store in listOf(plans("plan_42" to PlanStatus.DONE), plans("plan_42" to PlanStatus.CANCELLED), plans(), null)) {
             val out = outcomes(listOf(run("t3", now - h, RunOutcome.Succeeded, waiting, plan = "plan_42")), tasks, emptyList(), now - 24 * h, now, store)

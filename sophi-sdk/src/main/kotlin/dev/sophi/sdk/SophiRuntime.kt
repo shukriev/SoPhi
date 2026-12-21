@@ -638,7 +638,7 @@ public class SophiRuntime @InternalSophiApi internal constructor(
         plansDir: Path? = null,
         /** Alert channels by name (`discord`, `telegram`, `hub`, …); a check's `alertVia` picks among them and [notifier] is the fallback. Empty = [notifier] gets every alert. */
         alertChannels: Map<String, Notifier> = emptyMap(),
-        /** Runs a firing check's runbook; null = none. Must be cancellable (suspending or runInterruptible), or the engine's runbook timeout can't stop it. */
+        /** Runs a firing check's runbook, prepared to a pending plan; null = the engine prepares it with this runtime's own runbooks (when plan-first is on). Must be cancellable (suspending or runInterruptible), or the engine's runbook timeout can't stop it. */
         runRunbook: (suspend (String, ScheduledTask, CheckReading) -> String)? = null,
         /** Hears each failed alert send (one line, no secret); null = stderr. Used only with [alertChannels]. */
         onAlertError: ((String) -> Unit)? = null,
@@ -676,6 +676,8 @@ public class SophiRuntime @InternalSophiApi internal constructor(
             },
             checkpoints = checkpointStore,
             runRunbook = runRunbook,
+            // the scope is the scheduler's (unattended lookups, the task's rules); trust in read-only hints stays the configured setting
+            prepareRunbook = runbookService?.let { { call, scope -> prepareRunbook(call.name, call.params, scope = scope) } },
             price = { m, u -> costMeter.costOf(metered?.billedAs(m) ?: m, u) },
         )
     }

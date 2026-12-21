@@ -65,7 +65,7 @@ Secrets are never written to `settings.json`. Messages are cut to fit Discord (2
 
 ### Explaining a firing alert
 
-When a check fires, one local-model call adds at most two short sentences: the likely cause and the first thing to check. It uses the scheduler's own model, is capped at 200 tokens and 60 seconds, and is skipped (the alert still goes out) if no model server is running. Set `explain=false` to turn it off. `runbook` is reserved: it names a runbook to start when the alert fires, and until runbooks ship the alert says `runbook <name>: not available`. Each check has a per-window token cap (default 20,000) and, for a priced model only, a dollar cap (default 0.10). These caps are creation defaults: change them by editing `tasks.json`.
+When a check fires, one local-model call adds at most two short sentences: the likely cause and the first thing to check. It uses the scheduler's own model, is capped at 200 tokens and 60 seconds, and is skipped (the alert still goes out) if no model server is running. Set `explain=false` to turn it off. `runbook` names a runbook to prepare when the alert fires: the alert gets `runbook <name>: Plan waiting: <id>` (or `stopped: <why>`), and the plan waits for you in `sophi plans`; nothing is ever approved or run for you. A task can also name a runbook of its own (`runbook` with its inputs); each run then leaves a pending plan, which the morning briefing lists under Needs you. Each check has a per-window token cap (default 20,000) and, for a priced model only, a dollar cap (default 0.10). These caps are creation defaults: change them by editing `tasks.json`.
 
 ### Where the scheduler runs
 

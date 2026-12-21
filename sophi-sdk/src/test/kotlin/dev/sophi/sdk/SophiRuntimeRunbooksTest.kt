@@ -106,6 +106,22 @@ class SophiRuntimeRunbooksTest : FunSpec({
         e.audit.last { it.tool == "runbook.run" }.args shouldContain """"runbook":"offboard@1""""
     }
 
+    test("a scheduled runbook task leaves a pending plan and never runs it; a missing input fails naming it") {
+        val e = env().withPlan(); e.saveQuinn()
+        val home = tempdir().toPath()
+        val store = dev.sophi.schedule.store.TaskStore(home.resolve("tasks.json"))
+        val engine = e.rt.scheduleEngine(store, dev.sophi.schedule.store.RunLog(home.resolve("runs.jsonl")), dev.sophi.schedule.notify.Notifier { _, _ -> })
+        fun task(params: Map<String, String>) = store.add(dev.sophi.schedule.model.ScheduledTask(name = "leavers", trigger = dev.sophi.schedule.model.Trigger.Manual,
+            mode = dev.sophi.schedule.model.TaskMode.Recurring, prompt = "offboard", runbook = dev.sophi.core.runbook.RunbookCall("offboard", params)))
+        val ok = kotlinx.coroutines.runBlocking { engine.runNow(task(mapOf("name" to "Ari Novak")).id) }!!
+        ok.outcome shouldBe dev.sophi.schedule.model.RunOutcome.Succeeded
+        e.rt.plan(ok.pendingPlanId!!)!!.let { it.status shouldBe PlanStatus.PENDING; it.runbook shouldBe "offboard@1" }
+        e.disable.calls shouldBe emptyList()
+        val missing = kotlinx.coroutines.runBlocking { engine.runNow(task(emptyMap()).id) }!!
+        (missing.outcome as dev.sophi.schedule.model.RunOutcome.Failed).error shouldContain "needs input name"
+        e.rt.plans().size shouldBe 2 // quinnPlan and the one prepared; the missing input made none
+    }
+
     test("a hand edit is recorded as a new version first") {
         val e = env().withPlan(); e.saveQuinn()
         val f = e.dir.resolve("offboard.yaml")

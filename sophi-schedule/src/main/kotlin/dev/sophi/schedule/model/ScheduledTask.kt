@@ -30,6 +30,8 @@ data class ScheduledTask(
     val wallClockWindowMs: Long = 86_400_000L,
     /** An approved change plan to replay at trigger time, with no model run; [prompt] is then only its description. */
     val changePlanId: String? = null,
+    /** A runbook to prepare at trigger time, with no model run; it always ends at a pending plan, never an approved one. */
+    val runbook: dev.sophi.core.runbook.RunbookCall? = null,
     /** Working directory for a command check; null = the scheduler's. */
     val cwd: String? = null,
     /** Where a check's alerts go: hub, desktop, discord, telegram. */
