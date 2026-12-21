@@ -113,6 +113,18 @@ class WindowsSandboxTest : FunSpec({
             record.readText() shouldBe "8\tC:\\ws\n"
         }
 
+        test("preparing twice (sandbox turned off and on again) writes the workspace down once, and release still unlabels") {
+            val record = createTempDirectory("home").resolve("sandbox-labels.txt")
+            val ran = mutableListOf<List<String>>()
+            val b = box(record, 7, setOf(7), ran)
+            b.prepare() shouldBe null
+            b.prepare() shouldBe null
+            record.readText() shouldBe "7\tC:\\ws\n"
+            b.release() shouldBe null
+            record.readText() shouldBe ""
+            ran.last() shouldBe unlabelCommand("C:\\ws")
+        }
+
         test("release does nothing when this sandbox never labelled anything") {
             val record = createTempDirectory("home").resolve("sandbox-labels.txt")
             val ran = mutableListOf<List<String>>()

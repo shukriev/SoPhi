@@ -233,7 +233,7 @@ class WindowsSandbox(
         runCatching { Files.createDirectories(lowTemp) }.onFailure { return "couldn't make $lowTemp: ${it.message}" }
         // written down first, so a crash while labelling still gets cleaned up
         record?.let { r ->
-            runCatching { updateRecord(r) { it + LabelRecord(pid, root.toString()) to Unit } }
+            runCatching { updateRecord(r) { (it + LabelRecord(pid, root.toString())).distinct() to Unit } }
                 .onFailure { return "couldn't write down the workspace label in $r: ${it.message}" }
         }
         labelled = true
@@ -251,7 +251,7 @@ class WindowsSandbox(
         val path = root.toString()
         return runCatching {
             updateRecord(r) { records ->
-                val rest = records - LabelRecord(pid, path)
+                val rest = records.filterNot { it == LabelRecord(pid, path) }
                 val shared = rest.any { alive(it.pid) && it.path.equals(path, ignoreCase = true) }
                 rest to if (shared) null else run(unlabelCommand(path))
             }
