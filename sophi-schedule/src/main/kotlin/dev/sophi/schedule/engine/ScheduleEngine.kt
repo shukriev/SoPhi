@@ -384,7 +384,9 @@ class ScheduleEngine(
         runLog.append(logged)
         taskStore.recordRun(task.id, logged.finishedAtMs)
         if (pauseFor != null) taskStore.update(task.id) { it.copy(enabled = false, pausedReason = pauseFor) }
-        if (!repeatSkip && !logged.isQuiet()) notifier.notify(task, logged)
+        // a plan this task already told the owner about (a runbook run that found it still pending) is logged, not announced again
+        val repeatPlan = logged.pendingPlanId != null && history.any { it.pendingPlanId == logged.pendingPlanId }
+        if (!repeatSkip && !repeatPlan && !logged.isQuiet()) notifier.notify(task, logged)
         return logged
     }
 

@@ -21,6 +21,7 @@ import dev.sophi.core.dryrun.PlanRead
 import dev.sophi.core.dryrun.PlanRecorder
 import dev.sophi.core.dryrun.PlanReplayer
 import dev.sophi.core.dryrun.PlanStatus
+import dev.sophi.core.runbook.ref
 import dev.sophi.core.dryrun.StepResult
 import dev.sophi.core.dryrun.replayReport
 import dev.sophi.core.dryrun.stepsHash
@@ -678,10 +679,13 @@ public class SophiRuntime @InternalSophiApi internal constructor(
             runRunbook = runRunbook,
             // the scope is the scheduler's (unattended lookups, the task's rules); trust in read-only hints stays the configured setting
             prepareRunbook = runbookService?.let { { call, scope, sid -> prepareRunbook(call.name, call.params, sid, scope) } },
-            waitingRunbookPlan = if (runbookService == null) null else planFirst?.let { settings ->
+            // pending plans from the runbook's current version only: an edited runbook prepares a new plan
+            waitingRunbookPlan = runbookService?.let { svc ->
                 { taskId, name ->
-                    settings.store.list().filter { it.status == PlanStatus.PENDING && it.sessionId == "schedule:$taskId" && it.runbook?.substringBeforeLast('@') == name }
-                        .maxByOrNull { it.createdAtMs }
+                    svc.get(name)?.ref()?.let { ref ->
+                        plansOrThrow().list().filter { it.status == PlanStatus.PENDING && it.sessionId == "schedule:$taskId" && it.runbook == ref }
+                            .maxByOrNull { it.createdAtMs }
+                    }
                 }
             },
             price = { m, u -> costMeter.costOf(metered?.billedAs(m) ?: m, u) },

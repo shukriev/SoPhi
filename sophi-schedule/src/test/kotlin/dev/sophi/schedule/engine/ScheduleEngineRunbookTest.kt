@@ -157,4 +157,12 @@ class ScheduleEngineRunbookTest : FunSpec({
         val r = rig(taskTimeoutMs = 100) { _, _ -> kotlinx.coroutines.delay(5_000); plan() }
         (r.engine.runNow(rbTask(r).id)!!.outcome as RunOutcome.Failed).error shouldContain "timed out"
     }
+
+    test("re-reporting a plan the task already reported is logged, not notified, and keeps its pendingPlanId") {
+        val r = rig(waiting = { _, _ -> plan() }) { _, _ -> error("must not prepare") }
+        val id = rbTask(r).id
+        r.engine.runNow(id)!!.pendingPlanId shouldBe "plan_rb"
+        r.engine.runNow(id)!!.pendingPlanId shouldBe "plan_rb"
+        r.notified.size shouldBe 1
+    }
 })

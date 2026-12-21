@@ -120,9 +120,14 @@ class SophiRuntimeRunbooksTest : FunSpec({
         e.disable.calls shouldBe emptyList()
         engine.runNow(ariTask.id)!!.pendingPlanId shouldBe ok.pendingPlanId // still pending: not prepared again
         e.rt.plan(ok.pendingPlanId!!)!!.sessionId shouldBe "schedule:${ariTask.id}"
+        e.saveQuinn() // the runbook is now @2: an edited runbook gets a fresh plan, the old one stays pending
+        val again = engine.runNow(ariTask.id)!!.pendingPlanId!!
+        (again != ok.pendingPlanId) shouldBe true
+        e.rt.plan(again)!!.runbook shouldBe "offboard@2"
+        e.rt.plan(ok.pendingPlanId!!)!!.status shouldBe PlanStatus.PENDING
         val missing = engine.runNow(task(emptyMap()).id)!!
         (missing.outcome as dev.sophi.schedule.model.RunOutcome.Failed).error shouldContain "needs input name"
-        e.rt.plans().size shouldBe 2 // quinnPlan and the one prepared; the missing input made none
+        e.rt.plans().size shouldBe 3 // quinnPlan and the two prepared; the missing input made none
     }
 
     test("a hand edit is recorded as a new version first") {
