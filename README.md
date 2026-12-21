@@ -107,7 +107,7 @@ Add your own tools, grants, plugins, plan-first, undo and an audit log from the 
 
 - **MCP servers** in `.sophi/mcp.json`: any MCP server's tools, with OAuth sign-in (`sophi mcp login <server>`) and keys from the keychain (`${secret:name}`). Large servers load their tools on demand.
 - **SoPhi as an MCP server:** `sophi mcp-serve`.
-- **Skills:** Markdown files with a short header; installs are pinned and scanned (`sophi skill install`).
+- **Skills:** Markdown files with a short header; installs are pinned and scanned (`sophi skills install`).
 - **Plugins from git:** `sophi install git:<url>[#ref]`, pinned to a commit and the jar's SHA-256, shown before you confirm.
 - **Hooks:** before/after each turn and tool call; a hook can veto or rewrite a tool call.
 
