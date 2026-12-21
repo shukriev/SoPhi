@@ -223,4 +223,21 @@ class ArtifactToolsTest : FunSpec({
         val o = Json.parseToJsonElement(r.run("artifact_read", """{"id":"$chart"}""")).jsonObject
         o["problem"]!!.jsonPrimitive.content shouldBe "This chart's data moved: column \"Revenue\" no longer exists"
     }
+
+    test("a chart that copies a sheet's numbers inline is refused, naming the sheet to read instead") {
+        val r = Rig()
+        r.run("artifact_create", """{"kind":"sheet","title":"Sales","sheet":{"columns":[{"name":"Month"},{"name":"Sales"}],"rows":[["Jan","5"],["Feb","7"]]}}""")
+        val sheet = r.store.list().single().id
+        val out = r.run("artifact_create", """{"kind":"chart","title":"Sales","chart":{"type":"bar",
+            "data":{"labels":["Jan","Feb"],"series":[{"name":"Sales","values":[5,7]}]}}}""")
+        out shouldStartWith INVALID_SOURCE
+        out shouldContain "\"sheet\":\"$sheet\",\"x\":\"Month\",\"series\":[\"Sales\"]"
+        r.store.list().size shouldBe 1
+    }
+    test("inline chart data with no matching sheet is still fine") {
+        val r = Rig()
+        r.run("artifact_create", """{"kind":"sheet","title":"Sales","sheet":{"columns":[{"name":"Month"},{"name":"Sales"}],"rows":[["Jan","5"]]}}""")
+        r.run("artifact_create", """{"kind":"chart","title":"Visits","chart":{"type":"bar",
+            "data":{"labels":["Jan"],"series":[{"name":"Visits","values":[9]}]}}}""") shouldStartWith "Created chart"
+    }
 })

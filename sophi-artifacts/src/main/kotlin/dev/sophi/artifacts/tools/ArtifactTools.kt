@@ -52,9 +52,30 @@ private fun JsonObject.str(key: String): String? = (this[key] as? JsonPrimitive)
 private fun source(store: ArtifactStore, kind: Kind, a: JsonObject): Pair<String?, String?> {
     val raw: JsonElement = a[kind.property] ?: return null to "Error: kind ${kind.wire} needs the \"${kind.property}\" property"
     return when (val c = Kinds.check(kind, raw, store::find, byModel = true) { store.get(it)?.kind == Kind.DIAGRAM }) {
-        is Checked.Ok -> c.canonical to null
+        is Checked.Ok -> copiedSheet(store, kind, c.canonical)?.let { null to "$INVALID_SOURCE:\n- $it" } ?: (c.canonical to null)
         is Checked.Invalid -> null to INVALID_SOURCE + ":\n- " + c.problems.joinToString("\n- ")
     }
+}
+
+/**
+ * A chart from the model with inline data that a saved sheet already holds (its labels in one column, every series a
+ * column): the chart should read the sheet, so it follows later edits. Returns the problem, or null.
+ */
+// ponytail: scans every saved sheet; scope to the session if stores get large.
+private fun copiedSheet(store: ArtifactStore, kind: Kind, canonical: String): String? {
+    if (kind != Kind.CHART) return null
+    val data = Kinds.chart(canonical).data ?: return null
+    for (meta in store.list()) {
+        if (meta.kind != Kind.SHEET) continue
+        val sheet = store.latest(meta.id)?.let { Kinds.sheet(it.source) } ?: continue
+        val names = sheet.columns.map { it.name }
+        if (!data.series.all { it.name in names }) continue
+        val x = names.indices.firstOrNull { c -> data.labels.all { l -> sheet.rows.any { it.getOrNull(c) == l } } } ?: continue
+        val series = data.series.joinToString(",") { "\"${it.name}\"" }
+        return "these numbers are already in sheet ${meta.id} (\"${meta.title}\"); draw the chart from it so it follows " +
+            "the sheet's edits: {\"sheet\":\"${meta.id}\",\"x\":\"${names[x]}\",\"series\":[$series]} instead of data"
+    }
+    return null
 }
 
 private suspend fun ArtifactListener.tell(meta: ArtifactMeta, created: Boolean) {
