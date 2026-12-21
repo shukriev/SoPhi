@@ -27,6 +27,42 @@ class TerminalToolsTest : FunSpec({
         ptyCommand("vim a.txt", Os.LINUX, hasScript = false) shouldBe null
     }
 
+    test("macOS gets a terminal from script, or pipes without it; ConPTY never counts") {
+        terminalKind(Os.MAC, hasScript = true, hasConPty = true) shouldBe TerminalKind.SCRIPT
+        terminalKind(Os.MAC, hasScript = false, hasConPty = true) shouldBe TerminalKind.PIPES
+    }
+    test("Linux gets a terminal from script, or pipes without it") {
+        terminalKind(Os.LINUX, hasScript = true, hasConPty = false) shouldBe TerminalKind.SCRIPT
+        terminalKind(Os.LINUX, hasScript = false, hasConPty = false) shouldBe TerminalKind.PIPES
+    }
+    test("Windows gets ConPTY where it has it (10 1809+), else pipes; script doesn't count") {
+        terminalKind(Os.WINDOWS, hasScript = true, hasConPty = true) shouldBe TerminalKind.CONPTY
+        terminalKind(Os.WINDOWS, hasScript = true, hasConPty = false) shouldBe TerminalKind.PIPES
+    }
+    test("a Windows command line quotes what CreateProcess would split") {
+        windowsCommandLine(listOf("sh", "-c", "echo \"a b\" c:\\x\\", "")) shouldBe
+            """sh -c "echo \"a b\" c:\x\\" """ + "\"\""
+    }
+    test("the ConPTY structs have Windows' 64-bit sizes").config(enabled = com.sun.jna.Native.POINTER_SIZE == 8) {
+        StartupInfoEx().size() shouldBe 112
+        ProcessInformation().size() shouldBe 24
+    }
+    // Windows only: the real ConPTY. PowerShell says whether its output is redirected: False on a console, True on pipes.
+    test("on Windows a program sees a real console").config(enabled = Os.current == Os.WINDOWS) {
+        val jobs = BashJobs(tempdir().toPath())
+        val tools = terminalTools(tempdir().toPath(), null, jobs).associateBy { it.name }
+        runBlocking {
+            withContext(SessionIdContext("s")) {
+                val start = tools.getValue("terminal_start").execute(
+                    """{"command":"powershell -NoProfile -Command '[Console]::IsOutputRedirected; Read-Host x'"}""")
+                start shouldNotContain "plain pipes"
+                (start + tools.getValue("terminal_read").execute("""{"id":"j1","wait_seconds":10}""")) shouldContain "False"
+                tools.getValue("terminal_send").execute("""{"id":"j1","text":"done\n","wait_seconds":10}""") shouldContain "exited 0"
+            }
+        }
+        jobs.close()
+    }
+
     test("findOnPath on macOS and Linux splits on ':' and wants an executable") {
         val dirs = listOf("/a", "/b")
         for (os in listOf(Os.MAC, Os.LINUX)) {

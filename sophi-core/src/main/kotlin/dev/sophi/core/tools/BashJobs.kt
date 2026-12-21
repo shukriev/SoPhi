@@ -67,9 +67,10 @@ class BashJobs(home: Path, private val maxRunning: Int = 8) : AutoCloseable {
     /**
      * Starts [builder] (already sandbox-wrapped) as a job; [release] runs when it ends. Throws when [maxRunning] jobs run.
      * [interactive] keeps its stdin open for [send] (a terminal session); otherwise stdin is closed at once.
+     * [launch] starts it another way (Windows ConPTY), writing all its output to the given log file.
      */
     suspend fun start(sessionId: String, command: String, builder: ProcessBuilder, interactive: Boolean = false,
-                      release: () -> Unit = {}): JobStart {
+                      launch: ((ProcessBuilder, java.io.File) -> Process)? = null, release: () -> Unit = {}): JobStart {
         val job = synchronized(this) {
             check(!closed) { "background jobs are closed" }
             val running = jobs.values.filter { it.process.isAlive && !it.killed }
@@ -79,11 +80,11 @@ class BashJobs(home: Path, private val maxRunning: Int = 8) : AutoCloseable {
             }
             val id = "j${ids.incrementAndGet()}"
             val log = dir.resolve(sessionId).createDirectories().resolve("$id.log")
-            val process = builder.redirectErrorStream(true).redirectOutput(log.toFile()).start()
+            val process = launch?.invoke(builder, log.toFile()) ?: builder.redirectErrorStream(true).redirectOutput(log.toFile()).start()
             // nothing is fed to a plain job; an open stdin would hang a command that reads it
             if (!interactive) process.outputStream.close()
             process.onExit().thenRun(release)
-            process.toHandle().info().startInstant().ifPresent { log.resolveSibling("$id.pid").toFile().writeText("${process.pid()} ${it.toEpochMilli()}") }
+            ProcessHandle.of(process.pid()).flatMap { it.info().startInstant() }.ifPresent { log.resolveSibling("$id.pid").toFile().writeText("${process.pid()} ${it.toEpochMilli()}") }
             Job(id, sessionId, command, process, log, System.currentTimeMillis(), interactive).also { jobs[id] = it }
         }
         val deadline = System.currentTimeMillis() + 2_000
