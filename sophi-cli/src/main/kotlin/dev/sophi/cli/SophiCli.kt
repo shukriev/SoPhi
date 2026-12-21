@@ -582,6 +582,7 @@ class SophiCli(
             skillRegistry = cli.skillRegistry,
             provider = provider, calendarProvider = cli.calendarProvider, confirmationPolicy = cli.confirmationPolicy,
             autoModeToggle = cli.autoModeToggle,
+            askProfile = profile?.takeIf { it.permissionMode == dev.sophi.core.agent.PermissionMode.ASK }?.name,
             toolRegistry = cli.registry,
             planLog = cli.planLog,
             fileRestorer = cli.runtime.fileRestorer,

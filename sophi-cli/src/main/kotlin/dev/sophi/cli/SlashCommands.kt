@@ -83,6 +83,8 @@ class SlashHandler(
     private val calendarProvider: CalendarProvider? = null,
     private val confirmationPolicy: ConfirmationPolicy = ConfirmationPolicy.ALLOW_ALL,
     private val autoModeToggle: ToggleableConfirmationPolicy? = null,
+    /** Name of the chat's profile when it is set to ask before writes: /auto still works, with a warning. */
+    private val askProfile: String? = null,
     private val goalController: GoalController? = null,
     private val toolRegistry: ToolRegistry? = null,
     private val planLog: PlanLog? = null,
@@ -565,6 +567,9 @@ class SlashHandler(
         }
         toggle.autoModeEnabled = !toggle.autoModeEnabled
         output("Auto mode: ${if (toggle.autoModeEnabled) "on" else "off"}")
+        if (toggle.autoModeEnabled && askProfile != null) {
+            output("Note: profile $askProfile is set to ask before writes; /auto overrides that for this session.")
+        }
     }
 
     private fun renderMemoryView(v: MemoryView): String {
