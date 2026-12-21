@@ -65,7 +65,7 @@ internal class SaveReportTool(
     private fun number(e: JsonElement?): Int? {
         val p = e as? JsonPrimitive ?: return null
         val t = p.content.trim()
-        val n = if (p.isString) t.takeIf { it.all(Char::isDigit) }?.toIntOrNull() else t.toDoubleOrNull()?.takeIf { it % 1.0 == 0.0 && it <= Int.MAX_VALUE }?.toInt()
+        val n = if (p.isString) t.takeIf { it.all { c -> c in '0'..'9' } }?.toIntOrNull() else t.toDoubleOrNull()?.takeIf { it % 1.0 == 0.0 && it <= Int.MAX_VALUE }?.toInt()
         return n?.takeIf { it > 0 }
     }
 

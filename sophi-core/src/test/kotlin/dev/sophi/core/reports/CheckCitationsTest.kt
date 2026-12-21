@@ -28,7 +28,6 @@ class CheckCitationsTest : FunSpec({
             "source number 2 is used twice: give each source its own number",
             "[3] has no source",
             "source 2 is never cited in the body: cite it as [2], or remove it",
-            "source 2 is never cited in the body: cite it as [2], or remove it",
         )
     }
     test("[1, 2] and [1][2] both cite 1 and 2") {

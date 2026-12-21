@@ -142,7 +142,7 @@ class SaveReportToolTest : FunSpec({
         store.list() shouldBe emptyList()
     }
 
-    val missing = "Error: not saved. Fix and call save_report again:\n"
+    val notSaved = "Error: not saved. Fix and call save_report again:\n"
     fun badSource(pos: Int) = """Error: source $pos needs "n" (a whole number) and "ref" (a URL, a file path, session:<id> or memory:<text>)"""
 
     test("null title or body counts as empty") {
@@ -165,7 +165,7 @@ class SaveReportToolTest : FunSpec({
     }
 
     test("n that is not a positive whole number names its position") {
-        for (n in listOf("\"one\"", "1.5", "-1", "0", "\"0\"", "\"-1\"", "true")) {
+        for (n in listOf("\"one\"", "1.5", "-1", "0", "\"0\"", "\"-1\"", "\"\u0661\"", "true")) {
             exec(TurnEvidence { readA }, args(sources = """[{"n":$n,"ref":"docs/a.md"}]""")) shouldBe badSource(1)
         }
         store.list() shouldBe emptyList()
@@ -173,7 +173,7 @@ class SaveReportToolTest : FunSpec({
 
     test("a bare string numbered by position that collides with an explicit n is refused") {
         exec(TurnEvidence { readAB }, args(body = "x [2]", sources = """[{"n":2,"ref":"docs/a.md"},"docs/b.md"]""")) shouldBe
-            missing + "- source number 2 is used twice: give each source its own number"
+            notSaved + "- source number 2 is used twice: give each source its own number"
         store.list() shouldBe emptyList()
     }
 

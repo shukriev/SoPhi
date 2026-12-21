@@ -218,6 +218,7 @@ private fun arg(argsJson: String, key: String): String? =
 /**
  * What is wrong with the citations of [body]: a `[n]` with no source, a source never cited, and a source this session never
  * read, fetched or searched ([evidence] is the turn's entries). Empty means the report may be saved.
+ * Problems come in this order: a source number used twice, `[n]` with no source, a source never cited (once per number), then one per source this session never read.
  */
 fun checkCitations(body: String, sources: List<ReportSource>, evidence: List<SessionEntry>): List<String> {
     val tokens = CITE.findAll(withoutSourcesSection(body)).flatMap { m -> m.groupValues[1].split(',').map { it.trim() } }.toSet()
@@ -228,7 +229,7 @@ fun checkCitations(body: String, sources: List<ReportSource>, evidence: List<Ses
     // a number too big for an Int cannot be a source number: it is a citation with no source, shown as written
     tokens.filter { it.toIntOrNull() == null }.forEach { problems += "[$it] has no source" }
     cited.filter { it !in have }.sorted().forEach { problems += "[$it] has no source" }
-    sources.filter { it.n !in cited }.forEach { problems += "source ${it.n} is never cited in the body: cite it as [${it.n}], or remove it" }
+    sources.filter { it.n !in cited }.distinctBy { it.n }.forEach { problems += "source ${it.n} is never cited in the body: cite it as [${it.n}], or remove it" }
 
     val results = evidence.filter { it.role == EntryRole.TOOL_RESULT }.associateBy { it.metadata["toolCallId"] }
     // good (name, argumentsJson, result text) triples: a call with no result yet, or a bad one, is not evidence
