@@ -470,7 +470,7 @@ public class SophiRuntime @InternalSophiApi internal constructor(
         // a cancel (the check's 60 s timeout) must not leave a plan without its audit entries
         withContext(NonCancellable) {
             plansOrThrow().save(plan)
-            service.auditRun(plan.id, bound.ref, sid, plan.actor, plan.tenant)
+            service.auditRun(plan)
             auditPlan(plan, "plan.create", """{"plan":"${plan.id}","steps":${plan.steps.size}}""")
         }
         return plan

@@ -1,11 +1,9 @@
 package dev.sophi.sdk
 
 import dev.sophi.core.audit.AuditSink
-import dev.sophi.core.audit.LOCAL_ACTOR
 import dev.sophi.core.audit.auditEntry
 import dev.sophi.core.audit.recordQuietly
 import dev.sophi.core.dryrun.ChangePlan
-import dev.sophi.core.dryrun.ChangePlanStore
 import dev.sophi.core.runbook.BoundRunbook
 import dev.sophi.core.runbook.Runbook
 import dev.sophi.core.runbook.RunbookScope
@@ -30,17 +28,17 @@ import java.nio.file.Path
 internal class RunbookService(
     val store: RunbookStore,
     private val versionsHome: Path,
-    @Suppress("unused") private val plans: ChangePlanStore,
     private val trustReadOnlyHints: Boolean,
     private val audit: AuditSink?,
 ) {
-    fun list(): List<Runbook> = store.list()
+    /** The recorded version count, not the file's own `version` (a hand edit never rewrites it). */
+    fun list(): List<Runbook> = versions().use { vs -> store.list().map { it.copy(version = synced(vs, it.name)) } }
 
-    fun get(name: String): Runbook? = store.get(name)
+    fun get(name: String): Runbook? = store.get(name)?.let { rb -> rb.copy(version = versions().use { synced(it, name) }) }
 
     /** Writes version N+1 (a hand edit not yet recorded takes a number first) and records it. */
     fun save(plan: ChangePlan, name: String, params: Map<String, String>, description: String?): SaveResult =
-        when (val r = draftRunbook(plan, name, params, description ?: "")) {
+        when (val r = draftRunbook(plan, name, params, description ?: runCatching { store.get(name)?.description }.getOrNull() ?: "")) {
             is SaveResult.Refused -> r
             is SaveResult.Saved -> versions().use { vs ->
                 val next = synced(vs, name) + 1
@@ -62,15 +60,16 @@ internal class RunbookService(
 
     fun remove(name: String): Boolean = store.remove(name)
 
-    fun auditRun(planId: String, ref: String, sessionId: String, actor: String = LOCAL_ACTOR, tenant: String? = null) {
+    fun auditRun(plan: ChangePlan) {
         audit?.recordQuietly {
-            auditEntry(actor, tenant, sessionId, "runbook.run", RiskLevel.SAFE, """{"plan":"$planId","runbook":"$ref"}""",
-                "user", "ok", "", System.currentTimeMillis(), plan = planId)
+            auditEntry(plan.actor, plan.tenant, plan.sessionId, "runbook.run", RiskLevel.SAFE, """{"plan":"${plan.id}","runbook":"${plan.runbook}"}""",
+                "user", "ok", "", System.currentTimeMillis(), plan = plan.id)
         }
     }
 
     private fun versions(): VersionStore = VersioningStores.versionStore(versionsHome)
 
+    // ponytail: history is ordered by millisecond and there is no lock; two records in one ms or two concurrent prepares of a hand-edited file can double-record it. Add a lock/sequence if that shows up.
     /** The number of recorded versions after recording the file as it is now, if a person changed it. */
     private fun synced(vs: VersionStore, name: String): Int {
         val last = vs.history(ArtifactType.RUNBOOK, name)
