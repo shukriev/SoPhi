@@ -445,7 +445,7 @@ java.util.logging.FileHandler.formatter = com.arcadedb.log.LogFormatter
 
     <profiles>
         <!-- mvn -P release deploy: signed jars with sources and javadoc to Maven Central (.github/workflows/release.yml).
-             Only sophi-sdk and what it depends on are published; excludeArtifacts keeps the rest out of the bundle. -->
+             Only sophi-sdk, what it depends on, and the opt-in sophi-office are published; excludeArtifacts keeps the rest out of the bundle. -->
         <profile>
             <id>release</id>
             <build>
@@ -502,7 +502,6 @@ java.util.logging.FileHandler.formatter = com.arcadedb.log.LogFormatter
                                 <artifact>sophi-gateway</artifact>
                                 <artifact>sophi-gateway-discord</artifact>
                                 <artifact>sophi-calendar</artifact>
-                                <artifact>sophi-office</artifact>
                                 <artifact>sophi-cli</artifact>
                                 <artifact>sophi-web</artifact>
                             </excludeArtifacts>

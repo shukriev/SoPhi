@@ -12,6 +12,7 @@
 
     <artifactId>sophi-office</artifactId>
     <name>Sophi — Office</name>
+    <description>Word, Excel and PowerPoint read/write tools for the Sophi agent runtime, on Apache POI.</description>
 
     <dependencies>
         <dependency>
