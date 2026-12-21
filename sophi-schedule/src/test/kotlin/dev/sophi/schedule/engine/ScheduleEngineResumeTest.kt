@@ -105,6 +105,19 @@ class ScheduleEngineResumeTest : FunSpec({
         s.sessions.interruptedTurns().single().sessionId shouldBe sessionId
     }
 
+    test("a resume that stops before its turn starts leaves the marker to the dead process, still listed") {
+        val s = setup()
+        val (task, sessionId) = s.interruptedRun(processAge = 120_000)
+        s.tasks.update(task.id) { it.copy(mcpServers = setOf("gone")) } // not connected: runTask errors before trackTurn
+        val before = s.sessions.turnMarker(sessionId)
+
+        s.engine().tickOnce()
+
+        s.requests.shouldBeEmpty()
+        s.sessions.turnMarker(sessionId) shouldBe before
+        s.sessions.interruptedTurns().single().sessionId shouldBe sessionId
+    }
+
     test("two engines starting together resume an interrupted run once") {
         val s = setup()
         val (task, _) = s.interruptedRun(processAge = 120_000)

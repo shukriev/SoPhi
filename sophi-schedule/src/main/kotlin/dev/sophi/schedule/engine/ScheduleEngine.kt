@@ -43,6 +43,7 @@ import dev.sophi.core.session.SessionManager
 import dev.sophi.core.session.InterruptedTurn
 import dev.sophi.core.session.TurnMarker
 import dev.sophi.core.session.claimInterrupted
+import dev.sophi.core.session.ThisProcess
 import dev.sophi.core.session.interruptedTurns
 import dev.sophi.core.session.trackTurn
 import dev.sophi.core.tools.ToolRegistry
@@ -281,7 +282,15 @@ class ScheduleEngine(
             val task = turn.marker.taskId?.let { taskStore.get(it) } ?: continue // chat turns, removed tasks: `sophi resume` lists them
             if (!task.enabled || task.pausedReason != null) continue
             val m = runCatching { sessionManager.claimInterrupted(turn.sessionId) { !it.noticed } }.getOrNull() ?: continue
-            if (!m.crashLoop && m.resumable) { runTask(task, InterruptedTurn(turn.sessionId, m)); continue }
+            if (!m.crashLoop && m.resumable) {
+                val claimed = m.copy(pid = ThisProcess.pid, processStartedAt = ThisProcess.startedAt)
+                try { runTask(task, InterruptedTurn(turn.sessionId, m)) } finally {
+                    // Still the claimed copy: runTask stopped before trackTurn (skipped, a missing MCP server, ...).
+                    // Back to the dead owner, so it stays listed and its age still reads true.
+                    runCatching { sessionManager.withTurnLock { if (sessionManager.turnMarker(turn.sessionId) == claimed) sessionManager.markTurn(turn.sessionId, m) } }
+                }
+                continue
+            }
             val now = System.currentTimeMillis()
             val why = if (!m.resumable) "This run was ${TurnMarker.NOT_RESUMABLE_NOTE}. Check what it did, then " +
                 "`sophi resume --forget ${turn.sessionId}` to drop it."
