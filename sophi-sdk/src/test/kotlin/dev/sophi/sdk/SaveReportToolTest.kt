@@ -158,6 +158,19 @@ class SaveReportToolTest : FunSpec({
         store.list() shouldBe emptyList()
     }
 
+    test("n as a string of digits or an integral number is accepted") {
+        exec(TurnEvidence { readA }, args(sources = """[{"n":"1","ref":"docs/a.md"}]""")) shouldStartWith "Saved report "
+        exec(TurnEvidence { readAB }, args(body = "x [1] y [2]", sources = """[{"n":1.0,"ref":"docs/a.md"},{"n":" 2 ","ref":"docs/b.md"}]""")) shouldStartWith "Saved report "
+        store.list().flatMap { r -> r.sources.map { it.n } }.sorted() shouldBe listOf(1, 1, 2)
+    }
+
+    test("n that is not a positive whole number names its position") {
+        for (n in listOf("\"one\"", "1.5", "-1", "0", "\"0\"", "\"-1\"", "true")) {
+            exec(TurnEvidence { readA }, args(sources = """[{"n":$n,"ref":"docs/a.md"}]""")) shouldBe badSource(1)
+        }
+        store.list() shouldBe emptyList()
+    }
+
     test("a bare string numbered by position that collides with an explicit n is refused") {
         exec(TurnEvidence { readAB }, args(body = "x [2]", sources = """[{"n":2,"ref":"docs/a.md"},"docs/b.md"]""")) shouldBe
             missing + "- source number 2 is used twice: give each source its own number"

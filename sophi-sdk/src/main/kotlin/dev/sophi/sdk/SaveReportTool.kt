@@ -15,7 +15,6 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.nio.file.Path
@@ -62,6 +61,14 @@ internal class SaveReportTool(
 
     private class BadSource(val pos: Int) : Exception()
 
+    /** A positive whole number, sent as 1, 1.0, "1" or " 1 ". */
+    private fun number(e: JsonElement?): Int? {
+        val p = e as? JsonPrimitive ?: return null
+        val t = p.content.trim()
+        val n = if (p.isString) t.takeIf { it.all(Char::isDigit) }?.toIntOrNull() else t.toDoubleOrNull()?.takeIf { it % 1.0 == 0.0 && it <= Int.MAX_VALUE }?.toInt()
+        return n?.takeIf { it > 0 }
+    }
+
     /** A JSON null counts as empty. */
     private fun text(e: JsonElement): String = e.jsonPrimitive.contentOrNull.orEmpty()
 
@@ -72,7 +79,7 @@ internal class SaveReportTool(
             fun str(x: JsonElement?) = (x as? JsonPrimitive)?.takeIf { it.isString }?.content
             when {
                 it is JsonObject -> ReportSource(
-                    (it["n"] as? JsonPrimitive)?.takeIf { n -> !n.isString }?.intOrNull ?: throw BadSource(i + 1),
+                    number(it["n"]) ?: throw BadSource(i + 1),
                     str(it["ref"]) ?: throw BadSource(i + 1), str(it["title"]),
                 )
                 str(it) != null -> ReportSource(i + 1, str(it)!!)
