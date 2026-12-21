@@ -11,6 +11,8 @@ import java.nio.file.Path
 import java.util.Base64
 import kotlin.io.path.createTempDirectory
 import kotlin.io.path.exists
+import kotlin.io.path.readText
+import kotlin.io.path.writeText
 
 private fun BashTool.run(command: String) = runBlocking {
     execute(kotlinx.serialization.json.buildJsonObject { put("command", kotlinx.serialization.json.JsonPrimitive(command)) }.toString())
@@ -70,6 +72,68 @@ class WindowsSandboxTest : FunSpec({
         )
     }
 
+    test("folders to take the Low label off: on Windows, those whose SoPhi has gone and no running SoPhi still uses") {
+        val records = listOf(LabelRecord(1, "C:\\a"), LabelRecord(2, "C:\\b"), LabelRecord(3, "c:\\B"), LabelRecord(4, "C:\\c"))
+        val alive = { pid: Long -> pid == 3L || pid == 4L }
+        staleLabels(HostOs.WINDOWS, records, alive) shouldBe listOf("C:\\a") // b is still used by 3 (case doesn't matter on Windows)
+        for (os in listOf(HostOs.MAC, HostOs.LINUX, HostOs.OTHER)) staleLabels(os, records, alive) shouldBe emptyList()
+    }
+
+    test("taking the label off resets the folder and everything in it to Medium, the level of an unlabelled file") {
+        unlabelCommand("C:\\ws") shouldBe listOf("icacls", "C:\\ws", "/setintegritylevel", "(OI)(CI)M", "/T", "/C", "/Q")
+    }
+
+    context("the record of labelled folders") {
+        val ws = Path.of("C:\\ws")
+        fun box(record: Path, pid: Long, alive: Set<Long>, ran: MutableList<List<String>>, fail: Set<String> = emptySet()) =
+            WindowsSandbox(ws, createTempDirectory("low"), null, record, pid, { it in alive }) { cmd ->
+                ran += cmd; if (cmd[1] in fail) "denied" else null
+            }
+
+        test("prepare writes the workspace down before labelling it; release takes it out and the label off") {
+            val record = createTempDirectory("home").resolve("sandbox-labels.txt")
+            val ran = mutableListOf<List<String>>()
+            val b = box(record, 7, setOf(7), ran)
+            b.prepare() shouldBe null
+            record.readText() shouldBe "7\tC:\\ws\n"
+            b.release() shouldBe null
+            record.readText() shouldBe ""
+            ran.last() shouldBe unlabelCommand("C:\\ws")
+        }
+
+        test("release leaves the label when another running SoPhi uses the same workspace") {
+            val record = createTempDirectory("home").resolve("sandbox-labels.txt")
+            val ran = mutableListOf<List<String>>()
+            box(record, 8, setOf(7, 8), ran).prepare() shouldBe null
+            val b = box(record, 7, setOf(7, 8), ran)
+            b.prepare() shouldBe null
+            ran.clear()
+            b.release() shouldBe null
+            ran shouldBe emptyList()
+            record.readText() shouldBe "8\tC:\\ws\n"
+        }
+
+        test("release does nothing when this sandbox never labelled anything") {
+            val record = createTempDirectory("home").resolve("sandbox-labels.txt")
+            val ran = mutableListOf<List<String>>()
+            box(record, 7, setOf(7), ran).release() shouldBe null
+            ran shouldBe emptyList()
+        }
+
+        test("sweep takes the label off what a crashed SoPhi left, keeps what a running one uses, and retries what failed") {
+            val record = createTempDirectory("home").resolve("sandbox-labels.txt")
+            val stuck = createTempDirectory("stuck").toString()
+            val leftovers = "1\tC:\\gone\n2\t$stuck\n3\tC:\\deleted\n9\tC:\\live\n"
+            record.writeText(leftovers)
+            val ran = mutableListOf<List<String>>()
+            for (os in listOf(HostOs.MAC, HostOs.LINUX, HostOs.OTHER)) box(record, 7, setOf(7, 9), ran).sweep(os)
+            ran shouldBe emptyList()
+            box(record, 7, setOf(7, 9), ran, fail = setOf(stuck, "C:\\deleted")).sweep(HostOs.WINDOWS)
+            ran shouldBe listOf(unlabelCommand("C:\\gone"), unlabelCommand(stuck), unlabelCommand("C:\\deleted"))
+            record.readText() shouldBe "2\t$stuck\n9\tC:\\live\n" // C:\deleted no longer exists: nothing left to unlabel
+        }
+    }
+
     test("Windows sandboxes writes but can't turn the network off, and says so") {
         nativeSandboxProblem(HostOs.WINDOWS, network = true, available = { true }) shouldBe null
         nativeSandboxProblem(HostOs.WINDOWS, network = false, available = { true })!! shouldContain "network"
@@ -92,6 +156,33 @@ class WindowsSandboxTest : FunSpec({
                 val long = "x".repeat(12_000)
                 tool.run(if (shellIsPowerShell) "'$long'.Length" else "printf %s $long | wc -c") shouldContain "12000"
             } finally { elsewhere.toFile().deleteRecursively() }
+        }
+
+        fun lowLabelled(dir: Path): Boolean {
+            val p = ProcessBuilder("icacls", dir.toString()).redirectErrorStream(true).start()
+            return p.inputStream.bufferedReader().readText().contains("Low Mandatory Level").also { p.waitFor() }
+        }
+
+        test("the workspace loses its Low label when the session ends, and a crashed session's label goes at the next start") {
+            val ws = createTempDirectory("ws")
+            val record = createTempDirectory("home").resolve("sandbox-labels.txt")
+            val windows = { root: Path -> WindowsSandbox(root, createTempDirectory("low"), null, record) }
+            val sandbox = BashSandbox(ws, windows = windows(ws))
+            sandbox.set(SandboxMode.NATIVE) shouldBe null
+            BashTool(ws, sandbox).run(if (shellIsPowerShell) "New-Item -ItemType File made | Out-Null" else "touch made")
+            lowLabelled(ws) shouldBe true
+            lowLabelled(ws.resolve("made")) shouldBe true
+            sandbox.close()
+            lowLabelled(ws) shouldBe false
+            lowLabelled(ws.resolve("made")) shouldBe false
+
+            // a crash: labelled, written down under a SoPhi that has since exited
+            val dead = ProcessBuilder("cmd", "/c", "exit").start().also { it.waitFor() }.pid()
+            WindowsSandbox(ws, createTempDirectory("low"), null, record, pid = dead).prepare() shouldBe null
+            lowLabelled(ws) shouldBe true
+            BashSandbox(createTempDirectory("other"), windows = windows(createTempDirectory("other")))
+            lowLabelled(ws) shouldBe false
+            record.readText() shouldBe ""
         }
 
         // starts a grandchild by CreateProcess, writes its pid to pid.txt, then waits; from sh, through powershell.exe

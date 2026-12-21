@@ -1,7 +1,12 @@
 package dev.sophi.core.tools
 
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardOpenOption.CREATE
+import java.nio.file.StandardOpenOption.READ
+import java.nio.file.StandardOpenOption.WRITE
 import java.util.Base64
 import java.util.concurrent.TimeUnit
 
@@ -108,6 +113,53 @@ fun defaultHelperDll(): Path {
     return Path.of(System.getProperty("user.home"), ".sophi", "cache", "sandbox-helper-$hash.dll")
 }
 
+/** Which SoPhi process ([pid]) gave which folder a Low label: one `pid<TAB>path` line in [defaultLabelRecord]. */
+data class LabelRecord(val pid: Long, val path: String)
+
+/** Under the SoPhi home, so a session that crashed with a labelled workspace gets it unlabelled at the next start. */
+fun defaultLabelRecord(): Path = Path.of(System.getProperty("user.home"), ".sophi", "sandbox-labels.txt")
+
+/** Folders to take the Low label off: on Windows, those whose SoPhi has gone and that no running SoPhi still uses. */
+fun staleLabels(os: HostOs, records: List<LabelRecord>, alive: (Long) -> Boolean): List<String> {
+    if (os != HostOs.WINDOWS) return emptyList()
+    val inUse = records.filter { alive(it.pid) }.map { it.path }
+    return records.filter { r -> !alive(r.pid) && inUse.none { it.equals(r.path, ignoreCase = true) } }.map { it.path }.distinct()
+}
+
+/**
+ * Resets [path] and everything in it to Medium, the level a file without a label has: files a sandboxed command
+ * made carry their own Low label, so the whole tree is walked. icacls can't delete a label, only set one.
+ */
+fun unlabelCommand(path: String): List<String> = listOf("icacls", path, "/setintegritylevel", "(OI)(CI)M", "/T", "/C", "/Q")
+
+// ponytail: pid reuse can make a crashed session's pid look alive; its label then waits for a later start
+private fun processAlive(pid: Long): Boolean = ProcessHandle.of(pid).map { it.isAlive }.orElse(false)
+
+/** Runs [cmd]; null when it worked, otherwise its output. */
+private fun runQuietly(cmd: List<String>): String? = runCatching {
+    val p = ProcessBuilder(cmd).redirectErrorStream(true).start()
+    p.outputStream.close()
+    val text = p.inputStream.bufferedReader().readText()
+    if (p.waitFor(30, TimeUnit.SECONDS) && p.exitValue() == 0) null else text.trim()
+}.getOrElse { it.message ?: it.toString() }
+
+/** One process at a time, one thread at a time (a JVM can't hold two locks on one file): [change] the record. */
+private val recordLock = Any()
+private fun <T> updateRecord(record: Path, change: (List<LabelRecord>) -> Pair<List<LabelRecord>, T>): T = synchronized(recordLock) {
+    Files.createDirectories(record.parent)
+    FileChannel.open(record, CREATE, READ, WRITE).use { ch ->
+        ch.lock()
+        val bytes = ByteBuffer.allocate(ch.size().toInt()).also { while (it.hasRemaining() && ch.read(it) >= 0) {} }.array()
+        val records = String(bytes).lines().mapNotNull { line ->
+            line.split('\t', limit = 2).takeIf { it.size == 2 }?.let { (pid, path) -> pid.toLongOrNull()?.let { LabelRecord(it, path) } }
+        }
+        val (next, result) = change(records)
+        ch.truncate(0)
+        ch.write(ByteBuffer.wrap(next.joinToString("") { "${it.pid}\t${it.path}\n" }.toByteArray()), 0)
+        result
+    }
+}
+
 private val HELPER_SCRIPT = "\$ErrorActionPreference = 'Stop'\n" +
     "\$src = @'\n$HELPER_CS\n'@\n" +
     // read, then removed, so the command doesn't inherit them
@@ -138,7 +190,8 @@ private val HELPER_ARGV = listOf("powershell.exe", "-NoLogo", "-NoProfile", "-No
  * Run through Windows PowerShell, which every Windows has, so SoPhi needs no native library.
  *
  * Can't: turn the network off (needs AppContainer or firewall rules), or write package-manager caches
- * under %LOCALAPPDATA%. The workspace keeps its Low label afterwards.
+ * under %LOCALAPPDATA%. The workspace's label is written down in [record] and taken off at [release]
+ * (session end) or, after a crash, by [sweep] at the next start. [lowTemp] keeps its label: it is SoPhi's own.
  *
  * [helperDll]: where the compiled helper is cached. It runs at the user's own integrity, so it is never
  * used from a place sandboxed commands can write (the workspace, [lowTemp]): one could swap it.
@@ -147,7 +200,13 @@ class WindowsSandbox(
     private val root: Path,
     private val lowTemp: Path = Path.of(System.getProperty("java.io.tmpdir"), "sophi-low"),
     helperDll: Path? = defaultHelperDll(),
+    private val record: Path? = defaultLabelRecord(),
+    private val pid: Long = ProcessHandle.current().pid(),
+    private val alive: (Long) -> Boolean = ::processAlive,
+    private val run: (List<String>) -> String? = ::runQuietly,
 ) {
+    @Volatile private var labelled = false
+
     private val helperDll: Path? = helperDll?.toAbsolutePath()?.normalize()?.takeUnless { dll ->
         listOf(root, lowTemp).any { dll.startsWith(it.toAbsolutePath().normalize()) }
     }
@@ -172,15 +231,42 @@ class WindowsSandbox(
     /** Labels the places commands may write; null when done, otherwise why not. */
     fun prepare(): String? {
         runCatching { Files.createDirectories(lowTemp) }.onFailure { return "couldn't make $lowTemp: ${it.message}" }
+        // written down first, so a crash while labelling still gets cleaned up
+        record?.let { r ->
+            runCatching { updateRecord(r) { it + LabelRecord(pid, root.toString()) to Unit } }
+                .onFailure { return "couldn't write down the workspace label in $r: ${it.message}" }
+        }
+        labelled = true
         for (cmd in labelCommands()) {
-            val out = runCatching {
-                val p = ProcessBuilder(cmd).redirectErrorStream(true).start()
-                p.outputStream.close()
-                val text = p.inputStream.bufferedReader().readText()
-                if (p.waitFor(30, TimeUnit.SECONDS) && p.exitValue() == 0) null else text.trim()
-            }.getOrElse { it.message }
-            if (out != null) return "couldn't let sandboxed commands write to ${cmd[1]}: $out"
+            run(cmd)?.let { return "couldn't let sandboxed commands write to ${cmd[1]}: $it" }
         }
         return null
+    }
+
+    /** Takes the workspace's Low label off unless another running SoPhi uses it; null when done, otherwise why not. */
+    fun release(): String? {
+        val r = record
+        if (!labelled || r == null) return null
+        labelled = false
+        val path = root.toString()
+        return runCatching {
+            updateRecord(r) { records ->
+                val rest = records - LabelRecord(pid, path)
+                val shared = rest.any { alive(it.pid) && it.path.equals(path, ignoreCase = true) }
+                rest to if (shared) null else run(unlabelCommand(path))
+            }
+        }.getOrElse { it.message }?.let { "couldn't take the sandbox label off $path: $it" }
+    }
+
+    /** Takes off the labels crashed sessions left ([staleLabels]); a folder whose unlabel failed stays for the next start, unless it's gone. */
+    fun sweep(os: HostOs = HostOs.current) {
+        val r = record ?: return
+        if (os != HostOs.WINDOWS || !Files.exists(r)) return
+        runCatching {
+            updateRecord(r) { records ->
+                val failed = staleLabels(os, records, alive).filter { p -> run(unlabelCommand(p)) != null && Files.exists(Path.of(p)) }
+                records.filter { alive(it.pid) || it.path in failed } to Unit
+            }
+        }
     }
 }

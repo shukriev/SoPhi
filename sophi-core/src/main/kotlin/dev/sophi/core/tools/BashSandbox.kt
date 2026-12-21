@@ -46,6 +46,8 @@ class BashSandbox(
     @Volatile private var state = State(SandboxMode.OFF, true, DEFAULT_DOCKER_IMAGE, null)
     @Volatile private var closed = false
 
+    init { if (os == HostOs.WINDOWS) windows.sweep(os) }
+
     val mode: SandboxMode get() = state.mode
     val network: Boolean get() = state.network
     val image: String get() = state.image
@@ -112,5 +114,9 @@ class BashSandbox(
     }
 
     @Synchronized
-    override fun close() { closed = true; state.docker?.close() }
+    override fun close() {
+        closed = true
+        state.docker?.close()
+        if (os == HostOs.WINDOWS) windows.release()?.let { System.err.println("sandbox: $it") }
+    }
 }
