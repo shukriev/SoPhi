@@ -162,4 +162,53 @@ class ConsoleGoldenTest : FunSpec({
             assertGolden("changed-files", changedFiles(stats, undoHint(listOf("e1"), 3), 112))
         }
     }
+    test("schedule-check") {
+        withDslPalette {
+            val home = java.nio.file.Files.createTempDirectory("golden")
+            val store = dev.sophi.schedule.store.TaskStore(home.resolve("tasks.json"))
+            val log = dev.sophi.schedule.store.RunLog(home.resolve("runs.jsonl"))
+            fun check(id: String, name: String, url: String) = store.add(dev.sophi.schedule.model.ScheduledTask(id = id, name = name,
+                trigger = dev.sophi.schedule.model.Trigger.Interval(60), prompt = "check", alertVia = listOf("discord"),
+                mode = dev.sophi.schedule.model.TaskMode.Check(dev.sophi.schedule.model.Probe.Http(url), confirmRuns = 2)))
+            val api = check("acme-api-health", "acme-api health", "http://localhost:8080/health")
+            check("acme-web-health", "acme-web health", "http://localhost:3000/health")
+            check("acme-db-health", "acme-db health", "http://localhost:8081/health")
+            val at = Instant.parse("2026-12-17T10:55:00Z").toEpochMilli()
+            fun reading(state: dev.sophi.schedule.model.CheckState, detail: String, event: dev.sophi.schedule.model.AlertEvent? = null) =
+                dev.sophi.schedule.model.CheckReading(state, null, detail, event)
+            val bad = reading(dev.sophi.schedule.model.CheckState.BAD, "HTTP 503 in 1184ms (expected 2xx)")
+            val ok = reading(dev.sophi.schedule.model.CheckState.OK, "HTTP 200 in 42ms")
+            fun rec(id: String, t: Long, r: dev.sophi.schedule.model.CheckReading, summary: String = "") =
+                dev.sophi.schedule.model.RunRecord(id, t, t + 1200, dev.sophi.schedule.model.RunOutcome.Succeeded, summary, check = r)
+            log.append(rec("acme-web-health", at, ok))
+            log.append(rec("acme-db-health", at, bad))
+            log.append(rec(api.id, at, bad, "Check steady: bad 1/2 · HTTP 503 in 1184ms (expected 2xx)"))
+            val firing = rec(api.id, at + 60_000, bad.copy(event = dev.sophi.schedule.model.AlertEvent.FIRING,
+                explanation = "The upstream database refuses connections. Check that postgres is running on :5432."),
+                "Alert firing: acme-api health · HTTP 503 in 1184ms (expected 2xx)\n" +
+                    "The upstream database refuses connections. Check that postgres is running on :5432.")
+            val out = mutableListOf<String>()
+            fun you(cmd: String) { out += paint(Role.F, YOU_PROMPT) + " " + cmd }
+            you("/schedule test acme-api-health")
+            out += scheduleTestLine(bad.copy(event = dev.sophi.schedule.model.AlertEvent.FIRING))
+            you("/schedule run acme-api-health")
+            log.append(firing)
+            out += scheduleRunLines(api, firing)
+            you("/schedule list")
+            ScheduleList(home, java.time.ZoneId.of("UTC")) { out += it }.run()
+            assertGolden("schedule-check", out.joinToString("\n"))
+        }
+    }
+
+    test("check-create") {
+        withDslPalette {
+            val dir = java.nio.file.Files.createTempDirectory("golden")
+            val tool = dev.sophi.schedule.tools.ScheduleTaskTool(dev.sophi.schedule.store.TaskStore(dir.resolve("tasks.json")),
+                dev.sophi.schedule.store.RunLog(dir.resolve("runs.jsonl")))
+            val args = """{"action":"create","name":"acme-api health","mode":"check","check_type":"http","target":"http://localhost:8080/health",""" +
+                """"trigger_type":"interval","every_seconds":60,"confirm_runs":2,"alert_via":["discord"]}"""
+            assertGolden("check-create", promptOutput(listOf(dev.sophi.core.tools.ConfirmationRequest("c1", tool.name, args, tool.riskLevel(args),
+                tool.confirmationPreview(args), dev.sophi.core.permissions.PermissionRules.alwaysAllowRules(tool.name, tool.permissionSubjects(args))))))
+        }
+    }
 })

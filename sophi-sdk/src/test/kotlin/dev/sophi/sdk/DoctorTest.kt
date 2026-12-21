@@ -13,6 +13,7 @@ import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import kotlinx.coroutines.delay
 import java.nio.file.Files
 import java.nio.file.Path
@@ -94,5 +95,134 @@ class DoctorTest : FunSpec({
         }))
         shouldThrowAny { counter(server("broken")) }
         closed shouldBe true
+    }
+
+    context("checkScheduler") {
+        fun bare(): Path = Files.createTempDirectory("sched")
+        // A schedule dir with one enabled task, so a missing launchd job matters.
+        fun dir(vararg logLines: String): Path = bare().also { d ->
+            dev.sophi.schedule.store.TaskStore(d.resolve("tasks.json")).add(dev.sophi.schedule.model.ScheduledTask(
+                name = "t", trigger = dev.sophi.schedule.model.Trigger.Manual, mode = dev.sophi.schedule.model.TaskMode.Recurring, prompt = "p"))
+            if (logLines.isNotEmpty()) {
+                Files.createDirectories(d.resolve(SCHEDULER_LOG).parent)
+                d.resolve(SCHEDULER_LOG).writeText(logLines.joinToString("\n", postfix = "\n"))
+            }
+        }
+        fun plist(binary: String): Path = Files.createTempFile("p", ".plist").also {
+            it.writeText("<plist><dict><key>ProgramArguments</key><array><string>$binary</string><string>schedule</string></array></dict></plist>")
+        }
+        val bin = Files.createTempFile("sophi", "").also { it.toFile().setExecutable(true) }.toString()
+        val mac = "Mac OS X"
+
+        test("no plist on macOS is a problem with the install-launchd fix") {
+            val c = checkScheduler(dir(), Path.of("/nonexistent/x.plist"), mac, launchctl = { 0 }).single { !it.ok }
+            c.fix!! shouldContain "install-launchd"
+        }
+        test("no scheduled tasks: a missing launchd job is fine") {
+            val c = checkScheduler(bare(), Path.of("/nonexistent/x.plist"), mac, launchctl = { 1 })
+            c.all { it.ok } shouldBe true
+            c.any { it.detail.contains("scheduler not needed") } shouldBe true
+        }
+        test("no tasks but an installed plist is still checked") {
+            val c = checkScheduler(bare(), plist("/nonexistent/sophi"), mac, launchctl = { 0 })
+            c.any { !it.ok && it.detail.contains("/nonexistent/sophi") } shouldBe true
+        }
+        test("only disabled tasks count as no scheduled tasks") {
+            val d = bare()
+            val store = dev.sophi.schedule.store.TaskStore(d.resolve("tasks.json"))
+            store.add(dev.sophi.schedule.model.ScheduledTask(
+                name = "t", trigger = dev.sophi.schedule.model.Trigger.Manual, mode = dev.sophi.schedule.model.TaskMode.Recurring, prompt = "p", enabled = false))
+            checkScheduler(d, Path.of("/nonexistent/x.plist"), mac, launchctl = { 1 }).all { it.ok } shouldBe true
+        }
+        test("an XML-escaped binary path in the plist is read back un-escaped") {
+            val odd = Files.createTempDirectory("a&b").resolve("sophi").also { Files.writeString(it, ""); it.toFile().setExecutable(true) }
+            checkScheduler(dir(), plist(odd.toString().replace("&", "&amp;")), mac, launchctl = { 0 }).all { it.ok } shouldBe true
+        }
+        test("a plist whose binary is missing is a problem") {
+            val c = checkScheduler(dir(), plist("/nonexistent/sophi"), mac, launchctl = { 0 })
+            c.any { !it.ok && it.detail.contains("/nonexistent/sophi") } shouldBe true
+        }
+        test("a plist that is not loaded is a problem") {
+            checkScheduler(dir(), plist(bin), mac, launchctl = { 1 }).any { !it.ok } shouldBe true
+        }
+        test("a good install is all ok") {
+            checkScheduler(dir("2026-12-17T10:55:00 run-due: 0 due, 0 failed"), plist(bin), mac, launchctl = { 0 }).all { it.ok } shouldBe true
+        }
+        test("an error line with no clean run-due line after it is shown") {
+            val d = dir("2026-12-17T10:55:00 run-due: 1 due, 1 failed (t_1: boom)")
+            checkScheduler(d, plist(bin), mac, launchctl = { 0 }).single { !it.ok }.detail shouldContain "boom"
+        }
+        test("an old error followed by a clean run-due line is not reported") {
+            val d = dir("2026-12-17T10:55:00 run-due: 1 due, 1 failed (t_1: boom)", "2026-12-17T10:56:00 run-due: 1 due, 0 failed")
+            checkScheduler(d, plist(bin), mac, launchctl = { 0 }).all { it.ok } shouldBe true
+        }
+        test("an error after the last clean line is reported, the older one is not") {
+            val d = dir("x old-error", "2026-12-17T10:56:00 run-due: 2 due, 0 failed", "2026-12-17T10:57:00 run-due: 1 due, 1 failed (t_2: fresh)")
+            val c = checkScheduler(d, plist(bin), mac, launchctl = { 0 }).single { !it.ok }
+            c.detail shouldContain "fresh"
+            c.detail shouldNotContain "old-error"
+        }
+        test("a warning before a tick that counted it stays reported until a later clean tick") {
+            val warned = schedulerTickLine(1, emptyList(), 1)
+            val d = dir("alert send failed: discord 500", "2026-12-17T10:55:00 $warned")
+            checkScheduler(d, plist(bin), mac, launchctl = { 0 }).single { !it.ok }.detail shouldContain "discord 500"
+            val d2 = dir("alert send failed: discord 500", "2026-12-17T10:55:00 $warned", "2026-12-17T10:56:00 ${schedulerTickLine(1, emptyList(), 0)}")
+            checkScheduler(d2, plist(bin), mac, launchctl = { 0 }).all { it.ok } shouldBe true
+        }
+        test("an idle tick neither clears a problem nor counts as one") {
+            val warning = "2026-12-17T10:55:00 run-due: alert via telegram failed for t_1: telegram answered 401"
+            val warned = "2026-12-17T10:55:01 ${schedulerTickLine(1, emptyList(), 1)}"
+            val idle = "2026-12-17T10:56:00 ${schedulerTickLine(0, emptyList(), 0)}"
+            val stillBad = checkScheduler(dir(warning, warned, idle, idle), plist(bin), mac, launchctl = { 0 }).single { !it.ok }
+            stillBad.detail shouldContain "telegram answered 401"
+            stillBad.detail shouldNotContain "0 due"
+            val cleared = dir(warning, warned, idle, "2026-12-17T10:58:00 ${schedulerTickLine(1, emptyList(), 0)}", idle)
+            checkScheduler(cleared, plist(bin), mac, launchctl = { 0 }).all { it.ok } shouldBe true
+            checkScheduler(dir(idle, idle, idle), plist(bin), mac, launchctl = { 0 }).all { it.ok } shouldBe true
+        }
+        test("the tick line a writer produces round-trips through isCleanTick") {
+            isCleanTick(schedulerTickLine(0, emptyList(), 0)) shouldBe false
+            isIdleTick(schedulerTickLine(0, emptyList(), 0)) shouldBe true
+            isIdleTick("2026-12-17T10:55:00 " + schedulerTickLine(0, emptyList(), 0)) shouldBe true
+            isIdleTick(schedulerTickLine(0, emptyList(), 1)) shouldBe false
+            isIdleTick(schedulerTickLine(1, emptyList(), 0)) shouldBe false
+            isCleanTick("2026-12-17T10:55:00 " + schedulerTickLine(3, emptyList(), 0)) shouldBe true
+            isCleanTick(schedulerTickLine(1, emptyList(), 1)) shouldBe false
+            isCleanTick(schedulerTickLine(1, listOf("t_1: boom"), 0)) shouldBe false
+            schedulerTickLine(1, listOf("t_1: boom"), 0) shouldBe "run-due: 1 due, 1 failed (t_1: boom)"
+            schedulerTickLine(0, emptyList(), 2) shouldBe "run-due: 0 due, 0 failed, 2 warnings"
+            schedulerTickLine(0, emptyList(), 1) shouldBe "run-due: 0 due, 0 failed, 1 warning"
+        }
+        test("an interrupt restores the flag and rethrows") {
+            var flag = false; var thrown: Throwable? = null
+            val th = Thread {
+                try { runBounded(listOf("sleep", "30"), 60.seconds) } catch (e: InterruptedException) { thrown = e; flag = Thread.currentThread().isInterrupted }
+            }
+            th.start(); Thread.sleep(300); th.interrupt(); th.join(10_000)
+            (thrown is InterruptedException) shouldBe true
+            flag shouldBe true
+        }
+        test("a fresh install with no log gives no false alarm") {
+            checkScheduler(dir(), plist(bin), mac, launchctl = { 0 }).all { it.ok } shouldBe true
+        }
+        test("a launchctl that outlives its timeout is killed and counts as failed") {
+            val t0 = System.currentTimeMillis()
+            runBounded(listOf("sleep", "30"), 300.milliseconds) shouldBe 1
+            (System.currentTimeMillis() - t0 < 10_000) shouldBe true
+            runBounded(listOf("true"), 5.seconds) shouldBe 0
+        }
+        test("an escape in a log line is not printed") {
+            val d = dir("x \u001b[31mboom\u001b[0m")
+            checkScheduler(d, plist(bin), mac, launchctl = { 0 }).single { !it.ok }.detail shouldNotContain "\u001b"
+        }
+        test("on Linux only the log is checked") {
+            var called = false
+            val d = dir("2026-12-17T10:55:00 run-due: 1 due, 1 failed (t_1: boom)")
+            val cs = checkScheduler(d, Path.of("/nonexistent/x.plist"), "Linux", launchctl = { called = true; 1 })
+            called shouldBe false
+            cs.size shouldBe 1
+            cs.single().ok shouldBe false
+            checkScheduler(dir(), Path.of("/nonexistent/x.plist"), "Linux", launchctl = { 1 }).all { it.ok } shouldBe true
+        }
     }
 })

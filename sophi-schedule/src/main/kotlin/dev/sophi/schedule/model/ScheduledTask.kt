@@ -30,6 +30,13 @@ data class ScheduledTask(
     val wallClockWindowMs: Long = 86_400_000L,
     /** An approved change plan to replay at trigger time, with no model run; [prompt] is then only its description. */
     val changePlanId: String? = null,
+    /** Working directory for a command check; null = the scheduler's. */
+    val cwd: String? = null,
+    /** Where a check's alerts go: hub, desktop, discord, telegram. */
+    val alertVia: List<String> = listOf("hub"),
+    /** Per-window caps on the model's tokens and dollars (checks' explanations); null = none. */
+    val maxTokensPerWindow: Long? = null,
+    val maxUsdPerWindow: Double? = null,
     val enabled: Boolean = true,
     /** Why the engine paused this task (the same failure several runs in a row); null = not paused by the engine. */
     val pausedReason: String? = null,

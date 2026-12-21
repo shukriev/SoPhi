@@ -14,6 +14,7 @@ import dev.sophi.core.tools.ToggleableConfirmationPolicy
 import dev.sophi.cli.goal.GoalController
 import dev.sophi.cli.goal.GoalRunResult
 import dev.sophi.core.tools.ToolRegistry
+import dev.sophi.core.tools.oneLine
 import dev.sophi.core.audit.AuditSink
 import dev.sophi.core.undo.CheckpointStore
 import dev.sophi.core.undo.FileRestorer
@@ -25,6 +26,9 @@ import dev.sophi.memory.MemoryView
 import dev.sophi.memory.ProfileAction
 import dev.sophi.memory.jane.JanesPalace
 import dev.sophi.sdk.SophiRuntime
+import dev.sophi.schedule.notify.Notifier
+import dev.sophi.schedule.store.RunLog
+import dev.sophi.schedule.store.TaskStore
 import dev.sophi.skills.SkillRegistry
 import java.nio.file.Path
 
@@ -39,7 +43,7 @@ val SLASH_HELP: List<Pair<String, String>> = listOf(
     "/compact" to "summarize older turns to shrink context",
     "/good" to "rate the last reply as good",
     "/bad [reason]" to "rate the last reply as bad, optionally saying why",
-    "/schedule [list|log|pause|resume|remove <id>]" to "manage scheduled and goal tasks",
+    "/schedule [list|log|run|test|pause|resume|remove <id>]" to "manage scheduled and goal tasks",
     "/goal [--check \"<command>\"] <task>" to "explicit multi-step planning, with a preview before running",
     "/plan <goal>" to "break a goal into steps and run them one by one",
     "/calendar [list|get|create|delete|calendars]" to "manage calendar events (macOS)",
@@ -101,6 +105,8 @@ class SlashHandler(
     private val input: InputSource = NoOpInputSource,
     /** /plan records outside changes into a change plan reviewed when it ends; null = off. */
     private val planFirst: PlanFirstHost? = null,
+    /** Alert channels `/schedule run` sends through ([chatAlertNotifiers]); empty = the hub (or desktop) gets every alert. */
+    private val scheduleAlerts: Map<String, Notifier> = emptyMap(),
     private val output: (String) -> Unit
 ) {
     private val startConfig = config
@@ -337,20 +343,29 @@ class SlashHandler(
         sessionManager.save(session)
     }
 
-    private fun handleSchedule(arg: String?) {
+    private suspend fun handleSchedule(arg: String?) {
         val parts = (arg ?: "list").trim().ifEmpty { "list" }.split(" ", limit = 2)
         val sub = parts[0].lowercase()
         val subArg = parts.getOrNull(1)?.trim()
         when (sub) {
-            "list" -> ScheduleList(scheduleDir, output).run()
+            "list" -> ScheduleList(scheduleDir, echo = output).run()
             "log" -> ScheduleLog(scheduleDir, subArg, 20, output).run()
+            "run", "test" -> if (subArg.isNullOrEmpty()) output("Usage: /schedule $sub <task-id>") else {
+                val rt = runtime ?: return output("Scheduled runs aren't available.")
+                val store = TaskStore(scheduleDir.resolve("tasks.json"))
+                // Like run-due: with channels, desktop is the fallback (the hub is a channel of its own).
+                val engine = rt.scheduleEngine(store, RunLog(scheduleDir.resolve("runs.jsonl")),
+                    notifier = scheduleAlerts["desktop"] ?: HubFallbackNotifier(), alertChannels = scheduleAlerts,
+                    onAlertError = { output(paint(Role.F, rt.maskSecrets(oneLine(it)))) })
+                if (sub == "run") scheduleRun(engine, store, subArg).forEach(output) else output(scheduleTest(engine, store, subArg))
+            }
             "pause" -> if (subArg.isNullOrEmpty()) output("Usage: /schedule pause <task-id>")
                 else SchedulePause(scheduleDir, subArg, output).run()
             "resume" -> if (subArg.isNullOrEmpty()) output("Usage: /schedule resume <task-id>")
                 else ScheduleResume(scheduleDir, subArg, output).run()
             "remove" -> if (subArg.isNullOrEmpty()) output("Usage: /schedule remove <task-id>")
                 else ScheduleRemove(scheduleDir, subArg, output).run()
-            else -> output("Unknown /schedule subcommand: $sub  Available: list log pause resume remove")
+            else -> output("Unknown /schedule subcommand: $sub  Available: list log run test pause resume remove")
         }
     }
 

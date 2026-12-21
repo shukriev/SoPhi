@@ -26,9 +26,9 @@ fun main(args: Array<String>) {
             System1Command().subcommands(System1RenderCommand(), System1ParseCommand()),
             ScheduleCommand().subcommands(
                 ScheduleRunDueCommand(), ScheduleDaemonCommand(),
-                ScheduleListCommand(), ScheduleLogCommand(),
+                ScheduleListCommand(), ScheduleLogCommand(), ScheduleRunCommand(), ScheduleTestCommand(),
                 SchedulePauseCommand(), ScheduleResumeCommand(), ScheduleRemoveCommand(),
-                ScheduleInstallLaunchdCommand()
+                ScheduleInstallLaunchdCommand(), ScheduleInstallCronCommand()
             ),
             ProposalsCommand().subcommands(
                 ProposalsListCommand(), ProposalsAcceptCommand(), ProposalsRejectCommand(),

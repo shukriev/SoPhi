@@ -81,6 +81,10 @@ data class CliOptions(
     val codeMode: Boolean = false,
     /** The most of one tool result the model sees at once; `result_read` pages the rest. */
     val resultPageChars: Int = dev.sophi.core.tools.DEFAULT_RESULT_PAGE_CHARS,
+    /** Where a new check alerts when it names no channel (`--alert-channels`). */
+    val alertChannels: List<String> = listOf("hub"),
+    /** The Telegram chat alerts go to; null = telegram isn't a usable channel. */
+    val alertTelegramChat: String? = null,
 )
 
 /**
@@ -213,6 +217,8 @@ internal suspend fun buildCliRuntime(
         confirmationPolicy(confirmationPolicy)
         learning(LearningConfig(home = opts.learningHome, sessionModel = opts.model))
         schedule(Path.of(opts.scheduleDir))
+        // ponytail: SophiRuntime has no public secret mask to join; the secret is only checked for presence here, never shown.
+        alertChannels(alertChannelConfigured(listOfNotNull(opts.alertTelegramChat?.let { "alert-telegram-chat" to it }).toMap(), alertCredentialStore()), opts.alertChannels)
         // mcpConfig throws on a missing file; sophi-web guards identically today.
         // ${secret:name} in mcp.json from the Keychain; remote servers sign in with `sophi mcp login` or /mcp login.
         credentials()

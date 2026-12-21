@@ -4,6 +4,7 @@ import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.core.ProgramResult
 import com.github.ajalt.clikt.core.UsageError
 import dev.sophi.mcp.config.McpConfigLoader
+import dev.sophi.sdk.checkScheduler
 import dev.sophi.sdk.DoctorCheck
 import dev.sophi.sdk.checkCommand
 import dev.sophi.sdk.checkMcpServers
@@ -75,6 +76,7 @@ class DoctorCommand : CliktCommand(name = "doctor", help = "Check that SoPhi can
                 buildList {
                     mcp.onSuccess { addAll(runBlocking { checkMcpServers(it.servers, mcpPath, mcpToolCounter(), 15.seconds) }) }
                         .onFailure { add(DoctorCheck("mcp", false, "$mcpPath doesn't parse: ${it.message?.lineSequence()?.first()}", "fix or delete $mcpPath")) }
+                    addAll(checkScheduler(defaultScheduleDir(), home.resolve("Library/LaunchAgents/dev.sophi.schedule.plist")))
                     addAll(checkSkillPins(home.resolve(".sophi/skills"), Path.of(".sophi", "skills")))
                     if (settings["sandbox"] == "docker") add(checkCommand("docker", listOf("docker", "info"), 10.seconds, required = true,
                         hint = "start Docker Desktop or /settings sandbox seatbelt"))

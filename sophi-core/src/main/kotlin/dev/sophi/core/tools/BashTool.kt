@@ -14,6 +14,9 @@ import java.nio.file.Path
 import java.nio.file.Paths
 import java.util.concurrent.TimeUnit
 
+/** Ends a bash result whose output passed [MAX_RESULT_CHARS]; whatever the command printed after that is gone. */
+const val OUTPUT_TRUNCATED = "... output truncated"
+
 private const val DEFAULT_TIMEOUT_SECONDS = 120L
 private const val MAX_TIMEOUT_SECONDS = 300L
 
@@ -165,7 +168,7 @@ class BashTool(
                     if (buffer.length < MAX_RESULT_CHARS) buffer.append(line).append('\n') else truncated = true
                 }
             }
-            if (truncated) buffer.append("... output truncated\n")
+            if (truncated) buffer.append(OUTPUT_TRUNCATED).append('\n')
             buffer.toString()
         }
 

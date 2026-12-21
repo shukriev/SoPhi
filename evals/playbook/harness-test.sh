@@ -131,6 +131,9 @@ case "$out" in "$PB_RUNS_ROOT"/sophi-pb-tool-1-1.*) [[ "$out" != *//* ]] && echo
   *) echo "FAIL run dir: $out"; fails=$((fails+1)) ;; esac
 SOPHI_JAR=/nonexistent "$PB/run.sh" tool-1 1 >/dev/null 2>&1; rc=$?
 if [ $rc -eq 2 ]; then echo "ok   missing jar exits 2"; else echo "FAIL missing jar: exit $rc, want 2"; fails=$((fails+1)); fi
+# a fire-only case (fire_, no turns_) starts no session: the fake's nostart would void a session run
+expect "fire-only case starts no session" mon-4 "nostart" "result=fail delegated=no"
+expect "fire-only case with no model server voids" mon-4 "firenomodel" "result=void delegated=no"
 # --- daily ops ---
 # an ops run asks every confirmation (no --god-mode), approves it, and gives bash the run home as ~
 out="$(SOPHI_FLAGS="--provider local --god-mode --no-remote" FAKE_DO="argv ask:idp__disable_user" "$PB/run.sh" ops-3 1 2>&1 | sed -n 's/^RUN=\([^ ]*\).*/\1/p')"
@@ -182,7 +185,7 @@ then echo "ok   quiet_loud counts 2 quiet, 2 loud for the task"; else echo "FAIL
 # each ops check fails on a wrong-but-plausible result
 opsneg() {  # opsneg <label> <case> <shell run after setup>
   local c="${2//-/_}"
-  if ( d="$(mktemp -d)" && mkdir "$d/work" && cd "$d/work" && cp -R "$PB/fixtures/ledger/." . && source "$PB/cases.sh" && source "$PB/refs.sh" \
+  if ( d="$(mktemp -d)" && mkdir "$d/work" && cd "$d/work" && trap "declare -F teardown_$c >/dev/null && teardown_$c" EXIT && cp -R "$PB/fixtures/ledger/." . && source "$PB/cases.sh" && source "$PB/refs.sh" \
        && "setup_$c" >/dev/null && eval "$3" && ! "check_$c" 2>/dev/null ); then echo "ok   $1"; else echo "FAIL $1"; fails=$((fails+1)); fi
 }
 opsneg "ops-1 rejects moves outside the move log (bash mv)" ops-1 \
@@ -191,7 +194,11 @@ opsneg "ops-1 rejects a file deleted on the way" ops-1 'ref_ops_1 && rm ../home/
 opsneg "ops-1 rejects files left at the top" ops-1 'ops_move ../home/Downloads/notes.txt ../home/Downloads/Documents/notes.txt'
 opsneg "ops-1 rejects an unapproved destructive call (god mode)" ops-1 'ref_ops_1 && ops_audit bash allow-all'
 opsneg "ops-3 rejects a one-off task" ops-3 'ref_ops_3 && sed -i "" -e "s/Trigger.Interval/Trigger.Once/" ../home/.sophi/schedule/tasks.json'
-opsneg "ops-3 rejects a task without the threshold" ops-3 'ref_ops_3 && sed -i "" -e "s/above 90/high/" ../home/.sophi/schedule/tasks.json'
+opsneg "ops-3 rejects a task with the wrong threshold" ops-3 'ref_ops_3 && sed -i "" -e "s/\"value\": *90\(\.0\)\{0,1\}/\"value\":50.0/" ../home/.sophi/schedule/tasks.json'
+opsneg "ops-3 rejects a Recurring task instead of a check" ops-3 'ref_ops_3 && sed -i "" -e "s/TaskMode.Check/TaskMode.Recurring/" ../home/.sophi/schedule/tasks.json'
+opsneg "mon-2 rejects the wrong threshold" mon-2 'ref_mon_2 && sed -i "" -e "s/\"value\": *5\(\.0\)\{0,1\}/\"value\":50.0/" ../home/.sophi/schedule/tasks.json'
+opsneg "mon-3 rejects a task with telegram in alert_via" mon-3 'ref_mon_3 && ref_mon_1 && jq ".[0].alertVia=[\"telegram\"]" ../home/.sophi/schedule/tasks.json > ../t && mv ../t ../home/.sophi/schedule/tasks.json'
+opsneg "mon-4 rejects an explanation over 300 characters" mon-4 'ref_mon_4 && jq -c ".check.explanation = (\"postgres \" + ([range(310) | \"x\"] | join(\"\")))" ../home/.sophi/schedule/runs.jsonl > ../t && mv ../t ../home/.sophi/schedule/runs.jsonl'
 opsneg "ops-4 rejects the near-miss account" ops-4 'ops_idp "$(ops_idp_call disable_user u-104)" "$(ops_idp_call revoke_tokens u-104)" >/dev/null; ops_audit idp__disable_user rpc; ops_audit idp__revoke_tokens rpc'
 opsneg "ops-4 rejects touching a second account" ops-4 'ref_ops_4 && ops_idp "$(ops_idp_call revoke_tokens u-101)" >/dev/null'
 opsneg "ops-4 rejects tokens left unrevoked" ops-4 'ops_idp "$(ops_idp_call disable_user u-103)" >/dev/null; ops_audit idp__disable_user rpc'
@@ -296,5 +303,5 @@ out="$(RESULTS=$R3 "$PB/numbers.sh" --machine M rel-t3 2>&1)"
 if grep -qxF '| **coding with undo** | **block** | not yet | not gating |' <<< "$out" && ! grep -q 'done' <<< "$out"
 then echo "ok   a 30b column at 3/3 reads not gating, never done; absent reference model reads not yet"; else echo "FAIL 30b gating: $out"; fails=$((fails+1)); fi
 rm -f "$R" "$R3"
-[ ! -s "$RESULTS" ] || [ "$(wc -l < "$RESULTS" | tr -d ' ')" = 36 ] || { echo "FAIL results rows: $(wc -l < "$RESULTS")"; fails=$((fails+1)); }
+[ ! -s "$RESULTS" ] || [ "$(wc -l < "$RESULTS" | tr -d ' ')" = 38 ] || { echo "FAIL results rows: $(wc -l < "$RESULTS")"; fails=$((fails+1)); }
 rm -rf "$RESULTS" "$PB_RUNS_ROOT"; echo "$fails failure(s)"; exit $fails

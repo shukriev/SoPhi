@@ -5,18 +5,24 @@ import dev.sophi.core.tools.RiskLevel
 import dev.sophi.core.tools.RuleVerdict
 import dev.sophi.core.tools.Tool
 import dev.sophi.core.tools.fenceAsData
+import dev.sophi.core.tools.oneLine
 import dev.sophi.schedule.engine.PAGE_CHANGED
+import dev.sophi.schedule.engine.checkStatus
 import dev.sophi.schedule.engine.watchSnapshot
 import dev.sophi.schedule.model.CronSchedules
+import dev.sophi.schedule.model.Probe
 import dev.sophi.schedule.model.RunOutcome
 import dev.sophi.schedule.model.ScheduledTask
 import dev.sophi.schedule.model.TaskMode
+import dev.sophi.schedule.model.Threshold
 import dev.sophi.schedule.model.Trigger
 import dev.sophi.schedule.store.RunLog
 import dev.sophi.schedule.store.TaskStore
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import java.nio.file.Files
+import java.nio.file.Path
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.util.Locale
@@ -39,14 +45,56 @@ private data class ManageTaskArgs(
     @SerialName("tool_grants") val toolGrants: List<String>? = null,
     @SerialName("task_id") val taskId: String? = null,
     val url: String? = null,
-    @SerialName("mcp_servers") val mcpServers: List<String>? = null
+    @SerialName("mcp_servers") val mcpServers: List<String>? = null,
+    @SerialName("check_type") val checkType: String? = null,
+    val target: String? = null,
+    val pattern: String? = null,
+    @SerialName("alert_when") val alertWhen: String? = null,
+    @SerialName("confirm_runs") val confirmRuns: Int? = null,
+    val cwd: String? = null,
+    @SerialName("alert_via") val alertVia: List<String>? = null,
+    val explain: Boolean? = null,
+    val runbook: String? = null,
 ) {
     /** Tool grants and a watch's unattended fetches both hand the task power the user should approve. */
     val grantingPower get() = action in setOf("create", "update") && toolGrants?.isNotEmpty() == true || action == "create" && mode == "watch" ||
-        action == "update" && url != null
+        action == "update" && url != null || action == "create" && mode == "check" ||
+        action == "update" && (checkType != null || target != null || pattern != null || cwd != null || runbook != null)
+    val hasCheckFields get() = checkType != null || target != null || pattern != null || alertWhen != null || confirmRuns != null ||
+        cwd != null || alertVia != null || explain != null || runbook != null
 }
 
-class ScheduleTaskTool(private val store: TaskStore, private val runLog: RunLog) : Tool {
+private const val ALERT_SETUP = "For telegram: sophi secret set alert-telegram-token (or SOPHI_ALERT_TELEGRAM_TOKEN) and alert-telegram-chat in /settings. " +
+    "For discord: sophi secret set alert-discord-webhook (or SOPHI_ALERT_DISCORD_WEBHOOK). Or use hub."
+private const val THRESHOLD_FORMS = "Use an operator and a number: '> 90', '>= 5', '< 1', '<= 0.5', '== 0' or '!= 0'."
+private const val DEFAULT_TOKENS_PER_WINDOW = 20_000L
+private const val DEFAULT_USD_PER_WINDOW = 0.10
+
+private const val SUBJECT_WORD = 40
+
+private const val NO_CHECK_GRANTS = "Error: checks take no tool_grants (the check type decides them)"
+
+private const val NO_CHECK_MCP = "Error: checks take no mcp_servers (an explanation runs with no tools)"
+
+private fun modeName(m: TaskMode) = when (m) {
+    TaskMode.Recurring -> "recurring"; is TaskMode.Goal -> "goal"; is TaskMode.Watch -> "watch"; is TaskMode.Check -> "check"
+}
+
+private fun impliedGrant(type: String) = if (type == "command") "bash" else CHECK_PROBE
+
+private fun checkType(p: Probe) = when (p) { is Probe.Http -> "http"; is Probe.Command -> "command"; is Probe.LogScan -> "log" }
+
+private const val HTTP_EQUALITY = "on an http check alert_when compares the response time in ms, and the status is checked already " +
+    "(not 2xx is bad). Use '> 500' to alert on slow responses, or leave alert_when out."
+
+class ScheduleTaskTool(
+    private val store: TaskStore,
+    private val runLog: RunLog,
+    private val alertChannelConfigured: (String) -> Boolean = { it == "hub" || it == "desktop" },
+    private val defaultAlertVia: List<String> = listOf("hub"),
+    private val modelPriced: () -> Boolean = { false },
+    private val workingDir: Path = Path.of("").toAbsolutePath(),
+) : Tool {
     override val name = TOOL_NAME
     override fun riskLevel(argumentsJson: String): RiskLevel {
         val args = runCatching { json.decodeFromString(ManageTaskArgs.serializer(), argumentsJson) }.getOrNull()
@@ -65,29 +113,61 @@ class ScheduleTaskTool(private val store: TaskStore, private val runLog: RunLog)
             ?: return RuleVerdict.LOW_RISK
         return if (args.grantingPower) RuleVerdict.HIGH_RISK else RuleVerdict.LOW_RISK
     }
+    /**
+     * One subject naming what the call can do: `create check http`, `create recurring grants bash`, `update check http target`
+     * (an update names the stored task's mode and check type). So "always allow" for one kind of call never covers a command
+     * check, another mode, grants or a power-granting update. Making a command check, or changing what one runs or where,
+     * is never always-allowed: the user confirms the exact command each time.
+     */
+    override fun permissionSubjects(argumentsJson: String): List<dev.sophi.core.permissions.PermissionSubject>? {
+        val a = runCatching { json.decodeFromString(ManageTaskArgs.serializer(), argumentsJson) }.getOrNull() ?: return null
+        val stored = if (a.action == "update") a.taskId?.let { store.get(it) } else null
+        val storedType = (stored?.mode as? TaskMode.Check)?.let { checkType(it.probe) }
+        val changed = if (a.action != "update") emptyList() else listOfNotNull(
+            "url".takeIf { a.url != null }, "check_type".takeIf { a.checkType != null }, a.checkType, "target".takeIf { a.target != null },
+            "pattern".takeIf { a.pattern != null }, "cwd".takeIf { a.cwd != null }, "runbook".takeIf { a.runbook != null })
+        val runsCommand = a.action == "create" && a.mode == "check" && a.checkType == "command" ||
+            a.action == "update" && (storedType == "command" || a.checkType == "command") && (a.target != null || a.cwd != null || a.checkType != null)
+        fun named(label: String, names: List<String>?) = names?.takeIf { it.isNotEmpty() }?.let { listOf(label) + it.sorted() }.orEmpty()
+        val words = (listOfNotNull(a.action, a.mode.takeIf { a.action == "create" }, a.checkType.takeIf { a.action == "create" },
+            stored?.let { modeName(it.mode) }, storedType) + changed +
+            named("grants", a.toolGrants) + named("mcp", a.mcpServers) +
+            listOfNotNull("shell".takeIf { a.shellCommand != null || a.stopConditionType == "shell_check" })).map { oneLine(it) }
+        // A cut word could make two calls read the same, so a cut subject is shown but never always-allowed.
+        val cut = words.any { it.length > SUBJECT_WORD }
+        return listOf(dev.sophi.core.permissions.PermissionSubject(words.joinToString(" ") { it.take(SUBJECT_WORD) }, allowable = !cut && !runsCommand))
+    }
     override val description =
         "Create, list, update, pause, resume, or remove a scheduled or goal-based background task, " +
             "and inspect its run history (outcome + duration of each past run). " +
             "Recurring tasks fire on an interval with no stop condition (e.g. hourly monitoring). " +
             "Goal tasks repeat turns until an LLM-judged or shell-checked condition is met, up to max_iterations. " +
             "Watch tasks fetch url each run and notify only when its text changed. " +
+            "For monitoring (a health URL, a log's error count, a number a command prints) use mode=check: it runs without a model and alerts only when the state changes. " +
             "For a relative time (\"tomorrow\", \"in an hour\"), call get_current_datetime before computing at; never guess it."
     override val parametersJson = """
         {"type":"object","properties":{
           "action":{"type":"string","enum":["create","list","update","pause","resume","remove","runs"]},
           "name":{"type":"string"},
-          "prompt":{"type":"string","description":"Instruction given to the agent each time this task runs"},
+          "prompt":{"type":"string","description":"What the agent does each run"},
           "trigger_type":{"type":"string","enum":["interval","once","cron","manual"]},
           "every_seconds":{"type":"integer","description":"Required when trigger_type=interval"},
-          "at":{"type":"string","description":"ISO-8601 local date-time, e.g. 2026-07-27T12:00:00; required when trigger_type=once"},
-          "cron_expression":{"type":"string","description":"Required when trigger_type=cron. Standard 5-field Unix cron syntax (minute hour day-of-month month day-of-week), e.g. \"0 9 * * *\" for 9am daily. Resolved in the local system timezone."},
-          "mode":{"type":"string","enum":["recurring","goal","watch"]},
-          "url":{"type":"string","description":"Required when mode=watch; on update, the watch's new page"},
+          "at":{"type":"string","description":"ISO-8601 local, e.g. 2026-07-27T12:00:00; for trigger_type=once"},
+          "cron_expression":{"type":"string","description":"Required when trigger_type=cron. 5-field Unix cron (minute hour day-of-month month day-of-week), e.g. \"0 9 * * *\" is 9am daily, local time."},
+          "mode":{"type":"string","enum":["recurring","goal","watch","check"]},
+          "check_type":{"type":"string","enum":["http","command","log"]},
+          "target":{"type":"string","description":"URL, command or log file"},
+          "pattern":{"type":"string","description":"log: regex; http: body substring"},
+          "alert_when":{"type":"string","description":"e.g. > 90. http: latency ms; command: first number; log: matches"},
+          "confirm_runs":{"type":"integer"},"cwd":{"type":"string","description":"dir for the command or a relative log"},
+          "alert_via":{"type":"array","items":{"type":"string"},"description":"hub, desktop, discord, telegram"},
+          "explain":{"type":"boolean"},"runbook":{"type":"string"},
+          "url":{"type":"string","description":"Required for mode=watch; on update, the watch's new page"},
           "stop_condition_type":{"type":"string","enum":["llm_judged","shell_check"],"description":"Required when mode=goal"},
           "shell_command":{"type":"string","description":"Required when stop_condition_type=shell_check"},
           "max_iterations":{"type":"integer","description":"Required when mode=goal"},
-          "tool_grants":{"type":"array","items":{"type":"string"},"description":"Tool names this task may call unattended without confirmation, e.g. fetch_url"},
-          "mcp_servers":{"type":"array","items":{"type":"string"},"description":"MCP servers (accounts) its runs may use, e.g. github-work; if two fit, ask the user now. Omit for all"},
+          "tool_grants":{"type":"array","items":{"type":"string"},"description":"Tools it may call unattended, e.g. fetch_url"},
+          "mcp_servers":{"type":"array","items":{"type":"string"},"description":"MCP servers (accounts) its runs may use, e.g. github-work; if two fit, ask the user. Omit for all"},
           "task_id":{"type":"string","description":"Required for update, pause, resume, remove; optional filter for runs"}
         },"required":["action"]}
     """.trimIndent()
@@ -99,6 +179,7 @@ class ScheduleTaskTool(private val store: TaskStore, private val runLog: RunLog)
 
     override suspend fun execute(argumentsJson: String): String {
         val args = json.decodeFromString(ManageTaskArgs.serializer(), argumentsJson)
+        if (args.everySeconds != null && args.everySeconds <= 0) return "Error: 'every_seconds' must be positive"
         return when (args.action) {
             "create" -> create(args)
             "list" -> list()
@@ -111,9 +192,75 @@ class ScheduleTaskTool(private val store: TaskStore, private val runLog: RunLog)
         }
     }
 
-    private fun create(args: ManageTaskArgs): String {
+    private fun create(args: ManageTaskArgs): String = try { createTask(args) } catch (e: IllegalArgumentException) { "Error: ${e.message}" }
+
+    private fun checkCwd(p: String): String = resolvePath(p, workingDir).also {
+        require(Files.isDirectory(Path.of(it))) { "'cwd' is not an existing directory: ${oneLine(it).take(200)}" }
+    }
+
+    /** A command check made (or turned into one) with no cwd runs in [workingDir], checked like an explicit cwd. */
+    private fun defaultCwd(args: ManageTaskArgs): String? = if (args.checkType == "command") checkCwd(workingDir.toString()) else null
+
+    /** Resolves [p] (`~` = home, relative = against [base]) to an absolute path. */
+    private fun resolvePath(p: String, base: Path): String =
+        base.resolve(if (p == "~" || p.startsWith("~/")) System.getProperty("user.home") + p.drop(1) else p).normalize().toString()
+
+    private fun checkAlertVia(via: List<String>): List<String> {
+        val names = via.map { it.trim().lowercase() }.distinct()
+        require(names.isNotEmpty()) { "'alert_via' is empty" }
+        names.firstOrNull { !alertChannelConfigured(it) }?.let {
+            throw IllegalArgumentException("alert channel '${oneLine(it).take(40)}' isn't set up. $ALERT_SETUP")
+        }
+        return names
+    }
+
+    /** The probe from the args, falling back to [current]'s parts on update. Throws IllegalArgumentException with the model-readable reason. */
+    private fun buildCheck(args: ManageTaskArgs, current: TaskMode.Check?, cwd: String? = null): TaskMode.Check? {
+        val cur = current?.probe
+        val curType = cur?.let(::checkType)
+        val type = args.checkType ?: curType ?: return null
+        // Same type: copy() the current probe so hand-edited fields (maxLatencyMs, lastLines) survive an update.
+        // A new type keeps nothing of the old probe: a log path is not a command, a body substring is not a regex.
+        val keep = type == curType
+        val old = cur?.takeIf { keep }
+        require(old != null || args.target != null) { if (cur == null) "'target' is required for mode=check" else "changing check_type needs a new 'target'" }
+        val target = args.target ?: when (old) { is Probe.Http -> old.url; is Probe.Command -> old.command; is Probe.LogScan -> old.file; null -> null }
+        require(!target.isNullOrBlank()) { "'target' is required for mode=check" }
+        val pattern = args.pattern ?: when (old) { is Probe.LogScan -> old.pattern; is Probe.Http -> old.contains; else -> null }
+        val probe = when (type) {
+            "http" -> {
+                require(target.startsWith("http://") || target.startsWith("https://")) { "'target' must be an http(s) URL" }
+                if (keep) (cur as Probe.Http).copy(url = target, contains = pattern) else Probe.Http(target, contains = pattern)
+            }
+            "command" -> Probe.Command(target)
+            "log" -> {
+                require(!pattern.isNullOrBlank()) { "'pattern' (a regex) is required for check_type=log" }
+                runCatching { Regex(pattern) }.onFailure { throw IllegalArgumentException("invalid regex '${oneLine(pattern).take(80)}': ${oneLine(it.message ?: "")}") }
+                // A relative log path is fixed here, once, against the task's cwd (the run only resolves a hand-edited relative one).
+                val file = resolvePath(target, cwd?.let { Path.of(it) } ?: workingDir)
+                if (keep) (cur as Probe.LogScan).copy(file = file, pattern = pattern) else Probe.LogScan(file, pattern)
+            }
+            else -> throw IllegalArgumentException("'check_type' must be http, command or log")
+        }
+        val whenStr = args.alertWhen
+        val threshold = if (whenStr != null) Threshold.parse(whenStr)
+            ?: throw IllegalArgumentException("invalid alert_when '${oneLine(whenStr).take(40)}'. $THRESHOLD_FORMS")
+        else current?.alertWhen?.takeIf { keep } ?: Threshold(">", 0.0).takeIf { type == "log" }
+        require(type != "http" || whenStr == null || threshold?.op !in setOf("==", "!=")) { HTTP_EQUALITY }
+        val confirm = args.confirmRuns ?: current?.confirmRuns ?: 1
+        require(confirm >= 1) { "'confirm_runs' must be at least 1" }
+        return TaskMode.Check(probe, threshold, confirm, args.explain ?: current?.explain ?: true, args.runbook ?: current?.runbook)
+    }
+
+    private fun createTask(args: ManageTaskArgs): String {
         val name = args.name ?: return "Error: 'name' is required for action=create"
+        if (args.mode != "check" && args.hasCheckFields) return "Error: check_type, target, pattern, alert_when, confirm_runs, cwd, alert_via, explain, runbook are for mode=check only"
+        if (args.mode == "check" && !args.toolGrants.isNullOrEmpty()) return NO_CHECK_GRANTS
+        if (args.mode == "check" && args.mcpServers != null) return NO_CHECK_MCP
+        // A command check with no cwd runs where it was made, so a chat `/schedule run` and the scheduler read the same.
+        val cwd = if (args.mode == "check") args.cwd?.let { checkCwd(it) } ?: defaultCwd(args) else null
         val prompt = args.prompt ?: (if (args.mode == "watch") "Watch ${args.url} for changes" else null)
+            ?: (if (args.mode == "check") "Check ${oneLine(args.target.orEmpty()).take(200)}" else null)
             ?: return "Error: 'prompt' is required for action=create"
         val trigger = when (args.triggerType) {
             "interval" -> args.everySeconds?.let { Trigger.Interval(it) }
@@ -149,24 +296,42 @@ class ScheduleTaskTool(private val store: TaskStore, private val runLog: RunLog)
                 if (!url.startsWith("http://") && !url.startsWith("https://")) return "Error: 'url' must be an http(s) URL"
                 TaskMode.Watch(url)
             }
-            else -> return "Error: 'mode' must be recurring, goal or watch"
+            "check" -> buildCheck(args, null, cwd) ?: return "Error: 'check_type' must be http, command or log"
+            else -> return "Error: 'mode' must be recurring, goal, watch or check"
         }
+        val check = mode as? TaskMode.Check
+        val via = if (check != null) checkAlertVia(args.alertVia ?: defaultAlertVia) else null
         val task = store.add(
             ScheduledTask(
                 name = name,
                 trigger = trigger,
                 mode = mode,
                 prompt = prompt,
-                toolGrants = args.toolGrants.orEmpty().toSet() + listOfNotNull("fetch_url".takeIf { mode is TaskMode.Watch }),
-                mcpServers = args.mcpServers?.toSet()
+                toolGrants = args.toolGrants.orEmpty().toSet() + listOfNotNull("fetch_url".takeIf { mode is TaskMode.Watch },
+                    check?.let { impliedGrant(if (it.probe is Probe.Command) "command" else "http") }),
+                mcpServers = args.mcpServers?.toSet(),
+                cwd = cwd,
+                alertVia = via ?: listOf("hub"),
+                maxTokensPerWindow = if (check != null) DEFAULT_TOKENS_PER_WINDOW else null,
+                maxUsdPerWindow = if (check != null) DEFAULT_USD_PER_WINDOW.takeIf { modelPriced() } else null,
             )
         )
-        return "Created task ${task.id} (${task.name})"
+        return "Created task ${task.id} (${oneLine(task.name)})"
     }
 
-    private fun update(args: ManageTaskArgs): String {
+    private fun update(args: ManageTaskArgs): String = try { updateTask(args) } catch (e: IllegalArgumentException) { "Error: ${e.message}" }
+
+    private fun updateTask(args: ManageTaskArgs): String {
         val id = args.taskId ?: return "Error: 'task_id' is required for action=update"
         val current = store.get(id) ?: return "Error: no task found with id $id"
+        val curCheck = current.mode as? TaskMode.Check
+        if (curCheck == null && args.hasCheckFields) return "Error: check fields can change only a mode=check task"
+        if (args.mode != null && args.mode != modeName(current.mode)) return "Error: an update can't change a task's mode"
+        if (curCheck != null && !args.toolGrants.isNullOrEmpty()) return NO_CHECK_GRANTS
+        if (curCheck != null && args.mcpServers != null) return NO_CHECK_MCP
+        val newCwd = args.cwd?.let { checkCwd(it) } ?: if (curCheck != null && current.cwd == null) defaultCwd(args) else null
+        val newCheck = curCheck?.let { buildCheck(args, it, newCwd ?: current.cwd) }
+        val newVia = args.alertVia?.let { checkAlertVia(it) }
         val newUrl = args.url?.also { url ->
             if (current.mode !is TaskMode.Watch) return "Error: 'url' can change only a watch task"
             if (!url.startsWith("http://") && !url.startsWith("https://")) return "Error: 'url' must be an http(s) URL"
@@ -190,19 +355,25 @@ class ScheduleTaskTool(private val store: TaskStore, private val runLog: RunLog)
             else -> return "Error: 'trigger_type' must be interval, once, cron, or manual"
         }
 
+        fun typeOf(m: TaskMode.Check) = if (m.probe is Probe.Command) "command" else "http"
         val updated = store.update(id) { task ->
+            val grants = (args.toolGrants?.toSet() ?: task.toolGrants).let { g ->
+                if (newCheck != null && typeOf(newCheck) != typeOf(curCheck!!)) g - impliedGrant(typeOf(curCheck)) + impliedGrant(typeOf(newCheck)) else g
+            }
             task.copy(
+                cwd = newCwd ?: task.cwd,
+                alertVia = newVia ?: task.alertVia,
                 name = args.name ?: task.name,
                 prompt = args.prompt ?: task.prompt,
                 trigger = newTrigger ?: task.trigger,
-                toolGrants = (args.toolGrants?.toSet() ?: task.toolGrants) + listOfNotNull("fetch_url".takeIf { newUrl != null }),
-                mode = newUrl?.let { TaskMode.Watch(it) } ?: task.mode,
+                toolGrants = grants + listOfNotNull("fetch_url".takeIf { newUrl != null }),
+                mode = newUrl?.let { TaskMode.Watch(it) } ?: newCheck ?: task.mode,
                 mcpServers = args.mcpServers?.toSet() ?: task.mcpServers,
             )
         }
         // The new page compared with the old one's snapshot would report a bogus change: its first check starts fresh.
         if (updated && newUrl != null && newUrl != (current.mode as TaskMode.Watch).url) {
-            java.nio.file.Files.deleteIfExists(watchSnapshot(runLog, id))
+            Files.deleteIfExists(watchSnapshot(runLog, id))
         }
         return if (updated) "Updated $id" else "Error: no task found with id $id"
     }
@@ -219,8 +390,9 @@ class ScheduleTaskTool(private val store: TaskStore, private val runLog: RunLog)
         if (tasks.isEmpty()) return "No scheduled tasks."
         return tasks.joinToString("\n") {
             val state = if (it.enabled) "enabled" else it.pausedReason?.let { r -> "paused after repeated failures ($r)" } ?: "paused"
-            "${it.id}  $state  ${it.name}  " +
-                "(${it.mode::class.simpleName}, ${renderTrigger(it.trigger)})"
+            "${it.id}  $state  ${oneLine(it.name)}  " +
+                "(${it.mode::class.simpleName}, ${renderTrigger(it.trigger)})" +
+                (checkStatus(it, runLog.forTask(it.id))?.let { st -> "  [${st.label()}]" } ?: "")
         }
     }
 

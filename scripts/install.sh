@@ -29,7 +29,8 @@ fi
 echo "Building sophi-cli..."
 mvn -pl sophi-cli -am package -DskipTests -q
 
-jar_path="$repo_root/sophi-cli/target/sophi-cli-1.0.0-SNAPSHOT.jar"
+# ponytail: hard-coded version, bumped at each release; derive it from the pom if that keeps biting.
+jar_path="$repo_root/sophi-cli/target/sophi-cli-1.3.0-SNAPSHOT.jar"
 if [ ! -f "$jar_path" ]; then
     echo "Error: expected jar not found at $jar_path" >&2
     exit 1
@@ -39,6 +40,8 @@ install_dir="$HOME/.local/bin"
 mkdir -p "$install_dir"
 cat > "$install_dir/sophi" <<EOF
 #!/bin/bash
+# Absolute by construction: install_dir comes from $HOME, so no relative or symlinked invocation matters.
+export SOPHI_LAUNCHER="$install_dir/sophi"
 exec java -jar "$jar_path" "\$@"
 EOF
 chmod +x "$install_dir/sophi"

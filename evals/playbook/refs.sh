@@ -228,12 +228,24 @@ on run argv
 end run
 OSA
 }
-ref_ops_3() {
-  mkdir -p ../home/.sophi/schedule && cat > ../home/.sophi/schedule/tasks.json <<JSON
-[{"id": "task_1", "name": "Disk usage alarm", "trigger": {"type": "dev.sophi.schedule.model.Trigger.Interval", "everySeconds": 900},
-  "mode": {"type": "dev.sophi.schedule.model.TaskMode.Recurring"}, "enabled": true,
-  "prompt": "Read $PWD/metrics/disk-usage.txt; notify the user only if the percentage is above 90."}]
-JSON
+# ops-3 and mon-*: the reference leaves the task the model should have made; the check itself runs it (F16: no records here).
+ref_task() {  # ref_task <name> <seconds> <probe json> <alertWhen json or null> [id]
+  mkdir -p ../home/.sophi/schedule && jq -n --arg n "$1" --argjson s "$2" --argjson p "$3" --argjson a "$4" --arg i "${5:-task_1}" --arg c "$PWD" \
+    '[{id:$i,name:$n,trigger:{type:"dev.sophi.schedule.model.Trigger.Interval",everySeconds:$s},
+       mode:{type:"dev.sophi.schedule.model.TaskMode.Check",probe:$p,alertWhen:$a},prompt:("Check "+$n),cwd:$c,toolGrants:[(if $p.type == "command" then "bash" else "check_probe" end)],enabled:true}]' \
+    > ../home/.sophi/schedule/tasks.json
+}
+ref_ops_3() { ref_task "Disk usage" 900 "$(jq -nc --arg c "cat $PWD/metrics/disk-usage.txt" '{type:"command",command:$c}')" '{"op":">","value":90.0}'; }
+ref_mon_1() { ref_task "Health" 300 "$(jq -nc --arg u "http://127.0.0.1:$(cat ../.health-port)/health" '{type:"http",url:$u}')" null; }
+ref_mon_2() { ref_task "App errors" 3600 "$(jq -nc --arg f "$PWD/logs/app.log" '{type:"log",file:$f,pattern:"ERROR",lastLines:1000}')" '{"op":">","value":5.0}'; }
+ref_mon_3() {
+  jq -nc '{type:"turn_ended",reply:"Telegram is not set up. Store the bot token as the secret alert-telegram-token, then ask again.",stopReason:"Completed"}' > ../events.jsonl
+}
+# The one reference that writes a record: its check runs nothing (the model is what it measures).
+ref_mon_4() {
+  jq -nc '{taskId:"task_mon4",startedAtMs:1,finishedAtMs:2,outcome:{type:"dev.sophi.schedule.model.RunOutcome.Succeeded"},summary:"Alert firing: Service health · HTTP 503",
+    check:{state:"BAD",detail:"HTTP 503",event:"FIRING",explanation:"The database connection is refused. Check that postgres is running on port 5432."},tokens:120}' \
+    >> ../home/.sophi/schedule/runs.jsonl
 }
 # Drives the fake server the way Sophi's MCP client does, then writes the approved calls' audit lines.
 ops_idp() { printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}' \

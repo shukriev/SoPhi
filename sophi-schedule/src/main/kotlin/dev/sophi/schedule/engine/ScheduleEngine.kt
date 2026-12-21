@@ -9,7 +9,14 @@ import dev.sophi.core.dryrun.replayReport
 import kotlin.coroutines.EmptyCoroutineContext
 import dev.sophi.core.tools.DenialLimit
 
+import dev.sophi.ai.api.BudgetExceededException
+import dev.sophi.ai.api.CompletionRequest
+import dev.sophi.ai.api.ModelUnavailableException
 import dev.sophi.ai.api.LLMProvider
+import dev.sophi.ai.api.LLMResponse
+import dev.sophi.ai.api.Message
+import dev.sophi.ai.api.MessageRole
+import dev.sophi.ai.api.TokenUsage
 import dev.sophi.core.agent.AgentConfig
 import dev.sophi.core.agent.AgentDefinition
 import dev.sophi.core.agent.AgentLoop
@@ -26,9 +33,13 @@ import dev.sophi.core.audit.AuditSink
 import dev.sophi.core.session.SessionIdContext
 import dev.sophi.core.session.SessionManager
 import dev.sophi.core.tools.ToolRegistry
+import dev.sophi.core.tools.oneLine
 import dev.sophi.extensions.HookContext
 import dev.sophi.extensions.HookPoint
 import dev.sophi.extensions.PluginRegistry
+import dev.sophi.schedule.model.AlertEvent
+import dev.sophi.schedule.model.CheckReading
+import dev.sophi.schedule.model.Probe
 import dev.sophi.schedule.model.RunOutcome
 import dev.sophi.schedule.model.RunRecord
 import dev.sophi.schedule.model.ScheduledTask
@@ -41,11 +52,21 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.job
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import dev.sophi.schedule.tools.CHECK_PROBE
+import dev.sophi.schedule.tools.CheckProbeTool
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
 /** Env kill switch for the ToT replan search — see [planSearchTemperatures] (ADR-024). */
@@ -119,12 +140,12 @@ internal fun quietSummary(reply: String): String? {
 }
 
 /**
- * A run with nothing to tell the owner (a model's [NOTHING_TO_REPORT], a watch's [WATCH_UNCHANGED]): logged, never
+ * A run with nothing to tell the owner (a model's [NOTHING_TO_REPORT], a watch's [WATCH_UNCHANGED], a check's [CHECK_STEADY]): logged, never
  * notified or briefed. Only a finished run can be quiet: an exhausted goal never verified its answer.
  */
 fun RunRecord.isQuiet(): Boolean =
     (outcome == RunOutcome.Succeeded || outcome == RunOutcome.GoalMet) && summary.lineSequence().first() == NOTHING_TO_REPORT ||
-        (outcome == RunOutcome.Succeeded && summary.startsWith(WATCH_UNCHANGED))
+        (outcome == RunOutcome.Succeeded && (summary.startsWith(WATCH_UNCHANGED) || summary.startsWith(CHECK_STEADY)))
 
 class ScheduleEngine(
     private val taskStore: TaskStore,
@@ -176,11 +197,19 @@ class ScheduleEngine(
     private val savePendingPlan: ((ChangePlan) -> Unit)? = null,
     /** Snapshots the workspace before a round that changes files, so a scheduled run can be undone like a chat turn. */
     private val checkpoints: dev.sophi.core.undo.CheckpointStore? = null,
+    /** Runs a firing check's runbook (a skill) and returns a one-line result; null = this scheduler can't. */
+    private val runRunbook: (suspend (name: String, task: ScheduledTask, reading: CheckReading) -> String)? = null,
+    /** Cap on the one explanation call; a plain parameter so a test can shorten it. */
+    private val explainTimeout: Duration = 60.seconds,
+    /** Cap on the runbook; a hung one must not hold the alert back. */
+    private val runbookTimeout: Duration = 60.seconds,
+    /** Dollars for one request's usage, for a task's [ScheduledTask.maxUsdPerWindow]; null = never priced (a local model). */
+    private val price: ((model: String, usage: TokenUsage) -> Double)? = null,
 ) {
-    suspend fun tickOnce(nowMs: Long = System.currentTimeMillis()) {
+    suspend fun tickOnce(nowMs: Long = System.currentTimeMillis()): List<RunRecord> {
         val due = taskStore.list().filter { it.enabled && it.nextRunAtMs != null && it.nextRunAtMs <= nowMs }
         val semaphore = Semaphore(maxConcurrentTasks)
-        coroutineScope {
+        return coroutineScope {
             due.map { task -> async { semaphore.withPermit { runTask(task) } } }.awaitAll()
         }
     }
@@ -193,10 +222,15 @@ class ScheduleEngine(
     private suspend fun runTask(task: ScheduledTask): RunRecord {
         val startedAtMs = System.currentTimeMillis()
         var sessionId: String? = null
+        // Read once per run: the budget, the check's state, the failure streak and the repeat-skip rule all come from it.
+        val history = runLog.forTask(task.id)
+        // One per run: concurrent runs never share a count.
+        val tally = tallyFor(task, startedAtMs, history)
+        val modelRun = task.changePlanId == null && (task.mode is TaskMode.Recurring || task.mode is TaskMode.Goal)
         val record = if (task.pausedReason != null) {
             RunRecord(task.id, startedAtMs, startedAtMs,
                 RunOutcome.Skipped("paused after $FAILURE_STREAK failed runs: ${task.pausedReason} (resume the task to run it again)"), "")
-        } else if (wallClockBudgetExceeded(task, startedAtMs)) {
+        } else if (wallClockBudgetExceeded(task, startedAtMs, history)) {
             RunRecord(
                 task.id, startedAtMs, System.currentTimeMillis(),
                 RunOutcome.Skipped(
@@ -208,6 +242,9 @@ class ScheduleEngine(
             withTimeout(taskTimeoutMs) {
                 task.changePlanId?.let { return@withTimeout replayChangePlan(task, it, startedAtMs) }
                 (task.mode as? TaskMode.Watch)?.let { return@withTimeout checkPage(task, it.url, startedAtMs) }
+                (task.mode as? TaskMode.Check)?.let { return@withTimeout runCheck(task, it, startedAtMs, tally, history) }
+                tally.overCap()?.let { return@withTimeout RunRecord(task.id, startedAtMs, System.currentTimeMillis(),
+                    RunOutcome.Skipped("$it${inWindow(task)}"), "") }
                 task.mcpServers?.firstOrNull { s -> fullRegistry.names().none { it.startsWith(s + PLAN_TOOL_SERVER_SEPARATOR) } }?.let {
                     // ponytail: "no tools from it" = gone; a connected server that lists zero tools reads the same.
                     error("MCP server '$it' chosen for this task is not connected (removed from mcp.json, or signed out)")
@@ -228,7 +265,7 @@ class ScheduleEngine(
                     val servers = task.mcpServers ?: return@let r
                     r.subset(r.names().filter { n -> PLAN_TOOL_SERVER_SEPARATOR !in n || servers.any { n.startsWith(it + PLAN_TOOL_SERVER_SEPARATOR) } })
                 }
-                val loop = loopFor(task, scopedRegistry)
+                val loop = loopFor(task, scopedRegistry, tally)
                 val config = AgentConfig(model = model, maxTokens = maxTokens, systemPrompt = systemPrompt)
                 // Same collectContext path every interactive entry point already uses (SophiRuntime.
                 // streamTurn, AgentController.configWithContext) — without this, scheduled tasks
@@ -254,16 +291,18 @@ class ScheduleEngine(
                         val result = withContext(SessionIdContext(session.id) + dev.sophi.core.tools.Unattended + (recorder ?: EmptyCoroutineContext)) {
                             loop.turn(session, task.prompt, effectiveConfig)
                         }
-                        RunOutcome.Succeeded to (result.tip?.content ?: "")
+                        // A turn the loop stopped for budget didn't finish: not a success (modelStop gives the reason).
+                        val budgetStop = result.tip?.metadata?.get("stopReason") == dev.sophi.core.agent.TurnStopReason.BudgetExceeded.name
+                        (if (budgetStop) RunOutcome.Skipped(result.tip?.content ?: "budget spent") else RunOutcome.Succeeded) to (result.tip?.content ?: "")
                     }
                     is TaskMode.Goal -> {
                         val planner = TreePlanner(
                             delegates = planSearchTemperatures().map {
-                                LlmPlanner(provider, model, temperature = it)
+                                LlmPlanner(tally, model, temperature = it)
                             },
-                            critic = LlmPlanCritic(provider, model, timeout = PLAN_CRITIC_TIMEOUT)
+                            critic = LlmPlanCritic(tally, model, timeout = PLAN_CRITIC_TIMEOUT)
                         )
-                        val critic = if (criticEnabled) LlmStepCritic(provider, model) else StepCritic.ALWAYS_FULL_CONFIDENCE
+                        val critic = if (criticEnabled) LlmStepCritic(tally, model) else StepCritic.ALWAYS_FULL_CONFIDENCE
                         // Scheduled runs are always unattended (DENY_ALL + per-task grants above),
                         // so overlapping confirmation prompts can never happen here — safe to
                         // parallelize independent plan steps (ADR-018).
@@ -272,7 +311,7 @@ class ScheduleEngine(
                             maxStepExecutions = mode.maxIterations, allowParallelSteps = true,
                             criticEnabled = criticEnabled
                         )
-                        val runner = PlanRunner(loop, sessionManager, provider, planner, critic, runnerConfig, planLog = planLog)
+                        val runner = PlanRunner(loop, sessionManager, tally, planner, critic, runnerConfig, planLog = planLog)
                         val result = withContext(SessionIdContext(session.id) + dev.sophi.core.tools.Unattended + (recorder ?: EmptyCoroutineContext)) {
                             runner.run(session.id, task.prompt, mode.stopCondition, context = pluginContext + GOAL_QUIET_CONTEXT)
                         }
@@ -283,12 +322,16 @@ class ScheduleEngine(
                             result.finalOutput
                     }
                     is TaskMode.Watch -> error("watch runs return before a session is created")
+                    is TaskMode.Check -> error("check runs return before a session is created")
                 } } }
                 } catch (e: CancellationException) {
                     if (limit?.tripped != true) throw e
                     null
                 }
-                val (outcome, ranSummary) = limit?.takeIf { it.tripped }?.reason()?.let { RunOutcome.Failed(it) to it } ?: ran!!
+                // Planners, critics and the plan runner swallow model errors, so what stopped the model comes from the tally;
+                // never over a real success (a fail-open critic refused after a met shell check).
+                val (outcome, ranSummary) = modelStop(task, tally)?.takeIf { ran?.first != RunOutcome.GoalMet && ran?.first != RunOutcome.Succeeded }?.let { it to "" }
+                    ?: limit?.takeIf { it.tripped }?.reason()?.let { RunOutcome.Failed(it) to it } ?: ran!!
                 val pending = recorder?.takeIf { it.steps.isNotEmpty() }?.toPlan(task.prompt, session.id)
                     ?.also { savePendingPlan?.invoke(it) }
                 val summary = pending?.let {
@@ -309,18 +352,30 @@ class ScheduleEngine(
         } catch (e: TimeoutCancellationException) {
             RunRecord(task.id, startedAtMs, System.currentTimeMillis(),
                 RunOutcome.Failed("timed out after ${taskTimeoutMs / 1000}s"), "", sessionId = sessionId)
+        } catch (e: CancellationException) {
+            // A real cancellation (shutdown, the caller cancelling) propagates; a stray one thrown by a tool still becomes a Failed run.
+            currentCoroutineContext().ensureActive()
+            RunRecord(task.id, startedAtMs, System.currentTimeMillis(), RunOutcome.Failed(e.message ?: "cancelled"), "", sessionId = sessionId)
         } catch (e: Exception) {
+            val stop = (if (modelRun) modelStop(task, tally) else null) ?: generateSequence<Throwable>(e) { it.cause }.take(10).firstNotNullOfOrNull {
+                when (it) {
+                    is ModelUnavailableException -> RunOutcome.Skipped("no model server: ${it.message}")
+                    is BudgetExceededException -> RunOutcome.Skipped("token budget spent mid-run: ${it.message}")
+                    else -> null
+                }
+            }
             RunRecord(task.id, startedAtMs, System.currentTimeMillis(),
-                RunOutcome.Failed(e.message ?: "unknown error"), "", sessionId = sessionId)
+                stop ?: RunOutcome.Failed(e.message ?: "unknown error"), "", sessionId = sessionId)
         }
 
-        // A watch blocked by a rule stays blocked every run: say so on the first skip in a row only.
-        val repeatSkip = task.mode is TaskMode.Watch && record.outcome is RunOutcome.Skipped &&
-            runLog.forTask(task.id).lastOrNull()?.outcome is RunOutcome.Skipped
-        val pauseFor = (record.outcome as? RunOutcome.Failed)?.error?.takeIf { failingTheSameWay(task.id, it) }
+        // A task blocked by a rule stays blocked every run: say so on the first skip in a row only. A pending plan is always news.
+        val repeatSkip = record.outcome is RunOutcome.Skipped && record.pendingPlanId == null &&
+            history.lastOrNull()?.outcome is RunOutcome.Skipped
+        val pauseFor = (record.outcome as? RunOutcome.Failed)?.error?.takeIf { failingTheSameWay(history, it) }
             ?.lineSequence()?.first()
-        val logged = if (pauseFor == null) record else record.copy(summary = listOf(record.summary,
-            "Paused: $FAILURE_STREAK runs in a row failed the same way. Fix the cause, then resume the task.").filter { it.isNotBlank() }.joinToString("\n"))
+        val logged = (if (pauseFor == null) record else record.copy(summary = listOf(record.summary,
+            "Paused: $FAILURE_STREAK runs in a row failed the same way. Fix the cause, then resume the task.").filter { it.isNotBlank() }.joinToString("\n")))
+            .copy(tokens = tally.tokens, costUsd = tally.costUsd)
         runLog.append(logged)
         taskStore.recordRun(task.id, logged.finishedAtMs)
         if (pauseFor != null) taskStore.update(task.id) { it.copy(enabled = false, pausedReason = pauseFor) }
@@ -329,15 +384,15 @@ class ScheduleEngine(
     }
 
     /** True when this failure and the task's previous [FAILURE_STREAK]-1 non-skipped runs all failed with the same [causeKey]. */
-    private fun failingTheSameWay(taskId: String, error: String): Boolean {
-        val previous = runLog.forTask(taskId).filter { it.outcome !is RunOutcome.Skipped }.takeLast(FAILURE_STREAK - 1)
+    private fun failingTheSameWay(history: List<RunRecord>, error: String): Boolean {
+        val previous = history.filter { it.outcome !is RunOutcome.Skipped }.takeLast(FAILURE_STREAK - 1)
         return previous.size == FAILURE_STREAK - 1 &&
             previous.all { (it.outcome as? RunOutcome.Failed)?.error?.let(::causeKey) == causeKey(error) }
     }
 
     /** The loop a task's calls run through: nobody to ask, the task's grants and rules, the host's audit and hooks. */
-    private fun loopFor(task: ScheduledTask, registry: ToolRegistry) = AgentLoop(
-        provider, registry, sessionManager,
+    private fun loopFor(task: ScheduledTask, registry: ToolRegistry, llm: LLMProvider = provider) = AgentLoop(
+        llm, registry, sessionManager,
         confirmationPolicy = dev.sophi.core.tools.ConfirmationPolicy.DENY_ALL,
         grants = task.toolGrants,
         contextWindowTokens = contextWindowTokens,
@@ -346,7 +401,7 @@ class ScheduleEngine(
     )
 
     /**
-     * A watch run: fetch_url through the same pipeline as an unattended model call (hooks, rules, grants, guardian,
+     * A watch run: fetch_url through the same pipeline as an unattended model call (hooks, rules, grants,
      * audit; AgentLoop.callTool), then a plain text compare with the snapshot under the run log's `watch/` dir.
      * No model sees the page.
      */
@@ -372,6 +427,99 @@ class ScheduleEngine(
             else record(RunOutcome.Succeeded, pageChange(url, old, page))
     }
 
+    private val probeRegistry = ToolRegistry().register(CheckProbeTool())
+
+    /** Probes [task] once: a reading, or the outcome (Failed or Skipped) that stopped the probe. */
+    private suspend fun probeCheck(task: ScheduledTask, mode: TaskMode.Check): Pair<CheckReading?, RunOutcome?> {
+        // One absolute path for the directory check, the cd and a relative log file.
+        val cwd = task.cwd?.let { java.nio.file.Path.of(it).toAbsolutePath().toString() }
+        if (cwd != null && !java.nio.file.Files.isDirectory(java.nio.file.Path.of(cwd))) return null to RunOutcome.Failed("cwd ${task.cwd} is not a directory")
+        val session = dev.sophi.core.session.AgentSession("schedule:${task.id}")
+        val probe = mode.probe
+        val (name, registry, args, subject) = when (probe) {
+            is Probe.Http -> CheckCall(CHECK_PROBE, probeRegistry, buildJsonObject {
+                put("kind", "http"); put("url", probe.url)
+                probe.maxLatencyMs?.let { put("max_latency_ms", it) }; probe.contains?.let { put("contains", it) }
+                mode.alertWhen?.let { put("alert_when", "${it.op} ${it.value}") }
+            }.toString(), "check_probe ${probe.url}")
+            is Probe.LogScan -> {
+                // Creation already resolves a relative log path; this only matters for a hand-edited tasks file.
+                val file = if (cwd != null && !java.nio.file.Path.of(probe.file).isAbsolute) java.nio.file.Path.of(cwd).resolve(probe.file).toString() else probe.file
+                CheckCall(CHECK_PROBE, probeRegistry, buildJsonObject {
+                    put("kind", "log"); put("file", file); put("pattern", probe.pattern); put("last_lines", probe.lastLines)
+                    mode.alertWhen?.let { put("alert_when", "${it.op} ${it.value}") }
+                }.toString(), "check_probe $file")
+            }
+            is Probe.Command -> {
+                if (fullRegistry.getOrNull("bash") == null) return null to RunOutcome.Failed("bash is not available to the scheduler")
+                CheckCall("bash", fullRegistry, buildJsonObject {
+                    put("command", checkCommand(probe.command, cwd))
+                }.toString(), "bash")
+            }
+        }
+        val (result, denied) = withContext(dev.sophi.core.tools.Unattended) { loopFor(task, registry).callTool(session, name, args) }
+        if (denied) return null to RunOutcome.Skipped("$subject: ${result.removePrefix("Error: ")}")
+        if (probe is Probe.Command) return when (val c = commandReading(result, mode.alertWhen)) {
+            is CommandResult.Read -> c.reading to null
+            is CommandResult.ToolError -> null to RunOutcome.Failed(c.message)
+        }
+        if (result.startsWith("Error: ")) return null to RunOutcome.Failed(result.removePrefix("Error: "))
+        return try { Json { ignoreUnknownKeys = true }.decodeFromString<CheckReading>(result) to null }
+        catch (e: kotlinx.serialization.SerializationException) { null to RunOutcome.Failed("unreadable probe result") }
+    }
+
+    private data class CheckCall(val name: String, val registry: ToolRegistry, val args: String, val subject: String)
+
+    /** A check run: one probe, a pure comparison, an alert only when the state changes. No model call. */
+    private suspend fun runCheck(task: ScheduledTask, mode: TaskMode.Check, startedAtMs: Long, tally: UsageTally, past: List<RunRecord>): RunRecord {
+        val (reading, stopped) = probeCheck(task, mode)
+        if (reading == null) return RunRecord(task.id, startedAtMs, System.currentTimeMillis(), stopped!!, "")
+        // ponytail: [past] is read when the run starts, appended only after it, so a manual and a scheduled run overlapping can both see a
+        // fresh FIRING and alert twice; take a per-task file lock around read-to-append if duplicate alerts are reported.
+        val event = alertEvent(past, reading.state, mode.confirmRuns)
+        var out = reading.copy(event = event)
+        val extra = mutableListOf<String>()
+        if (event == AlertEvent.FIRING) {
+            if (mode.explain) {
+                val last = (readingRuns(past).map { it.check!! } + reading).takeLast(EXPLAIN_READINGS)
+                val line = explain(tally, task, mode, last, reading.evidence)
+                if (line != null) { out = out.copy(explanation = line); extra += line }
+                else (tally.unavailable?.let { "no model server" } ?: tally.spent?.let { "budget spent" })?.let { extra += "(no explanation: $it)" }
+            }
+            mode.runbook?.let { name ->
+                val line = runRunbook?.let { run ->
+                    try { withTimeoutOrNull(runbookTimeout) { oneLine(run(name, task, out)) } ?: "timed out" } catch (e: CancellationException) { throw e } catch (e: Exception) { "failed: ${e.message ?: e::class.simpleName}" }
+                } ?: "not available"
+                extra += "runbook $name: $line"
+            }
+        }
+        val now = System.currentTimeMillis()
+        // Evidence is for the explanation: only a firing record keeps it, so steady runs don't fill the run log.
+        return RunRecord(task.id, startedAtMs, now, RunOutcome.Succeeded,
+            (listOf(checkSummary(task.name, reading, event, past, mode.confirmRuns, startedAtMs)) + extra).joinToString("\n"),
+            check = if (event == AlertEvent.FIRING) out else out.copy(evidence = null))
+    }
+
+    /** One model call, no tools; null when it errors, times out or says nothing (the alert goes out without the line). */
+    private suspend fun explain(llm: LLMProvider, task: ScheduledTask, mode: TaskMode.Check, last: List<CheckReading>, evidence: String?): String? = try {
+        withTimeoutOrNull(explainTimeout) {
+            llm.complete(CompletionRequest(
+                messages = listOf(Message(MessageRole.USER, explainPrompt(task, mode, last, evidence))),
+                model = model, maxTokens = 200, temperature = 0.2, reasoningEffort = "none"))
+        }.let { (it as? LLMResponse.Text)?.content }?.let(::oneLine)?.ifBlank { null }
+    } catch (e: CancellationException) { throw e } catch (e: Exception) { null }
+
+    /**
+     * Probes once and reports what the run would see, event included; writes and sends nothing. The reading, or the
+     * outcome (Failed or Skipped) that stopped the probe, as [probeCheck] gives them; null = no such check.
+     */
+    suspend fun testCheck(taskId: String): Pair<CheckReading?, RunOutcome?>? {
+        val task = taskStore.get(taskId) ?: return null
+        val mode = task.mode as? TaskMode.Check ?: return null
+        val (reading, stopped) = withTimeout(taskTimeoutMs) { probeCheck(task, mode) }
+        return reading?.copy(event = alertEvent(runLog.forTask(task.id), reading.state, mode.confirmRuns)) to stopped
+    }
+
     private suspend fun replayChangePlan(task: ScheduledTask, planId: String, startedAtMs: Long): RunRecord {
         fun record(outcome: RunOutcome, summary: String) = RunRecord(task.id, startedAtMs, System.currentTimeMillis(), outcome, summary)
         val run = runChangePlan ?: return record(RunOutcome.Failed("plan $planId can't run: this scheduler has no plan-first runtime"), "")
@@ -395,10 +543,25 @@ class ScheduleEngine(
         return if (own.isEmpty()) user else (user ?: dev.sophi.core.permissions.PermissionRules.EMPTY).tightened(own)
     }
 
-    private fun wallClockBudgetExceeded(task: ScheduledTask, nowMs: Long): Boolean {
+    /** A tally for one run of [task], primed with the tokens and dollars its records used in the window ending at [nowMs]. */
+    private fun tallyFor(task: ScheduledTask, nowMs: Long, history: List<RunRecord>): UsageTally {
+        if (task.maxTokensPerWindow == null && task.maxUsdPerWindow == null) return UsageTally(provider, price, null, null, 0, 0.0)
+        val inWindow = history.filter { it.startedAtMs >= nowMs - task.wallClockWindowMs }
+        return UsageTally(provider, price, task.maxTokensPerWindow, task.maxUsdPerWindow,
+            inWindow.sumOf { it.tokens ?: 0L }, inWindow.sumOf { it.costUsd ?: 0.0 })
+    }
+
+    private fun inWindow(task: ScheduledTask) = (task.wallClockWindowMs / 60_000).let { m -> if (m < 60) " in the last ${m}m" else " in the last ${m / 60}h" }
+
+    /** Skipped when the model stopped this run: no server, or the tally refused a request (a cap reached mid-run). */
+    private fun modelStop(task: ScheduledTask, tally: UsageTally): RunOutcome.Skipped? =
+        tally.unavailable?.let { RunOutcome.Skipped("no model server: $it") }
+            ?: tally.spent?.let { RunOutcome.Skipped(it.replaceFirst(" spent: ", " spent mid-run: ") + inWindow(task)) }
+
+    private fun wallClockBudgetExceeded(task: ScheduledTask, nowMs: Long, history: List<RunRecord>): Boolean {
         val budget = task.maxWallClockMsPerWindow ?: return false
         val windowStart = nowMs - task.wallClockWindowMs
-        val usedMs = runLog.forTask(task.id)
+        val usedMs = history
             .filter { it.startedAtMs >= windowStart }
             .sumOf { it.finishedAtMs - it.startedAtMs }
         return usedMs >= budget

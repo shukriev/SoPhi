@@ -42,7 +42,9 @@ import dev.sophi.memory.MemoryPlugin
 import dev.sophi.mcp.McpClientManager
 import dev.sophi.mcp.config.McpServerConfig
 import dev.sophi.schedule.engine.ScheduleEngine
+import dev.sophi.schedule.model.CheckReading
 import dev.sophi.schedule.model.Proposal
+import dev.sophi.schedule.notify.AlertRouter
 import dev.sophi.schedule.notify.Notifier
 import dev.sophi.schedule.store.ProposalStore
 import dev.sophi.schedule.store.RunLog
@@ -483,6 +485,10 @@ public class SophiRuntime @InternalSophiApi internal constructor(
     /** Secret values masked, for showing plan arguments. */
     public fun maskSecrets(text: String): String = mcpClientManager?.mask?.mask(text) ?: text
 
+    /** The mask [maskSecrets] uses: a host that reads a secret itself (an alert webhook) adds it here. Null without MCP wiring. */
+    @InternalSophiApi
+    public val secretMask: dev.sophi.core.credentials.SecretMask? get() = mcpClientManager?.mask
+
     private fun notePlanOutcome(plan: ChangePlan, live: AgentSession?) {
         runCatching {
             val session = live ?: sessionManager.load(plan.sessionId)
@@ -555,6 +561,22 @@ public class SophiRuntime @InternalSophiApi internal constructor(
             .forEach { toolRegistry.unregister(it) }
     }
 
+    /** The 7-parameter form, kept for binary compatibility. */
+    @Deprecated(
+        "Use the overload with alertChannels and runRunbook",
+        ReplaceWith("scheduleEngine(taskStore, runLog, notifier, maxConcurrentTasks, taskTimeoutMs, maxTokens, plansDir)"),
+        level = DeprecationLevel.HIDDEN,
+    )
+    public fun scheduleEngine(
+        taskStore: TaskStore,
+        runLog: RunLog,
+        notifier: Notifier,
+        maxConcurrentTasks: Int = 4,
+        taskTimeoutMs: Long = 300_000,
+        maxTokens: Int = 4096,
+        plansDir: Path? = null
+    ): ScheduleEngine = scheduleEngine(taskStore, runLog, notifier, maxConcurrentTasks, taskTimeoutMs, maxTokens, plansDir, emptyMap(), null)
+
     public fun scheduleEngine(
         taskStore: TaskStore,
         runLog: RunLog,
@@ -566,7 +588,13 @@ public class SophiRuntime @InternalSophiApi internal constructor(
          *  mirrors goalDecomposition(plansDir)'s own parameter. Pass the same directory as
          *  goalDecomposition(...) if you want both the chat and scheduled paths' plans in one
          *  PlanLog. */
-        plansDir: Path? = null
+        plansDir: Path? = null,
+        /** Alert channels by name (`discord`, `telegram`, `hub`, …); a check's `alertVia` picks among them and [notifier] is the fallback. Empty = [notifier] gets every alert. */
+        alertChannels: Map<String, Notifier> = emptyMap(),
+        /** Runs a firing check's runbook; null = none. Must be cancellable (suspending or runInterruptible), or the engine's runbook timeout can't stop it. */
+        runRunbook: (suspend (String, ScheduledTask, CheckReading) -> String)? = null,
+        /** Hears each failed alert send (one line, no secret); null = stderr. Used only with [alertChannels]. */
+        onAlertError: ((String) -> Unit)? = null,
     ): ScheduleEngine {
         val p = requireNotNull(provider) {
             "provider was not set on this SophiRuntime — build it via RuntimeBuilder"
@@ -580,7 +608,8 @@ public class SophiRuntime @InternalSophiApi internal constructor(
             provider = p,
             fullRegistry = toolRegistry,
             sessionManager = sessionManager,
-            notifier = notifier,
+            notifier = if (alertChannels.isEmpty()) notifier
+                else onAlertError?.let { AlertRouter(alertChannels, fallback = notifier, onError = it) } ?: AlertRouter(alertChannels, fallback = notifier),
             model = config.model,
             contextWindowTokens = contextWindowTokens,
             agentDefinitions = agentDefinitions,
@@ -599,6 +628,8 @@ public class SophiRuntime @InternalSophiApi internal constructor(
                 { plan -> settings.store.save(plan); auditPlan(plan, "plan.create", """{"plan":"${plan.id}","steps":${plan.steps.size}}""") }
             },
             checkpoints = checkpointStore,
+            runRunbook = runRunbook,
+            price = { m, u -> costMeter.costOf(metered?.billedAs(m) ?: m, u) },
         )
     }
 }

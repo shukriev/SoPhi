@@ -1,21 +1,63 @@
 package dev.sophi.cli
 
 import com.github.ajalt.clikt.core.CliktCommand
+import com.github.ajalt.clikt.core.ProgramResult
+import com.github.ajalt.clikt.parameters.groups.OptionGroup
 import com.github.ajalt.clikt.parameters.groups.provideDelegate
 import com.github.ajalt.clikt.parameters.options.default
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.int
 import com.github.ajalt.clikt.parameters.types.long
+import dev.sophi.schedule.engine.ScheduleEngine
+import dev.sophi.schedule.notify.CrossPlatformNotifier
+import dev.sophi.schedule.notify.Notifier
 import dev.sophi.schedule.store.TaskStore
+import dev.sophi.sdk.SCHEDULER_LOG
 import kotlinx.coroutines.runBlocking
 import java.nio.file.Path
 
-class ScheduleRunDueCommand : CliktCommand(
+class ScheduleRunDueCommand(
+    /** The alert channels for these saved settings (tests swap in their own). */
+    private val alerts: (Map<String, String>) -> Map<String, Notifier> = { alertNotifiers(it, alertCredentialStore()) },
+    /** Where an alert goes when no channel took it. */
+    private val alertFallback: Notifier = CrossPlatformNotifier(),
+    private val settingsFile: Path = DEFAULT_SETTINGS_FILE,
+) : CliktCommand(
     name = "run-due",
     help = "Run any scheduled/goal tasks that are currently due, then exit. Intended to be invoked by launchd/cron."
 ) {
     private val provider by ProviderOptions()
-    private val scheduleDirStr: String by option("--schedule-dir")
+    private val options by ScheduleRunOptions()
+
+    override fun run() = runBlocking {
+        // stderr is the scheduler log (launchd's StandardErrorPath, cron's 2>&1): every line here is timestamped,
+        // and every run ends with a tick line, so `sophi doctor` sees when the problems stopped.
+        val report = TickReport()
+        try {
+            // In place, not replaced: launchd's (or cron's `>>`) handle on the log is this process's own stderr.
+            dev.sophi.schedule.store.trimToTail(defaultScheduleDir().resolve(SCHEDULER_LOG), 1_000_000)
+            // launchd calls this every minute: only probe for a model server when a task is actually due.
+            val now = System.currentTimeMillis()
+            val due = TaskStore(Path.of(options.scheduleDirStr).resolve("tasks.json")).list()
+                .any { it.enabled && (it.nextRunAtMs ?: Long.MAX_VALUE) <= now }
+            if (!due) return@runBlocking report.tick(emptyList())
+            val settings = CliSettingsStore(settingsFile, onWarning = report::warn)
+            val saved = settings.saved()
+            val workdir = scheduleWorkdir(saved, daemon = false)!!
+            // Resolution's warnings are standing facts (printed, not counted); no model server is worth a look.
+            val engine = options.engine(provider, settings, workdir, report::warn, report::note, alerts(saved), alertFallback)
+            report.tick(engine.tickOnce(now))
+        } catch (e: Throwable) {
+            // Bad permission rules land here too: the log is the only place anyone will look.
+            System.err.println(schedulerLine("crashed: ${e.message ?: e::class.simpleName} at ${e.stackTrace.firstOrNull()}"))
+            throw ProgramResult(1)
+        }
+    }
+}
+
+/** The options and engine wiring `run-due` and `schedule run` share, so a run started by hand is handled like a scheduled one. */
+internal class ScheduleRunOptions : OptionGroup() {
+    val scheduleDirStr: String by option("--schedule-dir")
         .default("${System.getProperty("user.home")}/.sophi/schedule")
     private val sessionsDirStr: String by option("--sessions-dir")
         .default("${System.getProperty("user.home")}/.sophi/sessions")
@@ -35,20 +77,26 @@ class ScheduleRunDueCommand : CliktCommand(
             "the model ever emits an answer or tool call."
     ).int().default(4096)
 
-    override fun run() = runBlocking {
-        // launchd calls this every minute: only probe for a model server when a task is actually due.
-        val now = System.currentTimeMillis()
-        val due = TaskStore(Path.of(scheduleDirStr).resolve("tasks.json")).list()
-            .any { it.enabled && (it.nextRunAtMs ?: Long.MAX_VALUE) <= now }
-        if (!due) return@runBlocking
-        val (engine, _) = exitOnBadPermissionRules { buildScheduleEngine(
-            provider.resolveAndWarn(), provider.apiKey,
+    /** No model server is [warn]ed and every model call fails with it (checks still run); resolution's own warnings go to [note]. */
+    fun engine(
+        provider: ProviderOptions, settings: CliSettingsStore, workdir: Path,
+        warn: (String) -> Unit, note: (String) -> Unit, alerts: Map<String, Notifier>, alertFallback: Notifier,
+    ): ScheduleEngine {
+        val (resolved, unavailable) = provider.resolveForSchedule(note, loadModelCatalog(note))
+        unavailable?.let(warn)
+        val (planFirst, trustHints) = savedPlanFirst(settings)
+        return buildScheduleEngine(
+            resolved, provider.apiKey,
             Path.of(scheduleDirStr), Path.of(sessionsDirStr), Path.of(agentsDirStr), braveApiKeyOption,
             taskTimeoutSeconds, maxTokens,
+            onWarning = warn,
             llmTimeoutSeconds = provider.timeoutSeconds, llmMaxRetries = provider.maxRetries,
-                mcpConfigPath = defaultScheduleMcpConfig(),
-                planFirst = savedPlanFirst().first, trustReadOnlyHints = savedPlanFirst().second,
-        ) }
-        engine.tickOnce(now)
+            mcpConfigPath = defaultScheduleMcpConfig(),
+            planFirst = planFirst, trustReadOnlyHints = trustHints,
+            workspaceRoot = workdir,
+            unavailable = unavailable,
+            alertChannels = alerts,
+            alertFallback = alertFallback,
+        ).engine
     }
 }

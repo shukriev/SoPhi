@@ -36,6 +36,11 @@ public class CostMeter(private val price: (model: String) -> ModelInfo?, @Volati
 
     public fun record(model: String, usage: TokenUsage): Unit = record(price(model), usage)
 
+    /** USD for one request of [model]; 0 when it isn't priced. Does not add to the session total. */
+    @ExperimentalSophiApi
+    public fun costOf(model: String, usage: TokenUsage): Double =
+        price(model)?.takeIf { it.priced }?.let { cost(it, usage) } ?: 0.0
+
     /** [usage] priced at [info]; nothing when it isn't priced. */
     @Synchronized
     public fun record(info: ModelInfo?, usage: TokenUsage) {
@@ -98,6 +103,9 @@ public class MeteredProvider(private val delegate: LLMProvider, public val meter
     @Volatile public var fallbacks: List<FallbackModel> = emptyList()
 
     override val name: String get() = delegate.name
+
+    /** The model a request naming [model] is billed as: the start model is sent to [activeModel] (`/model`). */
+    internal fun billedAs(model: String): String = if (model == startModel) activeModel else model
 
     private fun prepare(request: CompletionRequest): CompletionRequest {
         meter.overBudget()?.let { throw BudgetExceededException(it) }
