@@ -50,7 +50,8 @@ class CheckCitationsTest : FunSpec({
             listOf(call("c1", "fetch_url", url), result("c1", "fetch_url", "[Held: this fetch_url result was not shown to you. See https://x.io]")),
             listOf(call("c1", "fetch_url", url)),
         )
-        for (ev in cases) checkCitations("a [1]", listOf(ReportSource(1, "https://x.io")), ev).size shouldBe 1
+        for (ev in cases) checkCitations("a [1]", listOf(ReportSource(1, "https://x.io")), ev) shouldBe
+            listOf("https://x.io was never fetched in this session: fetch it with fetch_url, or remove it")
     }
     test("a path read with read_file passes (relative, absolute or ~), an unread path fails") {
         val ev = listOf(call("c1", "read_file", """{"path":"docs/payments/retry.md"}"""), result("c1", "read_file", "max 5"))
@@ -66,13 +67,53 @@ class CheckCitationsTest : FunSpec({
     test("session:<id> passes when a session_search result names it") {
         val ev = listOf(call("c1", "session_search", """{"query":"redis"}"""), result("c1", "session_search", "2026-12-02  a71b02c4  Earlier decision"))
         checkCitations("a [1]", listOf(ReportSource(1, "session:a71b02c4")), ev) shouldBe emptyList()
-        checkCitations("a [1]", listOf(ReportSource(1, "session:ffff0000")), ev).size shouldBe 1
+        checkCitations("a [1]", listOf(ReportSource(1, "session:ffff0000")), ev) shouldBe
+            listOf("session ffff0000 was not found by session_search in this session: search for it, or remove it")
+        checkCitations("a [1]", listOf(ReportSource(1, "session:a71b")), ev) shouldBe
+            listOf("session a71b was not found by session_search in this session: search for it, or remove it")
     }
     test("memory: passes with no evidence") {
         checkCitations("a [1]", listOf(ReportSource(1, "memory:no Redis in dev")), emptyList()) shouldBe emptyList()
     }
     test("citations after a model-written ## Sources heading are ignored") {
         checkCitations("a [1]\n\n## Sources\n[2] x", listOf(ReportSource(1, "memory:x")), emptyList()) shouldBe emptyList()
+    }
+    test("an uncited source that was never fetched gets both problems") {
+        checkCitations("a [1]", listOf(ReportSource(1, "memory:x"), ReportSource(2, "https://z.io")), emptyList()) shouldBe listOf(
+            "source 2 is never cited in the body: cite it as [2], or remove it",
+            "https://z.io was never fetched in this session: fetch it with fetch_url, or remove it",
+        )
+    }
+    test("a citation number too big for an Int has no source, shown as written") {
+        checkCitations("a [99999999999] [1]", listOf(ReportSource(1, "memory:x")), emptyList()) shouldBe listOf("[99999999999] has no source")
+    }
+    test("a URL followed by sentence punctuation in a result still matches") {
+        val ev = listOf(call("c1", "web_search", """{"query":"q"}"""), result("c1", "web_search", "see https://x.io/a."))
+        checkCitations("a [1]", listOf(ReportSource(1, "https://x.io/a")), ev) shouldBe emptyList()
+    }
+    test("a blank ref, or an empty session: or memory:, is a problem") {
+        val msg = { n: Int -> "source $n has no ref: give a URL, a file path, session:<id> or memory:<text>" }
+        checkCitations("a [1][2][3]", listOf(ReportSource(1, " "), ReportSource(2, "session:"), ReportSource(3, "memory:")), emptyList()) shouldBe
+            listOf(msg(1), msg(2), msg(3))
+    }
+    test("a short path ref does not match inside another path in a grep result") {
+        val ev = listOf(call("c1", "grep", """{"pattern":"x"}"""), result("c1", "grep", "docs/data.md:3: x"))
+        checkCitations("a [1]", listOf(ReportSource(1, "a.md")), ev) shouldBe
+            listOf("a.md was never read in this session: read it with read_file, or remove it")
+        checkCitations("a [1]", listOf(ReportSource(1, "data.md")), ev) shouldBe emptyList()
+    }
+    test("a ~/ path read with read_file passes for ~ and for the expanded absolute path") {
+        val ev = listOf(call("c1", "read_file", """{"path":"~/notes/a.md"}"""), result("c1", "read_file", "x"))
+        checkCitations("a [1]", listOf(ReportSource(1, "~/notes/a.md")), ev) shouldBe emptyList()
+        checkCitations("a [1]", listOf(ReportSource(1, System.getProperty("user.home") + "/notes/a.md")), ev) shouldBe emptyList()
+    }
+    test("web_inspect: a good result's url argument passes, an HTTP 404 one fails") {
+        val args = """{"url":"https://x.io/p"}"""
+        val ok = listOf(call("c1", "web_inspect", args), result("c1", "web_inspect", "title: Hi"))
+        val bad = listOf(call("c1", "web_inspect", args), result("c1", "web_inspect", "HTTP 404 https://x.io/p\n\nNot Found"))
+        checkCitations("a [1]", listOf(ReportSource(1, "https://x.io/p")), ok) shouldBe emptyList()
+        checkCitations("a [1]", listOf(ReportSource(1, "https://x.io/p")), bad) shouldBe
+            listOf("https://x.io/p was never fetched in this session: fetch it with fetch_url, or remove it")
     }
     test("researchPrompt expands /research <q>; anything else is null") {
         researchPrompt("/research what is X?") shouldBe "$RESEARCH_INSTRUCTIONS\n\nQuestion: what is X?"

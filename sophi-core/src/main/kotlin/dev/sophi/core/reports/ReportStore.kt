@@ -201,7 +201,7 @@ private val PAGE_MARK = Regex("""^\[r\d+ page \d+/\d+]\n""")
 private val HTTP_ERROR = Regex("""^HTTP [45]\d\d """)
 private val lenient = Json { ignoreUnknownKeys = true }
 
-private fun normUrl(u: String) = u.substringBefore('#').removeSuffix("/")
+private fun normUrl(u: String) = u.trimEnd('.', ',', ';', ':').substringBefore('#').removeSuffix("/")
 
 /** A result that shows the model real content: not an error, a hold, a stop, or an HTTP 4xx/5xx page (fetch_url and web_inspect return those as plain text). */
 private fun goodResult(name: String, content: String): Boolean {
@@ -220,9 +220,12 @@ private fun arg(argsJson: String, key: String): String? =
  * read, fetched or searched ([evidence] is the turn's entries). Empty means the report may be saved.
  */
 fun checkCitations(body: String, sources: List<ReportSource>, evidence: List<SessionEntry>): List<String> {
-    val cited = CITE.findAll(withoutSourcesSection(body)).flatMap { m -> m.groupValues[1].split(',').map { it.trim().toInt() } }.toSet()
+    val tokens = CITE.findAll(withoutSourcesSection(body)).flatMap { m -> m.groupValues[1].split(',').map { it.trim() } }.toSet()
+    val cited = tokens.mapNotNull { it.toIntOrNull() }.toSet()
     val have = sources.map { it.n }.toSet()
     val problems = mutableListOf<String>()
+    // a number too big for an Int cannot be a source number: it is a citation with no source, shown as written
+    tokens.filter { it.toIntOrNull() == null }.forEach { problems += "[$it] has no source" }
     cited.filter { it !in have }.sorted().forEach { problems += "[$it] has no source" }
     sources.filter { it.n !in cited }.forEach { problems += "source ${it.n} is never cited in the body: cite it as [${it.n}], or remove it" }
 
@@ -241,19 +244,22 @@ fun checkCitations(body: String, sources: List<ReportSource>, evidence: List<Ses
     val listings = good.filter { it.first == "grep" || it.first == "glob" }.map { it.third }
     val sessions = good.filter { it.first == "session_search" }.joinToString("\n") { it.third }
 
-    for (s in sources.filter { it.n in cited }) {
-        val ref = s.ref
+    fun token(t: String, before: String, after: String) = Regex("(?<!$before)${Regex.escape(t)}(?!$after)")
+    for (s in sources) {
+        val ref = s.ref.trim()
         when {
+            ref.removePrefix("session:").removePrefix("memory:").isBlank() ->
+                problems += "source ${s.n} has no ref: give a URL, a file path, session:<id> or memory:<text>"
             ref.startsWith("memory:") -> Unit
-            ref.startsWith("session:") -> ref.removePrefix("session:").let { id ->
-                if (id !in sessions) problems += "session $id was not found by session_search in this session: search for it, or remove it"
+            ref.startsWith("session:") -> ref.removePrefix("session:").trim().let { id ->
+                if (!token(id, "[\\p{L}\\p{N}_-]", "[\\p{L}\\p{N}_-]").containsMatchIn(sessions)) problems += "session $id was not found by session_search in this session: search for it, or remove it"
             }
             ref.startsWith("http://") || ref.startsWith("https://") ->
                 if (normUrl(ref) !in urls) problems += "$ref was never fetched in this session: fetch it with fetch_url, or remove it"
             else -> {
                 val p = abs(ref)
                 // ponytail: suffix match, a same-named file elsewhere also passes; compare against the read call's resolved absolute path if that matters
-                if (reads.none { it.endsWith(p) || p.endsWith(it) } && listings.none { ref in it }) {
+                if (reads.none { it.endsWith(p) || p.endsWith(it) } && listings.none { token(ref, "[^\\s/]", "[^:\\s]").containsMatchIn(it) }) {
                     problems += "$ref was never read in this session: read it with read_file, or remove it"
                 }
             }
