@@ -1,4 +1,4 @@
-package dev.sophi.gateway.discord
+package dev.sophi.gateway.chat
 
 import dev.sophi.gateway.GatewayOut
 import dev.sophi.gateway.GatewayResult
@@ -9,8 +9,8 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
-/** Discord's own JSON: its `type` fields must be written even though they are defaults. */
-internal val discordJson = Json { ignoreUnknownKeys = true; encodeDefaults = true; explicitNulls = false }
+/** Cards are Discord-shaped JSON (the shape every adapter reads): its `type` fields must be written even though they are defaults. */
+internal val chatJson = Json { ignoreUnknownKeys = true; encodeDefaults = true; explicitNulls = false }
 
 @Serializable
 data class Button(
@@ -40,7 +40,7 @@ private const val PLAN_MAX = 1900
  * [text] in parts of at most [limit] characters, cut at a blank line, else a newline, else a space.
  * A code fence open at a cut is closed there and reopened, with its language, in the next part.
  */
-fun splitForDiscord(text: String, limit: Int = 2000): List<String> {
+fun splitMessage(text: String, limit: Int = 2000): List<String> {
     if (text.length <= limit) return listOf(text)
     val parts = mutableListOf<String>()
     var rest = text
@@ -77,11 +77,11 @@ private fun openFenceLanguage(s: String): String? {
 
 private fun hhmm(ms: Long, zone: ZoneId) = DateTimeFormatter.ofPattern("HH:mm").withZone(zone).format(Instant.ofEpochMilli(ms))
 
-/** What [out] looks like on Discord. [GatewayOut.Resolved] is an edit of an earlier message, not a message. */
+/** What [out] looks like as chat messages. [GatewayOut.Resolved] is an edit of an earlier message, not a message. */
 fun render(out: GatewayOut, nowMs: Long, zone: ZoneId): List<OutgoingMessage> {
     val late = if (nowMs - out.createdAtMs > LATE_AFTER_MS) " (due ${hhmm(out.createdAtMs, zone)}, sent when your Mac woke)" else ""
     val messages = when (out) {
-        is GatewayOut.Reply -> splitForDiscord(out.text, 2000 - late.length).map { OutgoingMessage(it) }
+        is GatewayOut.Reply -> splitMessage(out.text, 2000 - late.length).map { OutgoingMessage(it) }
         is GatewayOut.Permission -> listOf(
             if (out.canAnswer) OutgoingMessage(
                 "**SoPhi asks** · ${out.chatTitle}\n${out.action}" +

@@ -3,10 +3,10 @@ package dev.sophi.gateway.telegram
 import dev.sophi.gateway.channels.channelJson
 import dev.sophi.gateway.channels.fetchTo
 import dev.sophi.gateway.channels.str
-import dev.sophi.gateway.discord.DiscordAction
-import dev.sophi.gateway.discord.DiscordPort
-import dev.sophi.gateway.discord.DiscordStatus
-import dev.sophi.gateway.discord.OutgoingMessage
+import dev.sophi.gateway.chat.ChatEvent
+import dev.sophi.gateway.chat.ChatPort
+import dev.sophi.gateway.chat.ChatStatus
+import dev.sophi.gateway.chat.OutgoingMessage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -55,11 +55,12 @@ class TelegramClient(
     private val http: HttpClient = HttpClient.newHttpClient(),
     private val api: String = "https://api.telegram.org",
     private val pollSeconds: Int = 50,
-) : DiscordPort {
-    private val _status = MutableStateFlow<DiscordStatus>(DiscordStatus.Offline(null))
-    override val status: StateFlow<DiscordStatus> = _status
-    private val _events = MutableSharedFlow<DiscordAction.Dispatch>(extraBufferCapacity = 256)
-    override val events: SharedFlow<DiscordAction.Dispatch> = _events
+) : ChatPort {
+    override val service = "telegram"
+    private val _status = MutableStateFlow<ChatStatus>(ChatStatus.Offline(null))
+    override val status: StateFlow<ChatStatus> = _status
+    private val _events = MutableSharedFlow<ChatEvent>(extraBufferCapacity = 256)
+    override val events: SharedFlow<ChatEvent> = _events
     private val aliases = Aliases()
     private var job: Job? = null
 
@@ -73,19 +74,19 @@ class TelegramClient(
     override fun stop() {
         job?.cancel()
         job = null
-        _status.value = DiscordStatus.Offline(null)
+        _status.value = ChatStatus.Offline(null)
     }
 
     private suspend fun run() {
         var backoff = 1_000L
         var offset = 0L
         while (coroutineContext.isActive) {
-            if (tokenProvider() == null) { _status.value = DiscordStatus.Offline(null); return }
+            if (tokenProvider() == null) { _status.value = ChatStatus.Offline(null); return }
             try {
-                if (_status.value !is DiscordStatus.Connected) {
-                    _status.value = DiscordStatus.Connecting
+                if (_status.value !is ChatStatus.Connected) {
+                    _status.value = ChatStatus.Connecting
                     val me = call("getMe", buildJsonObject { }).jsonObject
-                    _status.value = DiscordStatus.Connected(me.str("username").orEmpty(), me.str("id").orEmpty())
+                    _status.value = ChatStatus.Connected(me.str("username").orEmpty(), me.str("id").orEmpty())
                 }
                 val updates = call("getUpdates", buildJsonObject {
                     put("offset", offset); put("timeout", pollSeconds)
@@ -100,8 +101,8 @@ class TelegramClient(
                 throw e
             } catch (e: TelegramError) {
                 when (e.code) {
-                    401, 404 -> { _status.value = DiscordStatus.Offline(TELEGRAM_BAD_TOKEN); return }
-                    409 -> { _status.value = DiscordStatus.Offline(TELEGRAM_CONFLICT); return }
+                    401, 404 -> { _status.value = ChatStatus.Offline(TELEGRAM_BAD_TOKEN); return }
+                    409 -> { _status.value = ChatStatus.Offline(TELEGRAM_CONFLICT); return }
                 }
                 backoff = retry(backoff)
             } catch (e: Exception) {
@@ -111,7 +112,7 @@ class TelegramClient(
     }
 
     private suspend fun retry(backoff: Long): Long {
-        _status.value = DiscordStatus.Connecting
+        _status.value = ChatStatus.Connecting
         delay(backoff)
         return (backoff * 2).coerceAtMost(MAX_BACKOFF_MS)
     }
@@ -133,7 +134,7 @@ class TelegramClient(
     }
 
     /** The gateway's download for this client: only "tg:<file id>" handles, from Telegram's own file host. */
-    suspend fun fetch(url: String, maxBytes: Long, to: Path): Result<Path> = runCatching {
+    override suspend fun fetch(url: String, maxBytes: Long, to: Path): Result<Path> = runCatching {
         require(url.startsWith("tg:") && url != "tg:none") { "not a Telegram file" }
         val file = call("getFile", buildJsonObject { put("file_id", url.removePrefix("tg:")) }) as JsonObject
         if (((file["file_size"] as? JsonPrimitive)?.longOrNull ?: 0L) > maxBytes) throw IOException("too large")

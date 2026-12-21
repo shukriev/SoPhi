@@ -6,10 +6,10 @@ import dev.sophi.gateway.channels.messageCreate
 import dev.sophi.gateway.channels.obj
 import dev.sophi.gateway.channels.str
 import dev.sophi.gateway.channels.voiceNotHeard
-import dev.sophi.gateway.discord.ActionRow
-import dev.sophi.gateway.discord.Button
-import dev.sophi.gateway.discord.DiscordAction
-import dev.sophi.gateway.discord.OutgoingMessage
+import dev.sophi.gateway.chat.ActionRow
+import dev.sophi.gateway.chat.Button
+import dev.sophi.gateway.chat.ChatEvent
+import dev.sophi.gateway.chat.OutgoingMessage
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -30,14 +30,14 @@ fun slackTokens(raw: String?): SlackTokens? {
 }
 
 sealed interface SlackIn {
-    data class Event(val dispatch: DiscordAction.Dispatch) : SlackIn
+    data class Event(val dispatch: ChatEvent) : SlackIn
     /** SoPhi answers this itself; the gateway never sees it. */
     data class Say(val channelId: String, val text: String) : SlackIn
 }
 
 private val IMAGE_TYPES = setOf("image/png", "image/jpeg", "image/webp", "image/gif")
 
-/** A Socket Mode envelope as the Discord gateway reads it; null for anything but a person's DM or a click in one. */
+/** A Socket Mode envelope as the chat gateway reads it; null for anything but a person's DM or a click in one. */
 fun slackInbound(envelope: JsonObject, botUserId: String?): SlackIn? {
     val payload = envelope.obj("payload") ?: return null
     return when (envelope.str("type")) {

@@ -1,5 +1,10 @@
 package dev.sophi.gateway.discord
 
+import dev.sophi.gateway.chat.ChatEvent
+import dev.sophi.gateway.chat.ChatPort
+import dev.sophi.gateway.chat.ChatStatus
+import dev.sophi.gateway.chat.OutgoingMessage
+
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -30,31 +35,11 @@ import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.net.http.WebSocket
+import java.nio.file.Path
 import java.time.Duration
 import java.util.concurrent.CompletionStage
 import kotlin.coroutines.coroutineContext
 import kotlin.random.Random
-
-sealed interface DiscordStatus {
-    /** [reason] is set when Discord refused SoPhi (a bad token); null when simply not started. */
-    data class Offline(val reason: String?) : DiscordStatus
-    data object Connecting : DiscordStatus
-    data class Connected(val botName: String, val applicationId: String) : DiscordStatus
-}
-
-/** What a gateway needs from Discord, so tests can stand in for it. */
-interface DiscordPort {
-    val status: StateFlow<DiscordStatus>
-    val events: SharedFlow<DiscordAction.Dispatch>
-    fun start()
-    fun stop()
-    suspend fun openDm(userId: String): String
-    /** The new message's id. */
-    suspend fun send(channelId: String, message: OutgoingMessage): String
-    suspend fun edit(channelId: String, messageId: String, message: OutgoingMessage)
-    /** Edits the clicked message in place (callback type 7); Discord wants it within 3 seconds. */
-    suspend fun answerInteraction(id: String, token: String, message: OutgoingMessage)
-}
 
 /** Discord's invite page for the bot, asking for no permissions: it only needs to share a server with the user. */
 fun inviteUrl(applicationId: String) = "https://discord.com/oauth2/authorize?client_id=$applicationId&scope=bot&permissions=0"
@@ -68,14 +53,15 @@ class DiscordClient(
     private val tokenProvider: () -> String?,
     private val scope: CoroutineScope,
     private val http: HttpClient = HttpClient.newHttpClient(),
-) : DiscordPort {
-    private val _status = MutableStateFlow<DiscordStatus>(DiscordStatus.Offline(null))
-    override val status: StateFlow<DiscordStatus> = _status
-    private val _events = MutableSharedFlow<DiscordAction.Dispatch>(extraBufferCapacity = 256)
-    override val events: SharedFlow<DiscordAction.Dispatch> = _events
+) : ChatPort {
+    override val service = "discord"
+    private val _status = MutableStateFlow<ChatStatus>(ChatStatus.Offline(null))
+    override val status: StateFlow<ChatStatus> = _status
+    private val _events = MutableSharedFlow<ChatEvent>(extraBufferCapacity = 256)
+    override val events: SharedFlow<ChatEvent> = _events
     private var job: Job? = null
     /** Shown again on RESUMED, which doesn't repeat READY's bot name. */
-    private var lastConnected: DiscordStatus.Connected? = null
+    private var lastConnected: ChatStatus.Connected? = null
 
     @Synchronized
     override fun start() {
@@ -87,17 +73,17 @@ class DiscordClient(
     override fun stop() {
         job?.cancel()
         job = null
-        _status.value = DiscordStatus.Offline(null)
+        _status.value = ChatStatus.Offline(null)
     }
 
     private suspend fun run() {
         var backoff = 1_000L
         var session: DiscordSession? = null
         while (coroutineContext.isActive) {
-            val token = tokenProvider() ?: run { _status.value = DiscordStatus.Offline(null); return }
+            val token = tokenProvider() ?: run { _status.value = ChatStatus.Offline(null); return }
             val s = session?.takeIf { it.sessionId != null } ?: DiscordSession(token)
             session = s
-            _status.value = DiscordStatus.Connecting
+            _status.value = ChatStatus.Connecting
             val (end, wasConnected) = try {
                 connectOnce(s)
             } catch (e: CancellationException) {
@@ -105,7 +91,7 @@ class DiscordClient(
             } catch (e: Exception) {
                 DiscordAction.Reconnect(resume = s.sessionId != null) to false
             }
-            if (end is DiscordAction.Fatal) { _status.value = DiscordStatus.Offline(end.reason); return }
+            if (end is DiscordAction.Fatal) { _status.value = ChatStatus.Offline(end.reason); return }
             if (wasConnected) backoff = 1_000L
             delay(backoff)
             backoff = (backoff * 2).coerceAtMost(MAX_BACKOFF_MS)
@@ -159,7 +145,7 @@ class DiscordClient(
                 is DiscordAction.Dispatch -> {
                     when (action.type) {
                         "READY" -> {
-                            _status.value = DiscordStatus.Connected(
+                            _status.value = ChatStatus.Connected(
                                 action.data.str("user", "username").orEmpty(), action.data.str("application", "id").orEmpty())
                             connected = true
                         }
@@ -168,8 +154,8 @@ class DiscordClient(
                             connected = true
                         }
                     }
-                    (_status.value as? DiscordStatus.Connected)?.let { lastConnected = it }
-                    _events.emit(action)
+                    (_status.value as? ChatStatus.Connected)?.let { lastConnected = it }
+                    _events.emit(ChatEvent(action.type, action.data))
                 }
                 is DiscordAction.Reconnect -> {
                     // A non-1000 close keeps the session resumable.
@@ -201,6 +187,8 @@ class DiscordClient(
         rest("POST", "/interactions/$id/$token/callback", body.toString())
     }
 
+    override suspend fun fetch(url: String, maxBytes: Long, to: Path): Result<Path> = download(url, maxBytes, to, http)
+
     /** One REST call; a 429 waits Discord's `retry_after` once and tries again. */
     private suspend fun rest(method: String, path: String, body: String?): String = withContext(Dispatchers.IO) {
         val token = tokenProvider() ?: throw IOException("no Discord token")
@@ -225,6 +213,9 @@ class DiscordClient(
         throw IOException("Discord kept rate-limiting SoPhi")
     }
 }
+
+/** Discord's own JSON: its `type` fields must be written even though they are defaults. */
+internal val discordJson = kotlinx.serialization.json.Json { ignoreUnknownKeys = true; encodeDefaults = true; explicitNulls = false }
 
 private fun String.id(): String = discordJson.parseToJsonElement(this).jsonObject["id"]!!.jsonPrimitive.content
 

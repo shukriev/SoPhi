@@ -4,10 +4,10 @@ import dev.sophi.gateway.channels.channelJson
 import dev.sophi.gateway.channels.fetchTo
 import dev.sophi.gateway.channels.obj
 import dev.sophi.gateway.channels.str
-import dev.sophi.gateway.discord.DiscordAction
-import dev.sophi.gateway.discord.DiscordPort
-import dev.sophi.gateway.discord.DiscordStatus
-import dev.sophi.gateway.discord.OutgoingMessage
+import dev.sophi.gateway.chat.ChatEvent
+import dev.sophi.gateway.chat.ChatPort
+import dev.sophi.gateway.chat.ChatStatus
+import dev.sophi.gateway.chat.OutgoingMessage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -56,11 +56,12 @@ class SlackClient(
     private val http: HttpClient = HttpClient.newHttpClient(),
     private val api: String = "https://slack.com/api",
     private val filesBase: String = "https://files.slack.com/",
-) : DiscordPort {
-    private val _status = MutableStateFlow<DiscordStatus>(DiscordStatus.Offline(null))
-    override val status: StateFlow<DiscordStatus> = _status
-    private val _events = MutableSharedFlow<DiscordAction.Dispatch>(extraBufferCapacity = 256)
-    override val events: SharedFlow<DiscordAction.Dispatch> = _events
+) : ChatPort {
+    override val service = "slack"
+    private val _status = MutableStateFlow<ChatStatus>(ChatStatus.Offline(null))
+    override val status: StateFlow<ChatStatus> = _status
+    private val _events = MutableSharedFlow<ChatEvent>(extraBufferCapacity = 256)
+    override val events: SharedFlow<ChatEvent> = _events
     private var job: Job? = null
 
     @Synchronized
@@ -73,15 +74,15 @@ class SlackClient(
     override fun stop() {
         job?.cancel()
         job = null
-        _status.value = DiscordStatus.Offline(null)
+        _status.value = ChatStatus.Offline(null)
     }
 
     private suspend fun run() {
         var backoff = 1_000L
         while (coroutineContext.isActive) {
-            val raw = tokenProvider() ?: run { _status.value = DiscordStatus.Offline(null); return }
-            val tokens = slackTokens(raw) ?: run { _status.value = DiscordStatus.Offline(SLACK_NEEDS_BOTH); return }
-            _status.value = DiscordStatus.Connecting
+            val raw = tokenProvider() ?: run { _status.value = ChatStatus.Offline(null); return }
+            val tokens = slackTokens(raw) ?: run { _status.value = ChatStatus.Offline(SLACK_NEEDS_BOTH); return }
+            _status.value = ChatStatus.Connecting
             try {
                 val me = web("auth.test", tokens.bot, buildJsonObject { })
                 val url = web("apps.connections.open", tokens.app, buildJsonObject { }).str("url") ?: throw IOException("no socket url")
@@ -89,10 +90,10 @@ class SlackClient(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: SlackError) {
-                if (e.error in AUTH_ERRORS) { _status.value = DiscordStatus.Offline(SLACK_BAD_TOKENS); return }
+                if (e.error in AUTH_ERRORS) { _status.value = ChatStatus.Offline(SLACK_BAD_TOKENS); return }
             } catch (_: Exception) {
             }
-            _status.value = DiscordStatus.Connecting
+            _status.value = ChatStatus.Connecting
             delay(backoff)
             backoff = (backoff * 2).coerceAtMost(MAX_BACKOFF_MS)
         }
@@ -119,7 +120,7 @@ class SlackClient(
                 val envelope = runCatching { channelJson.parseToJsonElement(text).jsonObject }.getOrNull() ?: continue
                 envelope.str("envelope_id")?.let { ws.sendText(buildJsonObject { put("envelope_id", it) }.toString(), true).await() }
                 when (envelope.str("type")) {
-                    "hello" -> { hello = true; _status.value = DiscordStatus.Connected(me.str("user").orEmpty(), me.str("team_id").orEmpty()) }
+                    "hello" -> { hello = true; _status.value = ChatStatus.Connected(me.str("user").orEmpty(), me.str("team_id").orEmpty()) }
                     "disconnect" -> return hello
                     else -> when (val i = slackInbound(envelope, me.str("user_id"))) {
                         is SlackIn.Event -> _events.emit(i.dispatch)
@@ -149,7 +150,7 @@ class SlackClient(
         edit(token.substringBefore('|'), token.substringAfter('|'), message)
 
     /** The gateway's download for this client: only Slack's file host, with the bot token. */
-    suspend fun fetch(url: String, maxBytes: Long, to: Path): Result<Path> = runCatching {
+    override suspend fun fetch(url: String, maxBytes: Long, to: Path): Result<Path> = runCatching {
         require(url.startsWith(filesBase)) { "not a Slack file" }
         val request = HttpRequest.newBuilder(URI(url)).header("Authorization", "Bearer ${bot()}").timeout(Duration.ofSeconds(60)).GET().build()
         fetchTo(http, request, maxBytes, to).getOrThrow()

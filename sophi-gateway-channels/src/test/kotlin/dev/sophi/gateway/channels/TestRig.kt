@@ -5,10 +5,10 @@ import dev.sophi.gateway.GatewayIn
 import dev.sophi.gateway.GatewayOut
 import dev.sophi.gateway.GatewayResult
 import dev.sophi.gateway.People
-import dev.sophi.gateway.discord.DiscordGateway
-import dev.sophi.gateway.discord.DiscordPort
-import dev.sophi.gateway.discord.DiscordState
-import dev.sophi.gateway.discord.TokenStore
+import dev.sophi.gateway.chat.ChatGateway
+import dev.sophi.gateway.chat.ChatPort
+import dev.sophi.gateway.chat.ChatState
+import dev.sophi.gateway.chat.TokenStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -31,22 +31,21 @@ class MemoryTokens(var token: String?) : TokenStore {
     override fun remove() { token = null }
 }
 
-/** A [DiscordGateway] over [port], the way the companion would build one per channel. */
+/** A [ChatGateway] over [port], the way the companion would build one per channel. */
 class GatewayRig(
-    port: (CoroutineScope) -> DiscordPort,
-    fetch: (DiscordPort) -> (suspend (String, Long, Path) -> Result<Path>),
+    port: (CoroutineScope) -> ChatPort,
     transcribe: (suspend (Path) -> Result<String>)? = null,
 ) {
     val dir: Path = createTempDirectory("channels")
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     val port = port(scope)
     val host = FakeHost()
-    val state = DiscordState(dir.resolve("pairing.json"))
+    val state = ChatState(dir.resolve("pairing.json"))
     val people = People(dir.resolve("people.json"))
-    val gateway = DiscordGateway(
+    val gateway = ChatGateway(
         client = this.port, state = state, people = people, tokens = MemoryTokens("x"),
         transcribe = { transcribe }, photoText = { "TEXT" }, inbox = dir.resolve("inbox"), log = dir.resolve("log"),
-        scope = scope, fetch = fetch(this.port), newCode = { "123456" },
+        scope = scope, newCode = { "123456" },
     ).also { it.bind(host); it.start() }
 }
 

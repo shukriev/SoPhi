@@ -1,4 +1,4 @@
-package dev.sophi.gateway.discord
+package dev.sophi.gateway.chat
 
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.doubles.plusOrMinus
@@ -9,7 +9,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.createTempDirectory
 
-private fun fixture(name: String): Path = Path.of(OggOpusTest::class.java.getResource("/discord/$name")!!.toURI())
+private fun fixture(name: String): Path = Path.of(OggOpusTest::class.java.getResource("/voice/$name")!!.toURI())
 
 class OggOpusTest : FunSpec({
     test("ffmpeg ogg decodes to 16k wav") {

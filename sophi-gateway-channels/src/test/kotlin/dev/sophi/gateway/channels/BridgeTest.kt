@@ -2,35 +2,38 @@ package dev.sophi.gateway.channels
 
 import dev.sophi.gateway.GatewayIn
 import dev.sophi.gateway.GatewayOut
-import dev.sophi.gateway.discord.ActionRow
-import dev.sophi.gateway.discord.Button
-import dev.sophi.gateway.discord.DiscordAction
-import dev.sophi.gateway.discord.DiscordPort
-import dev.sophi.gateway.discord.DiscordStatus
-import dev.sophi.gateway.discord.OutgoingMessage
+import dev.sophi.gateway.chat.ActionRow
+import dev.sophi.gateway.chat.Button
+import dev.sophi.gateway.chat.ChatEvent
+import dev.sophi.gateway.chat.ChatPort
+import dev.sophi.gateway.chat.ChatStatus
+import dev.sophi.gateway.chat.OutgoingMessage
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import java.nio.file.Files
+import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
 
-private class BarePort : DiscordPort {
-    override val status = MutableStateFlow<DiscordStatus>(DiscordStatus.Offline(null))
-    override val events = MutableSharedFlow<DiscordAction.Dispatch>(extraBufferCapacity = 64)
+private class BarePort : ChatPort {
+    override val service = "bare"
+    override val status = MutableStateFlow<ChatStatus>(ChatStatus.Offline(null))
+    override val events = MutableSharedFlow<ChatEvent>(extraBufferCapacity = 64)
     val sent = CopyOnWriteArrayList<Pair<String, OutgoingMessage>>()
     val answers = CopyOnWriteArrayList<OutgoingMessage>()
-    override fun start() { status.value = DiscordStatus.Connected("bot", "1") }
+    override fun start() { status.value = ChatStatus.Connected("bot", "1") }
     override fun stop() {}
     override suspend fun openDm(userId: String) = userId
     override suspend fun send(channelId: String, message: OutgoingMessage): String { sent += channelId to message; return "m${sent.size}" }
     override suspend fun edit(channelId: String, messageId: String, message: OutgoingMessage) {}
     override suspend fun answerInteraction(id: String, token: String, message: OutgoingMessage) { answers += message }
+    override suspend fun fetch(url: String, maxBytes: Long, to: Path): Result<Path> = runCatching { Files.createDirectories(to.parent); Files.writeString(to, "x"); to }
 }
 
 class BridgeTest : FunSpec({
-    test("a message and a click built here are what the Discord gateway reads") {
-        val rig = GatewayRig({ BarePort() }, { { _, _, to -> Files.createDirectories(to.parent); Files.writeString(to, "x"); Result.success(to) } })
+    test("a message and a click built here are what the chat gateway reads") {
+        val rig = GatewayRig({ BarePort() })
         val port = rig.port as BarePort
         port.events.emit(messageCreate("1", "chat-9", "u9", "ana", "123456"))
         eventually { rig.state.pairing != null }

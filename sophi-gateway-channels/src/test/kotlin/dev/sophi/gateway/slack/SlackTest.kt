@@ -9,10 +9,10 @@ import dev.sophi.gateway.channels.GatewayRig
 import dev.sophi.gateway.channels.eventually
 import dev.sophi.gateway.channels.ok
 import dev.sophi.gateway.channels.voiceNotHeard
-import dev.sophi.gateway.discord.ActionRow
-import dev.sophi.gateway.discord.Button
-import dev.sophi.gateway.discord.DiscordStatus
-import dev.sophi.gateway.discord.OutgoingMessage
+import dev.sophi.gateway.chat.ActionRow
+import dev.sophi.gateway.chat.Button
+import dev.sophi.gateway.chat.ChatStatus
+import dev.sophi.gateway.chat.OutgoingMessage
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
@@ -95,9 +95,8 @@ class SlackClientTest : FunSpec({
                     else -> ok("""{"ok":true}""")
                 }
             }.use { api ->
-                val rig = GatewayRig({ SlackClient({ "xapp-A xoxb-B" }, it, api = api.base + "/api", filesBase = api.base + "/files/") },
-                    { (it as SlackClient)::fetch })
-                withTimeout(5_000) { rig.port.status.first { it is DiscordStatus.Connected } }
+                val rig = GatewayRig({ SlackClient({ "xapp-A xoxb-B" }, it, api = api.base + "/api", filesBase = api.base + "/files/") })
+                withTimeout(5_000) { rig.port.status.first { it is ChatStatus.Connected } }
                 ws.send(dm("123456"))
                 ws.received.poll(5, TimeUnit.SECONDS) shouldBe """{"envelope_id":"e1"}"""
                 eventually { rig.state.pairing != null }
@@ -126,8 +125,8 @@ class SlackClientTest : FunSpec({
         FakeHttp { _, _ -> ok("""{"ok":false,"error":"invalid_auth"}""") }.use { api ->
             val c = SlackClient({ "xapp-A xoxb-B" }, CoroutineScope(SupervisorJob() + Dispatchers.IO), api = api.base)
             c.start()
-            withTimeout(5_000) { c.status.first { it is DiscordStatus.Offline && it.reason != null } }
-                .shouldBeInstanceOf<DiscordStatus.Offline>().reason shouldBe SLACK_BAD_TOKENS
+            withTimeout(5_000) { c.status.first { it is ChatStatus.Offline && it.reason != null } }
+                .shouldBeInstanceOf<ChatStatus.Offline>().reason shouldBe SLACK_BAD_TOKENS
             c.stop()
         }
     }
@@ -135,7 +134,7 @@ class SlackClientTest : FunSpec({
     test("one token alone says both are needed") {
         val c = SlackClient({ "xoxb-B" }, CoroutineScope(SupervisorJob() + Dispatchers.IO), api = "http://127.0.0.1:1")
         c.start()
-        withTimeout(5_000) { c.status.first { it is DiscordStatus.Offline && it.reason != null } }
-            .shouldBeInstanceOf<DiscordStatus.Offline>().reason shouldBe SLACK_NEEDS_BOTH
+        withTimeout(5_000) { c.status.first { it is ChatStatus.Offline && it.reason != null } }
+            .shouldBeInstanceOf<ChatStatus.Offline>().reason shouldBe SLACK_NEEDS_BOTH
     }
 })
