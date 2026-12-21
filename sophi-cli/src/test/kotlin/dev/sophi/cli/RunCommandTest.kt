@@ -46,7 +46,7 @@ class RunCommandTest : FunSpec({
     test("in the REPL the connector hint speaks REPL, not flags") {
         val e = dev.sophi.core.runbook.RunbookStopped("offboard needs slack, which isn't connected here. Nothing ran.", missingServer = "slack")
         val text = stopLines(e, repl = true).joinToString("\n")
-        text shouldContain "/mcp login slack"
+        text shouldContain "Add slack to .sophi/mcp.json or ~/.sophi/mcp.json and restart (a remote server then needs /mcp login slack), then run it again."
         text shouldNotContain "--mcp-config"
     }
 

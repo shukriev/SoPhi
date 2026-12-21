@@ -86,7 +86,7 @@ class VersionsRevert(
             echo("No version found with id $versionId for $artifactId")
             return
         }
-        try { onReverted(target) } catch (e: Exception) { echo("Not reverted: ${e.message}"); return }
+        try { onReverted(target) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { echo("Not reverted: ${e.message}"); return }
         val reverted = try { store.revert(artifactType, artifactId, versionId) } catch (e: Exception) {
             echo("$artifactId was put back, but recording the new version failed: ${e.message}"); return
         }

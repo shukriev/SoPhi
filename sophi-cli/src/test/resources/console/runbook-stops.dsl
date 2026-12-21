@@ -1,6 +1,6 @@
 p:you ›|t: /run offboard user=lee@acme.com
 del:✗ offboard needs slack, which isn't connected here. Nothing ran.
-m:  Connect slack (/mcp login slack, or add it to .sophi/mcp.json and restart), then run it again.
+m:  Add slack to .sophi/mcp.json or ~/.sophi/mcp.json and restart (a remote server then needs /mcp login slack), then run it again.
 
 p:you ›|t: /run offboard user=sam@acme.com
 ok:✓|t: |tool:okta find_user                                                                          |f:read-only, ran at once

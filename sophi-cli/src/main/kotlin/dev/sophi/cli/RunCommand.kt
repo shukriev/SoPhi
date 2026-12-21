@@ -56,7 +56,7 @@ internal fun stopLines(e: RunbookStopped, repl: Boolean = false, mask: (String) 
         add(paint(Role.DEL, "✗ $msg"))
         e.missingServer?.let {
             val server = oneLine(mask(it))
-            add(paint(Role.M, if (repl) "  Connect $server (/mcp login $server, or add it to .sophi/mcp.json and restart), then run it again."
+            add(paint(Role.M, if (repl) "  Add $server to .sophi/mcp.json or ~/.sophi/mcp.json and restart (a remote server then needs /mcp login $server), then run it again."
                 else "  Add $server to .sophi/mcp.json or ~/.sophi/mcp.json (or pass --mcp-config), then run it again."))
         }
     }

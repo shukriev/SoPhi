@@ -136,4 +136,25 @@ class VersionsCommandTest : FunSpec({
             java.nio.file.Files.exists(home.resolve(".sophi/runbooks/greet.yaml")) shouldBe false
         } finally { System.setProperty("user.home", old) }
     }
+
+    test("when recording fails after the write-back, one line says the file was put back") {
+        val real = VersionStore(createTempDirectory("versions-cli-test"))
+        val v = real.record(ArtifactType.RUNBOOK, "offboard", "x", ProducedBy.HUMAN)
+        val store = io.mockk.mockk<VersionStore>()
+        io.mockk.every { store.get(v.id) } returns v
+        io.mockk.every { store.revert(any(), any(), any()) } throws IllegalStateException("db locked")
+        var hookRan = false
+        val lines = mutableListOf<String>()
+        VersionsRevert(store, ArtifactType.RUNBOOK, "offboard", v.id, onReverted = { hookRan = true }) { lines.add(it) }.run()
+        hookRan shouldBe true
+        lines.single() shouldContain "was put back, but recording the new version failed: db locked"
+    }
+
+    test("a cancellation in the write-back is not swallowed") {
+        val real = VersionStore(createTempDirectory("versions-cli-test"))
+        val v = real.record(ArtifactType.RUNBOOK, "offboard", "x", ProducedBy.HUMAN)
+        io.kotest.assertions.throwables.shouldThrow<kotlinx.coroutines.CancellationException> {
+            VersionsRevert(real, ArtifactType.RUNBOOK, "offboard", v.id, onReverted = { throw kotlinx.coroutines.CancellationException("stop") }) {}.run()
+        }
+    }
 })
