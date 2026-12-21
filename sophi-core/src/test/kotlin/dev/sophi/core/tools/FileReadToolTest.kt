@@ -8,6 +8,7 @@ import java.io.FileNotFoundException
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
 import kotlin.io.path.createDirectory
+import kotlin.io.path.invariantSeparatorsPathString
 import kotlin.io.path.createTempDirectory
 import kotlin.io.path.writeText
 
@@ -68,5 +69,20 @@ class FileReadToolTest : FunSpec({
         runBlocking { t.execute("""{"path":"rel.txt"}""") } shouldBe "rel"
         shouldThrow<IllegalArgumentException> { runBlocking { t.execute("""{"path":"~/x"}""") } }
         shouldThrow<IllegalArgumentException> { runBlocking { t.execute("""{"path":"${home.resolve("x")}"}""") } }
+    }
+
+    test("permissionSubjects expands ~/ to the absolute path") {
+        val home = createTempDirectory("sophi-home")
+        home.resolve("f.md").writeText("x")
+        FileReadTool(root, emptyList(), home).permissionSubjects("""{"path":"~/f.md"}""")!!.single().text shouldBe
+            home.resolve("f.md").toRealPath().invariantSeparatorsPathString
+    }
+
+    test("a relative root still allows a path inside it, and ../ still escapes") {
+        val rel = Path.of("target/frt-relative").also { it.createDirectories() }
+        rel.resolve("f.txt").writeText("inside")
+        val t = FileReadTool(rel)
+        runBlocking { t.execute("""{"path":"f.txt"}""") } shouldBe "inside"
+        shouldThrow<IllegalArgumentException> { runBlocking { t.execute("""{"path":"../x"}""") } }
     }
 })

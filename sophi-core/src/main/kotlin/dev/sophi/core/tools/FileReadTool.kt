@@ -37,7 +37,7 @@ class FileReadTool(
             ?.let { pathSubject(root, resolveUserPath(root, home, it.path)) }?.let { listOf(it) }
     override suspend fun execute(argumentsJson: String): String {
         val args = json.decodeFromString<FileReadArgs>(argumentsJson)
-        val resolved = resolveUserPath(root, home, args.path)
+        val resolved = resolveUserPath(root, home, args.path).toAbsolutePath().normalize()
 
         require((listOf(root) + readRoots).any { resolved.startsWith(it.toAbsolutePath().normalize()) }) { "Path escapes working directory: ${args.path}" }
 

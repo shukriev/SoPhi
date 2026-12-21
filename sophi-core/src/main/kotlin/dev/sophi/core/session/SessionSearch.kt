@@ -56,12 +56,18 @@ private fun snippet(text: String, term: String): String {
 }
 
 /** Saved reports holding every term of [query], newest first, at most [limit]; redacted and masked like [searchSessions]. */
+// ponytail: scans every report on each call (ReportStore.search with no cap, so a match lost to redaction can't eat the limit); add an index if the dir grows large.
 fun searchReports(store: ReportStore, query: String, limit: Int, mask: SecretMask? = null): List<ReportHit> {
     val terms = query.lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }.distinct()
-    return store.search(query, limit).mapNotNull { r ->
-        val text = redactWindowed(r.body, REDACT_WINDOW).let { mask?.mask(it) ?: it }
-        // Matched again after redaction: a term found only inside a secret misses (the title and sources aren't shown, so aren't checked).
-        val lower = (r.title + " " + text + " " + r.sources.joinToString(" ") { it.ref }).lowercase()
-        if (terms.all { it in lower }) ReportHit(r, snippet(text, terms.firstOrNull { it in text.lowercase() } ?: terms[0])) else null
-    }
+    if (terms.isEmpty()) return emptyList()
+    fun clean(s: String) = redactWindowed(s, REDACT_WINDOW).let { mask?.mask(it) ?: it }
+    return store.search(query, Int.MAX_VALUE).asSequence().mapNotNull { r ->
+        val text = clean(r.body)
+        val title = clean(r.title)
+        // The raw match is checked again on the redacted title, body and source refs: a term found only inside a secret misses.
+        val lower = text.lowercase()
+        val hay = (title + " " + lower + " " + r.sources.joinToString(" ") { it.ref }).lowercase()
+        if (!terms.all { it in hay }) return@mapNotNull null
+        ReportHit(r.copy(title = title), snippet(text, terms.firstOrNull { it in lower } ?: terms[0]))
+    }.take(limit).toList()
 }

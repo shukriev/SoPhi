@@ -134,4 +134,27 @@ class SessionSearchTest : FunSpec({
         runBlocking { SessionSearchTool(manager).execute("""{"query":"sqlite revisit"}""") } shouldBe
             formatSessionHits(searchSessions(manager, "sqlite revisit", 8, null, null))
     }
+
+    test("a secret in a report title is printed masked") {
+        val store = reportStore()
+        store.add("Key ghp_abcdefghijklmnopqrstuvwxyz0123 rotation", "rotate the deploy key")
+        val out = runBlocking { SessionSearchTool(manager, null, store).execute("""{"query":"deploy"}""") }
+        out shouldContain "rotation"
+        out shouldNotContain "ghp_abc"
+    }
+
+    test("a report whose only match sits inside a secret does not use up the limit") {
+        val store = reportStore()
+        store.save("Older", "research", "the deploy plan", emptyList(), null, null, nowMs = 1_000)
+        store.save("Newer", "research", "key ghp_deployabcdefghijklmnopqrstuvwxyz0123 here", emptyList(), null, null, nowMs = 2_000)
+        searchReports(store, "deploy", 1).map { it.report.title } shouldBe listOf("Older")
+    }
+
+    test("the description mentions reports only when there is a store") {
+        SessionSearchTool(manager).description shouldBe
+            "Search past chat sessions for what was said or done, e.g. an earlier decision. " +
+            "Every word of the query must appear in one message (any case). Returns the newest matching sessions with id, title, date and a snippet. " +
+            "Notes or conventions the user wrote down for you are skills: check the `skill` tool first."
+        SessionSearchTool(manager, null, reportStore()).description shouldContain "saved reports"
+    }
 })

@@ -13,8 +13,8 @@ import dev.sophi.core.session.searchSessions
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
-import java.time.Instant
 import java.nio.file.Path
+import java.time.Instant
 import java.time.ZoneId
 import kotlin.math.min
 
@@ -40,8 +40,8 @@ fun formatReportHits(hits: List<ReportHit>, home: Path = Path.of(System.getPrope
 /** Full-text search over past sessions (not the one running), newest first. Results are redacted (see [searchSessions]). */
 class SessionSearchTool(private val sessions: SessionManager, private val mask: SecretMask? = null, private val reports: ReportStore? = null) : Tool {
     override val name = "session_search"
-    override val description = "Search past chat sessions and saved reports for what was said or done, e.g. an earlier decision. " +
-        "Every word of the query must appear in one message (any case). Returns the newest matching sessions with id, title, date and a snippet. " +
+    override val description = "Search past chat sessions${if (reports != null) " and saved reports" else ""} for what was said or done, e.g. an earlier decision. " +
+        "Every word of the query must appear in one message (any case). Returns the newest matching sessions${if (reports != null) " and reports" else ""} with id, title, date and a snippet. " +
         "Notes or conventions the user wrote down for you are skills: check the `skill` tool first."
     override val parametersJson = """
         {"type":"object","properties":{"query":{"type":"string","description":"words that must all appear"},"limit":{"type":"integer","description":"most sessions to return, 1-20 (default 8)"}},"required":["query"]}
