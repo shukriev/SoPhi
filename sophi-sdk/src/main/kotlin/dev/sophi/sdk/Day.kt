@@ -41,21 +41,29 @@ internal fun daySections(
 ): List<DaySection> {
     val today = Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate()
     val hm = DateTimeFormatter.ofPattern("HH:mm", Locale.ENGLISH)
-    fun time(ms: Long, fmt: String? = null): String {
+    fun time(ms: Long): String {
         val t = Instant.ofEpochMilli(ms).atZone(zone)
-        return (if (t.toLocalDate().isAfter(today)) "tomorrow " else "") + (fmt?.let { DateTimeFormatter.ofPattern(it, Locale.ENGLISH) } ?: hm).format(t)
+        return (if (t.toLocalDate().isAfter(today)) "tomorrow " else "") + hm.format(t)
     }
 
     val live = events.filter { it.endMs > nowMs && it.startMs < endMs }
-    val calendar = live.filter { it.allDay }.map { "  - all day  ${oneLine(it.title)}" } +
-        live.filter { !it.allDay }.sortedBy { it.startMs }.map {
-            "  - ${time(it.startMs)}–${hm.format(Instant.ofEpochMilli(it.endMs).atZone(zone))} ${oneLine(it.title)}" +
-                it.location?.let { l -> " (${oneLine(l)})" }.orEmpty()
+    fun where(e: DayEvent) = e.location?.let { " (${oneLine(it)})" }.orEmpty()
+    fun startsAfterToday(e: DayEvent) = Instant.ofEpochMilli(e.startMs).atZone(zone).toLocalDate().isAfter(today)
+    val (allDay, timedEvents) = live.partition { it.allDay }
+    val (running, upcoming) = timedEvents.partition { it.startMs < nowMs }
+    val calendar = allDay.sortedBy { startsAfterToday(it) }.map { "  - ${if (startsAfterToday(it)) "tomorrow " else ""}all day  ${oneLine(it.title)}" } +
+        running.sortedBy { it.startMs }.map {
+            if (it.endMs > endMs) "  - ongoing ${oneLine(it.title)}${where(it)}" else "  - until ${time(it.endMs)} ${oneLine(it.title)}${where(it)}"
+        } +
+        upcoming.sortedBy { it.startMs }.map {
+            "  - ${time(it.startMs)}–${hm.format(Instant.ofEpochMilli(it.endMs).atZone(zone))} ${oneLine(it.title)}${where(it)}"
         }
 
     val enabled = tasks.filter { it.enabled }
     val timed = enabled.filter { it.mode !is TaskMode.Watch && it.mode !is TaskMode.Check }.mapNotNull { t ->
-        val at = t.nextRunAtMs ?: (t.trigger as? Trigger.Cron)?.let { CronSchedules.nextFireTimeAfter(it.expression, nowMs, zone) }
+        // A stored time already past (the engine was down) is no use; a cron task still has a next fire.
+        val at = t.nextRunAtMs?.takeIf { it >= nowMs }
+            ?: (t.trigger as? Trigger.Cron)?.let { CronSchedules.nextFireTimeAfter(it.expression, nowMs, zone) }
         at?.takeIf { it >= nowMs && it < endMs }?.let { it to t.name }
     }.sortedBy { it.first }.map { (at, name) -> "  - ${time(at)} ${oneLine(name)}" }
     val watches = enabled.filter { it.mode is TaskMode.Watch }

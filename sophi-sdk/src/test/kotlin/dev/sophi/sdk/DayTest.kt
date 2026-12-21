@@ -158,4 +158,41 @@ class DayTest : FunSpec({
             "  - plan left a plan for your approval (runbook run book@1): sophi plans show pl_1",
         )
     }
+
+    test("an overdue cron task falls back to the cron time; an overdue non-cron task is left out") {
+        val cron = day(dir().withTasks(task("a", "uptime check", Trigger.Cron("0 14 * * *"), next = at(6))))
+        cron shouldContain "Scheduled (1)\n  - 14:00 uptime check"
+        day(dir().withTasks(task("b", "hourly", Trigger.Interval(3600), next = at(6)))) shouldBe "Nothing on today after 08:12."
+    }
+
+    test("calendar shapes: all-day today then tomorrow, until, ongoing, then timed by start") {
+        val n = at(19)
+        val out = day(dir(), n = n, events = listOf(
+            DayEvent("Standup", at(20), at(21), false),
+            DayEvent("Offsite", at(9, dayOffset = -1), at(9, dayOffset = 5), false),
+            DayEvent("Workshop", at(18), at(10, dayOffset = 1), false, "Room 4"),
+            DayEvent("Birthday", at(0, dayOffset = 1), at(0, dayOffset = 2), true),
+            DayEvent("Holiday", at(0), at(0, dayOffset = 1), true),
+        ))
+        out shouldContain "Calendar (5)\n  - all day  Holiday\n  - tomorrow all day  Birthday\n" +
+            "  - ongoing Offsite\n  - until tomorrow 10:00 Workshop (Room 4)\n  - 20:00–21:00 Standup"
+    }
+
+    test("an event that ends today reads until HH:mm") {
+        day(dir(), events = listOf(DayEvent("Workshop", at(7), at(10), false))) shouldContain "  - until 10:00 Workshop"
+    }
+
+    test("the evening window starts exactly at 18:00") {
+        day(dir(), n = at(17, 59), events = listOf(ev("Dentist", 18, 19))).lines().first() shouldBe "Thursday 17 Dec, 17:59 to midnight"
+        day(dir(), n = at(18), events = listOf(ev("Dentist", 19, 20))).lines().first() shouldBe "Tonight and tomorrow, from 18:00"
+        // at 17:59 tomorrow 10:00 is outside the window; at 18:00 it is inside
+        val tomorrow = DayEvent("Standup", at(10, dayOffset = 1), at(11, dayOffset = 1), false)
+        day(dir(), n = at(17, 59), events = listOf(tomorrow)) shouldBe "Nothing on today after 17:59."
+        day(dir(), n = at(18), events = listOf(tomorrow)) shouldContain "tomorrow 10:00–11:00 Standup"
+    }
+
+    test("a WAITING outcome with no plan id is skipped, not a crash") {
+        val o = Outcome("schedule", "t1", "backup", now, OutcomeStatus.WAITING, "d", null, planId = null)
+        renderBriefing(listOf(o), emptyList(), now - 3_600_000, now, utc) shouldBe "Nothing ran since 07:12."
+    }
 })

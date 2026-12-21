@@ -106,7 +106,7 @@ internal fun renderBriefing(
     }
     val needs = firing + needsYouLines(
         tasks.filter { it.pausedReason != null },
-        outcomes.filter { it.status == OutcomeStatus.WAITING }.map { Triple(it.name, it.planId!!, it.runbook) },
+        outcomes.filter { it.status == OutcomeStatus.WAITING }.mapNotNull { o -> o.planId?.let { Triple(o.name, it, o.runbook) } },
     )
 
     val hours = (untilMs - sinceMs) / 3_600_000
