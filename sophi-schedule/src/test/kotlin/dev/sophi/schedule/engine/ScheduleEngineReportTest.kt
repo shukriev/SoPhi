@@ -15,6 +15,7 @@ import dev.sophi.core.dryrun.ChangePlan
 import dev.sophi.core.dryrun.PlanFirst
 import dev.sophi.core.session.FileSessionManager
 import dev.sophi.core.session.SessionIdContext
+import dev.sophi.ai.api.BudgetExceededException
 import dev.sophi.ai.api.ModelUnavailableException
 import dev.sophi.core.tools.Reach
 import dev.sophi.core.tools.RiskLevel
@@ -281,5 +282,30 @@ class ScheduleEngineReportTest : FunSpec({
         (r.outcome is RunOutcome.Skipped) shouldBe true
         rig.reports.list().shouldBeEmpty()
         r.summary shouldBe ""
+    }
+
+    test("a reports dir that can't be listed leaves a good run as it was: reply kept, no line") {
+        val rig = Rig(replying("Three advisories overnight."))
+        java.nio.file.Files.createDirectories(rig.reports.dir)
+        val perms = java.nio.file.attribute.PosixFilePermissions.fromString("---------")
+        java.nio.file.Files.setPosixFilePermissions(rig.reports.dir, perms)
+        try {
+            val r = rig.run(rig.task())
+            r.outcome shouldBe RunOutcome.Succeeded
+            r.summary shouldBe "Three advisories overnight."
+        } finally {
+            java.nio.file.Files.setPosixFilePermissions(rig.reports.dir, java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"))
+        }
+        rig.reports.list().shouldBeEmpty()
+    }
+
+    test("a turn the budget stopped is Skipped with its message as the reply: no fallback report, no line") {
+        val provider = mockk<LLMProvider>()
+        every { provider.stream(any()) } throws BudgetExceededException("[Stopped: the session's budget is spent]")
+        val rig = Rig(provider)
+        val r = rig.run(rig.task())
+        r.outcome shouldBe RunOutcome.Skipped("[Stopped: the session's budget is spent]")
+        r.summary shouldBe "[Stopped: the session's budget is spent]"
+        rig.reports.list().shouldBeEmpty()
     }
 })

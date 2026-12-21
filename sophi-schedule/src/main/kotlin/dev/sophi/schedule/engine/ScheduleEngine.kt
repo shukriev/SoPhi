@@ -346,7 +346,9 @@ class ScheduleEngine(
                     ?.also { savePendingPlan?.invoke(it) }
                 // The model's own report (this task, this session), else (a finished run with news) an unverified one from the reply.
                 val report = reports?.takeIf { keep }?.let { store ->
-                    store.since(startedAtMs).firstOrNull { it.taskId == task.id && it.sessionId == session.id }
+                    // a folder that can't be listed must not fail a good run: it just keeps its reply
+                    runCatching { store.since(startedAtMs) }.onFailure { if (it is CancellationException) throw it }.getOrDefault(emptyList())
+                        .firstOrNull { it.taskId == task.id && it.sessionId == session.id }
                         ?: if ((outcome == RunOutcome.Succeeded || outcome == RunOutcome.GoalMet || outcome == RunOutcome.GoalExhausted) &&
                             quietSummary(ranSummary) == null && ranSummary.isNotBlank()) {
                             val day = java.time.Instant.ofEpochMilli(startedAtMs).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
