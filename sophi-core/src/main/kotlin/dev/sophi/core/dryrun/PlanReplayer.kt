@@ -3,8 +3,13 @@ package dev.sophi.core.dryrun
 import dev.sophi.core.audit.AuditSink
 import dev.sophi.core.audit.auditEntry
 import dev.sophi.core.audit.recordQuietly
+import dev.sophi.core.permissions.Effect
+import dev.sophi.core.permissions.PermissionRules
+import dev.sophi.core.runbook.BindingFailure
+import dev.sophi.core.runbook.fillStepRefs
 import dev.sophi.core.tools.Reach
 import dev.sophi.core.tools.ToolRegistry
+import dev.sophi.core.tools.callEffects
 import dev.sophi.core.tools.isToolError
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
@@ -22,6 +27,8 @@ class PlanReplayer(
     private val audit: AuditSink? = null,
     /** Called once before the first step whose tool has reach LOCAL (EVERY mode), so /undo covers replayed local edits. */
     private val checkpoint: (suspend () -> Unit)? = null,
+    /** Judges a runbook step's args once {{sN}} values are filled in; null = no rules configured. */
+    private val rules: PermissionRules? = null,
 ) {
     suspend fun run(plan: ChangePlan, onStep: suspend (StepResult) -> Unit = {}): ChangePlan {
         val steps = plan.approvedSteps()
@@ -44,14 +51,24 @@ class PlanReplayer(
             return state.copy(status = status, results = results + rest).also(store::save)
         }
         var checkpointed = false
+        val okResults = HashMap<Int, String>()
         try {
-            for (step in steps) {
-                val tool = registry.getOrNull(step.tool)
-                if (!checkpointed && tool?.reach(step.args) == Reach.LOCAL && checkpoint != null) {
+            for (planned in steps) {
+                val tool = registry.getOrNull(planned.tool)
+                // A runbook plan's {{sN.path}} placeholders are filled from earlier results; the hash stays over the approved text.
+                var filled: String? = null
+                var failure: String? = null
+                if (plan.runbook != null) try {
+                    filled = fillStepRefs(planned.args, okResults).takeIf { "{{" in planned.args }
+                    if (filled != null && tool != null && rules?.decide(tool.name, runCatching { tool.permissionSubjects(filled) }.getOrNull(),
+                            tool.callEffects(filled), unattended = false) == Effect.DENY) failure = "Error: step ${planned.n} is denied by a permission rule"
+                } catch (e: BindingFailure) { failure = "Error: ${e.message}" }
+                val step = if (filled != null) planned.copy(args = filled) else planned
+                if (!checkpointed && failure == null && tool?.reach(step.args) == Reach.LOCAL && checkpoint != null) {
                     checkpoint.invoke(); checkpointed = true
                 }
                 val start = System.currentTimeMillis()
-                val result = if (tool == null) "Error: Tool '${step.tool}' not found" else try {
+                val result = if (failure != null) failure else if (tool == null) "Error: Tool '${step.tool}' not found" else try {
                     tool.execute(step.args)
                 } catch (e: CancellationException) {
                     // Stopped mid-call: the request may already have reached the other system.
@@ -65,6 +82,7 @@ class PlanReplayer(
                     "Error: ${e.message}"
                 }
                 val ok = !isToolError(result)
+                if (ok) okResults[step.n] = result
                 audit?.recordQuietly {
                     auditEntry(plan.actor, plan.tenant, plan.sessionId, step.tool, step.risk, step.args, "plan",
                         if (ok) "ok" else "error", result, start, plan = "${plan.id}#${step.n}")

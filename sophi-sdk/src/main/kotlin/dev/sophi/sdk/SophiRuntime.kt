@@ -458,7 +458,7 @@ public class SophiRuntime @InternalSophiApi internal constructor(
         val plan = planOrThrow(id)
         val checkpoint: (suspend () -> Unit)? = checkpointStore?.let { cs -> { cs.snapshot() } }
         val done = try {
-            PlanReplayer(toolRegistry, plansOrThrow(), auditSink, checkpoint).run(plan, onStep)
+            PlanReplayer(toolRegistry, plansOrThrow(), auditSink, checkpoint, permissionRules).run(plan, onStep)
         } finally {
             withContext(NonCancellable) { plansOrThrow().get(id)?.takeIf { it.results.isNotEmpty() }?.let { notePlanOutcome(it, session) } }
         }
