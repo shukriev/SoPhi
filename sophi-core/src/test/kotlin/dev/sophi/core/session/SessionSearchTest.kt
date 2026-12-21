@@ -156,5 +156,7 @@ class SessionSearchTest : FunSpec({
             "Every word of the query must appear in one message (any case). Returns the newest matching sessions with id, title, date and a snippet. " +
             "Notes or conventions the user wrote down for you are skills: check the `skill` tool first."
         SessionSearchTool(manager, null, reportStore()).description shouldContain "saved reports"
+        SessionSearchTool(manager).parametersJson shouldContain "most sessions to return, 1-20 (default 8)"
+        SessionSearchTool(manager, null, reportStore()).parametersJson shouldContain "most hits (sessions and reports) to return, 1-20 (default 8)"
     }
 })

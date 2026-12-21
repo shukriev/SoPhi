@@ -44,7 +44,7 @@ class SessionSearchTool(private val sessions: SessionManager, private val mask: 
         "Every word of the query must appear in one message (any case). Returns the newest matching sessions${if (reports != null) " and reports" else ""} with id, title, date and a snippet. " +
         "Notes or conventions the user wrote down for you are skills: check the `skill` tool first."
     override val parametersJson = """
-        {"type":"object","properties":{"query":{"type":"string","description":"words that must all appear"},"limit":{"type":"integer","description":"most sessions to return, 1-20 (default 8)"}},"required":["query"]}
+        {"type":"object","properties":{"query":{"type":"string","description":"words that must all appear"},"limit":{"type":"integer","description":"most ${if (reports != null) "hits (sessions and reports)" else "sessions"} to return, 1-20 (default 8)"}},"required":["query"]}
     """.trimIndent()
 
     override suspend fun execute(argumentsJson: String): String {
