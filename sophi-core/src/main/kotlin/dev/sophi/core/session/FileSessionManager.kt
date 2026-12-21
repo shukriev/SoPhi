@@ -42,6 +42,8 @@ class FileSessionManager(private val sessionsDir: Path) : SessionManager {
         val APPEND_LOCK = Any()
         const val CACHED_SESSIONS = 16
         const val TURN_SUFFIX = ".turn.json"
+        /** JVM-wide for the same reason as [APPEND_LOCK]; the file lock covers other processes. */
+        val TURN_LOCK = Any()
     }
 
     /** What each session's file held when this manager last read or wrote it: its size, and the latest version per entry id. */
@@ -217,6 +219,24 @@ class FileSessionManager(private val sessionsDir: Path) : SessionManager {
         validateId(sessionId)
         val file = sessionsDir.resolve("$sessionId$TURN_SUFFIX")
         if (marker == null) Files.deleteIfExists(file) else atomicWrite(file, json.encodeToString(marker))
+    }
+
+    override fun turnMarker(sessionId: String): TurnMarker? {
+        validateId(sessionId)
+        val file = sessionsDir.resolve("$sessionId$TURN_SUFFIX")
+        return runCatching { json.decodeFromString<TurnMarker>(file.readText()) }.getOrNull()
+    }
+
+    /**
+     * Holds `resume.lock` in the sessions directory (under the SoPhi home) for [block]. A FileChannel lock is
+     * an OS lock on macOS, Linux and Windows alike, and the OS drops it when the process dies, so a crash
+     * never leaves it held. The file stays: deleting it would race the next locker.
+     */
+    override fun <T> withTurnLock(block: () -> T): T = synchronized(TURN_LOCK) {
+        sessionsDir.createDirectories()
+        FileChannel.open(sessionsDir.resolve("resume.lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE).use { ch ->
+            ch.lock().use { block() }
+        }
     }
 
     override fun turnMarkers(): Map<String, TurnMarker> {

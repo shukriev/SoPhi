@@ -25,6 +25,8 @@ data class TurnMarker(
     val taskId: String? = null,
     /** An unattended host already reported this one as not resumed (crash loop). */
     val noticed: Boolean = false,
+    /** How many times this turn was resumed and stopped again. At [MAX_RESUMES] it is only listed. */
+    val resumes: Int = 0,
 ) {
     @Serializable
     data class Call(val id: String, val name: String, val args: String)
@@ -33,9 +35,12 @@ data class TurnMarker(
     // ponytail: updatedAt stands in for the time of death (no heartbeat); a process that lived on after its last update looks younger, which errs toward not resuming.
     val crashLoop: Boolean get() = updatedAt - processStartedAt < CRASH_LOOP_MS
 
+    /** False once it was resumed [MAX_RESUMES] times: something in it keeps stopping SoPhi, so it is only listed. */
+    val resumable: Boolean get() = resumes < MAX_RESUMES
+
     /** The message a resume sends as a new, logged user turn. Tool calls are never re-run for the model. */
     fun continuation(): String = buildString {
-        append("[Resuming after an interruption] SoPhi stopped (the app closed or crashed) while working on this request, ")
+        append(RESUME_PREFIX).append(" SoPhi stopped (the app closed or crashed) while working on this request, ")
         append("before it finished. What it did in that turn is not in the conversation above.\n\n")
         append("<interrupted_request>\n").append(request).append("\n</interrupted_request>\n")
         if (finished.isNotEmpty()) {
@@ -55,6 +60,11 @@ data class TurnMarker(
 
     companion object {
         const val CRASH_LOOP_MS = 60_000L
+        const val MAX_RESUMES = 3
+        /** Starts every [continuation]: a turn whose request starts with it resumes the marker left in its session. */
+        const val RESUME_PREFIX = "[Resuming after an interruption]"
+        /** What a listing or a refused resume says about a turn that is no longer [resumable]. */
+        const val NOT_RESUMABLE_NOTE = "resumed $MAX_RESUMES times and stopped each time, so it is not resumed again"
         const val MAX_FINISHED = 20
         const val MAX_ARGS = 300
     }
@@ -92,6 +102,23 @@ fun SessionManager.interruptedTurns(alive: (pid: Long, startedAt: Long) -> Boole
         .sortedBy { it.marker.startedAt }
 
 /**
+ * Claims [sessionId]'s interrupted turn for this process, so no other process resumes it too: under
+ * [SessionManager.withTurnLock] it rereads the marker and, when its process is gone and [accept] takes it,
+ * rewrites it with this process as the owner (others now see it running). Returns the marker as it was,
+ * or null when there is none, it is running somewhere, or [accept] says no.
+ */
+fun SessionManager.claimInterrupted(
+    sessionId: String,
+    alive: (pid: Long, startedAt: Long) -> Boolean = ::processAlive,
+    accept: (TurnMarker) -> Boolean = { true },
+): TurnMarker? = withTurnLock {
+    val m = turnMarker(sessionId) ?: return@withTurnLock null
+    if (alive(m.pid, m.processStartedAt) || !accept(m)) return@withTurnLock null
+    markTurn(sessionId, m.copy(pid = ThisProcess.pid, processStartedAt = ThisProcess.startedAt))
+    m
+}
+
+/**
  * Runs [block] as a turn of [sessionId] with a [TurnMarker] on disk: written now, updated by the tool
  * events [block] passes to its `track` function, deleted when [block] ends in any way. A failing write
  * never fails the turn.
@@ -104,7 +131,12 @@ suspend fun <T> trackTurn(
     block: suspend (track: (TurnEvent) -> Unit) -> T,
 ): T {
     val now = System.currentTimeMillis()
-    var marker = TurnMarker(request, now, now, ThisProcess.pid, ThisProcess.startedAt, taskId = taskId)
+    // A resume carries the turn it resumes: its request (not the continuation, which would nest), the calls
+    // that may have run, and the count that stops a turn that keeps crashing.
+    val prior = if (request.startsWith(TurnMarker.RESUME_PREFIX)) runCatching { manager.turnMarker(sessionId) }.getOrNull() else null
+    var marker = TurnMarker(prior?.request ?: request, now, now, ThisProcess.pid, ThisProcess.startedAt,
+        inFlight = prior?.inFlight.orEmpty(), finished = prior?.finished.orEmpty(),
+        taskId = taskId ?: prior?.taskId, resumes = prior?.let { it.resumes + 1 } ?: 0)
     val lock = Any()
     fun write() = runCatching { manager.markTurn(sessionId, marker) }
     write()
