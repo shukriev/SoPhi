@@ -199,7 +199,7 @@ class RunbookDraftTest : FunSpec({
         val p = plan(listOf(read("a__count", "{}", "7")), listOf(step(1, "a__t", """{"n":8}"""), step(2, "a__t", """{"n":9}""")),
             results = listOf(StepResult(1, "ok", "9")), status = PlanStatus.DONE)
         saved(p, emptyMap()).runbook.steps[1].args["n"] shouldBe JsonPrimitive(9)
-        refused(plan(listOf(read("a__count", "{}", "7")), listOf(step(1, "a__t", """{"n":7}"""))), emptyMap()) shouldContain "isn't JSON"
+        saved(plan(listOf(read("a__count", "{}", "7")), listOf(step(1, "a__t", """{"n":7}"""))), emptyMap()).runbook.steps[0].args["n"] shouldBe JsonPrimitive(7)
     }
     test("a filter is written inside a step-result path") {
         val done = plan(emptyList(), listOf(step(1, "a__make", """{"name":"Lee"}"""), step(2, "a__t", """{"v":"g-2"}""")),
@@ -213,5 +213,21 @@ class RunbookDraftTest : FunSpec({
     test("a long dropped lookup is cut with an ellipsis") {
         val long = read("idp__search", """{"q":"${"z".repeat(300)}"}""", "[]")
         saved(plan(listOf(listUsers, long), offboard.steps), mapOf("name" to "Quinn Tempest")).notes.single().endsWith("…") shouldBe true
+    }
+    test("a number is never blocked by a cut or text read") {
+        val cut = plan(listOf(read("a__big", "{}", "x".repeat(PLAN_READ_CAP))), listOf(step(1, "a__t", """{"limit":10}""")))
+        val s = saved(cut, emptyMap())
+        s.runbook.steps[0].args["limit"] shouldBe JsonPrimitive(10)
+        s.bindings shouldBe listOf(Binding(1, "limit", "= 10 (fixed)"))
+    }
+    test("a refusal says how to go on, and naming the value as an input does") {
+        val p = plan(listOf(read("a__search", "{}", "found u-9 here")), listOf(step(1, "a__t", """{"v":"u-9"}""")))
+        refused(p, emptyMap()) shouldContain "to keep it, name it as an input: <name>=u-9"
+        saved(p, mapOf("who" to "u-9")).runbook.steps[0].args["v"] shouldBe JsonPrimitive("{{who}}")
+        val cut = plan(listOf(read("a__big", "{}", "x".repeat(PLAN_READ_CAP))), listOf(step(1, "a__t", """{"org":"acme"}""")))
+        refused(cut, emptyMap()) shouldContain "to keep it, name it as an input: <name>=acme"
+        saved(cut, mapOf("org" to "acme")).runbook.steps[0].args["org"] shouldBe JsonPrimitive("{{org}}")
+        val two = plan(listOf(read("a__get", "{}", """{"id":"u-103"}"""), read("b__get", "{}", """{"id":"u-103"}""")), listOf(step(1, "a__t", """{"x":"u-103"}""")))
+        refused(two, emptyMap()) shouldContain "to keep it, name it as an input: <name>=u-103"
     }
 })

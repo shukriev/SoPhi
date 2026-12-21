@@ -234,20 +234,24 @@ private class Drafter(val params: Map<String, String>) {
             found.map { src to it }
         }
         // a lookup that was cut or isn't JSON may hold the value too: then no other source can be trusted
-        srcs.firstOrNull { it.cut }?.let { throw Refuse("$text might be in the cut lookup ${it.ref}") }
-        val token = Regex("(?<![A-Za-z0-9_])" + Regex.escape(text) + "(?![A-Za-z0-9_])")
-        srcs.firstOrNull { it.readIdx != null && it.json == null && token.containsMatchIn(it.text) }
-            ?.let { throw Refuse("$text might be in the lookup ${it.ref}, which isn't JSON") }
+        // (numbers are never blocked this way, as they are never matched to inputs)
+        val way = "; to keep it, name it as an input: <name>=$text"
+        if (p.isString) {
+            srcs.firstOrNull { it.cut }?.let { throw Refuse("$text might be in the cut lookup ${it.ref}$way") }
+            val token = Regex("(?<![A-Za-z0-9_])" + Regex.escape(text) + "(?![A-Za-z0-9_])")
+            srcs.firstOrNull { it.readIdx != null && it.json == null && token.containsMatchIn(it.text) }
+                ?.let { throw Refuse("$text might be in the lookup ${it.ref}, which isn't JSON$way") }
+        }
         if (hits.isEmpty()) {
             if (p.isString && "{{" in text) throw Refuse("$text contains {{ … }}, which a runbook would read as a placeholder")
             return p
         }
         if (hits.any { it.first.readIdx != null } && hits.any { it.first.readIdx == null })
-            throw Refuse("$text is in a lookup and in a change result: can't tell which to read it from")
+            throw Refuse("$text is in a lookup and in a change result: can't tell which to read it from$way")
         // the shortest path over every lookup wins (list -> get by id -> change binds from the get)
         val shortest = hits.minOf { it.second.size }.let { n -> hits.filter { it.second.size == n } }
         if (shortest.size > 1)
-            throw Refuse("$text is at ${shortest.size} equally short paths (${shortest.joinToString(", ") { it.first.ref + render(it.second, it.first.ref, text) }}): can't tell which to read it from")
+            throw Refuse("$text is at ${shortest.size} equally short paths (${shortest.joinToString(", ") { it.first.ref + render(it.second, it.first.ref, text) }}): can't tell which to read it from$way")
         val (src, path) = shortest.single()
         src.readIdx?.let { refs += it }
         return JsonPrimitive("{{${src.ref}${render(path, src.ref, text)}}}")
