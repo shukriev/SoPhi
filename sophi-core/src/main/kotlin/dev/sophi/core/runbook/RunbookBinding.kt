@@ -6,7 +6,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
-class BindingFailure(message: String) : Exception(message)
+open class BindingFailure(message: String) : Exception(message)
 
 /** Trim both; an input with exactly one '@' and text on both sides compares ignoring case, anything else exactly. */
 fun inputMatches(input: String, value: String): Boolean {
@@ -17,60 +17,83 @@ fun inputMatches(input: String, value: String): Boolean {
     return if (email) i.equals(v, ignoreCase = true) else i == v
 }
 
-/** Fills {{p}} and {{rN.path}} in [args]; leaves {{sN…}} as text. [reads] = read id → raw result text. */
-fun bindArgs(args: JsonObject, params: Map<String, String>, reads: Map<String, String>): JsonObject =
-    fill(args) { expr ->
-        if (ROOT.matchEntire(expr)?.groupValues?.get(1)?.get(0) == 's') keepForReplay(expr, params)
+/**
+ * Fills {{p}} and {{rN.path}} in [args]; leaves {{sN…}} as text. [reads] = read id → raw result text.
+ * [replayed] = the args are stored in a plan and replayed later (a change step): then no inserted value or join of
+ * text may form `{{`, and a lookup step (`replayed = false`) inserts verbatim.
+ */
+fun bindArgs(args: JsonObject, params: Map<String, String>, reads: Map<String, String>, replayed: Boolean = true): JsonObject =
+    fill(args, replayed) { expr ->
+        if (ROOT.matchEntire(expr)?.groupValues?.get(1)?.get(0) == 's') keepForReplay(expr, params, replayed)
         else eval(expr, params, 'r') { root -> reads[root] ?: throw BindingFailure("no result for $root") }
-            // ponytail: applied to every step, lookups included (can't tell them from changes here)
-            ?.also { if ("{{" in it.toString()) throw BindingFailure("$expr contains {{ … }}, which a runbook would read as a placeholder") }
+            ?.also { if (replayed && "{{" in it.toString()) throw refuse(expr) }
     } as JsonObject
 
+private fun refuse(what: String) =
+    BindingFailure("$what contains {{ … }}, which a runbook would read as a placeholder")
+
 /** A {{sN…}} left for replay: each [field=p] becomes the literal [field="<value>"], so the approved plan carries the value. */
-private fun keepForReplay(expr: String, params: Map<String, String>): JsonElement =
-    JsonPrimitive("{{" + FILTER.replace(expr) { m ->
-        val v = params[m.groupValues[2]] ?: throw BindingFailure("no value for input ${m.groupValues[2]}")
-        if ("{{" in v) throw BindingFailure("${m.groupValues[2]} contains {{ … }}, which a runbook would read as a placeholder")
-        // braces escaped so the value can't end the placeholder at replay
-        "[${m.groupValues[1]}=" + JsonPrimitive(v).toString().replace("{", "\\u007b").replace("}", "\\u007d") + "]"
+private fun keepForReplay(expr: String, params: Map<String, String>, replayed: Boolean): JsonElement {
+    val m = ROOT.matchEntire(expr)!!
+    val (root, rest) = m.destructured
+    if (root.drop(1).toIntOrNull() == null || !PATH.matches(rest)) throw BindingFailure("can't read placeholder {{$expr}}")
+    return JsonPrimitive("{{" + root + SEGMENT.replace(rest) { seg ->
+        if (seg.groupValues[4].isEmpty()) seg.value
+        else {
+            val v = params[seg.groupValues[4]] ?: throw BindingFailure("no value for input ${seg.groupValues[4]}")
+            if (replayed && "{{" in v) throw refuse(seg.groupValues[4])
+            // braces escaped so the value can't end the placeholder at replay
+            "[${seg.groupValues[3]}=" + JsonPrimitive(v).toString().replace("{", "\\u007b").replace("}", "\\u007d") + "]"
+        }
     } + "}}")
+}
+
+/** A step result that isn't there, isn't JSON or lacks the key: replay says only "gave no <path>". */
+private class Absent(message: String) : BindingFailure(message)
 
 /** Replay: fills {{sN.path}} from step N's result (JSON). [results] = step n → result text of steps that ran ok. */
 fun fillStepRefs(argsJson: String, results: Map<Int, String>): String {
-    val tree = fill(Json.parseToJsonElement(argsJson)) { expr ->
+    val tree = fill(Json.parseToJsonElement(argsJson), guard = false) { expr ->
         val m = ROOT.matchEntire(expr)
-        val n = m?.takeIf { it.groupValues[1][0] == 's' }?.groupValues?.get(1)?.drop(1)?.toIntOrNull()
+        if (m == null || m.groupValues[1][0] != 's') return@fill eval(expr, emptyMap(), 's') { "" }
+        val n = m.groupValues[1].drop(1).toIntOrNull() ?: throw BindingFailure("can't read placeholder {{$expr}}")
         try {
-            eval(expr, emptyMap(), 's') { results[n] ?: throw BindingFailure("") }
+            eval(expr, emptyMap(), 's') { results[n] ?: throw Absent("no result") }
         } catch (e: BindingFailure) {
-            // a missing result, a result that isn't JSON and a missing key all read the same at replay
-            throw BindingFailure("step $n gave no ${m!!.groupValues[2].removePrefix(".")}")
+            val path = m.groupValues[2].removePrefix(".").ifEmpty { "result" }
+            throw BindingFailure("step $n gave no $path" + if (e is Absent) "" else " (${e.message})")
         }
     }
     return Json.encodeToString(JsonElement.serializer(), tree)
 }
 
 private val PLACEHOLDER = Regex("""\{\{\s*([^{}]+?)\s*\}\}""")
-private val ROOT = Regex("""^([rs]\d+)((?:[.\[].*)?)$""")
+private val ROOT = Regex("""(?s)^([rs]\d+)((?:[.\[].*)?)$""")
 private val INPUT = Regex("""^[A-Za-z_][A-Za-z0-9_-]*$""")
-private val FILTER = Regex("""\[([A-Za-z0-9_-]+)=([A-Za-z_][A-Za-z0-9_-]*)]""")
 private val SEGMENT = Regex("""\.([A-Za-z0-9_-]+)|\[(\d+)]|\[([A-Za-z0-9_-]+)=([A-Za-z_][A-Za-z0-9_-]*)]|\[([A-Za-z0-9_-]+)=("(?:[^"\\]|\\.)*")]""")
 
 private val PATH = Regex("(?:${SEGMENT.pattern})*")
 
 /** Walks strings only (keys stay), one regex pass per string so inserted text is never scanned again. */
-private fun fill(e: JsonElement, value: (String) -> JsonElement?): JsonElement = when {
-    e is JsonObject -> JsonObject(e.mapValues { fill(it.value, value) })
-    e is JsonArray -> JsonArray(e.map { fill(it, value) })
+private fun fill(e: JsonElement, guard: Boolean, value: (String) -> JsonElement?): JsonElement = when {
+    e is JsonObject -> JsonObject(e.mapValues { fill(it.value, guard, value) })
+    e is JsonArray -> JsonArray(e.map { fill(it, guard, value) })
     e is JsonPrimitive && e.isString -> {
         val s = e.content
         val whole = PLACEHOLDER.matchEntire(s)
         if (whole != null) value(whole.groupValues[1]) ?: e
-        else JsonPrimitive(PLACEHOLDER.replace(s) { m ->
-            value(m.groupValues[1])?.let { v ->
-                if (v is JsonPrimitive) v.content else throw BindingFailure("placeholder ${m.value} is not text")
-            } ?: m.value
-        })
+        else {
+            var kept = 0
+            val out = PLACEHOLDER.replace(s) { m ->
+                value(m.groupValues[1])?.let { v ->
+                    if (v is JsonPrimitive) v.content.also { if (guard && it.startsWith("{{")) kept++ }
+                    else throw BindingFailure("placeholder ${m.value} is not text")
+                } ?: m.value
+            }
+            // every `{{` left must be a kept {{sN…}}: a join of text next to a value must not form a new one
+            if (guard && (out.split("{{").size - 1) != kept) throw refuse("\"$s\"")
+            JsonPrimitive(out)
+        }
     }
     else -> e
 }
@@ -88,7 +111,7 @@ private fun eval(expr: String, params: Map<String, String>, kind: Char, source: 
     val text = source(root)
     if (rest.isEmpty()) return JsonPrimitive(text)
     var cur: JsonElement = try { Json.parseToJsonElement(text) } catch (_: Exception) {
-        throw BindingFailure("$root gave no ${rest.removePrefix(".")}: not JSON")
+        throw Absent("$root is not JSON")
     }
     var pos = 0
     while (pos < rest.length) {
@@ -97,8 +120,8 @@ private fun eval(expr: String, params: Map<String, String>, kind: Char, source: 
         val (key, idx, pfield, param, lfield, lit) = s.destructured
         val field = pfield.ifEmpty { lfield }
         cur = when {
-            key.isNotEmpty() -> (cur as? JsonObject)?.get(key) ?: throw BindingFailure("$root has no $key")
-            idx.isNotEmpty() -> (cur as? JsonArray)?.getOrNull(idx.toIntOrNull() ?: -1) ?: throw BindingFailure("$root has no [$idx]")
+            key.isNotEmpty() -> (cur as? JsonObject)?.get(key) ?: throw Absent("$root has no $key")
+            idx.isNotEmpty() -> (cur as? JsonArray)?.getOrNull(idx.toIntOrNull() ?: -1) ?: throw Absent("$root has no [$idx]")
             else -> {
                 val want = if (lfield.isNotEmpty()) (Json.parseToJsonElement(lit) as JsonPrimitive).content
                     else params[param] ?: throw BindingFailure("no value for input $param")

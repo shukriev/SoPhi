@@ -4,6 +4,8 @@ import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -55,6 +57,42 @@ class RunbookBindingTest : FunSpec({
         shouldThrow<BindingFailure> { bind(args("name" to "{{user}}"), mapOf("user" to "{{r1.id}}")) }
             .message shouldContain "contains {{"
         shouldThrow<BindingFailure> { bind(args("x" to "{{r1[0].id}}"), reads = mapOf("r1" to """[{"id":"{{s1.id}}"}]""")) }
+            .message shouldContain "contains {{"
+    }
+    test("text next to a value can't join into a placeholder") {
+        shouldThrow<BindingFailure> { bind(args("x" to "{{a}}{{b}}"), mapOf("a" to "{", "b" to "{s1.id}}")) }.message shouldContain "contains {{"
+        shouldThrow<BindingFailure> { bind(args("x" to "{{{user}}"), mapOf("user" to "{s1.id}}")) }.message shouldContain "contains {{"
+    }
+    test("a lookup step (replayed = false) inserts verbatim") {
+        bindArgs(args("x" to "{{user}}", "y" to "{{a}}{{b}}"), mapOf("user" to "{{r1.id}}", "a" to "{", "b" to "{x}}"), emptyMap(), replayed = false) shouldBe
+            args("x" to "{{r1.id}}", "y" to "{{x}}")
+    }
+    test("strings nested in arrays and objects are filled") {
+        val nested = JsonObject(mapOf("l" to JsonArray(listOf(JsonObject(mapOf("k" to JsonPrimitive("{{user}}")))))))
+        bind(nested, mapOf("user" to "u")) shouldBe JsonObject(mapOf("l" to JsonArray(listOf(JsonObject(mapOf("k" to JsonPrimitive("u")))))))
+    }
+    test("a pinned value with backslash, newline and U+2028 matches at replay, also inside text") {
+        listOf("a\\b\nc", "a\u2028b", "a\u2029b\u0085").forEach { v ->
+            val bound = bind(args("id" to "hi {{s1[name=q].id}}"), mapOf("q" to v))
+            fillStepRefs(bound.toString(), mapOf(1 to buildJsonObject { put("name", v); put("id", "hit") }.let { "[$it]" })) shouldBe """{"id":"hi hit"}"""
+        }
+    }
+    test("a pinned input containing placeholder syntax stops the run") {
+        shouldThrow<BindingFailure> { bind(args("id" to "{{s1[name=q].id}}"), mapOf("q" to "{{x")) }.message shouldContain "contains {{"
+    }
+    test("an sN path that can't be read stops at bind") {
+        shouldThrow<BindingFailure> { bind(args("x" to "{{s1.a b}}")) }.message shouldContain "can't read placeholder"
+        shouldThrow<BindingFailure> { bind(args("x" to "{{s99999999999.id}}")) }
+    }
+    test("a hand-written quoted literal is not rewritten") {
+        val a = args("x" to "{{s1[name=\"[a=b]\"].id}}")
+        bind(a, mapOf("b" to "z")) shouldBe a
+    }
+    test("replay keeps the cause when it isn't a plain miss") {
+        shouldThrow<BindingFailure> { fillStepRefs("""{"x":"{{s1[n=\"a\"].id}}"}""", mapOf(1 to """[{"n":"a"},{"n":"a"}]""")) }
+            .message.let { it shouldContain "step 1 gave no"; it shouldContain "2 matches" }
+        shouldThrow<BindingFailure> { fillStepRefs("""{"x":"{{s1}}"}""", emptyMap()) }.message shouldBe "step 1 gave no result"
+        shouldThrow<BindingFailure> { fillStepRefs("""{"x":"{{s99999999999.id}}"}""", emptyMap()) }.message shouldNotContain "null"
     }
     test("a filter in an sN ref is pinned to the input's value and filled at replay") {
         val bound = bind(args("id" to "{{s1.users[email=user].id}}"), mapOf("user" to "Sam@Acme.com"))
