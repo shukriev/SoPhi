@@ -352,7 +352,10 @@ class ScheduleEngine(
                 )
             }
         } catch (e: TimeoutCancellationException) {
-            RunRecord(task.id, startedAtMs, System.currentTimeMillis(),
+            // a runbook's save is NonCancellable: a timeout during it can leave a plan, which is news, not a failure
+            val saved = task.runbook?.let { waitingRunbookPlan?.invoke(task.id, it.name) }
+            if (saved != null) RunRecord(task.id, startedAtMs, System.currentTimeMillis(), RunOutcome.Succeeded, planWaitingSummary(saved), pendingPlanId = saved.id)
+            else RunRecord(task.id, startedAtMs, System.currentTimeMillis(),
                 RunOutcome.Failed("timed out after ${taskTimeoutMs / 1000}s"), "", sessionId = sessionId)
         } catch (e: CancellationException) {
             // A real cancellation (shutdown, the caller cancelling) propagates; a stray one thrown by a tool still becomes a Failed run.

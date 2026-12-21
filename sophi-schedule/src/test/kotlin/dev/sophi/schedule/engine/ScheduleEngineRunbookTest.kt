@@ -48,7 +48,7 @@ class ScheduleEngineRunbookTest : FunSpec({
               val scopes: MutableList<RunbookScope>, val sessions: FileSessionManager, val read: Fake, val write: Fake,
               val sessionIds: MutableList<String>, val prepared: MutableList<String>)
 
-    fun rig(waiting: ((String, String) -> ChangePlan?)? = null, prepare: (suspend (RunbookCall, RunbookScope) -> ChangePlan)?): Rig {
+    fun rig(waiting: ((String, String) -> ChangePlan?)? = null, taskTimeoutMs: Long = 300_000, prepare: (suspend (RunbookCall, RunbookScope) -> ChangePlan)?): Rig {
         val read = Fake("a__read", Reach.OUTSIDE_READ)
         val write = Fake("b__write", Reach.OUTSIDE_CHANGE)
         val sessionIds = mutableListOf<String>(); val prepared = mutableListOf<String>()
@@ -60,7 +60,7 @@ class ScheduleEngineRunbookTest : FunSpec({
             sessions, Notifier { _, r -> notified += r }, model = "m", contextWindowTokens = 100_000,
             runChangePlan = { replayed += it; error("never") },
             prepareRunbook = prepare?.let { p -> { c, s, sid -> scopes += s; sessionIds += sid; prepared += c.name; p(c, s) } },
-            waitingRunbookPlan = waiting)
+            waitingRunbookPlan = waiting, taskTimeoutMs = taskTimeoutMs)
         return Rig(engine, store, notified, replayed, scopes, sessions, read, write, sessionIds, prepared)
     }
 
@@ -142,5 +142,19 @@ class ScheduleEngineRunbookTest : FunSpec({
         rec.pendingPlanId shouldBe "plan_rb"
         rec.summary shouldBe planWaitingSummary(plan())
         r.prepared.shouldBeEmpty()
+    }
+
+    test("a task timeout after the plan was saved ends as the waiting run, not timed out") {
+        var saved = false
+        val r = rig(waiting = { _, _ -> plan().takeIf { saved } }, taskTimeoutMs = 100) { _, _ -> saved = true; kotlinx.coroutines.delay(5_000); plan() }
+        val rec = r.engine.runNow(rbTask(r).id)!!
+        rec.outcome shouldBe RunOutcome.Succeeded
+        rec.pendingPlanId shouldBe "plan_rb"
+        rec.summary shouldBe planWaitingSummary(plan())
+    }
+
+    test("a task timeout with no plan saved is still timed out") {
+        val r = rig(taskTimeoutMs = 100) { _, _ -> kotlinx.coroutines.delay(5_000); plan() }
+        (r.engine.runNow(rbTask(r).id)!!.outcome as RunOutcome.Failed).error shouldContain "timed out"
     }
 })
