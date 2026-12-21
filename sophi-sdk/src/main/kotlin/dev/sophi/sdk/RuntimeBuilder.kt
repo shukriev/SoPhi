@@ -471,7 +471,7 @@ public class RuntimeBuilder {
         }
         val reportStore = reportsConfig?.let { dev.sophi.core.reports.ReportStore(it.dir) }
         val readRoots = listOfNotNull(reportStore?.dir)
-        val schedulesDir = reportsConfig?.scheduleDir ?: scheduleDir ?: Path.of(System.getProperty("user.home"), ".sophi", "schedule")
+        val schedulesDir = scheduleDir ?: Path.of(System.getProperty("user.home"), ".sophi", "schedule")
         val jobs = builtinToolsConfig?.let { dev.sophi.core.tools.BashJobs(jobsHome) }
         val bashSandbox = builtinToolsConfig?.let { cfg ->
             dev.sophi.core.tools.BashSandbox(cfg.root).apply { if (cfg.sandboxed) set(dev.sophi.core.tools.SandboxMode.SEATBELT) }
@@ -622,9 +622,10 @@ public class RuntimeBuilder {
         memoryPlugin?.palace()?.let { palace -> registry.register(ListActionablePatternsTool(palace)) }
         memoryPlugin?.palace()?.let { palace -> registry.register(ListOpenCommitmentsTool(palace)) }
         memoryPlugin?.palace()?.let { palace -> registry.register(ListHabitsTool(palace)) }
-        reportStore?.let { store ->
+        reportsConfig?.let { cfg ->
+            val store = checkNotNull(reportStore)
             registry.register(SaveReportTool(store, model))
-            registry.register(MyDayTool(schedulesDir, planFirstSettings?.store ?: dev.sophi.core.dryrun.ChangePlanStore(), store, reportsConfig!!.dayEvents) {
+            registry.register(MyDayTool(cfg.scheduleDir ?: schedulesDir, planFirstSettings?.store ?: dev.sophi.core.dryrun.ChangePlanStore(), store, cfg.dayEvents) {
                 memoryPlugin?.palace()?.openCommitments()?.sortedByDescending { it.createdAt }?.map { it.text }.orEmpty()
             })
         }

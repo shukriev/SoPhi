@@ -91,7 +91,7 @@ Anything else on `SophiRuntime` is reachable through `sophi.getRuntime()`; its
 
 `reports(dir, dayEvents, scheduleDir)` on the builder (experimental) turns reports on. It registers `save_report` and `my_day`, lets `session_search` find saved reports and `read_file` read `dir` (default `~/.sophi/reports`), and lets scheduled tasks with `saveReport` leave one. The store is `runtime.reportStore`.
 
-`my_day` lists what is still ahead today. A host with a calendar passes `dayEvents` (a list of `DayEvent`); without one the calendar section is empty. RPC prompts that start with `/research` run as the research recipe.
+`my_day` lists what is still ahead today. A host with a calendar passes `dayEvents`, a function `(fromMs, toMs) -> List<DayEvent>` that reads it; without one the calendar section is empty. A host that wants the view outside the model's tool loop can call `myDay(...)` itself with its own events. RPC prompts that start with `/research` run as the research recipe.
 
 ## Stability
 

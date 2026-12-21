@@ -10,10 +10,12 @@ import dev.sophi.schedule.model.Trigger
 import dev.sophi.schedule.notify.Notifier
 import dev.sophi.schedule.store.RunLog
 import dev.sophi.schedule.store.TaskStore
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.collections.shouldContainAll
 import io.kotest.matchers.collections.shouldNotContain
+import io.kotest.matchers.string.shouldNotContain as shouldNotContainText
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.mockk.every
@@ -48,6 +50,23 @@ class ReportsWiringTest : FunSpec({
         rt.toolRegistry.names() shouldNotContain "save_report"
         rt.toolRegistry.names() shouldNotContain "my_day"
         rt.reportStore shouldBe null
+        // a report sitting in the default-looking dir is neither searched nor readable
+        val stray = ReportStore(tempdir().toPath()).save("Zebra migration", "research", "Zebras migrate [1].", listOf(ReportSource(1, "https://z.example", null)), null, "m")
+        runBlocking {
+            rt.toolRegistry.get("session_search")!!.execute("""{"query":"zebra"}""") shouldNotContainText stray.id
+            shouldThrow<IllegalArgumentException> { rt.toolRegistry.get("read_file")!!.execute("""{"path":"${stray.path}"}""") }
+        }
+    }
+
+    test("reports(scheduleDir) moves only what my_day reads, not the runtime's own schedule dir") {
+        val a = tempdir().toPath()
+        val b = tempdir().toPath()
+        val watch = ScheduledTask(name = "status-page", trigger = Trigger.Interval(600), mode = TaskMode.Watch("https://a.example"), prompt = "watch")
+        TaskStore(b.resolve("tasks.json")).add(watch)
+        val rt = runtime({ schedule(a); reports(tempdir().toPath(), scheduleDir = b) })
+        runBlocking { rt.toolRegistry.get("my_day")!!.execute("{}") } shouldContain "status-page"
+        val field = SophiRuntime::class.java.getDeclaredField("schedulesDir").apply { isAccessible = true }
+        field.get(rt) shouldBe a
     }
 
     test("my_day returns the template with no lede, events from the supplier") {
