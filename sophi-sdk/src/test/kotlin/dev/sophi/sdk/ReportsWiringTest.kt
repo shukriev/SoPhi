@@ -4,10 +4,12 @@ import dev.sophi.ai.api.LLMProvider
 import dev.sophi.ai.api.StreamEvent
 import dev.sophi.core.reports.ReportSource
 import dev.sophi.core.reports.ReportStore
+import dev.sophi.schedule.model.Proposal
 import dev.sophi.schedule.model.ScheduledTask
 import dev.sophi.schedule.model.TaskMode
 import dev.sophi.schedule.model.Trigger
 import dev.sophi.schedule.notify.Notifier
+import dev.sophi.schedule.store.ProposalStore
 import dev.sophi.schedule.store.RunLog
 import dev.sophi.schedule.store.TaskStore
 import io.kotest.assertions.throwables.shouldThrow
@@ -50,7 +52,7 @@ class ReportsWiringTest : FunSpec({
         rt.toolRegistry.names() shouldNotContain "save_report"
         rt.toolRegistry.names() shouldNotContain "my_day"
         rt.reportStore shouldBe null
-        // a report sitting in the default-looking dir is neither searched nor readable
+        // a report outside the workspace is neither searched nor readable
         val stray = ReportStore(tempdir().toPath()).save("Zebra migration", "research", "Zebras migrate [1].", listOf(ReportSource(1, "https://z.example", null)), null, "m")
         runBlocking {
             rt.toolRegistry.get("session_search")!!.execute("""{"query":"zebra"}""") shouldNotContainText stray.id
@@ -63,10 +65,10 @@ class ReportsWiringTest : FunSpec({
         val b = tempdir().toPath()
         val watch = ScheduledTask(name = "status-page", trigger = Trigger.Interval(600), mode = TaskMode.Watch("https://a.example"), prompt = "watch")
         TaskStore(b.resolve("tasks.json")).add(watch)
+        ProposalStore(a.resolve("proposals.jsonl")).add(Proposal(sessionId = "s", title = "in-a", category = "c", rationale = "r", suggestedAction = "x"))
         val rt = runtime({ schedule(a); reports(tempdir().toPath(), scheduleDir = b) })
         runBlocking { rt.toolRegistry.get("my_day")!!.execute("{}") } shouldContain "status-page"
-        val field = SophiRuntime::class.java.getDeclaredField("schedulesDir").apply { isAccessible = true }
-        field.get(rt) shouldBe a
+        rt.proposals().map { it.title } shouldBe listOf("in-a")
     }
 
     test("my_day returns the template with no lede, events from the supplier") {
