@@ -8,8 +8,8 @@ import dev.sophi.core.dryrun.ChangePlanStore
 import dev.sophi.core.dryrun.PlanRecorder
 import dev.sophi.core.permissions.PermissionScope
 import dev.sophi.core.permissions.PermissionSubject
+import dev.sophi.core.runbook.RUNBOOK_NAME
 import dev.sophi.core.runbook.ref
-import dev.sophi.core.tools.Reach
 import dev.sophi.core.tools.Tool
 import dev.sophi.core.tools.Unattended
 import kotlinx.coroutines.CancellationException
@@ -106,8 +106,10 @@ private data class ToolArgs(val name: String, val params: Map<String, String>, v
 /** Null = the arguments aren't an object with a string `name` and an object of scalar `params`. */
 private fun readArgs(json: String): ToolArgs? = runCatching {
     val o = Json.parseToJsonElement(json).jsonObject
-    val params = (o["params"] as? JsonObject).orEmpty().mapValues { (_, v) -> (v as JsonPrimitive).content }
-    ToolArgs(o.getValue("name").jsonPrimitive.content, params, o["description"]?.jsonPrimitive?.content, o["plan_id"]?.jsonPrimitive?.content)
+    fun str(e: kotlinx.serialization.json.JsonElement?): String? = (e as? JsonPrimitive)?.takeIf { it.isString }?.content
+    // a JSON null (or a number) is not a value: a null param is dropped, so the run stops on the missing input
+    val params = (o["params"] as? JsonObject).orEmpty().mapNotNull { (k, v) -> str(v)?.let { k to it } }.toMap()
+    ToolArgs(str(o["name"])!!, params, str(o["description"]), str(o["plan_id"]))
 }.getOrNull()
 
 private const val BAD_ARGS = "Error: name must be a string and params an object of strings"
@@ -117,6 +119,8 @@ private const val PARAMS_SCHEMA = """"params":{"type":"object","additionalProper
 /** Saves a recorded plan as a runbook; no model is called. */
 internal class SaveRunbookTool(private val service: RunbookService, private val plans: ChangePlanStore) : Tool {
     override val name = "save_runbook"
+    /** Its report and refusals quote lookup results, so the read check judges them. */
+    override val outsideText = true
     override val description = "Save a change plan as a reusable runbook. params maps each input name to the value it had in that plan."
     override val parametersJson =
         """{"type":"object","properties":{"plan_id":{"type":"string"},"name":{"type":"string"},$PARAMS_SCHEMA,"description":{"type":"string"}},"required":["name","params"]}"""
@@ -126,7 +130,7 @@ internal class SaveRunbookTool(private val service: RunbookService, private val 
         val plan = (a.planId?.let { plans.get(it) ?: return "Error: no plan ${oneLine(it).take(80)}" } ?: plans.list().firstOrNull { it.runbook == null })
             ?: return "Error: there is no plan to save"
         return when (val r = service.save(plan, a.name, a.params, a.description)) {
-            is SaveResult.Refused -> "Error: ${r.why}"
+            is SaveResult.Refused -> "Error: ${r.why}".take(RESULT_CAP)
             is SaveResult.Saved -> buildString {
                 append("Saved runbook ${r.runbook.ref()} from ${plan.id}")
                 r.bindings.forEach { append("\nstep ${it.step} ${it.arg} <- ${it.source}") }
@@ -145,24 +149,24 @@ internal class RunRunbookTool(private val service: RunbookService) : Tool {
     // Newest first, as the store lists them; reported by ToolPrefixSizeTest, not held (it reads the real home).
     override val description: String
         get() = "Run a saved runbook: its lookups run now and its changes become this turn's plan for the user to approve. Runbooks:" +
-            runCatching { service.list() }.getOrDefault(emptyList()).take(20).joinToString("") { rb ->
-                "\n" + oneLine("${rb.name}${if (rb.params.isEmpty()) "" else " (" + rb.params.keys.joinToString(", ") + ")"}${if (rb.description.isEmpty()) "" else " - " + rb.description}").take(160)
+            runCatching { service.store.list() }.getOrDefault(emptyList()).take(20).joinToString("") { rb ->
+                val inputs = rb.params.entries.joinToString(", ") { (k, p) -> if (p.description.isNullOrEmpty()) k else "$k: ${p.description}" }
+                "\n" + oneLine("${rb.name}${if (inputs.isEmpty()) "" else " ($inputs)"}${if (rb.description.isEmpty()) "" else " - " + rb.description}").take(160)
             }
     override val parametersJson = """{"type":"object","properties":{"name":{"type":"string"},$PARAMS_SCHEMA},"required":["name","params"]}"""
-    override fun reach(argumentsJson: String) = Reach.LOCAL
-    /** `deny run_runbook(offboard)` works: the subject is the runbook's name. */
+    /** `deny run_runbook(offboard)` works: the subject is the whole runbook name, and only a valid name (safe text) is one. */
     override fun permissionSubjects(argumentsJson: String): List<PermissionSubject>? =
-        readArgs(argumentsJson)?.let { listOf(PermissionSubject(oneLine(it.name).take(40), allowable = true)) }
+        readArgs(argumentsJson)?.name?.takeIf { RUNBOOK_NAME.matches(it) }?.let { listOf(PermissionSubject(it, allowable = true)) }
 
     override suspend fun execute(argumentsJson: String): String {
         val ctx = currentCoroutineContext()
         val recorder = ctx[PlanRecorder] ?: return "Error: runbooks need plan first on"
         val a = readArgs(argumentsJson) ?: return BAD_ARGS
-        // before any lookup, so a losing call leaves no reads in the plan
-        if (recorder.runbook != null || recorder.steps.isNotEmpty()) return PLAN_HAS_CHANGES
         // Calls of one round can run side by side: the first one in owns the plan while its lookups run, the rest are refused.
         if (!claims.add(recorder)) return PLAN_HAS_CHANGES
         try {
+            // before any lookup, so a losing call leaves no reads in the plan
+            if (recorder.runbook != null || recorder.steps.isNotEmpty()) return PLAN_HAS_CHANGES
             return bindAndRecord(a, recorder, ctx)
         } finally {
             claims.remove(recorder)
@@ -185,7 +189,8 @@ internal class RunRunbookTool(private val service: RunbookService) : Tool {
             return PLAN_HAS_CHANGES
         }
         val actor = ctx[ActorContext]
-        service.auditRun(recorder.toPlan(bound.task, "runbook:${a.name}", actor?.actorId ?: LOCAL_ACTOR, actor?.tenantId))
+        // runbook.run is written here, before the turn saves the plan: a turn cancelled after this names a plan that never exists.
+        service.auditRun(recorder.toPlan(bound.task, ctx[dev.sophi.core.session.SessionIdContext]?.sessionId ?: "runbook:${a.name}", actor?.actorId ?: LOCAL_ACTOR, actor?.tenantId))
         return buildString {
             append("Recorded runbook ${bound.ref} as this turn's plan (not run yet; the user approves it after this turn):")
             bound.steps.forEach { append("\n${it.n}. ${oneLine("${it.tool.replace("__", " ")} ${it.args}").take(200)}") }

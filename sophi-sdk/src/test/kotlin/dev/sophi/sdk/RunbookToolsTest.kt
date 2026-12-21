@@ -51,16 +51,18 @@ class RunbookToolsTest : FunSpec({
         return llm
     }
 
-    class Env(val rt: SophiRuntime, val dir: Path, val disable: FakeIdp, val service: RunbookService) {
+    class Env(val rt: SophiRuntime, val dir: Path, val disable: FakeIdp, val service: RunbookService, val audit: MutableList<dev.sophi.core.audit.AuditEntry>) {
         val events = mutableListOf<TurnEvent>()
-        suspend fun turn(input: String) { rt.streamTurn(rt.newSession(), input) { events += it } }
+        // the CLI's TurnController puts the session id in the context the same way
+        suspend fun turn(input: String) { val id = rt.newSession(); kotlinx.coroutines.withContext(dev.sophi.core.session.SessionIdContext(id)) { rt.streamTurn(id, input) { events += it } } }
         fun results(tool: String) = events.filterIsInstance<TurnEvent.ToolCallFinished>().filter { it.name == tool }.map { it.result }
         fun plan() = events.filterIsInstance<TurnEvent.PlanReady>().single().plan
     }
 
-    fun env(llm: LLMProvider, planFirst: Boolean = true, rules: PermissionRules? = null, seed: Boolean = true): Env {
+    fun env(llm: LLMProvider, planFirst: Boolean = true, rules: PermissionRules? = null, seed: Boolean = true, mode: PlanFirst = PlanFirst.OUTSIDE): Env {
         val dir = tempdir().toPath()
         val disable = FakeIdp("idp__disable_user", Reach.OUTSIDE_CHANGE)
+        val audit = mutableListOf<dev.sophi.core.audit.AuditEntry>()
         val rt = RuntimeBuilder().apply {
             provider = llm
             sessionsDir = tempdir().toPath()
@@ -68,13 +70,14 @@ class RunbookToolsTest : FunSpec({
             confirmationPolicy(ConfirmationPolicy.ALLOW_ALL)
             schedule(tempdir().toPath())
             tool(FakeIdp("idp__list_users", Reach.OUTSIDE_READ, users)); tool(disable); tool(FakeIdp("idp__revoke_tokens", Reach.OUTSIDE_CHANGE))
+            audit { audit += it }
             rules?.let { permissions(it) }
-            if (planFirst) { planFirst(PlanFirst.OUTSIDE, dir = tempdir().toPath()); runbooks(dir) }
+            if (planFirst) { planFirst(mode, dir = tempdir().toPath()); runbooks(dir) }
         }.contextWindowTokens(100_000).build()
         if (seed) RunbookStore(dir).save(Runbook("offboard", description = "Offboard a person", params = mapOf("name" to RunbookParam()),
             reads = listOf(RunbookRead("r1", "idp__list_users")),
             steps = listOf("idp__disable_user", "idp__revoke_tokens").map { RunbookStep(it, buildJsonObject { put("user_id", "{{r1[name=name].id}}") }) }))
-        return Env(rt, dir, disable, RunbookService(RunbookStore(dir), dir.resolve(".versions"), true, null))
+        return Env(rt, dir, disable, RunbookService(RunbookStore(dir), dir.resolve(".versions"), true, null), audit)
     }
     val runTomas = ToolCall("c1", "run_runbook", """{"name":"offboard","params":{"name":"Tomas Berg"}}""")
     val refusedTwice = "Error: this turn's plan already has changes; a runbook plan holds only the runbook"
@@ -127,7 +130,36 @@ class RunbookToolsTest : FunSpec({
         e.rt.runbook("offboard2")!!.from shouldBe planId
     }
 
-    test("a stop comes back as the tool's Error text, naming why") {
+    test("run_runbook stop: a typo'd value comes back as Error: Stopped: step 1, and no plan") {
+        val e = env(provider(use(ToolCall("c1", "run_runbook", """{"name":"offboard","params":{"name":"Quinn Tempes"}}""")), done))
+        e.turn("offboard Quinn Tempes")
+        e.results("run_runbook").single() shouldStartWith "Error: Stopped: step 1"
+        e.events.filterIsInstance<TurnEvent.PlanReady>() shouldBe emptyList()
+        e.rt.plans() shouldBe emptyList()
+    }
+
+    test("a null param is a missing input, not the text null") {
+        val e = env(provider(use(ToolCall("c1", "run_runbook", """{"name":"offboard","params":{"name":null}}""")), done))
+        e.turn("offboard")
+        e.results("run_runbook").single() shouldContain "needs input name"
+        e.disable.calls shouldBe emptyList()
+    }
+
+    test("the runbook.run audit entry carries the turn's session and the plan") {
+        val e = env(provider(use(runTomas), done))
+        e.turn("offboard Tomas Berg")
+        val run = e.audit.single { it.tool == "runbook.run" }
+        run.args shouldContain e.plan().id; run.args shouldContain "offboard@1"
+        run.session shouldBe e.audit.single { it.tool == "plan.create" }.session
+    }
+
+    test("a deny on a long runbook name still matches: the subject is the whole name") {
+        val long = "a".repeat(60)
+        RunRunbookTool(env(provider(done)).service).permissionSubjects("""{"name":"$long"}""") shouldBe listOf(PermissionSubject(long, allowable = true))
+        RunRunbookTool(env(provider(done)).service).permissionSubjects("""{"name":"Bad Name"}""") shouldBe null
+    }
+
+    test("save refusal text") {
         val e = env(provider(use(ToolCall("a", "idp__list_users", "{}")), use(ToolCall("b", "idp__disable_user", """{"user_id":"u-104"}""")), done,
             use(ToolCall("c", "save_runbook", """{"name":"offboard2","params":{"name":"Quinn Tempes"}}""")), done), seed = false)
         e.turn("offboard Quinn Tempest")
@@ -143,6 +175,7 @@ class RunbookToolsTest : FunSpec({
     test("both tools are registered only when plan-first is on") {
         env(provider(done)).rt.toolNames().containsAll(listOf("run_runbook", "save_runbook")) shouldBe true
         env(provider(done), planFirst = false, seed = false).rt.toolNames().none { it.endsWith("_runbook") } shouldBe true
+        env(provider(done), mode = PlanFirst.OFF, seed = false).rt.toolNames().none { it.endsWith("_runbook") } shouldBe true
     }
 
     test("a deny rule on run_runbook(offboard) stops the call; subjects are the name") {
@@ -150,10 +183,9 @@ class RunbookToolsTest : FunSpec({
         val e = env(provider(use(runTomas), done), rules = rules)
         e.turn("offboard Tomas Berg")
         e.events.filterIsInstance<TurnEvent.PlanReady>() shouldBe emptyList()
-        e.results("run_runbook").single() shouldNotContain "Recorded runbook"
+        e.results("run_runbook").single() shouldContain "denied"
         val tool = RunRunbookTool(e.service)
         tool.permissionSubjects("""{"name":"offboard"}""") shouldBe listOf(PermissionSubject("offboard", allowable = true))
         tool.permissionSubjects("not json") shouldBe null
-        tool.reach("{}") shouldBe Reach.LOCAL
     }
 })
