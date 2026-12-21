@@ -10,6 +10,7 @@ import dev.sophi.core.tools.EffectKind.WRITES
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import kotlin.io.path.createTempDirectory
 import kotlin.io.path.readText
@@ -99,5 +100,17 @@ class KindRulesTest : FunSpec({
         val r = PermissionRules.EMPTY.tightened(listOf(PermissionRule("bash", "git push*", DENY, reason = "step \"Fix\" may not run this"), PermissionRule("bash", "rm *", DENY)))
         r.why(DENY, "bash", setOf(PROCESS), false, s("cd x", "git push")) shouldBe "step \"Fix\" may not run this"
         r.why(DENY, "bash", setOf(PROCESS), false, s("rm -rf x")) shouldBe null
+    }
+
+    test("a command that couldn't be read is refused with a reason that says so and how to write it instead") {
+        val r = PermissionRules.EMPTY.tightened(listOf(PermissionRule("bash", "git push*", DENY, reason = "step \"Fix\" may not run this")))
+        r.decide("bash", null, setOf(PROCESS), false) shouldBe DENY
+        r.why(DENY, "bash", setOf(PROCESS), false, null)!!.let {
+            it shouldContain "couldn't be read"
+            it shouldContain "step \"Fix\" may not run this"
+            it shouldContain "file"
+        }
+        rules(PermissionRule("bash", "rm *", DENY)).why(DENY, "bash", setOf(PROCESS), false, null)!! shouldContain "couldn't be read"
+        rules(PermissionRule("bash", null, DENY)).why(DENY, "bash", setOf(PROCESS), false, null) shouldBe null
     }
 })

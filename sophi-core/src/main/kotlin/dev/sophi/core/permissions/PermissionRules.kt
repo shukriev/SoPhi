@@ -142,10 +142,21 @@ class PermissionRules(
     fun why(effect: Effect, toolName: String, effects: Set<EffectKind>, unattended: Boolean, subjects: List<PermissionSubject>? = null): String? =
         active.firstOrNull { it.kind != null && it.effect == effect && applies(it, toolName, effects, unattended) }
             ?.let { "${it.kind!!.name.lowercase()} ${it.effect.name.lowercase()}${if (it.unattended) " (unattended)" else ""}" }
+            ?: unreadable(effect, toolName, effects, unattended, subjects)
             ?: active.firstOrNull { r ->
                 r.reason != null && r.effect == effect && applies(r, toolName, effects, unattended) &&
                     (r.pattern == null || subjects.orEmpty().any { globMatches(r.pattern, it.text) })
             }?.reason
+
+    /** R3 refused a call only because its subjects couldn't be computed (no rule denies the whole tool): say so, and how to write it. */
+    private fun unreadable(effect: Effect, toolName: String, effects: Set<EffectKind>, unattended: Boolean, subjects: List<PermissionSubject>?): String? {
+        if (subjects != null || effect != Effect.DENY) return null
+        val rules = active.filter { it.effect == Effect.DENY && applies(it, toolName, effects, unattended) }
+        if (rules.isEmpty() || rules.any { it.pattern == null || it.pattern == "*" }) return null
+        val by = rules.mapNotNull { it.reason }.distinct().joinToString("; ").ifEmpty { "a deny rule for $toolName" }
+        return "the call couldn't be read to check it against the rules (in bash: a heredoc, \$'..', or a quoted, escaped or " +
+            "\$VAR command word), so it is refused: $by. Write it plainly; put long text in a file first and pass the file"
+    }
 
     /** Trusts every project allow rule now in the file; persists the trust file. */
     @Synchronized
