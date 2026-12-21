@@ -179,3 +179,55 @@ private fun findBacktick(s: String, from: Int): Int {
     }
     return -1
 }
+
+/** Wrappers that run the command after them, with their options that take a separate value (and how many leading operands, like timeout's duration). */
+private val WRAPPERS: Map<String, Pair<Set<String>, Int>> = mapOf(
+    "env" to (setOf("-u", "--unset", "-C", "--chdir", "-S", "--split-string") to 0),
+    "command" to (emptySet<String>() to 0), "builtin" to (emptySet<String>() to 0), "nohup" to (emptySet<String>() to 0),
+    "exec" to (setOf("-a") to 0), "nice" to (setOf("-n", "--adjustment") to 0),
+    "sudo" to (setOf("-u", "-g", "-C", "-h", "-p", "-r", "-t", "-U", "-D") to 0), "doas" to (setOf("-u", "-C") to 0),
+    "timeout" to (setOf("-s", "--signal", "-k", "--kill-after") to 1),
+    "xargs" to (setOf("-I", "-n", "-L", "-P", "-d", "-E", "-s", "-a") to 0), "stdbuf" to (setOf("-i", "-o", "-e") to 0),
+)
+private val GIT_VALUE_OPTIONS = setOf("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--super-prefix")
+
+/**
+ * The command a [BashPart.text] really runs, for deny rules: wrappers (`env`, `command`, `nice`, `sudo`, `timeout`, `xargs`…)
+ * with their options and `NAME=value`s dropped, the command word without its path or `.exe` (`/usr/bin/git`, `git.exe`),
+ * and git's global options (`-C dir`, `--no-pager`, `--git-dir=x`) dropped; e.g. `env /usr/bin/git --no-pager push` → `git push`.
+ * Not for allow rules: `./git` is not the git an allow rule means.
+ * ponytail: known wrappers and git only; a new wrapper needs a line in WRAPPERS.
+ */
+fun bashCommandCore(text: String): String {
+    val words = splitWords(text).toMutableList()
+    fun bare(w: String) = w.substringAfterLast('/').let { if (it.endsWith(".exe", ignoreCase = true)) it.dropLast(4).lowercase() else it }
+    fun dropOptions(values: Set<String>, from: Int) {
+        while (words.size > from && words[from].startsWith("-") && words[from] != "--") {
+            val w = words.removeAt(from)
+            if (w in values && words.size > from) words.removeAt(from)
+        }
+        if (words.size > from && words[from] == "--") words.removeAt(from)
+    }
+    while (words.size > 1) {
+        val (values, operands) = WRAPPERS[bare(words[0])] ?: break
+        words.removeAt(0)
+        dropOptions(values, 0)
+        while (words.isNotEmpty() && ASSIGNMENT.containsMatchIn(words[0])) words.removeAt(0)
+        repeat(operands) { if (words.size > 1) words.removeAt(0) }
+    }
+    if (words.isEmpty()) return text
+    words[0] = bare(words[0])
+    if (words[0] == "git") dropOptions(GIT_VALUE_OPTIONS, 1)
+    return words.joinToString(" ")
+}
+
+private fun splitWords(text: String): List<String> {
+    val out = mutableListOf<String>()
+    var t = text.trim()
+    while (t.isNotEmpty()) {
+        val end = wordEnd(t)
+        out += t.substring(0, end)
+        t = t.substring(end).trimStart()
+    }
+    return out
+}

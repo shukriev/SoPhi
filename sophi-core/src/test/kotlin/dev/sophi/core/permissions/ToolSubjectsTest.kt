@@ -29,6 +29,16 @@ class ToolSubjectsTest : FunSpec({
         test("redirecting part is not allowable") {
             bash.permissionSubjects("""{"command":"echo hi > f"}""")!!.single().allowable shouldBe false
         }
+        test("a wrapped or path-qualified command also gives its core, for deny rules only") {
+            val subjects = bash.permissionSubjects("""{"command":"env /usr/bin/git push && ./gradlew test"}""")!!
+            subjects.map { it.text to it.denyOnly } shouldBe listOf("env /usr/bin/git push" to false, "git push" to true, "./gradlew test" to false, "gradlew test" to true)
+            val r = PermissionRules(listOf(PermissionRule("bash", "git push*", Effect.DENY)), emptyList(), null, null, emptySet())
+            r.decide("bash", subjects) shouldBe Effect.DENY
+            val ok = bash.permissionSubjects("""{"command":"./gradlew test"}""")
+            PermissionRules(listOf(PermissionRule("bash", "./gradlew test", Effect.ALLOW)), emptyList(), null, null, emptySet())
+                .decide("bash", ok) shouldBe Effect.ALLOW
+            PermissionRules.alwaysAllowRules("bash", ok)!!.map { it.pattern } shouldBe listOf("./gradlew test")
+        }
         test("unparseable command is null") {
             bash.permissionSubjects("""{"command":"echo \"x"}""") shouldBe null
         }

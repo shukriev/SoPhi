@@ -40,8 +40,11 @@ data class PermissionRule(
     val reason: String? = null,
 )
 
-/** What a call touches, for matching: a bash part, a path, a URL. [allowable] = false: no allow rule may match it (R4). */
-data class PermissionSubject(val text: String, val allowable: Boolean = true)
+/**
+ * What a call touches, for matching: a bash part, a path, a URL. [allowable] = false: no allow rule may match it (R4).
+ * [denyOnly]: only deny and ask rules see it (a bash part's [bashCommandCore]); allow and "always" ignore it.
+ */
+data class PermissionSubject(val text: String, val allowable: Boolean = true, val denyOnly: Boolean = false)
 
 /** The rules of the outermost loop, so nested loops (subagents, plan steps) obey the same ones. */
 class PermissionScope(val rules: PermissionRules) : AbstractCoroutineContextElement(Key) {
@@ -127,7 +130,7 @@ class PermissionRules(
         return when {
             anyMatch(Effect.DENY) -> Effect.DENY
             anyMatch(Effect.ASK) -> Effect.ASK
-            subjects.all { s -> s.allowable && any(Effect.ALLOW) { matches(it, s) } } -> Effect.ALLOW
+            subjects.filterNot { it.denyOnly }.all { s -> s.allowable && any(Effect.ALLOW) { matches(it, s) } } -> Effect.ALLOW
             else -> null
         }
     }
@@ -207,10 +210,10 @@ class PermissionRules(
         /** The rules "always allow" writes for these subjects: one exact rule per subject, a tool-wide rule
          *  when the tool has no subjects (empty list; subject-based tools pass null instead), or null when "always" can't be offered (subjects null, any not allowable). */
         fun alwaysAllowRules(toolName: String, subjects: List<PermissionSubject>?): List<PermissionRule>? {
-            if (subjects == null || subjects.any { !it.allowable }) return null
+            if (subjects == null || subjects.any { !it.allowable && !it.denyOnly }) return null
             val tool = globEscape(toolName)
             if (subjects.isEmpty()) return listOf(PermissionRule(tool, null, Effect.ALLOW))
-            return subjects.map { it.text }.distinct().map { PermissionRule(tool, globEscape(it), Effect.ALLOW) }
+            return subjects.filterNot { it.denyOnly }.map { it.text }.distinct().map { PermissionRule(tool, globEscape(it), Effect.ALLOW) }
         }
 
         private fun key(projectFile: Path) = projectFile.toAbsolutePath().normalize().toString()
