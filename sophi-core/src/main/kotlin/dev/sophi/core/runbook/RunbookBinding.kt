@@ -1,10 +1,10 @@
 package dev.sophi.core.runbook
 
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
 import dev.sophi.core.dryrun.ChangePlan
 import dev.sophi.core.dryrun.PLAN_READ_CAP
 import dev.sophi.core.dryrun.approvedSteps
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -178,7 +178,8 @@ private data class Idx(val i: Int, val list: JsonArray) : Seg
 
 /** A lookup result or a change result. [ref] is `r<old position>` or `s<step>`; [readIdx] is the read's position. */
 private class Src(val ref: String, val text: String, val readIdx: Int?, val cut: Boolean) {
-    val json: JsonElement? = runCatching { Json.parseToJsonElement(text) }.getOrNull()
+    /** Only an object or a list is searched; a bare number or string result counts as text, for reads and steps alike. */
+    val json: JsonElement? = runCatching { Json.parseToJsonElement(text) }.getOrNull()?.takeIf { it is JsonObject || it is JsonArray }
 }
 
 private val NAME_SEG = Regex("[A-Za-z0-9_-]+")
@@ -227,23 +228,29 @@ private class Drafter(val params: Map<String, String>) {
                 return JsonPrimitive(out)
             }
         }
-        val hits = srcs.mapNotNull { s ->
+        val hits = srcs.flatMap { src ->
             val found = mutableListOf<List<Seg>>()
-            s.json?.let { paths(it, p, emptyList(), found) }
-            if (found.isEmpty()) null else s to found
+            src.json?.let { paths(it, p, emptyList(), found) }
+            found.map { src to it }
         }
-        if (hits.size > 1) throw Refuse("$text is in ${hits.joinToString(" and ") { it.first.ref }}: can't tell which to read it from")
+        // a lookup that was cut or isn't JSON may hold the value too: then no other source can be trusted
+        srcs.firstOrNull { it.cut }?.let { throw Refuse("$text might be in the cut lookup ${it.ref}") }
+        val token = Regex("(?<![A-Za-z0-9_])" + Regex.escape(text) + "(?![A-Za-z0-9_])")
+        srcs.firstOrNull { it.readIdx != null && it.json == null && token.containsMatchIn(it.text) }
+            ?.let { throw Refuse("$text might be in the lookup ${it.ref}, which isn't JSON") }
         if (hits.isEmpty()) {
-            srcs.firstOrNull { it.cut }?.let { throw Refuse("$text might be in the cut lookup ${it.ref}") }
-            srcs.firstOrNull { it.readIdx != null && it.json == null && text in it.text }?.let { throw Refuse("$text might be in the lookup ${it.ref}, which isn't JSON") }
             if (p.isString && "{{" in text) throw Refuse("$text contains {{ … }}, which a runbook would read as a placeholder")
             return p
         }
-        val (src, found) = hits.single()
-        val shortest = found.minOf { it.size }.let { n -> found.filter { it.size == n } }
-        if (shortest.size > 1) throw Refuse("$text is at ${shortest.size} paths in ${src.ref}: can't tell which to read it from")
+        if (hits.any { it.first.readIdx != null } && hits.any { it.first.readIdx == null })
+            throw Refuse("$text is in a lookup and in a change result: can't tell which to read it from")
+        // the shortest path over every lookup wins (list -> get by id -> change binds from the get)
+        val shortest = hits.minOf { it.second.size }.let { n -> hits.filter { it.second.size == n } }
+        if (shortest.size > 1)
+            throw Refuse("$text is at ${shortest.size} equally short paths (${shortest.joinToString(", ") { it.first.ref + render(it.second, it.first.ref, text) }}): can't tell which to read it from")
+        val (src, path) = shortest.single()
         src.readIdx?.let { refs += it }
-        return JsonPrimitive("{{${src.ref}${render(shortest.single(), src.ref, text)}}}")
+        return JsonPrimitive("{{${src.ref}${render(path, src.ref, text)}}}")
     }
 
     private fun render(segs: List<Seg>, ref: String, value: String) = segs.joinToString("") { seg ->
@@ -268,40 +275,59 @@ private class Drafter(val params: Map<String, String>) {
     }
 }
 
-/** Saves [plan] as a runbook with no model: [params] is input name -> the value it had in this plan. */
+/**
+ * Saves [plan] as a runbook with no model: [params] is input name -> the value it had in this plan.
+ * Text in notes and bindings comes from the plan and the lookups; the callers (CLI) must pass it through TextSafety.
+ */
 fun draftRunbook(plan: ChangePlan, name: String, params: Map<String, String>, description: String = ""): SaveResult = try {
-    require0(RUNBOOK_NAME.matches(name)) { "'$name' isn't a runbook name: use lowercase letters, digits and dashes" }
-    params.forEach { (p, _) ->
-        require0(INPUT.matches(p) && !LOOKUP_ID.matches(p)) { "'$p' can't be an input name" + if (LOOKUP_ID.matches(p)) ": it reads like a lookup id" else "" }
+    if (!RUNBOOK_NAME.matches(name)) throw Refuse("'$name' isn't a runbook name: use lowercase letters, digits and dashes")
+    params.forEach { (p, v) ->
+        if (!INPUT.matches(p)) throw Refuse("'$p' can't be an input name")
+        if (LOOKUP_ID.matches(p)) throw Refuse("'$p' can't be an input name: it reads like a lookup id")
+        if (v.isBlank()) throw Refuse("input $p is blank")
     }
     val steps = plan.approvedSteps()
-    require0(steps.isNotEmpty()) { "the plan has no changes to save" }
+    if (steps.isEmpty()) throw Refuse("the plan has no changes to save")
     val d = Drafter(params)
     fun argsOf(json: String, what: String): JsonObject =
         if (json.isBlank()) JsonObject(emptyMap()) else runCatching { Json.parseToJsonElement(json) }.getOrNull() as? JsonObject
             ?: throw Refuse("$what's arguments aren't a JSON object")
 
-    val reads = plan.reads.distinctBy { it.tool to argsOf(it.args, it.tool) }
+    // the same tool and arguments twice is one read (arguments that can't be read compare as text)
+    val reads = plan.reads.distinctBy { it.tool to (runCatching { argsOf(it.args, it.tool) }.getOrNull() ?: it.args) }
     val readSrc = reads.mapIndexed { i, r -> Src("r${i + 1}", r.result, i, r.result.length >= PLAN_READ_CAP) }
-    val readTpl = reads.mapIndexed { i, r -> d.tree(argsOf(r.args, r.tool), readSrc.take(i)) as JsonObject to d.refs.toSet().also { d.refs.clear() } }
+    // a lookup that isn't kept never stops the save and uses no input: its refusal and inputs wait until we know it is kept
+    class ReadTpl(val args: JsonObject?, val refs: Set<Int>, val used: Set<String>, val err: Refuse?)
+    val readTpl = reads.mapIndexed { i, r ->
+        d.refs.clear(); d.used.clear()
+        try {
+            ReadTpl(d.tree(argsOf(r.args, r.tool), readSrc.take(i)) as JsonObject, d.refs.toSet(), d.used.toSet(), null)
+        } catch (e: Refuse) {
+            ReadTpl(null, emptySet(), emptySet(), e)
+        }
+    }
+    val used = mutableSetOf<String>()
     val stepTpl = mutableListOf<JsonObject>()
     val stepRefs = mutableSetOf<Int>()
     steps.forEachIndexed { k, st ->
         val prior = steps.take(k).mapIndexedNotNull { j, e ->
             plan.results.firstOrNull { it.n == e.n && it.outcome == "ok" }?.let { Src("s${j + 1}", it.result, null, false) }
-        }.filter { it.json is JsonObject || it.json is JsonArray }
+        }.filter { it.json != null }
+        d.refs.clear(); d.used.clear()
         stepTpl += d.tree(argsOf(st.args, st.tool), readSrc + prior) as JsonObject
         stepRefs += d.refs
-        d.refs.clear()
+        used += d.used
     }
     val keep = sortedSetOf<Int>()
     val work = ArrayDeque(stepRefs)
-    while (work.isNotEmpty()) { val i = work.removeFirst(); if (keep.add(i)) work += readTpl[i].second }
-    (params.keys - d.used).firstOrNull()?.let { p ->
-        throw Refuse("input $p isn't used: no argument or lookup matches '${params.getValue(p)}'")
+    while (work.isNotEmpty()) { val i = work.removeFirst(); if (keep.add(i)) work += readTpl[i].refs }
+    keep.forEach { i -> readTpl[i].err?.let { throw it }; used += readTpl[i].used }
+    (params.keys - used).firstOrNull()?.let { p ->
+        val twin = params.keys.firstOrNull { it != p && it in used && inputMatches(params.getValue(it), params.getValue(p)) }
+        throw Refuse("input $p isn't used: " + if (twin != null) "same value as $twin" else "no argument or lookup matches '${params.getValue(p)}'")
     }
     val newId = keep.withIndex().associate { (n, old) -> old + 1 to n + 1 }
-    val renumber = Regex("\\{\\{r(\\d+)")
+    val renumber = Regex("\\{\\{r(\\d+)(?=[.\\[}])")
     fun fix(e: JsonElement): JsonElement = when (e) {
         is JsonObject -> JsonObject(e.mapValues { fix(it.value) })
         is JsonArray -> JsonArray(e.map(::fix))
@@ -310,13 +336,14 @@ fun draftRunbook(plan: ChangePlan, name: String, params: Map<String, String>, de
     val rb = Runbook(
         name = name, description = description, from = plan.id,
         params = params.mapValues { RunbookParam() },
-        reads = keep.map { RunbookRead("r${newId.getValue(it + 1)}", reads[it].tool, fix(readTpl[it].first) as JsonObject) },
+        reads = keep.map { RunbookRead("r${newId.getValue(it + 1)}", reads[it].tool, fix(readTpl[it].args!!) as JsonObject) },
         steps = steps.mapIndexed { k, st -> RunbookStep(st.tool, fix(stepTpl[k]) as JsonObject) },
     )
-    val dropped = reads.indices.filter { it !in keep }.map { "dropped lookup ${reads[it].tool.replace("__", " ")} ${reads[it].args.take(120)}" }
+    val dropped = reads.indices.filter { it !in keep }.map { i ->
+        val a = reads[i].args
+        "dropped lookup ${reads[i].tool.replace("__", " ")} ${if (a.length > 120) a.take(120) + "…" else a}"
+    }
     SaveResult.Saved(rb, bindingsOf(rb), dropped)
 } catch (e: Refuse) {
     SaveResult.Refused(e.message ?: "refused")
 }
-
-private inline fun require0(ok: Boolean, why: () -> String) { if (!ok) throw Refuse(why()) }
