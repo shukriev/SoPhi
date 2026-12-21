@@ -253,12 +253,12 @@ private class Drafter(val params: Map<String, String>) {
             src.json?.let { paths(it, p, emptyList(), found) }
             found.map { src to it }
         }
-        // a lookup that was cut or isn't JSON may hold the value too: then no other source can be trusted
-        // (a string is refused for any cut read; a number only when it is a whole token of that text)
-        val token = Regex("(?<![A-Za-z0-9_])" + Regex.escape(text) + "(?![A-Za-z0-9_])")
-        if (p.isString) srcs.firstOrNull { it.cut }?.let { throw Refuse("$text might be in the cut lookup ${it.ref}$way") }
-        srcs.firstOrNull { it.readIdx != null && (it.cut || it.json == null) && token.containsMatchIn(it.text) }
-            ?.let { throw Refuse("$text might be in the ${if (it.cut) "cut " else ""}lookup ${it.ref}${if (it.cut) "" else ", which isn't JSON"}$way") }
+        // a lookup that was cut may hold the value past what is kept, so any string or number is refused; one that isn't
+        // JSON may hold it too, found as a whole token ('.' or '-' next to a digit is part of a number, so 1 isn't in 1.5)
+        srcs.firstOrNull { it.cut }?.let { throw Refuse("$text might be in the cut lookup ${it.ref}$way") }
+        val token = Regex("(?<![A-Za-z0-9_])(?<!\\d[.-])" + Regex.escape(text) + "(?![A-Za-z0-9_])(?![.-]\\d)")
+        srcs.firstOrNull { it.readIdx != null && it.json == null && token.containsMatchIn(it.text) }
+            ?.let { throw Refuse("$text might be in the lookup ${it.ref}, which isn't JSON$way") }
         if (hits.isEmpty()) {
             if (p.isString && "{{" in text) throw Refuse("$text contains {{ … }}, which a runbook would read as a placeholder$way")
             return p
@@ -375,6 +375,8 @@ data class BoundRunbook(val ref: String, val task: String, val reads: List<PlanR
 /** Spec "Running" steps 2-5. Throws RunbookStopped. [runbook].version must already be the recorded version. */
 suspend fun bindRunbook(runbook: Runbook, params: Map<String, String>, scope: RunbookScope, trustReadOnlyHints: Boolean): BoundRunbook {
     val name = runbook.name
+    // the mask runs before the cut, so a secret across the cut can't leave a fragment
+    fun safe(s: String) = safe(s, scope.mask)
     fun before(why: String): Nothing = throw RunbookStopped("$name $why Nothing ran.")
     fun shown(tool: String) = tool.replace(PLAN_TOOL_SERVER_SEPARATOR, " ")
 
@@ -490,4 +492,4 @@ private val LOCAL_READ_TOOLS = setOf(
 )
 
 /** Untrusted text in a stop reason: one line, safe for a terminal, cut at 300 without splitting a surrogate pair. */
-private fun safe(s: String): String = oneLine(s).let { if (it.length <= 300) it else it.take(300).dropLastWhile { c -> c.isHighSurrogate() } }
+private fun safe(s: String, mask: (String) -> String): String = oneLine(mask(s)).let { if (it.length <= 300) it else it.take(300).dropLastWhile { c -> c.isHighSurrogate() } }

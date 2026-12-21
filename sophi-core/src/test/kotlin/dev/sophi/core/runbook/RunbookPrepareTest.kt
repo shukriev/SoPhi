@@ -51,10 +51,10 @@ class RunbookPrepareTest : FunSpec({
     val sams = """[{"login":"sam","email":"sam@acme.com","id":"g-1"}]"""
     val pattern = ".+@.+"
 
-    fun scope(vararg tools: Tool, rules: PermissionRules? = null, unattended: Boolean = false, counter: IntArray = IntArray(1),
+    fun scope(vararg tools: Tool, rules: PermissionRules? = null, unattended: Boolean = false, counter: IntArray = IntArray(1), mask: (String) -> String = { it },
               call: (suspend (ToolRegistry, String, String) -> DirectCallResult)? = null): RunbookScope {
         val reg = ToolRegistry().also { r -> tools.forEach { r.register(it) } }
-        return RunbookScope(reg, rules, unattended) { t, a ->
+        return RunbookScope(reg, rules, unattended, mask) { t, a ->
             counter[0]++
             call?.invoke(reg, t, a) ?: DirectCallResult(reg.getOrNull(t)!!.execute(a), false)
         }
@@ -90,6 +90,14 @@ class RunbookPrepareTest : FunSpec({
         val e = shouldThrow<RunbookStopped> { bindRunbook(offboard3, sam, scope(okta, github, counter = n), true) }
         e.message shouldContain "needs slack, which isn't connected here. Nothing ran."
         n[0] shouldBe 0
+    }
+    test("a stop reason is masked before it is cut, so no fragment of a secret is left") {
+        val secret = "SECRETVALUE1234567"
+        val bad = FakeTool("okta__list_users", Reach.OUTSIDE_READ, result = "Error: " + "a".repeat(290) + secret + " tail")
+        val e = shouldThrow<RunbookStopped> { bindRunbook(offboard3.copy(reads = listOf(RunbookRead("r1", "okta__list_users"))), sam,
+            scope(github, removeMember, deactivate, suspendUser, bad, mask = { it.replace(secret, "[R]") }), true) }
+        e.message!! shouldContain "[R]"
+        e.message!!.contains("SEC") shouldBe false
     }
     test("a missing local tool says tool <name>") {
         val rb = offboard().copy(reads = listOf(RunbookRead("r1", "read_file")))

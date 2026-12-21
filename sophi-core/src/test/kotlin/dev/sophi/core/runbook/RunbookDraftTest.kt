@@ -216,19 +216,22 @@ class RunbookDraftTest : FunSpec({
         val long = read("idp__search", """{"q":"${"z".repeat(300)}"}""", "[]")
         saved(plan(listOf(listUsers, long), offboard.steps), mapOf("name" to "Quinn Tempest")).notes.single().endsWith("…") shouldBe true
     }
-    test("a number found as a whole token in a cut or non-JSON read is refused, with the number hint") {
-        val cut = read("a__big", "{}", "id 12345 " + "x".repeat(PLAN_READ_CAP))
-        val c = refused(plan(listOf(cut), listOf(step(1, "a__t", """{"id":12345}"""))), emptyMap())
+    test("a cut read refuses any number, even one past the kept text; a text read refuses a whole-token match") {
+        val cut = read("a__big", "{}", "x".repeat(PLAN_READ_CAP))
+        val c = refused(plan(listOf(cut), listOf(step(1, "a__t", """{"limit":10}"""))), emptyMap())
         c shouldContain "cut"; c shouldContain "write the runbook by hand"
         val text = read("a__search", "{}", "found member 12345 here")
         val t = refused(plan(listOf(text), listOf(step(1, "a__t", """{"id":12345}"""))), emptyMap())
         t shouldContain "isn't JSON"; t shouldContain "write the runbook by hand"
     }
-    test("a number is not blocked by a cut or text read that lacks it") {
-        val cut = plan(listOf(read("a__big", "{}", "x".repeat(PLAN_READ_CAP))), listOf(step(1, "a__t", """{"limit":10}""")))
-        val s = saved(cut, emptyMap())
-        s.runbook.steps[0].args["limit"] shouldBe JsonPrimitive(10)
-        s.bindings shouldBe listOf(Binding(1, "limit", "= 10 (fixed)"))
+    test("a number is not blocked by a text read that lacks it as a whole token; . and - next to a digit belong to the token") {
+        saved(plan(listOf(read("a__s", "{}", "no ids here")), listOf(step(1, "a__t", """{"limit":10}"""))), emptyMap())
+            .bindings shouldBe listOf(Binding(1, "limit", "= 10 (fixed)"))
+        for (text in listOf("ratio 1.5 now", "range 12-1 and 3-1", "v 0.1 and -2.1")) {
+            saved(plan(listOf(read("a__s", "{}", text)), listOf(step(1, "a__t", """{"n":1}"""))), emptyMap()).runbook.steps[0].args["n"] shouldBe JsonPrimitive(1)
+        }
+        refused(plan(listOf(read("a__s", "{}", "one: 1, two")), listOf(step(1, "a__t", """{"n":1}"""))), emptyMap()) shouldContain "isn't JSON"
+        refused(plan(listOf(read("a__s", "{}", "done 1.")), listOf(step(1, "a__t", """{"n":1}"""))), emptyMap()) shouldContain "isn't JSON"
     }
     test("a refusal says how to go on, and naming the value as an input does") {
         val p = plan(listOf(read("a__search", "{}", "found u-9 here")), listOf(step(1, "a__t", """{"v":"u-9"}""")))

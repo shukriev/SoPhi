@@ -153,7 +153,7 @@ internal class SaveRunbookTool(private val service: RunbookService, private val 
 private val claims: MutableSet<PlanRecorder> = java.util.Collections.newSetFromMap(java.util.Collections.synchronizedMap(java.util.WeakHashMap()))
 
 /** Binds a runbook into this turn's plan: its lookups run now, its changes wait for the user's approval. */
-internal class RunRunbookTool(private val service: RunbookService) : Tool {
+internal class RunRunbookTool(private val service: RunbookService, private val mask: (String) -> String = { it }) : Tool {
     override val name = "run_runbook"
     override val outsideText = true
     // Newest first, as the store lists them; reported by ToolPrefixSizeTest, not held (it reads the real home).
@@ -187,7 +187,7 @@ internal class RunRunbookTool(private val service: RunbookService) : Tool {
         val calls = ctx[ToolCallScope]
         val callRaw = calls?.callRaw ?: return "Error: run_runbook can only run inside a turn"
         val scope = RunbookScope(calls.registry ?: return "Error: run_runbook can only run inside a turn",
-            ctx[PermissionScope]?.rules, ctx[Unattended.Key] != null, callRaw)
+            ctx[PermissionScope]?.rules, ctx[Unattended.Key] != null, mask, callRaw)
         val bound = try {
             service.bind(a.name, a.params, scope, recorder.trustReadOnlyHints)
         } catch (e: RunbookStopped) {

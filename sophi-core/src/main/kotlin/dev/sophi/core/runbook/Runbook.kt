@@ -50,10 +50,12 @@ fun Runbook.ref(): String = "$name@$version"
 data class RunbookCall(val name: String, val params: Map<String, String> = emptyMap())
 
 /** What a run may touch: the tools it can see, the permission rules, and the one way to call a tool. */
-class RunbookScope(
+class RunbookScope @JvmOverloads constructor(
     val tools: ToolRegistry,
     val rules: PermissionRules?,
     val unattended: Boolean,
+    /** Masks secrets in text a stop reason quotes; runs before the reason is cut, so a secret can't be left as a fragment. */
+    val mask: (String) -> String = { it },
     val call: suspend (tool: String, argumentsJson: String) -> DirectCallResult,
 )
 

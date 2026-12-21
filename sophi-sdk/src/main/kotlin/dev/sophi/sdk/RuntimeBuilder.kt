@@ -662,7 +662,7 @@ public class RuntimeBuilder {
         val runbookService = planFirstSettings?.let { RunbookService(dev.sophi.core.runbook.RunbookStore(runbooksDir), runbooksDir.resolve(".versions"), it.trustReadOnlyHints, auditSink) }
         planFirstSettings?.takeIf { it.mode != dev.sophi.core.dryrun.PlanFirst.OFF && runbookService != null }?.let { pf ->
             registry.register(SaveRunbookTool(runbookService!!, pf.store))
-            registry.register(RunRunbookTool(runbookService))
+            registry.register(RunRunbookTool(runbookService) { manager.mask.mask(it) })
         }
 
         // Applied last, after every other tool registration above, so an override reaches

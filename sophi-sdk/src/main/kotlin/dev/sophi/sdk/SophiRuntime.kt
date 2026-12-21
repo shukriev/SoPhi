@@ -465,9 +465,10 @@ public class SophiRuntime @InternalSophiApi internal constructor(
     ): ChangePlan {
         val service = runbooksOrThrow()
         val sid = sessionId ?: "runbook:$name"
-        val use = scope ?: dev.sophi.core.runbook.RunbookScope(toolRegistry, permissionRules, unattended = false) { t, a ->
-            agentLoop.callTool(AgentSession(sid), t, a)
-        }
+        val use = scope?.let { dev.sophi.core.runbook.RunbookScope(it.tools, it.rules, it.unattended, ::maskSecrets, it.call) }
+            ?: dev.sophi.core.runbook.RunbookScope(toolRegistry, permissionRules, unattended = false, mask = ::maskSecrets) { t, a ->
+                agentLoop.callTool(AgentSession(sid), t, a)
+            }
         val bound = service.bind(name, params, use)
         val actor = currentCoroutineContext()[ActorContext]
         val plan = ChangePlan("plan_" + java.util.UUID.randomUUID(), System.currentTimeMillis(), bound.task, sid,
@@ -686,6 +687,8 @@ public class SophiRuntime @InternalSophiApi internal constructor(
             prepareRunbook = runbookService?.let { { call, scope, sid ->
                 try { prepareRunbook(call.name, call.params, sid, scope) } catch (e: dev.sophi.core.runbook.RunbookStopped) {
                     throw dev.sophi.core.runbook.RunbookStopped(maskSecrets(e.message ?: "stopped"), e.nothingToChange, e.missingServer)
+                } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
+                    throw IllegalStateException(maskSecrets(e.message ?: e::class.simpleName.orEmpty()))
                 }
             } },
             // pending plans from the runbook's current version only: an edited runbook prepares a new plan

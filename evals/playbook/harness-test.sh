@@ -185,7 +185,7 @@ if [ "$(python3 -I "$PB/checks/daily_ops.py" quiet_loud "$h" t1 2 2 2>&1; echo $
 then echo "ok   quiet_loud counts 2 quiet, 2 loud for the task"; else echo "FAIL quiet_loud"; fails=$((fails+1)); fi
 # --- runbooks, no model: `sophi run` against the built jar (the fake java is left off PATH) ---
 # whatever version is built (not the original- jar); a missing jar is a FAIL below, never a skip
-RB_JAR="$(ls "$PB"/../../sophi-cli/target/sophi-cli-*.jar 2>/dev/null | grep -v '/original-' | head -1)"
+RB_JAR="$(ls "$PB"/../../sophi-cli/target/sophi-cli-*.jar 2>/dev/null | grep -Ev '/original-|-(sources|javadoc|tests)\.jar$' | sort -V | tail -1)"
 rbcase() {  # rbcase <setup fn> <label> <shell run in the work dir after setup>; prints ok/FAIL lines
   ( d="$(mktemp -d)" && mkdir "$d/work" && cd "$d/work" && cp -R "$PB/fixtures/ledger/." . \
     && export SOPHI_JAR="$RB_JAR" PATH="$(dirname "$REAL_JAVA"):${PATH#"$PB/fakebin:"}" && source "$PB/cases.sh" && source "$PB/refs.sh" \
