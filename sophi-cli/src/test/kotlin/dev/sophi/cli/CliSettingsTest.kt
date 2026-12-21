@@ -204,6 +204,12 @@ class CliSettingsTest : FunSpec({
         s.live shouldBe false
     }
 
+    test("other-agent-user-hooks is an on/off setting next to other-agent-hooks, off by default") {
+        CLI_SETTINGS.single { it.key == "other-agent-user-hooks" } shouldBe Setting("other-agent-user-hooks", SettingKind.Bool, group = "TOOLS")
+        SophiCli(Path.of("/nonexistent/settings.json")).registeredOptions().single { "--other-agent-user-hooks" in it.names }
+            .secondaryNames shouldBe setOf("--no-other-agent-user-hooks")
+    }
+
     test("guardian is an on/off setting and guardian-model a text one, read at the next start") {
         CLI_SETTINGS.single { it.key == "guardian" }.let { it.kind shouldBe SettingKind.Bool; it.live shouldBe false }
         CLI_SETTINGS.single { it.key == "guardian-model" }.let { it.kind shouldBe SettingKind.Text; it.live shouldBe false }

@@ -67,6 +67,7 @@ val CLI_SETTINGS: List<Setting> = listOf(
     next("trust-read-only-hints", SettingKind.Bool, "SAFETY"),
     next("other-agent-skills", SettingKind.Bool, "TOOLS"),
     next("other-agent-hooks", SettingKind.Bool, "TOOLS"),
+    next("other-agent-user-hooks", SettingKind.Bool, "TOOLS"),
     next("subagent-worktrees", SettingKind.Bool, "TOOLS"),
     next("code-mode", SettingKind.Bool, "TOOLS"),
     next("result-page-chars", SettingKind.Int, "TOOLS", "Result page size"),
