@@ -15,11 +15,11 @@ import kotlinx.coroutines.runBlocking
 private const val RUNBOOKS_USAGE = "Usage: runbooks [list] | show <name> | save [<plan-id>] <name> [input=value ...] | remove <name>"
 
 /** What a save did, or why it was refused. Shared with `/runbooks save`. */
-internal fun saveReport(result: SaveResult, mask: (String) -> String = { it }): List<String> = when (result) {
+internal fun saveReport(result: SaveResult, repl: Boolean = false, mask: (String) -> String = { it }): List<String> = when (result) {
     is SaveResult.Refused -> listOf(paint(Role.DEL, "✗ " + oneLine(mask(result.why))))
     is SaveResult.Saved -> buildList {
         val rb = result.runbook
-        add(paint(Role.OK, "✓ Saved ${oneLine(rb.name)} v${rb.version}") + paint(Role.F, " · run it with: sophi run ${oneLine(rb.name)}"))
+        add(paint(Role.OK, "✓ Saved ${oneLine(rb.name)} v${rb.version}") + paint(Role.F, " · run it with: ${if (repl) "/run" else "sophi run"} ${oneLine(rb.name)}"))
         result.bindings.forEach { add(modelLine(mask("  step ${it.step}  ${it.arg}  ${it.source}"))) }
         result.notes.forEach { add(paint(Role.M, "  " + oneLine(mask(it)))) }
     }
@@ -30,7 +30,7 @@ internal fun safeLines(text: String, mask: (String) -> String): List<String> = m
 
 /** `list` (default), `show`, `save`, `remove`. False = it failed (the reason was printed with `✗`). Shared with `/runbooks` (Task 11). */
 internal fun runbooksAction(words: List<String>, runtime: SophiRuntime, lastPlanId: String?, output: (String) -> Unit,
-    mask: (String) -> String = runtime::maskSecrets): Boolean {
+    repl: Boolean = false, mask: (String) -> String = runtime::maskSecrets): Boolean {
     val name = words.getOrNull(1)
     fun fail(why: String): Boolean { output(paint(Role.DEL, "✗ " + oneLine(mask(why)))); return false }
     try {
@@ -44,8 +44,8 @@ internal fun runbooksAction(words: List<String>, runtime: SophiRuntime, lastPlan
                 val rb = runtime.runbook(name) ?: return fail("No runbook $name")
                 runtime.runbookText(rb.name)?.let { safeLines(it, mask).forEach(output) }
                 val inputs = rb.params.keys.joinToString("") { " ${oneLine(it)}=<value>" }
-                output(paint(Role.F, "${oneLine(rb.name)} v${rb.version} · run it with: sophi run ${oneLine(rb.name)}$inputs"))
-                saveReport(SaveResult.Saved(rb, bindingsOf(rb), emptyList()), mask).drop(1).forEach(output)
+                output(paint(Role.F, "${oneLine(rb.name)} v${rb.version} · run it with: ${if (repl) "/run" else "sophi run"} ${oneLine(rb.name)}$inputs"))
+                saveReport(SaveResult.Saved(rb, bindingsOf(rb), emptyList()), repl, mask).drop(1).forEach(output)
             }
             "save" -> {
                 val args = words.drop(1)
@@ -55,7 +55,7 @@ internal fun runbooksAction(words: List<String>, runtime: SophiRuntime, lastPlan
                 val inputs = parseInputs(args.drop(if (byId) 2 else 1).joinToString(" "))
                 if (planId == null) return fail("No plan to save: give a plan id (sophi plans lists them).")
                 val result = runtime.saveRunbook(planId, saveAs, inputs)
-                saveReport(result, mask).forEach(output)
+                saveReport(result, repl, mask).forEach(output)
                 return result is SaveResult.Saved
             }
             "remove" -> {

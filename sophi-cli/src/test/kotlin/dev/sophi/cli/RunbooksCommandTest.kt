@@ -57,8 +57,8 @@ class RunbooksCommandTest : FunSpec({
         val rb = dev.sophi.core.runbook.Runbook("x", 1, "d", steps = emptyList())
         val r = dev.sophi.core.runbook.SaveResult.Saved(rb, listOf(dev.sophi.core.runbook.Binding(1, "token", "= sekret-1 (fixed)")), listOf("note sekret-1"))
         val mask: (String) -> String = { it.replace("sekret-1", "[REDACTED:secret]") }
-        saveReport(r, mask).joinToString("\n").let { it shouldContain "[REDACTED:secret]"; it shouldNotContain "sekret-1" }
-        saveReport(dev.sophi.core.runbook.SaveResult.Refused("why sekret-1"), mask).joinToString("\n") shouldNotContain "sekret-1"
+        saveReport(r, mask = mask).joinToString("\n").let { it shouldContain "[REDACTED:secret]"; it shouldNotContain "sekret-1" }
+        saveReport(dev.sophi.core.runbook.SaveResult.Refused("why sekret-1"), mask = mask).joinToString("\n") shouldNotContain "sekret-1"
         safeLines("a: sekret\n-1", { it.replace("sekret\n-1", "[REDACTED:secret]") }).joinToString("\n") shouldNotContain "sekret"
         safeLines("a: sekret-1\nb: \u001b[2J", mask).joinToString("\n").let { it shouldContain "[REDACTED:secret]"; it shouldNotContain "sekret-1"; it shouldNotContain "\u001b" }
     }

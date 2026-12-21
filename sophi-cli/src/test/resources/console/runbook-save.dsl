@@ -13,5 +13,5 @@ ok:✓|t: idp  disable_user  |f:done
 f:1 of 1 changes done · each one is in the audit log
 f:Save it to run again: /runbooks save plan_7f3c <name> <input>=<value>
 p:you ›|t: /runbooks save plan_7f3c offboard name=Quinn Tempest
-ok:✓ Saved offboard v1|f: · run it with: sophi run offboard
+ok:✓ Saved offboard v1|f: · run it with: /run offboard
 t:  step 1  user_id  r1 [name=name].id

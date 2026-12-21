@@ -9,7 +9,7 @@ bar:●|t: |ny:Plan first · 3 changes in 3 systems wait for you · runbook offb
 bar:┃
 bar:┃|t: 1  okta    deactivate_user    id=00u9f…
 bar:┃|t: 2  github  remove_org_member  org=acme user=jdoe
-bar:┃|t: 3  slack   deactivate_user    user=U04… okta_id ← step 1 id
+bar:┃|t: 3  slack   deactivate_user    user_id ← step 1 id
 bar:┃
 bar:┃|t: |key: A |t: Approve all
 bar:┃|t: |key: B |t: View arguments

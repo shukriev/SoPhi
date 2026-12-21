@@ -43,6 +43,13 @@ class RunCommandTest : FunSpec({
         stopLines(dev.sophi.core.runbook.RunbookStopped("Stopped: lookup r1: it says isn't connected here. No plan was made.")).joinToString("\n") shouldNotContain "mcp.json"
     }
 
+    test("in the REPL the connector hint speaks REPL, not flags") {
+        val e = dev.sophi.core.runbook.RunbookStopped("offboard needs slack, which isn't connected here. Nothing ran.", missingServer = "slack")
+        val text = stopLines(e, repl = true).joinToString("\n")
+        text shouldContain "/mcp login slack"
+        text shouldNotContain "--mcp-config"
+    }
+
     test("stop lines are masked before they are cleaned") {
         val e = dev.sophi.core.runbook.RunbookStopped("Stopped: lookup r1 idp list_users: bad token sekret-1\u001b[2J. No plan was made.")
         val text = stopLines(e) { it.replace("sekret-1", "[REDACTED:secret]") }.joinToString("\n")

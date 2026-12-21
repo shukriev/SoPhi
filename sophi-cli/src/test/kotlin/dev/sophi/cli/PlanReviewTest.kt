@@ -42,6 +42,22 @@ class PlanReviewTest : FunSpec({
         renderPlan(rb.copy(runbook = null, notes = emptyList()), mask) shouldContain "id={{s1.id}}"
     }
 
+    test("only a value that is exactly one placeholder reads as an arrow; anything else is shown as written") {
+        fun row(v: String) = renderPlan(plan(PlanStep(1, "okta__x", """{"k":"$v"}""", RiskLevel.DESTRUCTIVE, false)).copy(runbook = "x@1"), mask)
+        row("{{s1.id}}-{{s2.id}}") shouldContain "k={{s1.id}}-{{s2.id}}"
+        row("{{s1id}}") shouldContain "k={{s1id}}"
+        row("{{s1.id}} {{r1.x}}") shouldContain "k={{s1.id}} {{r1.x}}"
+        row("{{ s1.id }}") shouldContain "k ← step 1 id"
+        row("{{s2[0].name}}") shouldContain "k ← step 2 [0].name"
+    }
+
+    test("a long note is cut to the row, a one-word note has no trailing space") {
+        val long = renderPlan(plan(okta).copy(runbook = "x@1", notes = listOf("skipped 2 a " + "word ".repeat(40))), mask, prompt = false)
+        long.lines().first { "skipped" in it }.length shouldBe 114 // the 112-column row, plus the plain palette's brackets around the first word
+        long shouldContain "…"
+        renderPlan(plan(okta).copy(runbook = "x@1", notes = listOf("skipped")), mask, prompt = false).lines().first { "skipped" in it }.endsWith("[skipped]") shouldBe true
+    }
+
     test("the block: title, aligned step rows, options A to D and the hint") {
         val block = renderPlan(plan3, mask)
         block.lines().first() shouldBe "● Plan first · 3 changes in 3 systems wait for you"

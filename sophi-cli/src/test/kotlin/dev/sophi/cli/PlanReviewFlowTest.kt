@@ -104,12 +104,30 @@ class PlanReviewFlowTest : FunSpec({
         val rbPlan = plan.copy(id = "plan_rb", runbook = "x@1")
         rt.planFirst!!.store.save(rbPlan)
         runBlocking { PlanFirstHost(rt, ScriptedInputSource(listOf("a")), output = out2::add).review(rbPlan) }
+        rt.plan("plan_rb")!!.status shouldBe dev.sophi.core.dryrun.PlanStatus.DONE
         out2.joinToString("\n") shouldNotContain "Save it to run again"
         val out3 = mutableListOf<String>()
         val rt3 = runtime(Change())
         runBlocking { rt3.streamTurn(rt3.sessionManager.load(rt3.newSession()), "offboard jane") {} }
         runBlocking { PlanFirstHost(rt3, ScriptedInputSource(listOf("c")), output = out3::add).review(rt3.plans().single()) }
         out3.joinToString("\n") shouldNotContain "Save it to run again"
+    }
+
+    test("/plans <id> approve and run in the REPL end with the hint; the CLI's plansAction stays without") {
+        for (action in listOf("approve", "run")) {
+            val rt = runtime(Change())
+            val out = mutableListOf<String>()
+            runBlocking { rt.streamTurn(rt.sessionManager.load(rt.newSession()), "offboard jane") {} }
+            val id = rt.plans().single().id
+            if (action == "run") rt.approvePlan(id)
+            runBlocking { PlanFirstHost(rt, ScriptedInputSource(emptyList()), output = out::add).command(action, id) }
+            out.last() shouldBe saveHint(id)
+        }
+        val rt = runtime(Change())
+        val out = mutableListOf<String>()
+        runBlocking { rt.streamTurn(rt.sessionManager.load(rt.newSession()), "offboard jane") {} }
+        runBlocking { plansAction("approve", rt.plans().single().id, rt, ScriptedInputSource(emptyList()), out::add) }
+        out.joinToString("\n") shouldNotContain "Save it to run again"
     }
 
     test("a failing step prints its message; the summary counts what worked, mixed too") {

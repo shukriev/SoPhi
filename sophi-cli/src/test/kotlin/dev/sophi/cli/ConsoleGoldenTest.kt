@@ -159,7 +159,7 @@ class ConsoleGoldenTest : FunSpec({
                 steps = listOf(
                     rbStep(1, "okta__deactivate_user", """{"id":"00u9f…"}"""),
                     rbStep(2, "github__remove_org_member", """{"org":"acme","user":"jdoe"}"""),
-                    rbStep(3, "slack__deactivate_user", """{"user":"U04…","okta_id":"{{s1.id}}"}""")))
+                    rbStep(3, "slack__deactivate_user", """{"user_id":"{{s1.id}}"}""")))
             assertGolden("runbook-plan", runbookRun("/run offboard user=jane@acme.com", plan).joinToString("\n"))
         }
     }
@@ -167,9 +167,9 @@ class ConsoleGoldenTest : FunSpec({
     test("runbook-stops") {
         withDslPalette {
             val out = mutableListOf(paint(Role.P, YOU_PROMPT) + " /run offboard user=lee@acme.com")
-            out += stopLines(dev.sophi.core.runbook.RunbookStopped("offboard needs slack, which isn't connected here. Nothing ran.", missingServer = "slack"))
+            out += stopLines(dev.sophi.core.runbook.RunbookStopped("offboard needs slack, which isn't connected here. Nothing ran.", missingServer = "slack"), repl = true)
             val plan = dev.sophi.core.dryrun.ChangePlan("plan_s", 1L, "offboard sam@acme.com", "s1", runbook = "offboard@3",
-                reads = listOf(rbRead("okta__find_user", "00u7c…"), rbRead("github__list_org_members", "3 members")),
+                reads = listOf(rbRead("okta__find_user", "00u7c…"), rbRead("github__list_org_members", "3 members"), rbRead("slack__lookup_by_email", "U07…")),
                 steps = listOf(rbStep(1, "okta__deactivate_user", """{"id":"00u7c…"}"""), rbStep(3, "slack__deactivate_user", """{"user":"U07…"}""")),
                 notes = listOf("skipped 2 github remove_org_member: no match for email = sam@acme.com in r2 (optional step)"))
             out += ""
@@ -187,7 +187,7 @@ class ConsoleGoldenTest : FunSpec({
             out += paint(Role.P, YOU_PROMPT) + " /runbooks save plan_7f3c offboard name=Quinn Tempest"
             val rb = dev.sophi.core.runbook.Runbook("offboard", 1, "Offboard a person", steps = emptyList())
             out += saveReport(dev.sophi.core.runbook.SaveResult.Saved(rb,
-                listOf(dev.sophi.core.runbook.Binding(1, "user_id", "r1 [name=name].id")), emptyList()))
+                listOf(dev.sophi.core.runbook.Binding(1, "user_id", "r1 [name=name].id")), emptyList()), repl = true)
             assertGolden("runbook-save", out.joinToString("\n"))
         }
     }

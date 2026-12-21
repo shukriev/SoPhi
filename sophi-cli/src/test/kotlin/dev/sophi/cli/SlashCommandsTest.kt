@@ -392,6 +392,7 @@ class SlashCommandsTest : FunSpec({
             handlerFor(f, "A").handle("/run offboard name=Ari Novak", AgentSession(id = "s1"))
             f.disable.calls shouldBe listOf("""{"user_id":"u-105"}""")
             output.joinToString("\n") shouldContain "runbook offboard v1"
+            output.joinToString("\n") shouldNotContain "Save it to run again"
             f.rt.plans().single { it.id != "plan_q" }.sessionId shouldBe "s1"
         }
 
@@ -405,6 +406,19 @@ class SlashCommandsTest : FunSpec({
             output.joinToString("\n") shouldContain "has no input nmae"
             output.joinToString("\n") shouldNotContain "name ("
             f.disable.calls shouldBe emptyList()
+        }
+
+        test("/runbooks save without an id takes the newest plan of this session, not another session's, and the report speaks REPL") {
+            val f = runbookFixture()
+            val h = handlerFor(f)
+            val store = f.rt.planFirst!!.store
+            val ari = QUINN_PLAN.copy(steps = listOf(QUINN_PLAN.steps[0].copy(args = """{"user_id":"u-105"}""")))
+            store.save(ari.copy(id = "plan_new", createdAtMs = 5, sessionId = "s"))
+            store.save(QUINN_PLAN.copy(id = "plan_other", createdAtMs = 9, sessionId = "other"))
+            h.handle("/runbooks save ari name=Ari Novak", AgentSession(id = "s"))
+            output.joinToString("\n") shouldContain "Saved ari v1"
+            output.joinToString("\n") shouldContain "run it with: /run ari"
+            output.joinToString("\n") shouldNotContain "sophi run"
         }
 
         test("/runbooks lists; save without a plan id takes this session's newest plan; /help lists both") {

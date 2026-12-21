@@ -12,7 +12,7 @@ The interactive console prints through one palette and a fixed set of screens. E
 | permission, batch with diff | Coding (start) | `permission-batch.dsl` | `TerminalConfirmationPolicy` |
 | plan-first review + results | PlanFirst | `plan-first.dsl` | `PlanReview` (playbook `console-2`) |
 | runbook run | Runbook | `runbook-plan.dsl` | `PlanReview` |
-| runbook stops or skips | RunbookStops | `runbook-stops.dsl` | `PlanFirstHost.runbook` |
+| runbook stops or skips | RunbookStops | `runbook-stops.dsl` | `stopLines`, `PlanReview` |
 | runbook save | Runbook | `runbook-save.dsl` | `saveReport` |
 | goal checklist | Goal | `goal-progress.dsl` | `GoalRenderer.checklist` |
 | settings menu | Settings | `settings.dsl` | `SettingsMenu.render` |

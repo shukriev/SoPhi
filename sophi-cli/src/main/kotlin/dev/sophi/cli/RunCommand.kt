@@ -50,20 +50,26 @@ internal fun parseRunArgs(rest: List<String>, param: List<String>): Map<String, 
 }
 
 /** First line `✗ …` in DEL, the rest M. The text may quote data a tool returned: [mask] first, then [oneLine]. */
-internal fun stopLines(e: RunbookStopped, mask: (String) -> String = { it }): List<String> {
+internal fun stopLines(e: RunbookStopped, repl: Boolean = false, mask: (String) -> String = { it }): List<String> {
     val msg = oneLine(mask(e.message ?: "stopped"))
     return buildList {
         add(paint(Role.DEL, "✗ $msg"))
-        e.missingServer?.let { add(paint(Role.M, "  Add ${oneLine(mask(it))} to .sophi/mcp.json or ~/.sophi/mcp.json (or pass --mcp-config), then run it again.")) }
+        e.missingServer?.let {
+            val server = oneLine(mask(it))
+            add(paint(Role.M, if (repl) "  Connect $server (/mcp login $server, or add it to .sophi/mcp.json and restart), then run it again."
+                else "  Add $server to .sophi/mcp.json or ~/.sophi/mcp.json (or pass --mcp-config), then run it again."))
+        }
     }
 }
 
 /** Returns the exit code: 0 plan made (or nothing to change), 2 stopped. */
 internal suspend fun runAction(
     runtime: SophiRuntime, name: String, inputs: Map<String, String>, interactive: Boolean,
-    input: InputSource, output: (String) -> Unit,
-    session: dev.sophi.core.session.AgentSession? = null, host: PlanFirstHost? = null, // the REPL's: the plan joins its session and its review
+    input0: InputSource, output0: (String) -> Unit,
+    session: dev.sophi.core.session.AgentSession? = null, host: PlanFirstHost? = null, // the REPL's host: its input and output win, the plan joins its session
 ): Int {
+    val input = host?.input ?: input0
+    val output = host?.output ?: output0
     val params = inputs.toMutableMap()
     val mask = runtime::maskSecrets
     try {
@@ -82,7 +88,7 @@ internal suspend fun runAction(
         }
         return 0
     } catch (e: RunbookStopped) {
-        stopLines(e, mask).forEach(output)
+        stopLines(e, host != null, mask).forEach(output)
         return if (e.nothingToChange) 0 else 2
     } catch (e: IllegalStateException) {
         output(paint(Role.DEL, "✗ " + oneLine(mask(e.message ?: "That didn't work"))))
@@ -107,7 +113,7 @@ class RunCommand(private val runtimeFactory: (String?) -> SophiRuntime = ::noMod
         }
         val runtime = runtimeFactory(mcpConfig)
         val code = try {
-            runAction(runtime, name, inputs, interactive, if (interactive) LegacyReadLineInputSource() else NoEscInput, output = { echo(it) })
+            runAction(runtime, name, inputs, interactive, if (interactive) LegacyReadLineInputSource() else NoEscInput, { echo(it) })
         } finally { runtime.close() }
         if (code != 0) throw ProgramResult(code)
     }
