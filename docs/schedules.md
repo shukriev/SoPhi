@@ -15,6 +15,23 @@ page watch) asks you first.
 | **Watch** | Fetches a page each run and tells you only when its text changed. Clock times (`14:32`) and full ISO timestamps (`2026-11-10T08:15:00Z`) are masked, so a clock on the page isn't a change. Plain dates (`2026-11-10`, `Mon`) aren't, so a date that changes does alert. |
 | **Check** | Probes a URL, a log file or a command each run with no model, and alerts when it goes bad and again when it recovers. See [Checks and alerts](#checks-and-alerts). |
 
+### Keeping each run as a report
+
+Set `save_report: true` on a recurring or goal task and each run is kept as a report you can find later with
+`sophi reports show <id>`. The run is told to research the question, cite its sources and save the answer;
+the first line of the run's summary names the report (`Report saved: sophi reports show <id>`). If the model
+doesn't save one itself, the engine saves its reply as an unverified report (titled `<task name> — <date>`,
+plus `(goal not met)` for a goal that ran out of iterations). A run with nothing to say still saves nothing.
+If the model saved a report and then replied `NOTHING_TO_REPORT`, the run still tells you: the saved report is news.
+
+For example, a 7:00 "my day" task: `save_report: true`, cron `0 7 * * 1-5`, prompt "Call my_day and write me
+a short plan for today". Every weekday morning has its report waiting.
+
+Unattended web research needs a grant. `fetch_url` is `DESTRUCTIVE` (it reaches the network), so a task can fetch
+a page only if it was granted `fetch_url` (`tool_grants`). `web_search` is `SAFE` and needs no grant. Research
+over local files with `read_file` and `grep` needs no grant either. With plan-first set to EVERY, every fetch is
+held in a plan instead of made, so the run can't read its sources and ends in the unverified fallback report.
+
 ## Quiet unless it matters
 
 A scheduled run that has nothing to tell you replies `NOTHING_TO_REPORT`. It is logged but never notified or

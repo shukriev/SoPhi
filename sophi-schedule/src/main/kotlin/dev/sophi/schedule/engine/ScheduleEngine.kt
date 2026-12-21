@@ -30,6 +30,9 @@ import dev.sophi.core.agent.plan.PlanRunnerConfig
 import dev.sophi.core.agent.plan.StepCritic
 import dev.sophi.core.agent.plan.TreePlanner
 import dev.sophi.core.audit.AuditSink
+import dev.sophi.core.reports.RESEARCH_INSTRUCTIONS
+import dev.sophi.core.reports.ReportRun
+import dev.sophi.core.reports.ReportStore
 import dev.sophi.core.runbook.RunbookCall
 import dev.sophi.core.runbook.RunbookScope
 import dev.sophi.core.runbook.RunbookStopped
@@ -218,6 +221,8 @@ class ScheduleEngine(
     private val runbookTimeout: Duration = 60.seconds,
     /** Dollars for one request's usage, for a task's [ScheduledTask.maxUsdPerWindow]; null = never priced (a local model). */
     private val price: ((model: String, usage: TokenUsage) -> Double)? = null,
+    /** Where a task's [ScheduledTask.saveReport] runs keep their report; null = the flag does nothing. */
+    private val reports: ReportStore? = null,
 ) {
     suspend fun tickOnce(nowMs: Long = System.currentTimeMillis()): List<RunRecord> {
         val due = taskStore.list().filter { it.enabled && it.nextRunAtMs != null && it.nextRunAtMs <= nowMs }
@@ -272,6 +277,9 @@ class ScheduleEngine(
                 // Same collectContext path every interactive entry point already uses (SophiRuntime.
                 // streamTurn, AgentController.configWithContext) — without this, scheduled tasks
                 // (including the self-improvement orchestrator) ran with zero lesson/memory context.
+                val keep = task.saveReport && reports != null
+                val runPrompt = if (keep) "$RESEARCH_INSTRUCTIONS\n\n${task.prompt}" else task.prompt
+                val reportCtx = if (keep) ReportRun(task.id) else EmptyCoroutineContext
                 val pluginContext = pluginRegistry?.collectContext(session.id, task.prompt) ?: emptyList()
 
                 // Null unless a plan actually ran — see RunRecord.replans on why null and 0 must
@@ -290,8 +298,8 @@ class ScheduleEngine(
                     is TaskMode.Recurring -> {
                         val extra = pluginContext.takeIf { it.isNotEmpty() }?.joinToString("\n\n")
                         val effectiveConfig = config.copy(systemPrompt = listOfNotNull(config.systemPrompt, extra, QUIET_INSTRUCTION).joinToString("\n\n"))
-                        val result = withContext(SessionIdContext(session.id) + dev.sophi.core.tools.Unattended + (recorder ?: EmptyCoroutineContext)) {
-                            loop.turn(session, task.prompt, effectiveConfig)
+                        val result = withContext(SessionIdContext(session.id) + dev.sophi.core.tools.Unattended + reportCtx + (recorder ?: EmptyCoroutineContext)) {
+                            loop.turn(session, runPrompt, effectiveConfig)
                         }
                         // A turn the loop stopped for budget didn't finish: not a success (modelStop gives the reason).
                         val budgetStop = result.tip?.metadata?.get("stopReason") == dev.sophi.core.agent.TurnStopReason.BudgetExceeded.name
@@ -314,8 +322,8 @@ class ScheduleEngine(
                             criticEnabled = criticEnabled
                         )
                         val runner = PlanRunner(loop, sessionManager, tally, planner, critic, runnerConfig, planLog = planLog)
-                        val result = withContext(SessionIdContext(session.id) + dev.sophi.core.tools.Unattended + (recorder ?: EmptyCoroutineContext)) {
-                            runner.run(session.id, task.prompt, mode.stopCondition, context = pluginContext + GOAL_QUIET_CONTEXT)
+                        val result = withContext(SessionIdContext(session.id) + dev.sophi.core.tools.Unattended + reportCtx + (recorder ?: EmptyCoroutineContext)) {
+                            runner.run(session.id, runPrompt, mode.stopCondition, context = pluginContext + GOAL_QUIET_CONTEXT)
                         }
                         replans = result.replans.size
                         decompositions = result.decompositions.size
@@ -336,9 +344,20 @@ class ScheduleEngine(
                     ?: limit?.takeIf { it.tripped }?.reason()?.let { RunOutcome.Failed(it) to it } ?: ran!!
                 val pending = recorder?.takeIf { it.steps.isNotEmpty() }?.toPlan(task.prompt, session.id)
                     ?.also { savePendingPlan?.invoke(it) }
-                val summary = pending?.let {
+                // The model's own report, else (a finished run with news) an unverified one from the reply.
+                val report = reports?.takeIf { keep }?.let { store ->
+                    store.list().firstOrNull { it.taskId == task.id && it.createdAtMs >= startedAtMs }
+                        ?: if ((outcome == RunOutcome.Succeeded || outcome == RunOutcome.GoalMet || outcome == RunOutcome.GoalExhausted) &&
+                            quietSummary(ranSummary) == null && ranSummary.isNotBlank()) {
+                            val day = java.time.Instant.ofEpochMilli(startedAtMs).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+                            val title = "${task.name} \u2014 $day" + if (outcome == RunOutcome.GoalExhausted) " (goal not met)" else ""
+                            runCatching { store.save(title, "schedule", ranSummary, emptyList(), session.id, model, task.id, verified = false) }.getOrNull()
+                        } else null
+                }
+                // A run that kept a report is news even if the model then said NOTHING_TO_REPORT: the first line isn't the quiet token.
+                val summary = listOfNotNull(report?.let { "Report saved: sophi reports show ${it.id}" }, pending?.let {
                     planWaitingSummary(it)
-                } ?: ranSummary.takeIf { outcome is RunOutcome.Failed } ?: quietSummary(ranSummary) ?: ranSummary
+                } ?: ranSummary.takeIf { outcome is RunOutcome.Failed } ?: quietSummary(ranSummary) ?: ranSummary).joinToString("\n")
                 runCatching {
                     pluginRegistry?.dispatch(
                         HookPoint.AFTER_TURN,

@@ -40,6 +40,8 @@ data class ScheduledTask(
     /** Per-window caps on the model's tokens and dollars (checks' explanations); null = none. */
     val maxTokensPerWindow: Long? = null,
     val maxUsdPerWindow: Double? = null,
+    /** Keep each model run's answer as a report (`sophi reports show <id>`); ignored by watches, checks and plan replays. */
+    val saveReport: Boolean = false,
     val enabled: Boolean = true,
     /** Why the engine paused this task (the same failure several runs in a row); null = not paused by the engine. */
     val pausedReason: String? = null,
