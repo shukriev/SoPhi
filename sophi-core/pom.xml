@@ -46,6 +46,13 @@
             <artifactId>rhino</artifactId>
             <version>1.9.2</version>
         </dependency>
+        <!-- terminal_start on Windows: ConPTY (kernel32) calls. Apache-2.0 (dual LGPL-2.1/Apache-2.0, we take Apache),
+             no transitive dependencies. 5.14.0 matches the Companion's jna and jna-platform. -->
+        <dependency>
+            <groupId>net.java.dev.jna</groupId>
+            <artifactId>jna</artifactId>
+            <version>5.14.0</version>
+        </dependency>
         <dependency>
             <groupId>com.charleskorn.kaml</groupId>
             <artifactId>kaml-jvm</artifactId>
