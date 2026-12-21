@@ -11,6 +11,9 @@ The interactive console prints through one palette and a fixed set of screens. E
 | permission, single | Permission | `permission-single.dsl` | `TerminalConfirmationPolicy` |
 | permission, batch with diff | Coding (start) | `permission-batch.dsl` | `TerminalConfirmationPolicy` |
 | plan-first review + results | PlanFirst | `plan-first.dsl` | `PlanReview` (playbook `console-2`) |
+| runbook run | Runbook | `runbook-plan.dsl` | `PlanReview` |
+| runbook stops or skips | RunbookStops | `runbook-stops.dsl` | `PlanFirstHost.runbook` |
+| runbook save | Runbook | `runbook-save.dsl` | `saveReport` |
 | goal checklist | Goal | `goal-progress.dsl` | `GoalRenderer.checklist` |
 | settings menu | Settings | `settings.dsl` | `SettingsMenu.render` |
 | end-of-turn changed files | Coding | `changed-files.dsl` | `changedFiles` |
@@ -45,7 +48,7 @@ Roles are the `Role` enum in `Console.kt`. Colours are tuned for a dark backgrou
 | `key` | `#e8d4f8` bold on `#3b3b8f` | reverse | reverse | in brackets |
 | `keyon` | `#14144a` bold on `#c9a0e8` | reverse bold | reverse bold | in brackets |
 
-Glyphs are single-width and none is an emoji. The set is `✓ ✗ → ● ┃ ◇ ◉ ○ ↻ ↑ ↓ ⤷ ↪ ▰ ▱ › ─`, the `·` separator, the `…` that marks every cut, and the braille spinner (the `—` in some messages is punctuation, not a glyph); `ConsoleGoldenTest` fails on any other.
+Glyphs are single-width and none is an emoji. The set is `✓ ✗ → ← ● ┃ ◇ ◉ ○ ↻ ↑ ↓ ⤷ ↪ ▰ ▱ › ─`, the `·` separator, the `…` that marks every cut, and the braille spinner (the `—` in some messages is punctuation, not a glyph); `ConsoleGoldenTest` fails on any other.
 
 ## Prompt grammar
 

@@ -5,6 +5,7 @@ import dev.sophi.versioning.ProducedBy
 import dev.sophi.versioning.VersionStore
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldHaveSize
+import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import kotlin.io.path.createTempDirectory
 
@@ -75,5 +76,24 @@ class VersionsCommandTest : FunSpec({
         VersionsRevert(VersionStore(home), ArtifactType.SKILL, "greet", "does-not-exist") { lines.add(it) }.run()
 
         lines.first() shouldContain "No version found"
+    }
+
+    test("revert runbook writes that version's YAML back through the store; one that no longer parses is refused and not recorded") {
+        val home = createTempDirectory("versions-cli-test")
+        val dir = home.resolve(".sophi/runbooks")
+        val store = VersionStore(dir.resolve(".versions"))
+        val good = "name: offboard\nsteps:\n  - tool: idp__disable_user\n    args: {}\n"
+        val v1 = store.record(ArtifactType.RUNBOOK, "offboard", good, ProducedBy.HUMAN)
+        val bad = store.record(ArtifactType.RUNBOOK, "offboard", "name: offboard\nstpes: []\n", ProducedBy.HUMAN)
+        store.record(ArtifactType.RUNBOOK, "offboard", good.replace("idp__disable_user", "idp__other"), ProducedBy.HUMAN)
+        val hook = runbookRevertHook(home)
+        val lines = mutableListOf<String>()
+        VersionsRevert(store, ArtifactType.RUNBOOK, "offboard", v1.id, onReverted = hook) { lines.add(it) }.run()
+        java.nio.file.Files.readString(dir.resolve("offboard.yaml")) shouldBe good
+        store.history(ArtifactType.RUNBOOK, "offboard") shouldHaveSize 4
+        VersionsRevert(store, ArtifactType.RUNBOOK, "offboard", bad.id, onReverted = hook) { lines.add(it) }.run()
+        lines.last() shouldContain "offboard.yaml"
+        store.history(ArtifactType.RUNBOOK, "offboard") shouldHaveSize 4
+        java.nio.file.Files.readString(dir.resolve("offboard.yaml")) shouldBe good
     }
 })

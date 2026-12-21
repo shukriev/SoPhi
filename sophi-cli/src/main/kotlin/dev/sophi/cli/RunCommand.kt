@@ -62,6 +62,7 @@ internal fun stopLines(e: RunbookStopped, mask: (String) -> String = { it }): Li
 internal suspend fun runAction(
     runtime: SophiRuntime, name: String, inputs: Map<String, String>, interactive: Boolean,
     input: InputSource, output: (String) -> Unit,
+    session: dev.sophi.core.session.AgentSession? = null, host: PlanFirstHost? = null, // the REPL's: the plan joins its session and its review
 ): Int {
     val params = inputs.toMutableMap()
     val mask = runtime::maskSecrets
@@ -73,9 +74,8 @@ internal suspend fun runAction(
                 params[p] = input.readLine()?.trim().orEmpty()
             }
         }
-        val plan = runtime.prepareRunbook(name, params)
-        plan.notes.forEach { output(paint(Role.M, oneLine(mask(it)))) }
-        if (interactive) PlanFirstHost(runtime, input, output = output).review(plan)
+        val plan = runtime.prepareRunbook(name, params, session?.id)
+        if (interactive) (host ?: PlanFirstHost(runtime, input, output = output)).review(plan, session)
         else {
             output(renderPlan(plan, mask, prompt = false))
             output("Saved for approval: sophi plans approve ${plan.id}")
@@ -107,7 +107,7 @@ class RunCommand(private val runtimeFactory: (String?) -> SophiRuntime = ::noMod
         }
         val runtime = runtimeFactory(mcpConfig)
         val code = try {
-            runAction(runtime, name, inputs, interactive, if (interactive) LegacyReadLineInputSource() else NoEscInput) { echo(it) }
+            runAction(runtime, name, inputs, interactive, if (interactive) LegacyReadLineInputSource() else NoEscInput, output = { echo(it) })
         } finally { runtime.close() }
         if (code != 0) throw ProgramResult(code)
     }

@@ -30,6 +30,18 @@ class PlanReviewTest : FunSpec({
     fun review(p: ChangePlan = plan3, lines: List<String>, out: MutableList<String> = mutableListOf()) =
         runBlocking { reviewPlan(p, ScriptedInputSource(lines), out::add, mask, now, zone) }
 
+    test("a runbook plan: title carries the ref, notes are rows, {{sN}} args read as step arrows; other plans show it raw") {
+        val rb = plan(PlanStep(1, "okta__find_user", """{"email":"a"}""", RiskLevel.DESTRUCTIVE, false),
+            PlanStep(2, "github__remove_org_member", """{"id":"{{s1.id}}","group":"eng","tok":"{{s1.items[0].id}}"}""", RiskLevel.DESTRUCTIVE, false))
+            .copy(runbook = "offboard@3", notes = listOf("skipped 2 github remove_org_member: no match for email = sam@acme.com in r2 (optional step) sekret-value-123\u001b[2J"))
+        val block = renderPlan(rb, mask)
+        block.lines().first() shouldBe "● Plan first · 2 changes in 2 systems wait for you · runbook offboard v3"
+        block shouldContain "id ← step 1 id group=eng tok ← step 1 items[0].id"
+        block shouldContain "[skipped] 2 github remove_org_member: no match for email = sam@acme.com in r2 (optional step) [REDACTED:secret]"
+        block shouldNotContain "\u001b"
+        renderPlan(rb.copy(runbook = null, notes = emptyList()), mask) shouldContain "id={{s1.id}}"
+    }
+
     test("the block: title, aligned step rows, options A to D and the hint") {
         val block = renderPlan(plan3, mask)
         block.lines().first() shouldBe "● Plan first · 3 changes in 3 systems wait for you"

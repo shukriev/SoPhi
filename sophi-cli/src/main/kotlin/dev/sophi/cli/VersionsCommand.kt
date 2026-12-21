@@ -6,6 +6,7 @@ import com.github.ajalt.clikt.parameters.arguments.argument
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
 import dev.sophi.versioning.ArtifactType
+import dev.sophi.versioning.Version
 import dev.sophi.versioning.VersionStore
 import dev.sophi.versioning.VersioningStores
 import java.nio.file.Path
@@ -20,6 +21,11 @@ private fun versionStoreHomeFor(type: ArtifactType, project: Boolean): Path = wh
     ArtifactType.AGENT_DEFINITION -> Path.of(System.getProperty("user.home"), ".sophi", "agents", ".versions")
     ArtifactType.MEMORY_CONSOLIDATION -> VersioningStores.DEFAULT_MEMORY_VERSIONS_HOME
     ArtifactType.RUNBOOK -> Path.of(System.getProperty("user.home"), ".sophi", "runbooks", ".versions")
+}
+
+/** A runbook revert writes the YAML back through the store, which parses it first: a version that no longer parses is refused. */
+internal fun runbookRevertHook(home: Path): (Version) -> Unit = { v ->
+    dev.sophi.core.runbook.RunbookStore(home.resolve(".sophi").resolve("runbooks")).writeText(v.artifactId, v.content)
 }
 
 private fun parseType(raw: String): ArtifactType =
@@ -62,13 +68,17 @@ class VersionsRevert(
     private val artifactType: ArtifactType,
     private val artifactId: String,
     private val versionId: String,
+    /** Puts the target's content back where the artifact lives; throws [IllegalArgumentException] to refuse (nothing is recorded). */
+    private val onReverted: (Version) -> Unit = {},
     private val echo: (String) -> Unit
 ) {
     fun run() {
-        if (store.get(versionId) == null) {
+        val target = store.get(versionId)
+        if (target == null) {
             echo("No version found with id $versionId for $artifactId")
             return
         }
+        try { onReverted(target) } catch (e: IllegalArgumentException) { echo("Not reverted: ${e.message}"); return }
         val reverted = store.revert(artifactType, artifactId, versionId)
         echo("$artifactId reverted to version $versionId (new version: ${reverted.id})")
     }
@@ -115,7 +125,8 @@ class VersionsRevertCommand : CliktCommand(
     override fun run() {
         val artifactType = parseType(type)
         openVersionStore(versionStoreHomeFor(artifactType, project)).use {
-            VersionsRevert(it, artifactType, id, versionId) { line -> echo(line) }.run()
+            val hook = if (artifactType == ArtifactType.RUNBOOK) runbookRevertHook(Path.of(System.getProperty("user.home"))) else ({ _: Version -> })
+            VersionsRevert(it, artifactType, id, versionId, hook) { line -> echo(line) }.run()
         }
     }
 }

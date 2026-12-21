@@ -33,11 +33,16 @@ private fun systemAndTool(tool: String): Pair<String, String> =
     if (PLAN_TOOL_SERVER_SEPARATOR in tool) tool.substringBefore(PLAN_TOOL_SERVER_SEPARATOR) to tool.substringAfter(PLAN_TOOL_SERVER_SEPARATOR)
     else "local" to tool
 
-private fun argsLine(args: String, full: Boolean, mask: (String) -> String): String {
+/** A runbook arg that is exactly `{{sN.path}}`: `k ← step N path`. */
+private val STEP_REF = Regex("""\{\{s(\d+)\.?(.*)}}""")
+
+private fun argsLine(args: String, full: Boolean, mask: (String) -> String, runbook: Boolean = false): String {
     val obj = runCatching { Json.parseToJsonElement(args) as? JsonObject }.getOrNull() ?: return args
     return obj.entries.joinToString(" ") { (k, v) ->
         val text = mask((v as? JsonPrimitive)?.content ?: v.toString()) // mask first: a secret cut to VALUE_CUT would no longer match
-        "$k=" + if (full || text.length <= VALUE_CUT) text else text.take(VALUE_CUT) + "…"
+        val ref = if (runbook && v is JsonPrimitive && v.isString) STEP_REF.matchEntire(text) else null
+        if (ref != null) "$k ← step ${ref.groupValues[1]} ${ref.groupValues[2]}".trimEnd()
+        else "$k=" + if (full || text.length <= VALUE_CUT) text else text.take(VALUE_CUT) + "…"
     }
 }
 
@@ -52,7 +57,7 @@ private fun columns(plan: ChangePlan): Pair<Int, Int> {
 private fun stepRow(plan: ChangePlan, s: PlanStep, mask: (String) -> String, full: Boolean, dropped: Set<Int>): String {
     val (sw, tw) = columns(plan)
     val (system, tool) = systemAndTool(s.tool)
-    return modelLine(mask("${s.n}  ${system.padEnd(sw)}  ${tool.padEnd(tw)}  ${argsLine(s.args, full, mask)}".trimEnd())) +
+    return modelLine(mask("${s.n}  ${system.padEnd(sw)}  ${tool.padEnd(tw)}  ${argsLine(s.args, full, mask, plan.runbook != null)}".trimEnd())) +
         (if (s.allowedByRule) paint(Role.F, " (allowed by your rule)") else "") + (if (s.n in dropped) paint(Role.F, " (dropped)") else "")
 }
 
@@ -67,8 +72,13 @@ internal fun renderPlan(plan: ChangePlan, mask: (String) -> String, full: Boolea
     val title = "Plan first · $n change${if (n == 1) "" else "s"} in $systems system${if (systems == 1) "" else "s"}${if (!prompt) "" else if (n == 1) " waits for you" else " wait for you"}"
     val options = if (!prompt) emptyList() else if (n == 1) listOf(Option('A', "Approve"), Option('B', "Save for later"), Option('C', "Cancel"))
     else listOf(Option('A', "Approve all"), Option('B', "View arguments"), Option('C', "Drop steps…"), Option('D', "Cancel"))
-    return needsYou(title, plan.steps.map { stepRow(plan, it, mask, full, dropped) }, options, if (n == 1 || !prompt) "" else PLAN_HINT)
+    val ref = plan.runbook?.let { " · runbook " + dev.sophi.core.tools.oneLine(mask(it)).replace('@', ' ').replace(Regex(" (\\d+)$"), " v$1") }.orEmpty()
+    val notes = plan.notes.map { n -> modelLine(mask(n)).trim().let { paint(Role.WARN, it.substringBefore(' ')) + paint(Role.M, " " + it.substringAfter(' ', "")) } }
+    return needsYou(title + ref, plan.steps.map { stepRow(plan, it, mask, full, dropped) } + notes, options, if (n == 1 || !prompt) "" else PLAN_HINT)
 }
+
+/** The muted line after a done plan that no runbook made. */
+internal fun saveHint(planId: String) = "Save it to run again: /runbooks save $planId <name> <input>=<value>"
 
 /** The lookups a plan-first turn ran on their server's word alone, when it changed nothing. */
 internal fun hintedReadsLine(reads: List<dev.sophi.core.dryrun.PlanRead>): String =
@@ -209,12 +219,24 @@ class PlanFirstHost internal constructor(private val runtime: SophiRuntime, priv
     /** `/plans [list] | show|approve|run|cancel <id>`. */
     suspend fun command(action: String?, id: String?) = plansAction(action, id, runtime, input, output)
 
+    /** `/run <name> k=v …`: prepares the runbook's plan in [session] and reviews it; a stop prints [stopLines]. */
+    suspend fun runbook(name: String, inputs: Map<String, String>, session: dev.sophi.core.session.AgentSession?) {
+        runAction(runtime, name, inputs, interactive = true, input, output, session, this)
+    }
+
+    /** `/runbooks …`; `save <name> k=v` without a plan id takes this session's newest plan. */
+    fun runbooks(words: List<String>, sessionId: String?) {
+        val newest = runCatching { runtime.plans() }.getOrDefault(emptyList()).filter { it.sessionId == sessionId }.maxByOrNull { it.createdAtMs }
+        runbooksAction(words, runtime, newest?.id, output)
+    }
+
     /** Shows [plan] and carries out the choice; a replay's outcome is noted on [session], the host's live one. */
     suspend fun review(plan: ChangePlan, session: dev.sophi.core.session.AgentSession? = null) {
         try {
             statusBar.asking("plan", restore = true) {
                 applyPlanChoice(runtime, plan, reviewPlan(plan, input, output, runtime::maskSecrets), input, output, session)
             }
+            if (plan.runbook == null && runtime.plan(plan.id)?.status == dev.sophi.core.dryrun.PlanStatus.DONE) output(paint(Role.F, saveHint(plan.id)))
         } catch (e: IllegalStateException) {
             output(e.message ?: "That plan can't be changed now") // e.g. approved or cancelled elsewhere meanwhile
         } catch (e: IllegalArgumentException) {

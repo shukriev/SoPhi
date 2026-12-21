@@ -55,7 +55,7 @@ class ConsoleGoldenTest : FunSpec({
     }
 
     test("every non-ASCII glyph in a golden is on the allowed list (docs/cli-console.md), and none is an emoji") {
-        val allowed = "✓✗→●┃◇◉○↻↑↓⤷↪▰▱›─…·".codePoints().toArray().toSet()
+        val allowed = "✓✗→←●┃◇◉○↻↑↓⤷↪▰▱›─…·".codePoints().toArray().toSet()
         val bad = File("src/test/resources/console").listFiles { f -> f.extension == "dsl" }.orEmpty().flatMap { f ->
             f.readText().codePoints().toArray()
                 .filter { it > 127 && it !in allowed && it !in 0xE000..0xE002 && it !in 0x2800..0x28FF } // DSL markers, braille spinner
@@ -137,6 +137,58 @@ class ConsoleGoldenTest : FunSpec({
             steps.forEach { out += resultLine(plan, dev.sophi.core.dryrun.StepResult(it.n, "ok", "done")) }
             out += planSummary(plan.copy(results = steps.map { dev.sophi.core.dryrun.StepResult(it.n, "ok", "done") }))
             assertGolden("plan-first", out.joinToString("\n"))
+        }
+    }
+
+    /** The review of [plan] answered `a`, then one `done` row per step and the summary: what a runbook run prints. */
+    fun runbookRun(command: String, plan: dev.sophi.core.dryrun.ChangePlan): List<String> {
+        val out = mutableListOf(paint(Role.P, YOU_PROMPT) + " " + command)
+        kotlinx.coroutines.runBlocking { reviewPlan(plan, ScriptedInputSource(listOf("a")), out::add, { it }, width = 112) }
+        out += paint(Role.F, YOU_PROMPT) + " A"
+        plan.steps.forEach { out += resultLine(plan, dev.sophi.core.dryrun.StepResult(it.n, "ok", "done")) }
+        out += planSummary(plan.copy(results = plan.steps.map { dev.sophi.core.dryrun.StepResult(it.n, "ok", "done") }))
+        return out
+    }
+    fun rbStep(n: Int, tool: String, args: String) = dev.sophi.core.dryrun.PlanStep(n, tool, args, dev.sophi.core.tools.RiskLevel.DESTRUCTIVE, false)
+    fun rbRead(tool: String, result: String) = dev.sophi.core.dryrun.PlanRead(tool, "{}", result, viaHint = false)
+
+    test("runbook-plan") {
+        withDslPalette {
+            val plan = dev.sophi.core.dryrun.ChangePlan("plan_r", 1L, "offboard jane@acme.com", "s1", runbook = "offboard@3",
+                reads = listOf(rbRead("okta__find_user", "00u9f…"), rbRead("github__list_org_members", "jdoe"), rbRead("slack__lookup_by_email", "U04…")),
+                steps = listOf(
+                    rbStep(1, "okta__deactivate_user", """{"id":"00u9f…"}"""),
+                    rbStep(2, "github__remove_org_member", """{"org":"acme","user":"jdoe"}"""),
+                    rbStep(3, "slack__deactivate_user", """{"user":"U04…","okta_id":"{{s1.id}}"}""")))
+            assertGolden("runbook-plan", runbookRun("/run offboard user=jane@acme.com", plan).joinToString("\n"))
+        }
+    }
+
+    test("runbook-stops") {
+        withDslPalette {
+            val out = mutableListOf(paint(Role.P, YOU_PROMPT) + " /run offboard user=lee@acme.com")
+            out += stopLines(dev.sophi.core.runbook.RunbookStopped("offboard needs slack, which isn't connected here. Nothing ran.", missingServer = "slack"))
+            val plan = dev.sophi.core.dryrun.ChangePlan("plan_s", 1L, "offboard sam@acme.com", "s1", runbook = "offboard@3",
+                reads = listOf(rbRead("okta__find_user", "00u7c…"), rbRead("github__list_org_members", "3 members")),
+                steps = listOf(rbStep(1, "okta__deactivate_user", """{"id":"00u7c…"}"""), rbStep(3, "slack__deactivate_user", """{"user":"U07…"}""")),
+                notes = listOf("skipped 2 github remove_org_member: no match for email = sam@acme.com in r2 (optional step)"))
+            out += ""
+            out += runbookRun("/run offboard user=sam@acme.com", plan)
+            assertGolden("runbook-stops", out.joinToString("\n"))
+        }
+    }
+
+    test("runbook-save") {
+        withDslPalette {
+            val plan = dev.sophi.core.dryrun.ChangePlan("plan_7f3c", 1L, "offboard Quinn Tempest", "s1", status = dev.sophi.core.dryrun.PlanStatus.DONE,
+                reads = listOf(rbRead("idp__list_users", "u-104…")), steps = listOf(rbStep(1, "idp__disable_user", """{"user_id":"u-104"}""")))
+            val out = runbookRun("offboard Quinn Tempest", plan).toMutableList()
+            out += paint(Role.F, saveHint(plan.id))
+            out += paint(Role.P, YOU_PROMPT) + " /runbooks save plan_7f3c offboard name=Quinn Tempest"
+            val rb = dev.sophi.core.runbook.Runbook("offboard", 1, "Offboard a person", steps = emptyList())
+            out += saveReport(dev.sophi.core.runbook.SaveResult.Saved(rb,
+                listOf(dev.sophi.core.runbook.Binding(1, "user_id", "r1 [name=name].id")), emptyList()))
+            assertGolden("runbook-save", out.joinToString("\n"))
         }
     }
 
