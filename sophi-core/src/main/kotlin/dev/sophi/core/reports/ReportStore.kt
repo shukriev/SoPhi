@@ -1,8 +1,16 @@
 package dev.sophi.core.reports
 
+import dev.sophi.core.session.EntryRole
+import dev.sophi.core.session.SessionEntry
+import dev.sophi.core.tools.isToolError
+import dev.sophi.core.tools.resolveUserPath
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -171,4 +179,102 @@ class ReportStore(val dir: Path, private val zone: ZoneId = ZoneId.systemDefault
             path = path,
         )
     }
+}
+
+/** The tool results and calls of the current turn so far, for `save_report`'s citation check (installed per turn by AgentLoop). */
+class TurnEvidence(val entries: () -> List<SessionEntry>) : AbstractCoroutineContextElement(TurnEvidence) {
+    companion object Key : CoroutineContext.Key<TurnEvidence>
+}
+
+/** Marks a scheduled run that must save a report; [taskId] is the task. */
+class ReportRun(val taskId: String) : AbstractCoroutineContextElement(ReportRun) {
+    companion object Key : CoroutineContext.Key<ReportRun>
+}
+
+@Serializable
+private class CallRecord(val id: String, val name: String, val argumentsJson: String)
+
+private val CITE = Regex("""\[(\d+(?:\s*,\s*\d+)*)]""")
+private val URL = Regex("""https?://[^\s"'<>)\]]+""")
+private val FENCE_OPEN = Regex("""^<tool_data source="[^"]*">\n""")
+private val PAGE_MARK = Regex("""^\[r\d+ page \d+/\d+]\n""")
+private val HTTP_ERROR = Regex("""^HTTP [45]\d\d """)
+private val lenient = Json { ignoreUnknownKeys = true }
+
+private fun normUrl(u: String) = u.substringBefore('#').removeSuffix("/")
+
+/** A result that shows the model real content: not an error, a hold, a stop, or an HTTP 4xx/5xx page (fetch_url and web_inspect return those as plain text). */
+private fun goodResult(name: String, content: String): Boolean {
+    var t = PAGE_MARK.replaceFirst(content, "")
+    if (FENCE_OPEN.containsMatchIn(t)) t = FENCE_OPEN.replaceFirst(t, "").removeSuffix("\n</tool_data>")
+    t = PAGE_MARK.replaceFirst(t, "")
+    if (isToolError(t) || t.startsWith("[Held:") || t.startsWith("Stopped by")) return false
+    return !(name in setOf("fetch_url", "web_inspect") && HTTP_ERROR.containsMatchIn(t.lineSequence().first()))
+}
+
+private fun arg(argsJson: String, key: String): String? =
+    runCatching { lenient.parseToJsonElement(argsJson).jsonObject[key]?.jsonPrimitive?.content }.getOrNull()
+
+/**
+ * What is wrong with the citations of [body]: a `[n]` with no source, a source never cited, and a source this session never
+ * read, fetched or searched ([evidence] is the turn's entries). Empty means the report may be saved.
+ */
+fun checkCitations(body: String, sources: List<ReportSource>, evidence: List<SessionEntry>): List<String> {
+    val cited = CITE.findAll(withoutSourcesSection(body)).flatMap { m -> m.groupValues[1].split(',').map { it.trim().toInt() } }.toSet()
+    val have = sources.map { it.n }.toSet()
+    val problems = mutableListOf<String>()
+    cited.filter { it !in have }.sorted().forEach { problems += "[$it] has no source" }
+    sources.filter { it.n !in cited }.forEach { problems += "source ${it.n} is never cited in the body: cite it as [${it.n}], or remove it" }
+
+    val results = evidence.filter { it.role == EntryRole.TOOL_RESULT }.associateBy { it.metadata["toolCallId"] }
+    // good (name, argumentsJson, result text) triples: a call with no result yet, or a bad one, is not evidence
+    val good = evidence.filter { it.role == EntryRole.ASSISTANT }.flatMap { e ->
+        e.metadata["toolCalls"]?.let { runCatching { lenient.decodeFromString<List<CallRecord>>(it) }.getOrNull() }.orEmpty()
+    }.mapNotNull { c -> results[c.id]?.takeIf { goodResult(c.name, it.content) }?.let { Triple(c.name, c.argumentsJson, it.content) } }
+
+    val urls = good.flatMap { (name, args, text) ->
+        URL.findAll(text).map { it.value }.toList() + listOfNotNull(arg(args, "url").takeIf { name == "fetch_url" || name == "web_inspect" })
+    }.map(::normUrl).toSet()
+    val home = Path.of(System.getProperty("user.home"))
+    fun abs(raw: String) = resolveUserPath(Path.of(""), home, raw)
+    val reads = good.filter { it.first == "read_file" }.mapNotNull { arg(it.second, "path") }.map(::abs)
+    val listings = good.filter { it.first == "grep" || it.first == "glob" }.map { it.third }
+    val sessions = good.filter { it.first == "session_search" }.joinToString("\n") { it.third }
+
+    for (s in sources.filter { it.n in cited }) {
+        val ref = s.ref
+        when {
+            ref.startsWith("memory:") -> Unit
+            ref.startsWith("session:") -> ref.removePrefix("session:").let { id ->
+                if (id !in sessions) problems += "session $id was not found by session_search in this session: search for it, or remove it"
+            }
+            ref.startsWith("http://") || ref.startsWith("https://") ->
+                if (normUrl(ref) !in urls) problems += "$ref was never fetched in this session: fetch it with fetch_url, or remove it"
+            else -> {
+                val p = abs(ref)
+                // ponytail: suffix match, a same-named file elsewhere also passes; compare against the read call's resolved absolute path if that matters
+                if (reads.none { it.endsWith(p) || p.endsWith(it) } && listings.none { ref in it }) {
+                    problems += "$ref was never read in this session: read it with read_file, or remove it"
+                }
+            }
+        }
+    }
+    return problems
+}
+
+const val RESEARCH_INSTRUCTIONS = """Research the question below and save the answer as a report.
+1. If it is about the user's own work, look first: session_search for past decisions, then grep and read_file in the project.
+2. Otherwise web_search, then fetch_url the 2 most useful results.
+3. Read at least 2 sources. Use only what you read in this session.
+4. Write the answer in markdown. After each claim put its source number: [1], [2].
+5. Call save_report once with title, body and sources: [{"n": 1, "ref": "<url or path>", "title": "<short name>"}].
+6. If save_report says "not saved", fix exactly what it lists and call it again.
+7. Then reply with the report title and a 3-line answer."""
+
+/** `/research <question>` as the turn text that makes a small model research, cite and save; null for any other line. */
+fun researchPrompt(line: String): String? {
+    val t = line.trim()
+    if (t != "/research" && !t.startsWith("/research ")) return null
+    val q = t.removePrefix("/research").trim()
+    return if (q.isEmpty()) null else "$RESEARCH_INSTRUCTIONS\n\nQuestion: $q"
 }

@@ -1,0 +1,82 @@
+package dev.sophi.core.reports
+
+import dev.sophi.core.session.EntryRole
+import dev.sophi.core.session.SessionEntry
+import dev.sophi.core.tools.fenceAsData
+import io.kotest.core.spec.style.FunSpec
+import io.kotest.matchers.shouldBe
+
+private fun call(id: String, name: String, args: String) = SessionEntry(
+    "a$id", null, EntryRole.ASSISTANT, "", 0L,
+    mapOf("toolCalls" to """[{"id":"$id","name":"$name","argumentsJson":${kotlinx.serialization.json.JsonPrimitive(args)}}]"""),
+)
+
+private fun result(id: String, name: String, text: String) =
+    SessionEntry("r$id", null, EntryRole.TOOL_RESULT, text, 0L, mapOf("toolCallId" to id, "toolName" to name))
+
+class CheckCitationsTest : FunSpec({
+    val two = listOf(ReportSource(1, "memory:x"), ReportSource(2, "memory:y"))
+
+    test("[3] with no source, and an uncited source") {
+        checkCitations("a [1] b [3]", two, emptyList()) shouldBe
+            listOf("[3] has no source", "source 2 is never cited in the body: cite it as [2], or remove it")
+    }
+    test("[1, 2] and [1][2] both cite 1 and 2") {
+        checkCitations("a [1, 2]. b [1][2]", two, emptyList()) shouldBe emptyList()
+    }
+    test("a URL never fetched fails; a fragment or trailing slash still matches") {
+        val ev = listOf(call("c1", "fetch_url", """{"url":"https://x.io/docs/"}"""), result("c1", "fetch_url", "HTTP 200 https://x.io/docs/\n\n..."))
+        checkCitations("a [1]", listOf(ReportSource(1, "https://x.io/docs#part")), ev) shouldBe emptyList()
+        checkCitations("a [1]", listOf(ReportSource(1, "https://y.io")), ev) shouldBe
+            listOf("https://y.io was never fetched in this session: fetch it with fetch_url, or remove it")
+    }
+    test("a URL inside any non-error tool result counts (a web_search hit list)") {
+        val ev = listOf(call("c1", "web_search", """{"query":"q"}"""), result("c1", "web_search", "1. Ktor 3.2 https://ktor.io/changelog/"))
+        checkCitations("a [1]", listOf(ReportSource(1, "https://ktor.io/changelog")), ev) shouldBe emptyList()
+    }
+    test("a fenced 200 fetch is evidence, and so is a result_read page marker around it") {
+        val fenced = fenceAsData("fetch_url", "HTTP 200 https://x.io\n\nok")
+        val ev = listOf(call("c1", "fetch_url", """{"url":"https://x.io"}"""), result("c1", "fetch_url", fenced))
+        checkCitations("a [1]", listOf(ReportSource(1, "https://x.io")), ev) shouldBe emptyList()
+        val paged = listOf(call("c1", "fetch_url", """{"url":"https://x.io"}"""), result("c1", "fetch_url", "[r1 page 1/2]\n$fenced"))
+        checkCitations("a [1]", listOf(ReportSource(1, "https://x.io")), paged) shouldBe emptyList()
+    }
+    test("a fetch that errored, was held, got an HTTP error, or has no result yet is not evidence") {
+        val url = """{"url":"https://x.io"}"""
+        val cases = listOf(
+            listOf(call("c1", "fetch_url", url), result("c1", "fetch_url", "HTTP 404 https://x.io\n\nNot Found")),
+            listOf(call("c1", "fetch_url", url), result("c1", "fetch_url", fenceAsData("fetch_url", "HTTP 503 https://x.io\n\nbusy"))),
+            listOf(call("c1", "fetch_url", url), result("c1", "fetch_url", "Error: connection refused")),
+            listOf(call("c1", "fetch_url", url), result("c1", "fetch_url", "[Held: this fetch_url result was not shown to you. See https://x.io]")),
+            listOf(call("c1", "fetch_url", url)),
+        )
+        for (ev in cases) checkCitations("a [1]", listOf(ReportSource(1, "https://x.io")), ev).size shouldBe 1
+    }
+    test("a path read with read_file passes (relative, absolute or ~), an unread path fails") {
+        val ev = listOf(call("c1", "read_file", """{"path":"docs/payments/retry.md"}"""), result("c1", "read_file", "max 5"))
+        checkCitations("a [1]", listOf(ReportSource(1, "docs/payments/retry.md")), ev) shouldBe emptyList()
+        checkCitations("a [1]", listOf(ReportSource(1, "/work/docs/payments/retry.md")), ev) shouldBe emptyList() // suffix match
+        checkCitations("a [1]", listOf(ReportSource(1, "docs/payments/old.md")), ev) shouldBe
+            listOf("docs/payments/old.md was never read in this session: read it with read_file, or remove it")
+    }
+    test("a path listed in a grep or glob result passes") {
+        val ev = listOf(call("c1", "grep", """{"pattern":"retry"}"""), result("c1", "grep", "docs/payments/retry.md:3: max 5 attempts"))
+        checkCitations("a [1]", listOf(ReportSource(1, "docs/payments/retry.md")), ev) shouldBe emptyList()
+    }
+    test("session:<id> passes when a session_search result names it") {
+        val ev = listOf(call("c1", "session_search", """{"query":"redis"}"""), result("c1", "session_search", "2026-12-02  a71b02c4  Earlier decision"))
+        checkCitations("a [1]", listOf(ReportSource(1, "session:a71b02c4")), ev) shouldBe emptyList()
+        checkCitations("a [1]", listOf(ReportSource(1, "session:ffff0000")), ev).size shouldBe 1
+    }
+    test("memory: passes with no evidence") {
+        checkCitations("a [1]", listOf(ReportSource(1, "memory:no Redis in dev")), emptyList()) shouldBe emptyList()
+    }
+    test("citations after a model-written ## Sources heading are ignored") {
+        checkCitations("a [1]\n\n## Sources\n[2] x", listOf(ReportSource(1, "memory:x")), emptyList()) shouldBe emptyList()
+    }
+    test("researchPrompt expands /research <q>; anything else is null") {
+        researchPrompt("/research what is X?") shouldBe "$RESEARCH_INSTRUCTIONS\n\nQuestion: what is X?"
+        researchPrompt("/research   ") shouldBe null
+        researchPrompt("what is X?") shouldBe null
+    }
+})
