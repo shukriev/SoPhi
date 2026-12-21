@@ -111,6 +111,8 @@ public class SophiRuntime @InternalSophiApi internal constructor(
     /** Holds what the read check kept from the model; null when neither [RuntimeBuilder.guardian] nor a read check is on. */
     private val guardian: dev.sophi.core.tools.LlmGuardian? = null,
     private val runbookService: RunbookService? = null,
+    /** Null unless [RuntimeBuilder.reports] was called. */
+    @property:ExperimentalSophiApi public val reportStore: dev.sophi.core.reports.ReportStore? = null,
 ) {
     /** The model and prompt turns run with; [switchModel] changes the model. */
     @Volatile public var config: AgentConfig = config
@@ -701,6 +703,7 @@ public class SophiRuntime @InternalSophiApi internal constructor(
                 }
             },
             price = { m, u -> costMeter.costOf(metered?.billedAs(m) ?: m, u) },
+            reports = reportStore,
         )
     }
 }

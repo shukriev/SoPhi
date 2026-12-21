@@ -6,6 +6,8 @@ import dev.sophi.core.dryrun.ChangePlanStore
 import dev.sophi.core.dryrun.PlanStatus
 import dev.sophi.core.reports.Report
 import dev.sophi.core.reports.ReportStore
+import dev.sophi.core.tools.RiskLevel
+import dev.sophi.core.tools.Tool
 import dev.sophi.core.tools.oneLine
 import dev.sophi.schedule.model.CronSchedules
 import dev.sophi.schedule.model.ScheduledTask
@@ -122,4 +124,23 @@ public suspend fun myDay(
     else DateTimeFormatter.ofPattern("EEEE d MMM, HH:mm", Locale.ENGLISH).format(now) + " to midnight"
     val template = header + sections.joinToString("") { "\n\n${it.title} (${it.count})\n" + it.lines.joinToString("\n") }
     return withLede(template, provider, model, LedeKind.AHEAD)
+}
+
+/** `my_day`: what is still ahead today, as [myDay] lays it out, with no lede. */
+internal class MyDayTool(
+    private val scheduleDir: Path,
+    private val plans: ChangePlanStore,
+    private val reports: ReportStore?,
+    private val events: suspend (Long, Long) -> List<DayEvent>,
+    private val commitments: () -> List<String>,
+) : Tool {
+    override val name = "my_day"
+    override val description = "What is still ahead today: calendar events, scheduled tasks, promises, plans waiting for the user, and today's reports. No arguments."
+    override val parametersJson = """{"type":"object","properties":{}}"""
+    override fun riskLevel(argumentsJson: String) = RiskLevel.SAFE
+
+    override suspend fun execute(argumentsJson: String): String {
+        val now = System.currentTimeMillis()
+        return myDay(scheduleDir, now, events(now, dayWindowEnd(now)), commitments(), plans = plans, reports = reports)
+    }
 }

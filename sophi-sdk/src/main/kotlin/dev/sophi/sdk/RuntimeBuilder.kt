@@ -224,6 +224,20 @@ public class RuntimeBuilder {
         apply { learningConfig = config; learningEmbeddingProvider = embeddingProvider }
     public fun schedule(dir: Path): RuntimeBuilder = apply { scheduleDir = dir }
 
+    private var reportsConfig: ReportsConfig? = null
+
+    /**
+     * Turns on reports: registers `save_report` and `my_day`, lets `session_search` find reports and `read_file` read [dir],
+     * and lets scheduled tasks with `saveReport` leave one. [dayEvents] reads the host's calendar for `my_day` (empty by default).
+     * `my_day` reads the schedule in [scheduleDir], else the one given to [schedule], else `~/.sophi/schedule`.
+     */
+    @ExperimentalSophiApi
+    public fun reports(
+        dir: Path = dev.sophi.core.reports.defaultReportsDir(),
+        dayEvents: suspend (fromMs: Long, toMs: Long) -> List<DayEvent> = { _, _ -> emptyList() },
+        scheduleDir: Path? = null,
+    ): RuntimeBuilder = apply { reportsConfig = ReportsConfig(dir, dayEvents, scheduleDir) }
+
     private var alertChannelConfigured: (String) -> Boolean = { it == "hub" || it == "desktop" }
     private var defaultAlertVia: List<String> = listOf("hub")
 
@@ -455,10 +469,13 @@ public class RuntimeBuilder {
         val harnessConfig: HarnessConfig? = configVersionRef?.let { (id, store) ->
             store.get(id)?.let { v -> Json.decodeFromString<HarnessConfig>(v.content) }
         }
+        val reportStore = reportsConfig?.let { dev.sophi.core.reports.ReportStore(it.dir) }
+        val readRoots = listOfNotNull(reportStore?.dir)
+        val schedulesDir = reportsConfig?.scheduleDir ?: scheduleDir ?: Path.of(System.getProperty("user.home"), ".sophi", "schedule")
         val jobs = builtinToolsConfig?.let { dev.sophi.core.tools.BashJobs(jobsHome) }
         val bashSandbox = builtinToolsConfig?.let { cfg ->
             dev.sophi.core.tools.BashSandbox(cfg.root).apply { if (cfg.sandboxed) set(dev.sophi.core.tools.SandboxMode.SEATBELT) }
-                .also { s -> buildBuiltinTools(cfg.root, cfg.braveApiKey, sandbox = s, jobs = jobs).forEach { registry.register(it) } }
+                .also { s -> buildBuiltinTools(cfg.root, cfg.braveApiKey, sandbox = s, jobs = jobs, readRoots = readRoots).forEach { registry.register(it) } }
         }
         contextConfig?.let { (engine, project, _) ->
             contextTools(engine, project, knob("SOPHI_CONTEXT_TOOLS", "all", "core", "none")).forEach { registry.register(it) }
@@ -511,7 +528,7 @@ public class RuntimeBuilder {
         registry.registerToolSearchIfDeferred()
         val sm = FileSessionManager(sessionsDir)
         registry.register(dev.sophi.core.tools.ResultReadTool(dev.sophi.core.tools.ResultStore(sessionsDir, resultPageChars)))
-        if (builtinToolsConfig != null) registry.register(dev.sophi.core.tools.SessionSearchTool(sm, secretMask))
+        if (builtinToolsConfig != null) registry.register(dev.sophi.core.tools.SessionSearchTool(sm, secretMask, reportStore))
         val agentConfig = AgentConfig(
             model = model,
             maxTokens = harnessConfig?.maxTokens ?: maxTokens,
@@ -605,6 +622,12 @@ public class RuntimeBuilder {
         memoryPlugin?.palace()?.let { palace -> registry.register(ListActionablePatternsTool(palace)) }
         memoryPlugin?.palace()?.let { palace -> registry.register(ListOpenCommitmentsTool(palace)) }
         memoryPlugin?.palace()?.let { palace -> registry.register(ListHabitsTool(palace)) }
+        reportStore?.let { store ->
+            registry.register(SaveReportTool(store, model))
+            registry.register(MyDayTool(schedulesDir, planFirstSettings?.store ?: dev.sophi.core.dryrun.ChangePlanStore(), store, reportsConfig!!.dayEvents) {
+                memoryPlugin?.palace()?.openCommitments()?.sortedByDescending { it.createdAt }?.map { it.text }.orEmpty()
+            })
+        }
         memoryPlugin?.palace()?.let { palace -> registry.register(dev.sophi.memory.tools.ExplainMemoryTool(listOfNotNull(palace, householdMemory))) }
         val memorySection = if (memoryPlugin != null) MemoryPromptSection.TEXT else null
 
@@ -635,7 +658,7 @@ public class RuntimeBuilder {
                             val sandbox = dev.sophi.core.tools.BashSandbox(wt)
                             sandbox.set(host.mode, host.network)?.let { error(it) }
                             // no background jobs: one could outlive the worktree
-                            buildBuiltinTools(wt, cfg.braveApiKey, sandbox = sandbox, jobs = null)
+                            buildBuiltinTools(wt, cfg.braveApiKey, sandbox = sandbox, jobs = null, readRoots = readRoots)
                         }
                     },
                     background = subagents,
@@ -673,19 +696,20 @@ public class RuntimeBuilder {
             }
         }
 
-        val schedulesDir = scheduleDir ?: Path.of(System.getProperty("user.home"), ".sophi", "schedule")
         return SophiRuntime(
             loop, sm, pluginRegistry, effectiveConfig, manager, learningPlugin, registry, p, window,
             skillsDir, memoryPlugin, agentDefinitions, schedulesDir, contextConfig?.takeIf { it.third }?.first, compactionMode,
             deferOver, checkpointStore, auditSink, permissionRules, bashSandbox, metered, jobs,
             credentialStore.takeIf { mcpClientManager == null }, oauth, planFirstSettings, subagents, guardian,
-            runbookService,
+            runbookService, reportStore,
         )
     }
 }
 
 /** Substitutes [description] for [delegate]'s own, without changing the [Tool] SPI itself. */
 private class DescriptionOverrideTool(private val delegate: Tool, override val description: String) : Tool by delegate
+
+private class ReportsConfig(val dir: Path, val dayEvents: suspend (Long, Long) -> List<DayEvent>, val scheduleDir: Path?)
 
 private data class AgentsDirConfig(val dir: Path, val onWarning: (String) -> Unit)
 
