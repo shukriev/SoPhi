@@ -16,12 +16,12 @@ object CronSchedules {
         .fold(onSuccess = { null }, onFailure = { it.message ?: "invalid cron expression" })
 
     /**
-     * Next fire time strictly after [afterMs], in the system's local timezone, as epoch
+     * Next fire time strictly after [afterMs], in [zone] (default: the system's), as epoch
      * millis — or null if [expression] can never match (e.g. Feb 30).
      */
-    fun nextFireTimeAfter(expression: String, afterMs: Long): Long? {
+    fun nextFireTimeAfter(expression: String, afterMs: Long, zone: ZoneId = ZoneId.systemDefault()): Long? {
         val cron = parser.parse(expression)
-        val after = ZonedDateTime.ofInstant(Instant.ofEpochMilli(afterMs), ZoneId.systemDefault())
+        val after = ZonedDateTime.ofInstant(Instant.ofEpochMilli(afterMs), zone)
         return ExecutionTime.forCron(cron).nextExecution(after)
             .map { it.toInstant().toEpochMilli() }
             .orElse(null)
