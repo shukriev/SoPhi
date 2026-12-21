@@ -99,6 +99,12 @@ class FlowKindTest : FunSpec({
         invalid(flow("""{"id":"a","type":"wait","label":"A","waitMinutes":5,"until":"09:00"},$end""", ae), "step \"a\": a wait needs waitMinutes or until")
     }
     test("a wait until a bad time") { invalid(flow("""{"id":"a","type":"wait","label":"A","until":"25:00"},$end""", ae), "step \"a\": until") }
+    test("a deny list: only on agent steps, each with a tool") {
+        check(flow("""{"id":"a","type":"agent","label":"A","goal":"g","deny":[{"tool":"bash","pattern":"git push*"}]},$end""", ae))
+            .shouldBeInstanceOf<Checked.Ok>()
+        invalid(flow("""{"id":"a","type":"tool","label":"A","tool":"bash","deny":[{"tool":"bash"}]},$end""", ae), "step \"a\": only agent steps take a deny list")
+        invalid(flow("""{"id":"a","type":"agent","label":"A","goal":"g","deny":[{"tool":" "}]},$end""", ae), "step \"a\": a deny entry needs a tool")
+    }
     test("retries over 3") { invalid(flow("""{"id":"a","type":"agent","label":"A","goal":"g","retries":4},$end""", ae), "step \"a\": retries") }
     test("onError to an unknown step") {
         invalid(flow("""{"id":"a","type":"agent","label":"A","goal":"g","onError":"zz"},$end""", ae), "step \"a\": onError \"zz\" names no step")
