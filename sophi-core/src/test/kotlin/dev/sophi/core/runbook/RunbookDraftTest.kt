@@ -200,7 +200,8 @@ class RunbookDraftTest : FunSpec({
         val p = plan(listOf(read("a__count", "{}", "7")), listOf(step(1, "a__t", """{"n":8}"""), step(2, "a__t", """{"n":9}""")),
             results = listOf(StepResult(1, "ok", "9")), status = PlanStatus.DONE)
         saved(p, emptyMap()).runbook.steps[1].args["n"] shouldBe JsonPrimitive(9)
-        saved(plan(listOf(read("a__count", "{}", "7")), listOf(step(1, "a__t", """{"n":7}"""))), emptyMap()).runbook.steps[0].args["n"] shouldBe JsonPrimitive(7)
+        // a number that is a whole token of a non-JSON read (a bare number is text) is refused, like a string
+        refused(plan(listOf(read("a__count", "{}", "7")), listOf(step(1, "a__t", """{"n":7}"""))), emptyMap()) shouldContain "isn't JSON"
     }
     test("a filter is written inside a step-result path") {
         val done = plan(emptyList(), listOf(step(1, "a__make", """{"name":"Lee"}"""), step(2, "a__t", """{"v":"g-2"}""")),
@@ -215,7 +216,15 @@ class RunbookDraftTest : FunSpec({
         val long = read("idp__search", """{"q":"${"z".repeat(300)}"}""", "[]")
         saved(plan(listOf(listUsers, long), offboard.steps), mapOf("name" to "Quinn Tempest")).notes.single().endsWith("…") shouldBe true
     }
-    test("a number is never blocked by a cut or text read") {
+    test("a number found as a whole token in a cut or non-JSON read is refused, with the number hint") {
+        val cut = read("a__big", "{}", "id 12345 " + "x".repeat(PLAN_READ_CAP))
+        val c = refused(plan(listOf(cut), listOf(step(1, "a__t", """{"id":12345}"""))), emptyMap())
+        c shouldContain "cut"; c shouldContain "write the runbook by hand"
+        val text = read("a__search", "{}", "found member 12345 here")
+        val t = refused(plan(listOf(text), listOf(step(1, "a__t", """{"id":12345}"""))), emptyMap())
+        t shouldContain "isn't JSON"; t shouldContain "write the runbook by hand"
+    }
+    test("a number is not blocked by a cut or text read that lacks it") {
         val cut = plan(listOf(read("a__big", "{}", "x".repeat(PLAN_READ_CAP))), listOf(step(1, "a__t", """{"limit":10}""")))
         val s = saved(cut, emptyMap())
         s.runbook.steps[0].args["limit"] shouldBe JsonPrimitive(10)

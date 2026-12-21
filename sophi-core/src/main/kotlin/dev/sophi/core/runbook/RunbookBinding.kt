@@ -254,13 +254,11 @@ private class Drafter(val params: Map<String, String>) {
             found.map { src to it }
         }
         // a lookup that was cut or isn't JSON may hold the value too: then no other source can be trusted
-        // (numbers are never blocked this way, as they are never matched to inputs)
-        if (p.isString) {
-            srcs.firstOrNull { it.cut }?.let { throw Refuse("$text might be in the cut lookup ${it.ref}$way") }
-            val token = Regex("(?<![A-Za-z0-9_])" + Regex.escape(text) + "(?![A-Za-z0-9_])")
-            srcs.firstOrNull { it.readIdx != null && it.json == null && token.containsMatchIn(it.text) }
-                ?.let { throw Refuse("$text might be in the lookup ${it.ref}, which isn't JSON$way") }
-        }
+        // (a string is refused for any cut read; a number only when it is a whole token of that text)
+        val token = Regex("(?<![A-Za-z0-9_])" + Regex.escape(text) + "(?![A-Za-z0-9_])")
+        if (p.isString) srcs.firstOrNull { it.cut }?.let { throw Refuse("$text might be in the cut lookup ${it.ref}$way") }
+        srcs.firstOrNull { it.readIdx != null && (it.cut || it.json == null) && token.containsMatchIn(it.text) }
+            ?.let { throw Refuse("$text might be in the ${if (it.cut) "cut " else ""}lookup ${it.ref}${if (it.cut) "" else ", which isn't JSON"}$way") }
         if (hits.isEmpty()) {
             if (p.isString && "{{" in text) throw Refuse("$text contains {{ … }}, which a runbook would read as a placeholder$way")
             return p

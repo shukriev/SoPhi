@@ -9,7 +9,7 @@ import kotlin.coroutines.CoroutineContext
  * hook, permission rules, plan-first, confirmation, audit, after-tool hook, events, undo records) and returns its result
  * text. A tool that drives other tools (code_mode) calls them only through this, so it can never get around a check.
  */
-class ToolCallScope(
+class ToolCallScope @JvmOverloads constructor(
     /** The loop's registry, for a tool that looks other tools up (a runbook's preflight). */
     val registry: ToolRegistry? = null,
     /** Like [call] but the tool's raw result (not cut or fenced) and whether the pipeline denied it; same checks, events and audit. */
