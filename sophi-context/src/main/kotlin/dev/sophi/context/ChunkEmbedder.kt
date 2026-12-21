@@ -2,6 +2,9 @@ package dev.sophi.context
 
 import dev.sophi.ai.api.EmbeddingProvider
 import dev.sophi.ai.providers.buildOpenAiCompatEmbeddingProvider
+import dev.sophi.ai.providers.defaultLocalCandidates
+import dev.sophi.ai.providers.discoverLocalServer
+import dev.sophi.ai.providers.probeEmbeddingDimensions
 import dev.sophi.store.arcade.ArcadeStore
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -31,6 +34,30 @@ class ChunkEmbedder(
             val model = env["SOPHI_CONTEXT_EMBED"]?.trim()?.takeIf { it.isNotEmpty() } ?: return null
             val dims = env["SOPHI_CONTEXT_EMBED_DIMS"]?.trim()?.toIntOrNull()?.takeIf { it > 0 } ?: 768
             return create(env["SOPHI_CONTEXT_EMBED_URL"]?.trim()?.takeIf { it.isNotEmpty() } ?: DEFAULT_URL, model, dims, log = log)
+        }
+
+        /** Model id families servers list beside chat models (Ollama, LM Studio, llama.cpp aliases). */
+        private val EMBEDDER_NAMES = listOf("embed", "bge-", "minilm", "e5-", "gte-", "snowflake-arctic", "paraphrase-")
+
+        /** llama.cpp (:8080), LM Studio (:1234) and Ollama (:11434) on this computer. */
+        fun defaultUrls(): List<String> = defaultLocalCandidates().map { it.second }
+
+        /**
+         * SOPHI_CONTEXT_EMBED wins ([fromKnobs]); otherwise the first loopback server in [urls] that lists an embedding
+         * model which answers one call within [timeout] (that call gives the dimensions). Other hosts are never asked.
+         */
+        fun detect(env: Map<String, String>, urls: List<String> = defaultUrls(), timeout: Duration = Duration.ofMillis(500),
+                   log: (String) -> Unit = { System.err.println(it) }): ChunkEmbedder? {
+            if (!env["SOPHI_CONTEXT_EMBED"].isNullOrBlank()) return fromKnobs(env, log)
+            for (url in urls.map { it.trim().trimEnd('/') }.distinct().filter(::isLoopback)) {
+                val server = discoverLocalServer(listOf(null to url), timeout) ?: continue
+                for (model in server.models.filter { id -> EMBEDDER_NAMES.any { it in id.lowercase() } }) {
+                    // ponytail: a model that takes longer than 4x timeout to load is missed until the next run.
+                    val dims = probeEmbeddingDimensions(url, model, timeout.multipliedBy(4)) ?: continue
+                    return create(url, model, dims, log = log)
+                }
+            }
+            return null
         }
 
         /** Chunk text must not leave the machine in M5 (spec §5.4): a non-loopback [baseUrl] is refused. */

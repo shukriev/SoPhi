@@ -9,6 +9,8 @@ import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import com.sun.net.httpserver.HttpServer
+import java.net.InetSocketAddress
 import java.net.ServerSocket
 
 class ChunkEmbedderTest : FunSpec({
@@ -93,5 +95,48 @@ class ChunkEmbedderTest : FunSpec({
             (System.currentTimeMillis() - t0) shouldBeLessThan 3_000L
             hung.interrupt()
         }
+    }
+
+    /** A local OpenAI-compatible server listing [models]; /embeddings answers a 3-dim vector, or 500 when [embedOk] is false. */
+    fun server(models: List<String>, embedOk: Boolean = true, hits: MutableList<String> = mutableListOf()): HttpServer =
+        HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/v1/") { ex ->
+                hits += ex.requestURI.path
+                val (code, body) = when (ex.requestURI.path) {
+                    "/v1/models" -> 200 to models.joinToString(",", """{"data":[""", "]}") { """{"id":"$it"}""" }
+                    "/v1/embeddings" -> if (embedOk) 200 to """{"data":[{"index":0,"embedding":[0.1,0.2,0.3]}]}""" else 500 to "no"
+                    else -> 404 to ""
+                }
+                val bytes = body.toByteArray(); ex.sendResponseHeaders(code, if (bytes.isEmpty()) -1 else bytes.size.toLong())
+                ex.responseBody.use { it.write(bytes) }
+            }
+            start()
+        }.also { s -> afterSpec { s.stop(0) } }
+    fun HttpServer.url() = "http://127.0.0.1:${address.port}/v1"
+
+    test("detect finds an embedding model on a local server and reads its dimensions from one call") {
+        val s = server(listOf("qwen3-8b", "text-embedding-nomic-embed-text-v1.5"))
+        val e = ChunkEmbedder.detect(emptyMap(), listOf("http://127.0.0.1:1/v1", s.url())).shouldNotBeNull()
+        e.model shouldBe "text-embedding-nomic-embed-text-v1.5"
+        e.provider.dimensions shouldBe 3
+    }
+
+    test("detect is off when no server lists a working embedding model") {
+        ChunkEmbedder.detect(emptyMap(), listOf(server(listOf("qwen3-8b")).url())).shouldBeNull()
+        ChunkEmbedder.detect(emptyMap(), listOf(server(listOf("nomic-embed-text"), embedOk = false).url())).shouldBeNull()
+        ChunkEmbedder.detect(emptyMap(), emptyList()).shouldBeNull()
+    }
+
+    test("detect never asks a server that is not on this computer") {
+        val t0 = System.currentTimeMillis()
+        ChunkEmbedder.detect(emptyMap(), listOf("http://192.0.2.1:1234/v1", "https://api.openai.com/v1"), timeout = java.time.Duration.ofSeconds(5)).shouldBeNull()
+        (System.currentTimeMillis() - t0) shouldBeLessThan 1_000L
+    }
+
+    test("SOPHI_CONTEXT_EMBED wins over detection and probes nothing") {
+        val hits = mutableListOf<String>()
+        val s = server(listOf("bge-m3"), hits = hits)
+        ChunkEmbedder.detect(mapOf("SOPHI_CONTEXT_EMBED" to "mine"), listOf(s.url()))!!.model shouldBe "mine"
+        hits shouldBe emptyList()
     }
 })

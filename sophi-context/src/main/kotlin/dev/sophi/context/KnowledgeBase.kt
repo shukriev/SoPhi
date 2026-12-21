@@ -109,7 +109,8 @@ object KnowledgeFiles {
 class KnowledgeBase(
     root: Path = ContextEngine.defaultRoot(),
     private val reader: DocumentReader = DocumentReader.PLAIN,
-    embedder: ChunkEmbedder? = ChunkEmbedder.fromKnobs(System.getenv()),
+    /** This process's embedder: SOPHI_CONTEXT_EMBED, else a local embedding model found running; null = word search. */
+    val embedder: ChunkEmbedder? = ChunkEmbedder.detect(System.getenv()),
     drainEveryMillis: Long = 300,
     private val staleMillis: Long = 10_000
 ) : AutoCloseable {
