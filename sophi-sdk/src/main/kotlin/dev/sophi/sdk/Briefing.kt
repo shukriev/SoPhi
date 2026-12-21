@@ -16,6 +16,7 @@ import dev.sophi.schedule.model.AlertEvent
 import dev.sophi.schedule.model.RunOutcome
 import dev.sophi.schedule.model.RunRecord
 import dev.sophi.schedule.model.ScheduledTask
+import dev.sophi.schedule.model.TaskMode
 import dev.sophi.schedule.store.RunLog
 import dev.sophi.schedule.store.TaskStore
 import kotlinx.coroutines.CancellationException
@@ -171,16 +172,23 @@ public fun markBriefed(scheduleDir: Path, nowMs: Long) {
  * The morning briefing for [scheduleDir]'s run log and tasks (plus [subagents], from a live runtime) in
  * [sinceMs]..[nowMs]: a lede from [model] when anything happened and the call works, then the template.
  * [plans] is the change-plan store `sophi plans` reads, to tell which plans still wait for the user.
+ * It ends with a Today section: the [events] and scheduled tasks still ahead today (see [myDay]).
  */
 @InternalSophiApi
 public suspend fun briefing(
     scheduleDir: Path, sinceMs: Long, nowMs: Long, provider: LLMProvider? = null, model: String? = null,
     subagents: List<BackgroundSubagents.Info> = emptyList(), zone: ZoneId = ZoneId.systemDefault(),
-    plans: ChangePlanStore = ChangePlanStore(),
+    plans: ChangePlanStore = ChangePlanStore(), events: List<DayEvent> = emptyList(),
 ): String {
     val tasks = TaskStore(scheduleDir.resolve("tasks.json")).list()
     val runs = RunLog(scheduleDir.resolve("runs.jsonl")).readAll()
     val outcomes = outcomes(runs, tasks, subagents, sinceMs, nowMs, plans)
-    val template = renderBriefing(outcomes, tasks, sinceMs, nowMs, zone, runs)
-    return if (outcomes.isEmpty() && tasks.none { it.pausedReason != null } && firingChecks(tasks, runs).isEmpty()) template else withLede(template, provider, model)
+    // Today is what is still ahead: watches and checks are standing, not ahead, so they stay out of it.
+    val ahead = tasks.filter { it.mode !is TaskMode.Watch && it.mode !is TaskMode.Check }
+    val today = daySections(nowMs, dayWindowEnd(nowMs, zone), zone, events, ahead, emptyList(), emptyList(), emptyList())
+        .filter { it.title in setOf("Calendar", "Scheduled") }.flatMap { it.lines }
+    val template = renderBriefing(outcomes, tasks, sinceMs, nowMs, zone, runs) +
+        if (today.isEmpty()) "" else "\n\nToday (${today.size})\n" + today.joinToString("\n")
+    return if (outcomes.isEmpty() && tasks.none { it.pausedReason != null } && firingChecks(tasks, runs).isEmpty() && today.isEmpty()) template
+    else withLede(template, provider, model)
 }
