@@ -17,7 +17,7 @@ private val testReader = DocumentReader(setOf("pdf", "md", "txt")) { rel, bytes 
 
 class KnowledgeBaseTest : FunSpec({
     fun Path.write(rel: String, text: String): Path = resolve(rel).also { Files.createDirectories(it.parent); Files.writeString(it, text) }
-    fun kb() = autoClose(KnowledgeBase(tempdir().toPath(), testReader, embedder = null, drainEveryMillis = 50, staleMillis = 0).start())
+    fun kb() = autoClose(KnowledgeBase(tempdir().toPath(), testReader, embedder = { null }, drainEveryMillis = 50, staleMillis = 0).start())
         .also { it.awaitReady(10_000) shouldBe true }
 
     test("paged text becomes one chunk per page, cited by page; text files by lines") {
@@ -97,7 +97,7 @@ class KnowledgeBaseTest : FunSpec({
         val root = tempdir().toPath(); val d = tempdir().toPath()
         d.write("notes.md", "the walrus\n")
         ArcadeHost.open(root, "other-sophi").use { _ ->   // e.g. the companion holding the host with only `context`
-            KnowledgeBase(root, testReader, embedder = null, drainEveryMillis = 50, staleMillis = 0).start().use { k ->
+            KnowledgeBase(root, testReader, embedder = { null }, drainEveryMillis = 50, staleMillis = 0).start().use { k ->
                 k.awaitReady(10_000) shouldBe true
                 k.engine.status().role shouldBe "client"
                 k.add("s", d).shouldBeInstanceOf<AddResult.Added>()
@@ -110,5 +110,28 @@ class KnowledgeBaseTest : FunSpec({
                 }
             }
         }
+    }
+    test("a second SoPhi is offered the index's model, and searches by words when its own model differs") {
+        val root = tempdir().toPath(); val d = tempdir().toPath(); d.write("notes.md", "the walrus\n")
+        class Fake : dev.sophi.ai.api.EmbeddingProvider {
+            val calls = java.util.concurrent.atomic.AtomicInteger()
+            override val dimensions = 3
+            override suspend fun embed(texts: List<String>) = texts.map { calls.incrementAndGet(); floatArrayOf(1f, 0f, 0f) }
+        }
+        val writer = autoClose(KnowledgeBase(root, testReader, embedder = { ChunkEmbedder(Fake(), "model-a") }, drainEveryMillis = 50, staleMillis = 0).start())
+        writer.awaitReady(10_000) shouldBe true
+        writer.add("s", d).shouldBeInstanceOf<AddResult.Added>()
+        val end = System.currentTimeMillis() + 10_000
+        while (writer.mode(listOf("s"))!!.let { it.total == 0 || it.embedded < it.total }) { check(System.currentTimeMillis() < end) { "never embedded" }; Thread.sleep(50) }
+        writer.mode(listOf("s"))!!.vectors shouldBe true
+
+        val offered = mutableListOf<String?>(); val other = Fake()
+        val client = autoClose(KnowledgeBase(root, testReader, embedder = { offered += it; ChunkEmbedder(other, "model-b") }, drainEveryMillis = 50, staleMillis = 0).start())
+        client.awaitReady(10_000) shouldBe true
+        val (hits, mode) = client.searchWithMode(listOf("s"), "walrus", 5, 10_000)!!
+        hits.size shouldBe 1
+        offered shouldBe listOf("model-a")
+        mode shouldBe SearchMode(ours = "model-b", stored = "model-a", embedded = 1, total = 1, vectors = false)
+        other.calls.get() shouldBe 0
     }
 })

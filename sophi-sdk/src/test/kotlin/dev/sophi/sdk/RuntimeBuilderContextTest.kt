@@ -33,7 +33,7 @@ class RuntimeBuilderContextTest : FunSpec({
     test("knowledge(...) registers search_knowledge") {
         val runtime = RuntimeBuilder().apply {
             provider = mockk<LLMProvider>(); contextWindowTokens(32_000); model = "test-model"; sessionsDir = tempdir().toPath()
-            knowledge(dev.sophi.context.KnowledgeBase(tempdir().toPath(), embedder = null)) { _ -> listOf("research") }
+            knowledge(dev.sophi.context.KnowledgeBase(tempdir().toPath(), embedder = { null })) { _ -> listOf("research") }
         }.build()
         runtime.toolNames() shouldContainAll listOf("search_knowledge")
         runtime.close()

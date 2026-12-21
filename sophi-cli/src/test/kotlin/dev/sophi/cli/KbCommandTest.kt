@@ -8,7 +8,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 class KbCommandTest : FunSpec({
-    fun kb() = autoClose(KnowledgeBase(tempdir().toPath(), kbReader, embedder = null, drainEveryMillis = 50, staleMillis = 0).start())
+    fun kb() = autoClose(KnowledgeBase(tempdir().toPath(), kbReader, embedder = { null }, drainEveryMillis = 50, staleMillis = 0).start())
         .also { it.awaitReady(10_000) shouldBe true }
     fun Path.write(rel: String, text: String): Path = resolve(rel).also { Files.createDirectories(it.parent); Files.writeString(it, text) }
     fun run(block: ((String) -> Unit) -> Unit) = mutableListOf<String>().also { out -> block { out += it } }
@@ -82,19 +82,48 @@ class KbCommandTest : FunSpec({
     }
 
     test("a knowledge base that never started prints the not-ready line") {
-        val k = autoClose(KnowledgeBase(tempdir().toPath(), kbReader, embedder = null))
+        val k = autoClose(KnowledgeBase(tempdir().toPath(), kbReader, embedder = { null }))
         run { KbList(k, it).run() } shouldBe listOf(KB_NOT_READY_MSG)
     }
 
+    class Fake(private val gate: java.util.concurrent.CountDownLatch? = null) : dev.sophi.ai.api.EmbeddingProvider {
+        override val dimensions = 3
+        override suspend fun embed(texts: List<String>) = texts.map { gate?.await(); floatArrayOf(1f, 0f, 0f) }
+    }
+    fun waitEmbedded(k: KnowledgeBase) {
+        val end = System.currentTimeMillis() + 10_000
+        while (k.mode(listOf("research"))!!.let { it.total == 0 || it.embedded < it.total }) { check(System.currentTimeMillis() < end) { "never embedded" }; Thread.sleep(50) }
+    }
+
     test("list and search name the embedding model when meaning search is on") {
-        val fake = object : dev.sophi.ai.api.EmbeddingProvider {
-            override val dimensions = 3
-            override suspend fun embed(texts: List<String>) = texts.map { floatArrayOf(1f, 0f, 0f) }
-        }
-        val k = autoClose(KnowledgeBase(tempdir().toPath(), kbReader, embedder = dev.sophi.context.ChunkEmbedder(fake, "nomic-embed-text"),
+        val k = autoClose(KnowledgeBase(tempdir().toPath(), kbReader, embedder = { dev.sophi.context.ChunkEmbedder(Fake(), "nomic-embed-text") },
             drainEveryMillis = 50, staleMillis = 0).start()).also { it.awaitReady(10_000) shouldBe true }
         run { KbList(k, it).run() }.last() shouldBe "Search mode: meaning search with nomic-embed-text"
         val d = tempdir().toPath(); d.write("a.md", "walrus\n"); KbAdd(k, "research", d, 10_000) {}.run()
+        waitEmbedded(k)
         run { KbSearch(k, "research", "walrus", 5, it).run() }.last() shouldBe "Search mode: meaning search with nomic-embed-text"
+    }
+
+    test("a search before the passages are embedded says it searched by words") {
+        val gate = java.util.concurrent.CountDownLatch(1)
+        val e = dev.sophi.context.ChunkEmbedder(Fake(gate), "nomic-embed-text", queryProvider = Fake())
+        val k = autoClose(KnowledgeBase(tempdir().toPath(), kbReader, embedder = { e }, drainEveryMillis = 50, staleMillis = 60_000).start())
+            .also { it.awaitReady(10_000) shouldBe true }
+        val d = tempdir().toPath(); d.write("a.md", "walrus\n"); KbAdd(k, "research", d, 10_000) {}.run()
+        run { KbSearch(k, "research", "walrus", 5, it).run() }.last() shouldBe "Search mode: word search for now — nomic-embed-text has not embedded these passages yet"
+        gate.countDown()
+        waitEmbedded(k)
+        run { KbSearch(k, "research", "walrus", 5, it).run() }.last() shouldBe "Search mode: meaning search with nomic-embed-text"
+    }
+
+    test("when another SoPhi keeps the index without an embedding model, search says words, not meaning") {
+        val root = tempdir().toPath()
+        autoClose(KnowledgeBase(root, kbReader, embedder = { null }, drainEveryMillis = 50, staleMillis = 0).start()).awaitReady(10_000) shouldBe true
+        Thread.sleep(500)   // its writer thread takes the knowledge writer lock
+        val k = autoClose(KnowledgeBase(root, kbReader, embedder = { dev.sophi.context.ChunkEmbedder(Fake(), "nomic-embed-text") },
+            drainEveryMillis = 50, staleMillis = 0).start()).also { it.awaitReady(10_000) shouldBe true }
+        val d = tempdir().toPath(); d.write("a.md", "walrus\n"); KbAdd(k, "research", d, 10_000) {}.run()
+        run { KbSearch(k, "research", "walrus", 5, it).run() }.last() shouldBe
+            "Search mode: word search only — the passages have no vectors yet (another SoPhi may be keeping the index without an embedding model)"
     }
 })

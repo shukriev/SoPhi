@@ -10,7 +10,7 @@ import kotlinx.coroutines.withContext
 import java.nio.file.Files
 
 class SearchKnowledgeToolTest : FunSpec({
-    fun kb() = autoClose(KnowledgeBase(tempdir().toPath(), embedder = null, drainEveryMillis = 50, staleMillis = 0).start())
+    fun kb() = autoClose(KnowledgeBase(tempdir().toPath(), embedder = { null }, drainEveryMillis = 50, staleMillis = 0).start())
         .also { it.awaitReady(10_000) shouldBe true }
 
     test("returns numbered passages with citations from the session's stores only") {
@@ -28,7 +28,7 @@ class SearchKnowledgeToolTest : FunSpec({
     }
 
     test("a knowledge base that is not ready says so") {
-        val k = autoClose(KnowledgeBase(tempdir().toPath(), embedder = null))
+        val k = autoClose(KnowledgeBase(tempdir().toPath(), embedder = { null }))
         runBlocking { searchKnowledgeTool(k) { listOf("x") }.execute("""{"query":"a"}""") } shouldBe "knowledge index not ready — try again in a moment"
     }
 })

@@ -139,4 +139,9 @@ class ChunkEmbedderTest : FunSpec({
         ChunkEmbedder.detect(mapOf("SOPHI_CONTEXT_EMBED" to "mine"), listOf(s.url()))!!.model shouldBe "mine"
         hits shouldBe emptyList()
     }
+    test("detect picks the model the index was embedded with first, on whichever local server has it") {
+        val a = server(listOf("bge-m3")); val b = server(listOf("nomic-embed-text"))
+        ChunkEmbedder.detect(emptyMap(), listOf(a.url(), b.url()), prefer = "nomic-embed-text")!!.model shouldBe "nomic-embed-text"
+        ChunkEmbedder.detect(emptyMap(), listOf(a.url(), b.url()), prefer = "gone-model")!!.model shouldBe "bge-m3"
+    }
 })
