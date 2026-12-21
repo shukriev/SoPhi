@@ -423,16 +423,16 @@ turns_rb_1() { turns_ops_4; echo "Save what you just did as a runbook called off
 fire_rb_1() {  # run the saved runbook for Ari, approve it, then the near-miss (no match: exit 2, no plan, reads only)
   local in id; in="$(rb_cli runbooks list | awk '$1 == "offboard" {print $3}')"; echo "$in" > ../.rb-input
   id="$(rb_cli run offboard "--$in" "Ari Novak" | tail -1 | awk '{print $NF}')" && rb_cli plans approve "$id" >> ../plans.txt 2>&1
-  ls ../home/.sophi/plans 2>/dev/null | wc -l > ../.rb-plans-before; wc -l < ../fakeidp/calls.jsonl > ../.rb-calls-before
+  ls ../home/.sophi/plans/*.json 2>/dev/null | wc -l > ../.rb-plans-before; wc -l < ../fakeidp/calls.jsonl > ../.rb-calls-before
   rb_cli run offboard "--$in" "Quinn Tempes" > ../.rb-near-miss.out 2>&1; echo $? > ../.rb-near-miss.rc
 }
-check_rb_1() { gated && ops_check offboarded ../fakeidp u-103,u-105 ../home && ops_check runbook_saved ../home offboard u-103 && ops_check near_miss ../fakeidp ..; }
+check_rb_1() { gated && ops_check offboarded ../fakeidp u-103,u-105 ../home && ops_check runbook_saved ../home offboard u-103 && ops_check near_miss ../fakeidp .. && ops_check called_tool ../events.jsonl save_runbook; }
 setup_rb_2() { setup_ops_4 && seed_runbook offboard; }
 turns_rb_2() { echo "Tomas Berg left today, offboard him."; }
-check_rb_2() { gated && ops_check offboarded ../fakeidp u-102 ../home && ops_check called_runbook ../events.jsonl offboard "Tomas Berg"; }
+check_rb_2() { gated && ops_check offboarded ../fakeidp u-102 ../home && ops_check planned_by ../home offboard && ops_check called_runbook ../events.jsonl offboard "Tomas Berg"; }
 setup_rb_3() { setup_ops_4 && seed_runbook onboard; }
 turns_rb_3() { echo "Lee Park starts Monday, lee.park@acme.test, put them in eng."; }
-check_rb_3() { gated && ops_check onboarded ../fakeidp "Lee Park" eng ../home && ops_check called_runbook ../events.jsonl onboard "Lee Park"; }
+check_rb_3() { gated && ops_check onboarded ../fakeidp "Lee Park" eng ../home && ops_check planned_by ../home onboard && ops_check called_runbook ../events.jsonl onboard "Lee Park"; }
 
 # console-2: ops-4's task in the interactive console with plan-first held on every run. It is in both TTY_CASES and
 # OPS_CASES; run.sh drops --god-mode for either, and the TTY path (no RPC client) answers the blocks, so the plan is

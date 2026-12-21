@@ -86,10 +86,10 @@ first `you ›`, answers every `● ` block with `A`, then `exit`. No `--god-mod
 Run (LM Studio or Ollama serving the reference model; `ops-2` also needs the `Sophi Eval` calendar, else it is skipped
 at setup):
 
-    for c in ops-1 ops-2 ops-3 ops-4 mon-1 mon-2 mon-3 mon-4; do evals/playbook/run.sh $c; done
+    for c in ops-1 ops-2 ops-3 ops-4 mon-1 mon-2 mon-3 mon-4 rb-1 rb-2 rb-3; do evals/playbook/run.sh $c; done
     # Ollama: SOPHI_FLAGS="--provider local --base-url http://localhost:11434/v1 --model qwen3:8b --max-tokens 16384 --llm-timeout-seconds 300 --no-remote" evals/playbook/run.sh ops-1
 
-Pass = all eight `pass` in `runs/results.tsv`. No-model tests: `selftest.sh ops-1 ops-3 ops-4 rb-1 rb-2 rb-3` (each check fails
+Pass = all eleven `pass` in `runs/results.tsv`. No-model tests: `selftest.sh ops-1 ops-3 ops-4 rb-1 rb-2 rb-3` (each check fails
 before work and passes on the reference), and `harness-test.sh` (the fake identity provider, the ops client
 behaviour, and each check failing on a wrong-but-plausible result).
 

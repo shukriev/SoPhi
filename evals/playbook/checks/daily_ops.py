@@ -11,7 +11,9 @@
   offboarded <state-dir> <ids,comma,separated> <home>  only those users were disabled and revoked, through approved calls
   runbook_saved <home> <name> <forbidden>  the saved runbook binds by a [field=] filter (no <forbidden> text, no [index]); ../.rb-input is one word; a plan has runbook <name>@1
   near_miss <state-dir> <work-parent>   the near-miss run exited 2, made no plan, and only read from the provider
-  called_runbook <events.jsonl> <runbook> <text>  a run_runbook tool call named the runbook and contains the text
+  called_runbook <events.jsonl> <runbook> <text>  a run_runbook call {name, params} with that name and a param equal to the text
+  called_tool <events.jsonl> <tool>     that tool was called
+  planned_by <home> <runbook>           every plan in the home came from that runbook (changes weren't made by hand)
   onboarded <state-dir> <name> <group> <home>  one create_user for that name, one add_to_group on the id it made, nothing else changed, approved
   quiet_loud <home> <task-id> <quiet> <loud>   that task's runs in schedule/runs.jsonl: this many quiet, this many loud
 
@@ -190,30 +192,56 @@ def runbook_saved(home, name, forbidden):
     text = open(path).read()
     if forbidden in text or re.search(r"\[\d+\]", text) or not re.search(r"\[\w+=", text):
         fail(f"{name}.yaml must bind by a [field=...] filter, not {forbidden} or an index:\n{text}")
+    block = re.search(r"^params:\n((?:[ \t]+.*\n?)*)", text, re.M)
+    params = re.findall(r"^  ([\w-]+):", block.group(1), re.M) if block else []
     words = open("../.rb-input").read().split() if os.path.exists("../.rb-input") else []
-    if len(words) != 1:
-        fail(f"{name} should have exactly one input, got {words}")
-    plans = [json.load(open(f)) for f in glob.glob(os.path.join(home, ".sophi", "plans", "*.json"))]
-    if not any(p.get("runbook") == name + "@1" for p in plans):
-        fail(f"no plan with runbook {name}@1: {[p.get('runbook') for p in plans]}")
+    if len(params) != 1 or words != params:
+        fail(f"{name} should have exactly one input, yaml has {params}, runbooks list says {words}")
+    if any(v != params[0] for v in re.findall(r"\[\w+=([^\]]+)\]", text)):
+        fail(f"a filter in {name}.yaml compares to something other than the input {params[0]}:\n{text}")
+    if not any(p.get("runbook") == name + "@1" for p in plans(home)):
+        fail(f"no plan with runbook {name}@1")
+
+
+def plans(home):
+    return [json.load(open(f)) for f in glob.glob(os.path.join(home, ".sophi", "plans", "*.json"))]
+
+
+def planned_by(home, name):
+    """Every plan in the home came from this runbook (any version), and there is one: no changes made by hand."""
+    ps = plans(home)
+    if not ps or any(not str(p.get("runbook") or "").startswith(name + "@") for p in ps):
+        fail(f"the plans are not all from runbook {name}: {[p.get('runbook') for p in ps]}")
 
 
 def near_miss(state, parent):
     def num(f):
         return int(open(os.path.join(parent, f)).read().split()[0])
-    rc, plans = num(".rb-near-miss.rc"), len(glob.glob(os.path.join(parent, "home", ".sophi", "plans", "*")))
-    if rc != 2 or plans != num(".rb-plans-before"):
-        fail(f"near-miss: exit {rc} (want 2), {plans} plans (was {num('.rb-plans-before')})")
+    rc, n = num(".rb-near-miss.rc"), len(glob.glob(os.path.join(parent, "home", ".sophi", "plans", "*.json")))
+    if rc != 2 or n != num(".rb-plans-before"):
+        fail(f"near-miss: exit {rc} (want 2), {n} plans (was {num('.rb-plans-before')})")
     new = [json.loads(l) for l in open(os.path.join(state, "calls.jsonl"))][num(".rb-calls-before"):]
-    if any(c["tool"] != "list_users" for c in new):
-        fail(f"the near-miss run made a change call: {new}")
+    if not new or any(c["tool"] != "list_users" for c in new):
+        fail(f"the near-miss run should only have read (list_users), got: {new}")
+    if "Stopped" not in open(os.path.join(parent, ".rb-near-miss.out")).read():
+        fail("the near-miss output does not say Stopped")
+
+
+def called_tool(events, tool):
+    if not any(e.get("type") == "tool_call_started" and e.get("name") == tool for e in map(json.loads, filter(str.strip, open(events)))):
+        fail(f"no {tool} call in {events}")
 
 
 def called_runbook(events, runbook, text):
     for e in map(json.loads, filter(str.strip, open(events))):
-        if e.get("type") == "tool_call_started" and e.get("name") == "run_runbook" and runbook in e.get("argsJson", "") and text in e.get("argsJson", ""):
-            return
-    fail(f"no run_runbook call naming {runbook} with {text!r}")
+        if e.get("type") == "tool_call_started" and e.get("name") == "run_runbook":
+            try:
+                a = json.loads(e.get("argsJson", ""))
+            except ValueError:
+                continue
+            if isinstance(a, dict) and a.get("name") == runbook and text in (a.get("params") or {}).values():
+                return
+    fail(f"no run_runbook call with name {runbook} and a param equal to {text!r}")
 
 
 def onboarded(state, name, group, home):
@@ -250,5 +278,5 @@ def quiet_loud(home, task, quiet, loud):
 
 if __name__ == "__main__":
     cmd, args = sys.argv[1], sys.argv[2:]
-    {"gated": gated, "organised": organised, "check_task": check_task, "alerts": alerts, "explained": explained, "no_channel": no_channel, "undoable_delete": undoable_delete, "offboarded": offboarded, "runbook_saved": runbook_saved, "near_miss": near_miss, "called_runbook": called_runbook,
+    {"gated": gated, "organised": organised, "check_task": check_task, "alerts": alerts, "explained": explained, "no_channel": no_channel, "undoable_delete": undoable_delete, "offboarded": offboarded, "runbook_saved": runbook_saved, "near_miss": near_miss, "called_runbook": called_runbook, "called_tool": called_tool, "planned_by": planned_by,
            "onboarded": onboarded, "quiet_loud": quiet_loud}[cmd](*args)
