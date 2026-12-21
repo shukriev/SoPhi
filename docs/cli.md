@@ -147,6 +147,16 @@ Known limits of permission rules:
 
 **Schedule settings.** Three rows in the TOOLS group of `/settings` configure checks (see [schedules](schedules.md#checks-and-alerts)): `schedule-workdir` (the folder the background scheduler runs in), `alert-channels` (default channels for new checks, comma-separated: `hub`, `desktop`, `discord`, `telegram`) and `alert-telegram-chat` (the Telegram chat id). Webhook and bot tokens are secrets and stay in the Keychain or env vars. `sophi schedule run <id>` runs one task now, logged and alerting like a scheduled run; `sophi schedule test <id>` probes a check once and says what a run would do, logging and sending nothing; `sophi schedule install-cron` prints the crontab line. `sophi doctor` checks the scheduler and its log.
 
+**Runbooks.** A runbook is a saved change plan you run again with new inputs; no model is called, and a run always ends at a pending plan you approve.
+
+| Command | Does |
+|---|---|
+| `sophi run <name> [--<input> value ...]` | Looks things up and makes the plan. In a terminal it asks for a missing input, shows the plan and replays it on your choice. Piped, it saves the pending plan, prints `Saved for approval: sophi plans approve <id>` and exits 0. A run that stops prints the reason and exits 2. `--param k=v` also works. |
+| `sophi runbooks [list]` | `name  vN  inputs  description` |
+| `sophi runbooks show <name>` | The YAML, then where each argument comes from |
+| `sophi runbooks save <plan-id> <name> [input=value ...]` | Saves a plan as the next version, or says why it can't |
+| `sophi runbooks remove <name>` | Deletes the file; its versions are kept |
+
 **Status bar.** In a terminal, the last row stays put and shows what SoPhi is doing: `● Running · <tool or step>`, `● Needs you · permission` (also `plan`, `answer`, `stuck`, `3 actions`) or `● Idle`, then the permission mode (`Ask before writes`, `Auto · low-risk runs` or `God mode`), `Plan first · <mode>`, and `Context · 18% of 32k` once a model round has reported its tokens. Piped runs, `--mode rpc` and `--mode acp` never get one. If a crash or `kill -9` leaves the last row reserved, run `reset` in the shell. Turn it off with `status-bar` in `/settings` or `--no-status-bar` for one run; do that if your terminal or multiplexer redraws the last row badly, or if you copy the whole screen into logs.
 
 **Settings.** `/settings` opens a menu of every `sophi` start flag, in groups (MODEL, SAFETY, TOOLS, MEMORY, DISPLAY, CONNECTIONS), one row each with its label, value and flag name: ↑↓ moves, Enter flips an on/off setting, steps through a choice or edits a value in place, `d` resets one to its default, Esc closes. Each change is saved to `~/.sophi/settings.json` and used as that flag's default from then on; a flag you type still wins for that run (every on/off flag has a `--no-…` opposite for that), and the help line under the menu says whether the selected value came from a flag, the file or the default. The sandbox, network, Docker image, auto mode, model, cost budget and status bar change the running session at once; the help line marks the rest "(applies next start)". API keys, `--session` and `--god-mode` are never saved, and a value in the file that doesn't fit is skipped with a warning rather than stopping `sophi`. Without a terminal, `/settings` lists them, and `/settings <key> <value>` sets one.

@@ -62,25 +62,31 @@ private object NoModel : LLMProvider {
     override fun stream(request: CompletionRequest): Flow<StreamEvent> = error("sophi plans doesn't call a model")
 }
 
+/** The runtime `sophi plans` and `sophi run` share: MCP connected, credentials, rules, plan first, no model call. */
+internal fun noModelRuntime(mcpConfig: String?): SophiRuntime {
+    val mcp = mcpConfig?.let { Path.of(it) }
+        ?: Path.of(".sophi", "mcp.json").takeIf { it.exists() } ?: defaultScheduleMcpConfig()
+    return Sophi.runtime {
+        provider = NoModel
+        model = "none"
+        contextWindowTokens(1)
+        builtinTools(root = Path.of("").toAbsolutePath())
+        checkpoints()
+        auditLog()
+        credentials()
+        permissionRules(Path.of("").toAbsolutePath())
+        if (mcp.exists()) mcpConfig(mcp)
+        planFirst()
+    }
+}
+
 class PlansCommand : CliktCommand(name = "plans", help = "Changes SoPhi recorded for your approval: list, show, approve, run, cancel") {
     private val action by argument(help = "list (default), show, approve, run or cancel").optional()
     private val id by argument(help = "The plan id").optional()
     private val mcpConfig by option("--mcp-config", help = "MCP servers to run plans with (default: .sophi/mcp.json here, else ~/.sophi/mcp.json)")
 
     override fun run() = runBlocking {
-        val mcp = mcpConfig?.let { Path.of(it) }
-            ?: Path.of(".sophi", "mcp.json").takeIf { it.exists() } ?: defaultScheduleMcpConfig()
-        val runtime = Sophi.runtime {
-            provider = NoModel
-            model = "none"
-            contextWindowTokens(1)
-            builtinTools(root = Path.of("").toAbsolutePath())
-            checkpoints()
-            auditLog()
-            credentials()
-            if (mcp.exists()) mcpConfig(mcp)
-            planFirst()
-        }
+        val runtime = noModelRuntime(mcpConfig)
         try { plansAction(action, id, runtime, NoEscInput) { echo(it) } } finally { runtime.close() }
     }
 }

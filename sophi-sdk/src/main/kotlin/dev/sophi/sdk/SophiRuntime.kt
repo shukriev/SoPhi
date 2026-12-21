@@ -445,6 +445,10 @@ public class SophiRuntime @InternalSophiApi internal constructor(
     @ExperimentalSophiApi
     public fun runbook(name: String): dev.sophi.core.runbook.Runbook? = runbooksOrThrow().get(name)
 
+    /** The runbook's YAML file as it is on disk (comments and all); null = no such runbook. */
+    @ExperimentalSophiApi
+    public fun runbookText(name: String): String? = runbooksOrThrow().store.text(name)
+
     /** Saves the pending plan [planId] as runbook [name] (the next version); [params] = input name to the value it had in that plan. No model call. */
     @ExperimentalSophiApi
     public fun saveRunbook(planId: String, name: String, params: Map<String, String>, description: String? = null): dev.sophi.core.runbook.SaveResult =
