@@ -30,7 +30,7 @@ public data class DoctorCheck(val name: String, val ok: Boolean, val detail: Str
 public fun checkSkillPins(globalDir: Path, projectDir: Path): List<DoctorCheck> {
     val refused = SkillRegistry.load(globalDir, projectDir).refused
     if (refused.isEmpty()) return listOf(DoctorCheck("skills", true, "every pinned skill matches its install"))
-    return refused.map { DoctorCheck("skills", false, it, "reinstall it with `sophi skill install --update`, or remove it") }
+    return refused.map { DoctorCheck("skills", false, it, "reinstall it with `sophi skills install --update`, or remove it") }
 }
 
 /**
