@@ -11,12 +11,12 @@
     </parent>
 
     <artifactId>sophi-gateway-channels</artifactId>
-    <name>Sophi — Gateway: Telegram, Slack and Signal (transports under the Discord gateway)</name>
+    <name>Sophi — Gateway: Telegram, Slack and Signal (adapters under the chat gateway)</name>
 
     <dependencies>
         <dependency>
             <groupId>com.sophiloop</groupId>
-            <artifactId>sophi-gateway-discord</artifactId>
+            <artifactId>sophi-gateway-chat</artifactId>
         </dependency>
         <dependency>
             <groupId>io.kotest</groupId>

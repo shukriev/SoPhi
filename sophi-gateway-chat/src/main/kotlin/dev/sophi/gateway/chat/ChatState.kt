@@ -1,4 +1,4 @@
-package dev.sophi.gateway.discord
+package dev.sophi.gateway.chat
 
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
@@ -13,30 +13,30 @@ import java.nio.file.StandardCopyOption
 @Serializable
 data class Pairing(val userId: String, val userName: String, val dmChannelId: String, val personId: String? = null)
 
-class DiscordState(private val path: Path) {
+class ChatState(private val path: Path) {
     private val membersPath = path.resolveSibling("phone-members.json")
     private val membersSerializer = ListSerializer(Pairing.serializer())
 
     @Volatile
-    var pairing: Pairing? = runCatching { discordJson.decodeFromString(Pairing.serializer(), Files.readString(path)) }.getOrNull()
+    var pairing: Pairing? = runCatching { chatJson.decodeFromString(Pairing.serializer(), Files.readString(path)) }.getOrNull()
         private set
 
     @Volatile
-    var members: List<Pairing> = runCatching { discordJson.decodeFromString(membersSerializer, Files.readString(membersPath)) }
+    var members: List<Pairing> = runCatching { chatJson.decodeFromString(membersSerializer, Files.readString(membersPath)) }
         .getOrElse { emptyList() }.filter { it.personId != null }
         private set
 
     fun pair(p: Pairing) {
-        write(path, discordJson.encodeToString(Pairing.serializer(), p))
+        write(path, chatJson.encodeToString(Pairing.serializer(), p))
         pairing = p
     }
 
-    /** Pairs a household member; replaces an earlier pairing of the same person or Discord user. */
+    /** Pairs a household member; replaces an earlier pairing of the same person or chat user. */
     @Synchronized
     fun pairMember(p: Pairing) {
         requireNotNull(p.personId) { "a member pairing needs a personId" }
         val next = members.filter { it.personId != p.personId && it.userId != p.userId } + p
-        write(membersPath, discordJson.encodeToString(membersSerializer, next))
+        write(membersPath, chatJson.encodeToString(membersSerializer, next))
         members = next
     }
 
@@ -44,7 +44,7 @@ class DiscordState(private val path: Path) {
     fun unpairMember(personId: String): Boolean {
         val next = members.filter { it.personId != personId }
         if (next.size == members.size) return false
-        write(membersPath, discordJson.encodeToString(membersSerializer, next))
+        write(membersPath, chatJson.encodeToString(membersSerializer, next))
         members = next
         return true
     }

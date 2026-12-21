@@ -1,4 +1,4 @@
-package dev.sophi.gateway.discord
+package dev.sophi.gateway.chat
 
 import io.github.jaredmdobson.concentus.OpusDecoder
 import java.io.ByteArrayInputStream
@@ -14,7 +14,7 @@ private const val RATE = 16_000
 private const val MAX_FRAME = RATE * 120 / 1000   // Opus frames are at most 120 ms
 
 /**
- * A Discord voice message (Ogg Opus) as the 16 kHz 16-bit mono WAV whisper reads, the same format
+ * A voice message (Ogg Opus, as Discord sends them) as the 16 kHz 16-bit mono WAV whisper reads, the same format
  * the Mac's own recordings use. A cut-short or non-Opus file fails; nothing is thrown.
  */
 fun oggOpusToWav16k(ogg: Path, wav: Path): Result<Unit> = runCatching {

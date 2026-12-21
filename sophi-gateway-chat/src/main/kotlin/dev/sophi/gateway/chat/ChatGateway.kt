@@ -1,4 +1,4 @@
-package dev.sophi.gateway.discord
+package dev.sophi.gateway.chat
 
 import dev.sophi.gateway.GatewayHost
 import dev.sophi.gateway.GatewayAddress
@@ -30,7 +30,6 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
-import java.net.http.HttpClient
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
@@ -57,14 +56,15 @@ private const val WRONG_TRIES = 5
 private const val GATEWAY_WAIT_MS = 60_000L
 
 /**
- * SoPhi on Discord: DMs from the one paired user go through a [GatewayHost], and what the host sends
- * comes back as DMs, with buttons for permissions, questions and plans. Knows nothing of the host: it is
+ * SoPhi on a chat service (Discord, Telegram, Slack, Signal: each a [ChatPort]): DMs from the one paired
+ * user go through a [GatewayHost], and what the host sends comes back as DMs, with buttons for permissions,
+ * questions and plans. Knows nothing of the host: it is
  * handed how to [transcribe] a WAV (null without a voice model), read [photoText] (null when it
  * can't), and keep the token ([tokens]). It outlives the host it is [bind]-ed to.
  */
-class DiscordGateway(
-    private val client: DiscordPort,
-    private val state: DiscordState,
+class ChatGateway(
+    private val client: ChatPort,
+    private val state: ChatState,
     private val people: People,
     private val tokens: TokenStore,
     private val transcribe: () -> (suspend (Path) -> Result<String>)?,
@@ -75,8 +75,7 @@ class DiscordGateway(
     private val scope: CoroutineScope,
     private val nowMs: () -> Long = System::currentTimeMillis,
     private val zone: ZoneId = ZoneId.systemDefault(),
-    private val fetch: suspend (url: String, maxBytes: Long, to: Path) -> Result<Path> =
-        HttpClient.newHttpClient().let { http -> { url, max, to -> download(url, max, to, http) } },
+    private val fetch: suspend (url: String, maxBytes: Long, to: Path) -> Result<Path> = client::fetch,
     private val newCode: () -> String = { "%06d".format(SecureRandom().nextInt(1_000_000)) },
 ) {
     private val host = MutableStateFlow<GatewayHost?>(null)
@@ -87,9 +86,9 @@ class DiscordGateway(
     val pairingCode: StateFlow<String?> = _pairingCode
     private val _joinedServer = MutableStateFlow<String?>(null)
     val joinedServer: StateFlow<String?> = _joinedServer
-    val status: StateFlow<DiscordStatus> = client.status
+    val status: StateFlow<ChatStatus> = client.status
     private val _fatal = MutableSharedFlow<String>(extraBufferCapacity = 4)
-    /** Discord refused SoPhi (a token that stopped working): the host tells the user. */
+    /** The service refused SoPhi (a token that stopped working): the host tells the user. */
     val fatal: SharedFlow<String> = _fatal
     private val _paired = MutableStateFlow(state.pairing)
     val paired: StateFlow<Pairing?> = _paired
@@ -117,7 +116,7 @@ class DiscordGateway(
     private val queuedKeys = ConcurrentHashMap.newKeySet<String>()
     private val resolvedEarly = ConcurrentHashMap.newKeySet<String>()
     /** DMs in arrival order, one at a time; clicks don't wait behind them. */
-    private val inbound = Channel<DiscordAction.Dispatch>(Channel.UNLIMITED)
+    private val inbound = Channel<ChatEvent>(Channel.UNLIMITED)
     /** Off: nothing SoPhi says is kept for later; turning the phone on doesn't flood it. */
     @Volatile private var running = false
 
@@ -125,7 +124,7 @@ class DiscordGateway(
     fun start() {
         if (jobs.isNotEmpty()) return
         running = true
-        // A click must be answered within Discord's 3 seconds, even while a voice message is being transcribed.
+        // A click must be answered within the service's few seconds (Discord's 3), even while a voice message is being transcribed.
         jobs += scope.launch {
             client.events.collect { d ->
                 if (d.type == "INTERACTION_CREATE") launch { runCatching { onInteraction(d.data) }.onFailure { logLine("error ${it.message}") } }
@@ -136,7 +135,7 @@ class DiscordGateway(
         // What is still waiting (a card from before the phone was off) is offered again; one already on the phone isn't repeated.
         host.value?.let { d -> hostJob?.cancel(); hostJob = scope.launch { d.out.collect { onGatewayOut(it) } } }
         jobs += scope.launch {
-            client.status.collect { s -> if (s is DiscordStatus.Offline && s.reason != null) _fatal.emit(s.reason) }
+            client.status.collect { s -> if (s is ChatStatus.Offline && s.reason != null) _fatal.emit(s.reason) }
         }
         jobs += scope.launch { sendOutbox() }
         jobs += scope.launch { while (true) { refreshCode(); delay(1_000) } }
@@ -223,7 +222,7 @@ class DiscordGateway(
         }
     }
 
-    private suspend fun onDispatch(d: DiscordAction.Dispatch) {
+    private suspend fun onDispatch(d: ChatEvent) {
         when (d.type) {
             "GUILD_CREATE" -> _joinedServer.value = d.data.str("name")
             "MESSAGE_CREATE" -> onMessage(d.data)
@@ -255,7 +254,7 @@ class DiscordGateway(
             else state.members.firstOrNull { it.userId == authorId }
                 ?.let { memberIn(it) ?: return logLine("ignored a DM from $authorId: no longer in People") }
                 ?: return pairMember(authorId, author.str("username").orEmpty(), channelId, content)
-        val from = GatewayAddress(personId, "discord:$authorId")
+        val from = GatewayAddress(personId, "${client.service}:$authorId")
         // Replies go to the sender's own door, never to the owner's.
         val door = channelFor(personId)
         val attachments = (m["attachments"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
@@ -325,7 +324,7 @@ class DiscordGateway(
         val message = i["message"] as? JsonObject
         val original = message?.str("content").orEmpty()
         val unchanged = suspend {
-            val same = message?.let { runCatching { discordJson.decodeFromJsonElement(OutgoingMessage.serializer(), it) }.getOrNull() }
+            val same = message?.let { runCatching { chatJson.decodeFromJsonElement(OutgoingMessage.serializer(), it) }.getOrNull() }
             client.answerInteraction(id, token, same ?: OutgoingMessage(original))
         }
         val pairing = state.pairing ?: return unchanged()
@@ -343,7 +342,7 @@ class DiscordGateway(
             else kind == "q" && shown != null && shown == channelFor(personId)
         if (!mine) return unchanged()
         val current = host.value ?: return client.answerInteraction(id, token, OutgoingMessage("$original\n" + endedText(shown)))
-        val from = GatewayAddress(personId, "discord:$userId")
+        val from = GatewayAddress(personId, "${client.service}:$userId")
         val card = cards.remove(key)
         val (result, label) = when (kind) {
             "p" -> current.receive(GatewayIn.AnswerPermission(from, key, allow = last == "allow")) to null
@@ -409,7 +408,7 @@ class DiscordGateway(
     private suspend fun say(text: String, channelId: String?) =
         outbox.send(Outgoing(OutgoingMessage(text), null, emptyList(), channelId))
 
-    /** In order, and only while connected: what SoPhi sends while Discord is away waits for it. */
+    /** In order, and only while connected: what SoPhi sends while the service is away waits for it. */
     private suspend fun sendOutbox() {
         for (o in outbox) {
             val channel = o.channelId
@@ -418,7 +417,7 @@ class DiscordGateway(
                 o.key?.let { queuedKeys.remove(it); resolvedEarly.remove(it) }
                 continue
             }
-            client.status.first { it is DiscordStatus.Connected }
+            client.status.first { it is ChatStatus.Connected }
             if (o.key != null && resolvedEarly.remove(o.key)) { queuedKeys.remove(o.key); continue }
             val id = runCatching { client.send(channel, o.message) }.getOrElse { logLine("send failed: ${it.message}"); o.key?.let(queuedKeys::remove); continue }
             if (o.key != null) { cards[o.key] = Card(id, channel, o.message.content, o.choices); queuedKeys.remove(o.key) }

@@ -7,10 +7,10 @@ import dev.sophi.gateway.channels.FakeHttp
 import dev.sophi.gateway.channels.GatewayRig
 import dev.sophi.gateway.channels.eventually
 import dev.sophi.gateway.channels.ok
-import dev.sophi.gateway.discord.ActionRow
-import dev.sophi.gateway.discord.Button
-import dev.sophi.gateway.discord.DiscordStatus
-import dev.sophi.gateway.discord.OutgoingMessage
+import dev.sophi.gateway.chat.ActionRow
+import dev.sophi.gateway.chat.Button
+import dev.sophi.gateway.chat.ChatStatus
+import dev.sophi.gateway.chat.OutgoingMessage
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
@@ -103,14 +103,14 @@ class TelegramClientTest : FunSpec({
 
     test("pairs, takes a message and a photo, and answers a permission card, all through the gateway") {
         server().use { api ->
-            val rig = GatewayRig({ TelegramClient({ "T0K" }, it, api = api.base, pollSeconds = 0) }, { (it as TelegramClient)::fetch })
-            withTimeout(5_000) { rig.port.status.first { it is DiscordStatus.Connected } }
+            val rig = GatewayRig({ TelegramClient({ "T0K" }, it, api = api.base, pollSeconds = 0) })
+            withTimeout(5_000) { rig.port.status.first { it is ChatStatus.Connected } }
             updates += """{"update_id":1,"message":{"message_id":1,"from":{"id":42,"first_name":"Ana"},"chat":{"id":42,"type":"private"},"text":"123 456"}}"""
             eventually { rig.state.pairing != null }
             updates += """{"update_id":2,"message":{"message_id":2,"from":{"id":42,"first_name":"Ana"},"chat":{"id":42,"type":"private"},"text":"hello"}}"""
             updates += """{"update_id":3,"message":{"message_id":3,"from":{"id":42,"first_name":"Ana"},"chat":{"id":42,"type":"private"},"photo":[{"file_id":"L","file_size":5}]}}"""
             eventually { rig.host.received.size == 2 }
-            (rig.host.received[0] as GatewayIn.Message).text shouldBe "hello"
+            (rig.host.received[0] as GatewayIn.Message).let { it.text shouldBe "hello"; it.from.gatewayId shouldBe "telegram:42" }
             Files.readString(java.nio.file.Path.of((rig.host.received[1] as GatewayIn.Message).photoPath!!)) shouldBe "IMAGE"
             api.calls.first { it.path.endsWith("/photos/a.jpg") }.path shouldBe "/file/botT0K/photos/a.jpg"
 
@@ -130,8 +130,8 @@ class TelegramClientTest : FunSpec({
         FakeHttp { _, _ -> 401 to """{"ok":false,"error_code":401,"description":"Unauthorized"}""".toByteArray() }.use { api ->
             val c = TelegramClient({ "bad" }, CoroutineScope(SupervisorJob() + Dispatchers.IO), api = api.base, pollSeconds = 0)
             c.start()
-            val s = withTimeout(5_000) { c.status.first { it is DiscordStatus.Offline && it.reason != null } }
-            s.shouldBeInstanceOf<DiscordStatus.Offline>().reason shouldBe "Telegram didn't accept this token."
+            val s = withTimeout(5_000) { c.status.first { it is ChatStatus.Offline && it.reason != null } }
+            s.shouldBeInstanceOf<ChatStatus.Offline>().reason shouldBe "Telegram didn't accept this token."
             c.stop()
         }
     }

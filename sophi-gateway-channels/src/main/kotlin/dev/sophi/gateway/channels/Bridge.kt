@@ -1,7 +1,7 @@
 package dev.sophi.gateway.channels
 
-import dev.sophi.gateway.discord.DiscordAction
-import dev.sophi.gateway.discord.OutgoingMessage
+import dev.sophi.gateway.chat.ChatEvent
+import dev.sophi.gateway.chat.OutgoingMessage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -20,9 +20,9 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 /**
- * Telegram, Slack and Signal are transports under [dev.sophi.gateway.discord.DiscordGateway]: each client is a
- * [dev.sophi.gateway.discord.DiscordPort] that turns its service's updates into the two events the gateway reads,
- * so pairing, the allow-list and the permission model are the very code Discord runs.
+ * Telegram, Slack and Signal are adapters under [dev.sophi.gateway.chat.ChatGateway]: each client is a
+ * [dev.sophi.gateway.chat.ChatPort] that turns its service's updates into the two events the gateway reads,
+ * so pairing, the allow-list and the permission model are the same code for every service, Discord included.
  */
 internal val channelJson = Json { ignoreUnknownKeys = true; encodeDefaults = true; explicitNulls = false }
 
@@ -32,7 +32,7 @@ private const val VOICE_FLAG = 1 shl 13
 data class Attachment(val url: String, val contentType: String, val size: Long, val seconds: Double = 0.0, val voice: Boolean = false)
 
 fun messageCreate(id: String, channelId: String, userId: String, userName: String, content: String, attachment: Attachment? = null) =
-    DiscordAction.Dispatch("MESSAGE_CREATE", buildJsonObject {
+    ChatEvent("MESSAGE_CREATE", buildJsonObject {
         put("id", id)
         put("channel_id", channelId)
         put("content", content)
@@ -48,7 +48,7 @@ fun messageCreate(id: String, channelId: String, userId: String, userName: Strin
 
 /** A button click; [message] is the card as it stands, [token] whatever the client needs to edit it. */
 fun interactionCreate(id: String, token: String, userId: String, message: OutgoingMessage, customId: String) =
-    DiscordAction.Dispatch("INTERACTION_CREATE", buildJsonObject {
+    ChatEvent("INTERACTION_CREATE", buildJsonObject {
         put("type", 3)
         put("id", id)
         put("token", token)

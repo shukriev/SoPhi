@@ -157,7 +157,9 @@ More in [doc/Architecture.md](doc/Architecture.md).
 | ⏰ `sophi-schedule` | Recurring, goal and page-watch tasks, the scheduler, the briefing |
 | 📅 `sophi-calendar` | Calendar tools (macOS) |
 | 🚪 `sophi-gateway` | Message contract between chat services and a SoPhi host |
-| 💬 `sophi-gateway-discord` | Discord bot: text, voice messages, photos, approval buttons |
+| 💬 `sophi-gateway-chat` | The chat gateway for any service: pairing, the allow-list, text, voice messages, photos, approval buttons |
+| 💬 `sophi-gateway-discord` | Discord, one adapter under the chat gateway |
+| 💬 `sophi-gateway-channels` | Telegram, Slack and Signal adapters under the chat gateway |
 | 💻 `sophi-cli` | The `sophi` command |
 | 🌐 `sophi-web` | REST + SSE server |
 | 🛠️ `sophi-sdk` | `Sophi.runtime { }` for embedding, plus the ACP and RPC servers |
