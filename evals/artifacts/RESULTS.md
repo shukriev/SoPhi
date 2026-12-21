@@ -230,9 +230,55 @@ summary inside its reasoning and returned no text. The artifact was saved each t
 
 # Artifacts A5 flow eval (art-f1 … art-f10)
 
-**Not run yet.** Pass mark: 8 of 10 on Qwen3.5 9B, where a case passes when a flow artifact is saved with at most 2
+Pass mark: 8 of 10 on Qwen3.5 9B, where a case passes when a flow artifact is saved with at most 2
 `artifact source invalid` results, the reviewer finds it matches the prompt (rubric.md, Artifacts), and it runs to
 DONE with fake tools.
+
+## Run 1
+
+**Result: miss (2/10).** 6 of 10 saved a valid flow, all 6 ran to DONE with fake tools, but only 2 match the prompt.
+A5's eval is not passed; stopped for the owner. The rubric was not loosened.
+
+- Model: Qwen3.5 9B (`Qwen3.5-9B-Q4_K_M.gguf`), built-in llama.cpp engine b11717, the Companion's server args
+  (`-c 32768 -ngl 999 --jinja -fa on`), 127.0.0.1:18431, `LLAMA_API_KEY` unset, macOS arm64, one run per case.
+- Commit: 1938474c (jar built from it). Run number 1 (`run.sh art-f<i> 1`).
+- Flags: `--provider local --model qwen3.5-9b --max-tokens 16384 --llm-timeout-seconds 300 --god-mode --no-remote`.
+- Date: 2026-12-21. An earlier attempt the same day was blocked: nothing was listening on 18431.
+
+| case | valid | retries | runs to DONE | accepted | note |
+|---|---|---|---|---|---|
+| art-f1 | no | 3 | - | no | Paused after 3 invalid tries. Conditions `${clashes} is not null`, `contains item`; first try put conditions on links from an agent step. |
+| art-f2 | yes | 1 | yes | no | Watch start on the URL, compare and sum steps are right, but there is no branch: it always asks "Any prices went up..." whether or not one did. |
+| art-f3 | yes | 2 | yes | yes | Ask name, draft, ask approval, checklist, end. No branch for a rejected draft (the prompt doesn't ask for one). |
+| art-f4 | yes | 1 | yes | no | Start is `watch https://example.com`, not a Monday 9:00 timer (it made a separate scheduled task instead). The overdue question is asked always. |
+| art-f5 | no | 3 | - | no | Paused after 3 invalid tries: conditions `== 'pass'` / `== pass` (single quotes, bare words). |
+| art-f6 | yes | 1 | yes | no | Steps are right, but tool args hold `${folder}` and `${invoices_data}`, which nothing fills in: tool args are sent as written, so the glob and write_file would get the literal text. |
+| art-f7 | yes | 0 | yes | no | Uses a tool `weather_forecast` that doesn't exist (tool_search found none), and the two checks run one after the other, not in a parallel step. |
+| art-f8 | yes | 1 | yes | yes | Draft, wait 30 min, ask yes/no, end. Nothing sends on "yes", but the prompt only asks for the question. |
+| art-f9 | no | 1 | - | no | One invalid try (condition on a link from a tool step, `=` for `==`), then the model returned no text and no tool call. |
+| art-f10 | no | 3 | - | no | Paused after 3 invalid tries: `'` in conditions, `does not`, a condition on a link from a user step. |
+
+`FlowEvalDryRunTest` printed `DONE` for all 6 saved flows (steps 4-6 each).
+
+Causes, by fault tag:
+
+1. **Condition syntax (f1, f5, f9, f10): tool-description.** The model writes `is not null`, `contains item`,
+   `== 'pass'`, `=`. The schema shows one example (`${check.result} contains "late"`); it should list the operators,
+   say text goes in double quotes and that a value is `${step.result}`.
+2. **Where branches go (f1, f9, f10; f2 and f4 have none): tool-description.** Conditions are put on links from
+   agent, tool and user steps; only an `exclusive` step may branch. The description doesn't say so, nor that a flow
+   needs an `end` step (missing in an early try of f2, f3, f8, f10).
+3. **Placeholders in tool args (f6): harness-bug or tool-description.** Tool steps send `args` as written; agent
+   steps see earlier results, tool steps don't. Either fill `${step.result}` in args, or reject `${...}` in args and
+   say "use an agent step to pass on a value". Owner's call.
+4. **Unknown tools (f7): harness-bug.** A tool step naming a tool that doesn't exist is saved as valid; it would only
+   fail when the flow runs.
+5. **Triggers (f4): tool-description.** "Every Monday at 9:00" became a watch start on a made-up URL; the
+   description should say a time-based flow uses a `timer` start with cron.
+6. **Empty reply after an error (f9): model-capacity.** Same `EmptyResponse` seen in the A2 eval.
+
+Run directories were kept outside the repo (`~/Library/Caches/sophi-playbook/sophi-pb-art-f*-1.*`) and are not
+committed.
 
 How to run:
 
