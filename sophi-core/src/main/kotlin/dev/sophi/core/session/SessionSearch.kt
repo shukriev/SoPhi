@@ -2,6 +2,8 @@ package dev.sophi.core.session
 
 import dev.sophi.core.audit.redactWindowed
 import dev.sophi.core.credentials.SecretMask
+import dev.sophi.core.reports.Report
+import dev.sophi.core.reports.ReportStore
 
 /** One past session that mentions every search term: its newest matching entry, and how many entries matched. */
 data class SessionHit(
@@ -11,6 +13,9 @@ data class SessionHit(
     val matches: Int,
     val snippet: String,
 )
+
+/** A saved report that mentions every term, with a redacted snippet around the first one. */
+data class ReportHit(val report: Report, val snippet: String)
 
 private const val SNIPPET_AROUND = 120
 // The same window the audit log redacts on: far longer than any secret pattern match.
@@ -48,4 +53,15 @@ private fun snippet(text: String, term: String): String {
     val to = (at + term.length + SNIPPET_AROUND).coerceAtMost(text.length)
     val body = text.substring(from, to).replace(Regex("\\s+"), " ").trim()
     return (if (from > 0) "…" else "") + body + (if (to < text.length) "…" else "")
+}
+
+/** Saved reports holding every term of [query], newest first, at most [limit]; redacted and masked like [searchSessions]. */
+fun searchReports(store: ReportStore, query: String, limit: Int, mask: SecretMask? = null): List<ReportHit> {
+    val terms = query.lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }.distinct()
+    return store.search(query, limit).mapNotNull { r ->
+        val text = redactWindowed(r.body, REDACT_WINDOW).let { mask?.mask(it) ?: it }
+        // Matched again after redaction: a term found only inside a secret misses (the title and sources aren't shown, so aren't checked).
+        val lower = (r.title + " " + text + " " + r.sources.joinToString(" ") { it.ref }).lowercase()
+        if (terms.all { it in lower }) ReportHit(r, snippet(text, terms.firstOrNull { it in text.lowercase() } ?: terms[0])) else null
+    }
 }

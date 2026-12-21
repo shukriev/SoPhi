@@ -3,15 +3,20 @@ package dev.sophi.core.tools
 import dev.sophi.core.audit.ActorContext
 import dev.sophi.core.audit.LOCAL_ACTOR
 import dev.sophi.core.credentials.SecretMask
+import dev.sophi.core.reports.ReportStore
+import dev.sophi.core.session.ReportHit
 import dev.sophi.core.session.SessionHit
 import dev.sophi.core.session.SessionIdContext
 import dev.sophi.core.session.SessionManager
+import dev.sophi.core.session.searchReports
 import dev.sophi.core.session.searchSessions
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.time.Instant
+import java.nio.file.Path
 import java.time.ZoneId
+import kotlin.math.min
 
 @Serializable
 private data class SessionSearchArgs(val query: String = "", val limit: Int = 8)
@@ -24,10 +29,18 @@ fun formatSessionHits(hits: List<SessionHit>): String = hits.joinToString("\n") 
     "$date  ${h.sessionId}  ${h.title ?: "(untitled)"}  (${h.matches} match${if (h.matches == 1) "" else "es"})\n  ${h.snippet}"
 }
 
+/** Two lines per report: date, id, title, source count; then the snippet and where to read it (home shown as `~`). */
+fun formatReportHits(hits: List<ReportHit>, home: Path = Path.of(System.getProperty("user.home"))): String = hits.joinToString("\n") { h ->
+    val r = h.report
+    val date = Instant.ofEpochMilli(r.createdAtMs).atZone(ZoneId.systemDefault()).toLocalDate()
+    val path = r.path.toAbsolutePath().normalize().let { if (it.startsWith(home)) "~/" + home.relativize(it) else it.toString() }
+    "$date  report ${r.id}  ${r.title}  (${r.sources.size} sources)${if (r.verified) "" else " unverified"}\n  ${h.snippet}  read it: read_file $path"
+}
+
 /** Full-text search over past sessions (not the one running), newest first. Results are redacted (see [searchSessions]). */
-class SessionSearchTool(private val sessions: SessionManager, private val mask: SecretMask? = null) : Tool {
+class SessionSearchTool(private val sessions: SessionManager, private val mask: SecretMask? = null, private val reports: ReportStore? = null) : Tool {
     override val name = "session_search"
-    override val description = "Search past chat sessions for what was said or done, e.g. an earlier decision. " +
+    override val description = "Search past chat sessions and saved reports for what was said or done, e.g. an earlier decision. " +
         "Every word of the query must appear in one message (any case). Returns the newest matching sessions with id, title, date and a snippet. " +
         "Notes or conventions the user wrote down for you are skills: check the `skill` tool first."
     override val parametersJson = """
@@ -42,7 +55,15 @@ class SessionSearchTool(private val sessions: SessionManager, private val mask: 
             .getOrElse { return "Error: arguments must be {\"query\": \"words\", \"limit\": 8}" }
         if (args.query.isBlank()) return "Error: query is empty"
         val skip = currentCoroutineContext()[SessionIdContext]?.sessionId
-        val hits = searchSessions(sessions, args.query, args.limit.coerceIn(1, 20), skip, mask)
-        return if (hits.isEmpty()) "No past sessions mention: ${args.query.trim()}. Notes the user wrote down for you may be a skill (`skill` tool)." else formatSessionHits(hits)
+        val limit = args.limit.coerceIn(1, 20)
+        val reportHits = reports?.let { searchReports(it, args.query, limit, mask) }.orEmpty()
+        // Reports are guaranteed up to two slots; they take whatever the sessions leave over.
+        val hits = searchSessions(sessions, args.query, limit - min(2, reportHits.size), skip, mask)
+        val shownReports = reportHits.take(limit - hits.size)
+        if (hits.isEmpty() && shownReports.isEmpty()) return "No past sessions mention: ${args.query.trim()}. Notes the user wrote down for you may be a skill (`skill` tool)."
+        return listOfNotNull(
+            formatSessionHits(hits).ifEmpty { null },
+            if (shownReports.isEmpty()) null else fenceAsData("reports", formatReportHits(shownReports)),
+        ).joinToString("\n")
     }
 }

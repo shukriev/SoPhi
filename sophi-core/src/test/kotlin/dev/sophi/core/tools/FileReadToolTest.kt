@@ -6,6 +6,7 @@ import io.kotest.matchers.shouldBe
 import kotlinx.coroutines.runBlocking
 import java.io.FileNotFoundException
 import java.nio.file.Path
+import kotlin.io.path.createDirectories
 import kotlin.io.path.createDirectory
 import kotlin.io.path.createTempDirectory
 import kotlin.io.path.writeText
@@ -53,5 +54,19 @@ class FileReadToolTest : FunSpec({
 
     test("name is read_file") {
         tool.name shouldBe "read_file"
+    }
+
+    test("~/ paths and extra read roots can be read; other outside paths still escape") {
+        val home = createTempDirectory("sophi-home")
+        val reports = home.resolve(".sophi/reports").also { it.createDirectories() }
+        reports.resolve("a.md").writeText("report")
+        root.resolve("rel.txt").writeText("rel")
+        home.resolve("x").writeText("secret")
+        val t = FileReadTool(root, listOf(reports), home)
+        runBlocking { t.execute("""{"path":"~/.sophi/reports/a.md"}""") } shouldBe "report"
+        runBlocking { t.execute("""{"path":"${reports.resolve("a.md")}"}""") } shouldBe "report"
+        runBlocking { t.execute("""{"path":"rel.txt"}""") } shouldBe "rel"
+        shouldThrow<IllegalArgumentException> { runBlocking { t.execute("""{"path":"~/x"}""") } }
+        shouldThrow<IllegalArgumentException> { runBlocking { t.execute("""{"path":"${home.resolve("x")}"}""") } }
     }
 })
