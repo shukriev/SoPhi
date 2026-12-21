@@ -144,7 +144,7 @@ class AgentLoopToolCallScopeTest : FunSpec({
             override suspend fun execute(argumentsJson: String): String = "x".repeat(60_000)
         }
         class Raw : Tool {
-            val got = mutableListOf<dev.sophi.core.agent.DirectCallResult>()
+            val got = mutableListOf<DirectCallResult>()
             var registry: ToolRegistry? = null
             override val name = "driver"
             override val description = "driver"
@@ -161,7 +161,12 @@ class AgentLoopToolCallScopeTest : FunSpec({
         val driver = Raw(); val risky = Risky()
         val registry = ToolRegistry().register(driver).register(Reader()).register(risky)
         val finished = mutableListOf<String>()
-        AgentLoop(p, registry, sm, confirmationPolicy = ConfirmationPolicy.ALLOW_ALL, contextWindowTokens = 100_000,
+        val audit = mutableListOf<AuditEntry>()
+        val hooked = mutableListOf<String>()
+        val hooks = object : LoopHooks {
+            override suspend fun beforeTool(sessionId: String, name: String, argumentsJson: String): HookResult { hooked += name; return HookResult.Continue }
+        }
+        AgentLoop(p, registry, sm, confirmationPolicy = ConfirmationPolicy.ALLOW_ALL, contextWindowTokens = 100_000, audit = { audit += it }, hooks = hooks,
             permissions = PermissionRules(listOf(PermissionRule("risky", null, Effect.DENY)), emptyList(), null, null, emptySet()))
             .turn(AgentSession(id = "s"), "go", config) { e -> if (e is TurnEvent.ToolCallFinished) finished += e.name }
         driver.got[0].result shouldBe "x".repeat(60_000)
@@ -170,5 +175,7 @@ class AgentLoopToolCallScopeTest : FunSpec({
         risky.executed shouldBe 0
         (driver.registry === registry) shouldBe true
         finished shouldBe listOf("reader", "risky", "driver")
+        audit.single { it.tool == "reader" }.outcome shouldBe "ok"
+        hooked shouldBe listOf("driver", "reader", "risky")
     }
 })

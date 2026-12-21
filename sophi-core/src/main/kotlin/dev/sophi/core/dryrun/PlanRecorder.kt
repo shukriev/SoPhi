@@ -53,5 +53,7 @@ class PlanRecorder(val mode: PlanFirst, val trustReadOnlyHints: Boolean = true) 
     }
 
     fun toPlan(task: String, sessionId: String, actor: String = LOCAL_ACTOR, tenant: String? = null): ChangePlan =
-        ChangePlan(planId, System.currentTimeMillis(), task, sessionId, actor, tenant, reads, steps, runbook = runbook, notes = synchronized(lock) { _notes.toList() })
+        synchronized(lock) {
+        ChangePlan(planId, System.currentTimeMillis(), task, sessionId, actor, tenant, _reads.toList(), _steps.toList(), runbook = _runbook, notes = _notes.toList())
+    }
 }

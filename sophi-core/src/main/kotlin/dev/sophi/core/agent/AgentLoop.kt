@@ -579,6 +579,7 @@ class AgentLoop(
                         "Error: Tool '${call.name}' vetoed by a hook: ${vetoes[call.id]}"
                     } else if (call.id in refused) {
                         failed = true
+                        currentCoroutineContext()[DenialLimit]?.denied(call.name, call.argumentsJson, "runbook plan")
                         "Error: this turn's plan is runbook ${recorder!!.runbook}; changes can't be added to it"
                     } else if (!allowed) {
                         failed = true
@@ -634,7 +635,7 @@ class AgentLoop(
                     // A held result is never kept for result_read. result_read's page already fits: cutting it again would hide
                     // its end, and an outside result's page comes back already fenced. Outside text otherwise reaches the model fenced;
                     // an error written here (a refused address) isn't outside text, and stays readable as an error (WorkingSet).
-                    val outside = tool?.outsideText == true && !(isToolError(result) && tool.reach(call.argumentsJson) == Reach.LOCAL)
+                    val outside = tool?.outsideText == true && allowed && !(isToolError(result) && tool.reach(call.argumentsJson) == Reach.LOCAL)
                     val (shown, resultId) = when {
                         held != null -> held to null
                         call.name == RESULT_READ_NAME -> text to null
@@ -818,21 +819,18 @@ class AgentLoop(
                 )
             ))
             // A tool that drives other tools (code_mode) runs each of them through this same pipeline, one call at a time.
+            // No checkpoint of its own: the round took one before the driving call. Its moves and bash commands
+            // still reach the round's undo record through the parent RoundChanges.
+            suspend fun inner(name: String, args: String, ev: suspend (TurnEvent) -> Unit): ToolCallOutcome {
+                val (one, veto) = applyBeforeToolHooks(hooks, session.id, listOf(ToolCall("inner-" + java.util.UUID.randomUUID().toString().take(8), name, args)))
+                return executeCalls(session, userInput, one, veto, ev, window, takeCheckpoint = false) {}.single()
+            }
             val callRaw: suspend (String, String) -> DirectCallResult = { name, args ->
-                val inner = listOf(ToolCall("inner-" + java.util.UUID.randomUUID().toString().take(8), name, args))
-                val (one, veto) = applyBeforeToolHooks(hooks, session.id, inner)
                 var raw = ""
-                val outcome = executeCalls(session, userInput, one, veto, { if (it is TurnEvent.ToolCallFinished) raw = it.result; onEvent(it) },
-                    window, takeCheckpoint = false) {}.single()
+                val outcome = inner(name, args) { if (it is TurnEvent.ToolCallFinished) raw = it.result; onEvent(it) }
                 DirectCallResult(raw, outcome.denied)
             }
-            val callScope = ToolCallScope(registry, callRaw) { name, args ->
-                val inner = listOf(ToolCall("inner-" + java.util.UUID.randomUUID().toString().take(8), name, args))
-                val (one, veto) = applyBeforeToolHooks(hooks, session.id, inner)
-                // No checkpoint of its own: the round took one before the driving call. Its moves and bash commands
-                // still reach the round's undo record through the parent RoundChanges.
-                executeCalls(session, userInput, one, veto, onEvent, window, takeCheckpoint = false) {}.single().message.content
-            }
+            val callScope = ToolCallScope(registry, callRaw) { name, args -> inner(name, args, onEvent).message.content }
             val toolOutcomes = withContext(callScope) {
                 executeCalls(session, userInput, calls, vetoes, onEvent, window, takeCheckpoint = true) { undo ->
                     pendingRounds[roundIndex] = pendingRounds[roundIndex].let { it.copy(metadata = it.metadata + undo) }

@@ -56,6 +56,7 @@ class AgentLoopPlanModeTest : FunSpec({
         override val name: String,
         private val risk: RiskLevel = RiskLevel.DESTRUCTIVE,
         private val where: Reach = Reach.OUTSIDE_CHANGE,
+        override val outsideText: Boolean = false,
         private val run: suspend (String) -> String = { "ok" },
     ) : Tool {
         var executed = 0
@@ -115,6 +116,18 @@ class AgentLoopPlanModeTest : FunSpec({
         recorder.steps.size shouldBe 1
         toolMessages(1).single().content shouldBe "Error: this turn's plan is runbook offboard@3; changes can't be added to it"
         audit.single().let { it.outcome shouldBe "denied"; it.rule shouldBe "runbook" }
+    }
+
+    test("a refusal written by the loop is never fenced as outside data, and counts as a denial") {
+        val change = FakeTool("okta__deactivate_user", outsideText = true)
+        val (provider, sm) = scripted(use(ToolCall("c1", "okta__deactivate_user", "{}")), done)
+        val recorder = PlanRecorder(PlanFirst.OUTSIDE).also {
+            it.recordRunbook("offboard@3", listOf(PlanStep(1, "okta__x", "{}", RiskLevel.DESTRUCTIVE, false)), emptyList())
+        }
+        val limit = dev.sophi.core.tools.DenialLimit(kotlinx.coroutines.Job())
+        withContext(recorder + limit) { loop(provider, sm, change).turn(AgentSession(id = "s"), "go", config) }
+        toolMessages(1).single().content shouldBe "Error: this turn's plan is runbook offboard@3; changes can't be added to it"
+        limit.reason() shouldContain "okta__deactivate_user"
     }
 
     test("a granted outside change is still recorded") {
