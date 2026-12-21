@@ -322,3 +322,28 @@ The typed-total check did what it was for (s1, s3, s8's sheets). This run's new 
 data (s4, s6, s8): the chart kind accepts inline `data`, so the model sometimes skips the sheet id. Idea for the owner,
 not tried: when the model makes a chart and a sheet with those labels exists, refuse inline `data` and ask for
 `sheet`. Scores across three runs: 5, 5, 5, with a different five each time, so the 9B model's noise is the ceiling.
+
+### Run 4 (after the chart-copy check)
+
+**Result: still misses (6/10 accepted), best so far.** The rubric was not loosened.
+
+- Same model, engine, server args and flags; commit 2766374d (jar built from it). Run label 6. Date: 2026-12-21.
+- What changed: when the model makes a chart whose inline data a saved sheet already holds, it is refused with the
+  exact `{"sheet","x","series"}` to use.
+
+| case | valid | retries | accepted | note |
+|---|---|---|---|---|
+| art-s1 | yes | 0 | no | Total is `=SUM(B2:B5)`, leaving out fun (B6): 1930, not 2130. |
+| art-s2 | yes | 0 | yes | Laptops as columns, price/weight/battery as rows; weight and battery kept as text. |
+| art-s3 | yes | 1 | yes | Running total `=B2`, `=B2+B3`, … right values. |
+| art-s4 | yes | 1 | yes | Bar chart reads the sheet (run 3's miss). |
+| art-s5 | yes | 1 | yes | Pie chart reads the sheet. |
+| art-s6 | no | 4 | no | Told 3 times to read its sheet, the model made five more sheets (mostly empty) and never the chart. |
+| art-s7 | yes | 0 | no | Difference is `=E2-D2`, but the sheet has only columns A–D. |
+| art-s8 | yes | 0 | yes | Profit `=B2-C2`; bar chart of revenue and costs reads the sheet (runs 2 and 3's misses). |
+| art-s9 | yes | 1 | no | Line totals right, but no grand total. |
+| art-s10 | yes | 1 | yes | Line chart reads the sheet. |
+
+The chart check fixed the charts (s4, s8) but confused the model once (s6). What is left is arithmetic the 9B model
+sets up wrong (s1's range, s7's columns, s9's missing total). Runs: 5, 5, 5, 6. A check that a formula only points
+at cells that exist (s7) would be cheap; the rest needs a larger model.
