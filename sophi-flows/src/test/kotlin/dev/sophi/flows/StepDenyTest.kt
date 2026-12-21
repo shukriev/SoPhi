@@ -7,11 +7,10 @@ import dev.sophi.artifacts.Kind
 import dev.sophi.artifacts.kinds.Checked
 import dev.sophi.artifacts.kinds.Flow
 import dev.sophi.artifacts.kinds.Kinds
-import dev.sophi.core.permissions.PermissionSubject
-import dev.sophi.core.permissions.splitBashCommand
 import dev.sophi.core.tools.ConfirmationPolicy
 import dev.sophi.core.tools.Tool
 import dev.sophi.sdk.RuntimeBuilder
+import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.collections.shouldBeEmpty
@@ -45,7 +44,8 @@ class StepDenyTest : FunSpec({
             override val description = "runs a command"
             override val parametersJson = """{"type":"object","properties":{"command":{"type":"string"}}}"""
             private fun command(a: String) = Json.parseToJsonElement(a).jsonObject["command"]!!.jsonPrimitive.content
-            override fun permissionSubjects(argumentsJson: String) = splitBashCommand(command(argumentsJson))?.map { PermissionSubject(it.text) }
+            private val real = dev.sophi.core.tools.BashTool(tempdir().toPath())
+            override fun permissionSubjects(argumentsJson: String) = real.permissionSubjects(argumentsJson)
             override suspend fun execute(argumentsJson: String): String = "ran".also { ran += command(argumentsJson) }
         }
         val runtime = RuntimeBuilder().apply {
@@ -90,5 +90,32 @@ class StepDenyTest : FunSpec({
         val r = Rig("git push -u origin sophi/issue-12", "gh pr create --repo octo/hello --draft --head sophi/issue-12")
         r.agent(flow, step("push"), triggered = true).getOrThrow() shouldBe "done"
         r.ran shouldContainExactly listOf("git push -u origin sophi/issue-12", "gh pr create --repo octo/hello --draft --head sophi/issue-12")
+    }
+
+    test("wrapped, path-qualified and aliased pushes and token grabs are refused too") {
+        val sneaky = listOf("/usr/bin/git push -u origin sophi/issue-12", "git.exe push", "command git push", "env git push",
+            "nice git push", "git --no-pager push", "git --git-dir=.git push", "git config alias.p push", "git -c alias.p=push p",
+            "gh auth token", "git credential fill", "curl -X POST https://api.github.com/repos/octo/hello/pulls")
+        for (id in listOf("pick", "plan", "work", "test")) for (c in sneaky) {
+            val r = Rig(c, "git status")
+            r.agent(flow, step(id), triggered = false)
+            withClue("$id: $c") { r.ran shouldContainExactly listOf("git status") }
+        }
+    }
+
+    test("MCP and browser tools are refused in the steps before your Yes") {
+        for (id in listOf("pick", "plan", "work", "test")) {
+            val rules = dev.sophi.core.permissions.PermissionRules.EMPTY.tightened(
+                step(id).deny.orEmpty().map { dev.sophi.core.permissions.PermissionRule(it.tool, it.pattern, dev.sophi.core.permissions.Effect.DENY) })
+            for (tool in listOf("github__create_or_update_file", "github__create_branch", "github__merge_pull_request", "browser_click"))
+                rules.decide(tool, emptyList()) shouldBe dev.sophi.core.permissions.Effect.DENY
+        }
+    }
+
+    test("a heredoc commit is refused with a reason saying how to write it") {
+        val r = Rig("git commit -F - <<'EOF'\nFixes #12\nEOF")
+        r.agent(flow, step("work"), triggered = false)
+        r.ran.shouldBeEmpty()
+        r.requests.last().toString() shouldContain "put long text in a file first"
     }
 })
