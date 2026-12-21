@@ -6,6 +6,7 @@ import kotlinx.serialization.json.Json
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption
 import java.time.Instant
 import java.time.OffsetDateTime
 import java.time.ZoneId
@@ -33,10 +34,10 @@ data class Report(
 
 fun defaultReportsDir(): Path = Path.of(System.getProperty("user.home"), ".sophi", "reports")
 
-/** The body without its last `## Sources` section (the store renders that one itself from the structured sources). */
+/** The body cut at its first `## Sources` line, and everything after it (the store renders that section itself from the structured sources). */
 fun withoutSourcesSection(body: String): String {
     val lines = body.lines()
-    val at = lines.indexOfLast { it.trim() == "## Sources" }
+    val at = lines.indexOfFirst { it.trim() == "## Sources" }
     return (if (at < 0) body else lines.take(at).joinToString("\n")).trim()
 }
 
@@ -50,6 +51,7 @@ class ReportStore(val dir: Path, private val zone: ZoneId = ZoneId.systemDefault
         title: String, kind: String, body: String, sources: List<ReportSource>, sessionId: String?, model: String?,
         taskId: String? = null, verified: Boolean = true, nowMs: Long = System.currentTimeMillis(),
     ): Report {
+        require(kind.matches(Regex("[a-z]+"))) { "report kind must be lowercase letters only, got: $kind" }
         val clean = withoutSourcesSection(body)
         val text = buildString {
             appendLine("---")
@@ -87,7 +89,16 @@ class ReportStore(val dir: Path, private val zone: ZoneId = ZoneId.systemDefault
                 i++
                 continue
             }
-            Files.writeString(path, text)
+            // Content goes in via a dot-prefixed temp file and an atomic move, so a reader never sees a half-written report.
+            val tmp = Files.createTempFile(dir, ".$id", ".tmp")
+            try {
+                Files.writeString(tmp, text)
+                Files.move(tmp, path, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+            } catch (e: Exception) {
+                Files.deleteIfExists(tmp)
+                Files.deleteIfExists(path)
+                throw e
+            }
             return Report(id, title, kind, nowMs, sessionId, model, taskId, verified, sources, clean, path)
         }
     }
@@ -104,11 +115,12 @@ class ReportStore(val dir: Path, private val zone: ZoneId = ZoneId.systemDefault
         if (!dir.exists()) return emptyList()
         return dir.listDirectoryEntries("*.md")
             .mapNotNull { f -> runCatching { parse(f.name.removeSuffix(".md"), f) }.getOrNull() }
-            .sortedByDescending { it.createdAtMs }
+            .sortedWith(compareByDescending<Report> { it.createdAtMs }.thenByDescending { it.id })
     }
 
     fun search(query: String, limit: Int): List<Report> {
         val terms = query.lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }.distinct()
+        if (terms.isEmpty()) return emptyList()
         return list().filter { r ->
             val hay = (r.title + " " + r.body + " " + r.sources.joinToString(" ") { it.ref }).lowercase()
             terms.all { it in hay }

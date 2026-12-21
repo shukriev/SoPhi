@@ -2,6 +2,7 @@ package dev.sophi.core.reports
 
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.matchers.comparables.shouldBeLessThanOrEqualTo
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
@@ -88,5 +89,38 @@ class ReportStoreTest : FunSpec({
     test("a session ref with no title renders without a colon") {
         val r = store().save("T", "research", "x", listOf(ReportSource(1, "session:a71b02c4")), null, null, nowMs = now)
         Files.readString(r.path) shouldContain "1. Session a71b02c4\n"
+    }
+    test("withoutSourcesSection: none, one, and two headings (cut at the first)") {
+        withoutSourcesSection("  plain body \n") shouldBe "plain body"
+        withoutSourcesSection("A [1].\n\n## Sources\n1. x") shouldBe "A [1]."
+        withoutSourcesSection("A\n## Sources\n1. x\nB\n## Sources\n2. y") shouldBe "A"
+    }
+    test("two titles with the slug 'report' collide to report-2") {
+        val s = store()
+        val ids = listOf("Один", "Два").map { s.save(it, "research", "b", emptyList(), null, null, nowMs = now).id }
+        ids.map { it.drop(11) } shouldBe listOf("report", "report-2")
+    }
+    test("list on a missing dir is empty, and a blank query finds nothing") {
+        val s = ReportStore(tempdir().toPath().resolve("absent"), zone)
+        s.list() shouldBe emptyList()
+        val t = store()
+        t.save("T", "research", "b", emptyList(), null, null, nowMs = now)
+        t.search("   ", 10) shouldBe emptyList()
+    }
+    test("equal timestamps list by id descending") {
+        val s = store()
+        s.save("A", "research", "b", emptyList(), null, null, nowMs = now)
+        s.save("B", "research", "b", emptyList(), null, null, nowMs = now)
+        s.list().map { it.title } shouldBe listOf("B", "A")
+    }
+    test("a kind that is not [a-z]+ is refused and leaves no file") {
+        val s = store()
+        shouldThrow<IllegalArgumentException> { s.save("T", "re search\nx", "b", emptyList(), null, null, nowMs = now) }
+        s.dir.toFile().list()?.toList().orEmpty() shouldBe emptyList()
+    }
+    test("a save leaves only the report file, no temp file") {
+        val s = store()
+        s.save("T", "research", "b", emptyList(), null, null, nowMs = now)
+        s.dir.toFile().list()!!.toList().map { it.substringAfterLast('.') } shouldBe listOf("md")
     }
 })
