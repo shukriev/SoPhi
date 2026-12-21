@@ -98,7 +98,7 @@ Placeholders: `{{name}}` is an input, `{{r1.path}}` reads a lookup's result, `{{
 
 Save from a pending plan with `SophiRuntime.saveRunbook(planId, name, params)`, where `params` maps an input name to the value it had in that plan; Sophi finds that value in the plan's arguments and replaces it. Run with `prepareRunbook(name, params)`, which returns the pending plan (`plan.runbook` is `offboard@3`). Every save writes a new version to `~/.sophi/runbooks/.versions`, and a hand edit of the file is recorded as its own version the next time it is used, so `offboard@N` always names what ran. `removeRunbook` deletes the file and keeps the versions.
 
-Lookups and steps go through the same checks as any call: permission rules (a rule on a lookup's bound value stops the run), hooks, audit (`runbook.run`, then `plan.create`) and confirmation. Runbooks exist only with `planFirst(...)`; `RuntimeBuilder.runbooks(dir)` moves the directory.
+Lookups go through the same checks as any call: permission rules (a rule on a lookup's bound value stops the run), hooks, audit (`runbook.run`, then `plan.create`) and confirmation. Steps don't: approving the plan is their check, and replay re-checks only the `deny` rules on each step's filled arguments (no hooks, no confirmation). Runbooks exist only with `planFirst(...)`; `RuntimeBuilder.runbooks(dir)` moves the directory.
 
 ### Large MCP servers (deferred tools)
 

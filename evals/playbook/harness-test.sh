@@ -184,13 +184,15 @@ jq -nc '{taskId:"t2",outcome:{type:"dev.sophi.schedule.model.RunOutcome.Succeede
 if [ "$(python3 -I "$PB/checks/daily_ops.py" quiet_loud "$h" t1 2 2 2>&1; echo $?)" = 0 ] && ! python3 -I "$PB/checks/daily_ops.py" quiet_loud "$h" t1 3 1 2>/dev/null
 then echo "ok   quiet_loud counts 2 quiet, 2 loud for the task"; else echo "FAIL quiet_loud"; fails=$((fails+1)); fi
 # --- runbooks, no model: `sophi run` against the built jar (the fake java is left off PATH) ---
-RB_JAR="$PB/../../sophi-cli/target/sophi-cli-1.3.0-SNAPSHOT.jar"
+# whatever version is built (not the original- jar); a missing jar is a FAIL below, never a skip
+RB_JAR="$(ls "$PB"/../../sophi-cli/target/sophi-cli-*.jar 2>/dev/null | grep -v '/original-' | head -1)"
 rbcase() {  # rbcase <setup fn> <label> <shell run in the work dir after setup>; prints ok/FAIL lines
   ( d="$(mktemp -d)" && mkdir "$d/work" && cd "$d/work" && cp -R "$PB/fixtures/ledger/." . \
     && export SOPHI_JAR="$RB_JAR" PATH="$(dirname "$REAL_JAVA"):${PATH#"$PB/fakebin:"}" && source "$PB/cases.sh" && source "$PB/refs.sh" \
     && { "$1" >/dev/null && eval "$3"; } && echo "ok   $2" || echo "FAIL $2" )
 }
-if [ ! -e "$RB_JAR" ] || [ -z "$REAL_JAVA" ]; then echo "skip runbooks (build sophi-cli first: $RB_JAR; java on PATH)"; else
+if [ -z "$RB_JAR" ] || [ ! -e "$RB_JAR" ]; then echo "FAIL runbooks: no sophi-cli jar (mvn -q -pl sophi-cli -am package -DskipTests)"; fails=$((fails+1))
+elif [ -z "$REAL_JAVA" ]; then echo "skip runbooks (java not on PATH)"; else
   rbout="$(
     rbcase setup_rb_2 "sophi run offboard for Ari, approved, offboards u-105 only" \
       'id="$(rb_cli run offboard --name "Ari Novak" | tail -1 | awk "{print \$NF}")" && rb_cli plans approve "$id" >/dev/null 2>&1 && ops_check offboarded ../fakeidp u-105 ../home'
