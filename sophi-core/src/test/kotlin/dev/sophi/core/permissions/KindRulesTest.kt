@@ -94,4 +94,10 @@ class KindRulesTest : FunSpec({
         r.why(DENY, "fetch_url", net, unattended = true) shouldBe "network deny (unattended)"
         r.why(DENY, "bash", setOf(PROCESS), unattended = true) shouldBe null
     }
+
+    test("why gives the reason of the rule that matched the call's subject") {
+        val r = PermissionRules.EMPTY.tightened(listOf(PermissionRule("bash", "git push*", DENY, reason = "step \"Fix\" may not run this"), PermissionRule("bash", "rm *", DENY)))
+        r.why(DENY, "bash", setOf(PROCESS), false, s("cd x", "git push")) shouldBe "step \"Fix\" may not run this"
+        r.why(DENY, "bash", setOf(PROCESS), false, s("rm -rf x")) shouldBe null
+    }
 })

@@ -28,6 +28,7 @@ enum class Effect {
 /**
  * [tool] is a glob over tool names; a null [pattern] matches every call of the tool. A [kind] rule matches only calls
  * that have that kind ([Tool.effects][dev.sophi.core.tools.Tool.effects]); an [unattended] rule only runs nobody watches.
+ * [reason] is told to the model when the rule refuses a call (a flow step's deny list sets it).
  */
 @Serializable
 data class PermissionRule(
@@ -36,6 +37,7 @@ data class PermissionRule(
     val effect: Effect,
     val kind: EffectKind? = null,
     val unattended: Boolean = false,
+    val reason: String? = null,
 )
 
 /** What a call touches, for matching: a bash part, a path, a URL. [allowable] = false: no allow rule may match it (R4). */
@@ -130,10 +132,17 @@ class PermissionRules(
         }
     }
 
-    /** The kind rule behind an [effect] for this call, e.g. "network deny (unattended)", for a run's report; null = none. */
-    fun why(effect: Effect, toolName: String, effects: Set<EffectKind>, unattended: Boolean): String? =
+    /**
+     * The kind rule behind an [effect] for this call, e.g. "network deny (unattended)", for a run's report; else the
+     * [PermissionRule.reason] of a rule with that effect matching one of [subjects]; null = none.
+     */
+    fun why(effect: Effect, toolName: String, effects: Set<EffectKind>, unattended: Boolean, subjects: List<PermissionSubject>? = null): String? =
         active.firstOrNull { it.kind != null && it.effect == effect && applies(it, toolName, effects, unattended) }
             ?.let { "${it.kind!!.name.lowercase()} ${it.effect.name.lowercase()}${if (it.unattended) " (unattended)" else ""}" }
+            ?: active.firstOrNull { r ->
+                r.reason != null && r.effect == effect && applies(r, toolName, effects, unattended) &&
+                    (r.pattern == null || subjects.orEmpty().any { globMatches(r.pattern, it.text) })
+            }?.reason
 
     /** Trusts every project allow rule now in the file; persists the trust file. */
     @Synchronized
