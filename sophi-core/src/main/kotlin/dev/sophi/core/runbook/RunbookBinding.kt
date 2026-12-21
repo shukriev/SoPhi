@@ -20,8 +20,20 @@ fun inputMatches(input: String, value: String): Boolean {
 /** Fills {{p}} and {{rN.path}} in [args]; leaves {{sN…}} as text. [reads] = read id → raw result text. */
 fun bindArgs(args: JsonObject, params: Map<String, String>, reads: Map<String, String>): JsonObject =
     fill(args) { expr ->
-        eval(expr, params, 'r') { root -> reads[root] ?: throw BindingFailure("no result for $root") }
+        if (ROOT.matchEntire(expr)?.groupValues?.get(1)?.get(0) == 's') keepForReplay(expr, params)
+        else eval(expr, params, 'r') { root -> reads[root] ?: throw BindingFailure("no result for $root") }
+            // ponytail: applied to every step, lookups included (can't tell them from changes here)
+            ?.also { if ("{{" in it.toString()) throw BindingFailure("$expr contains {{ … }}, which a runbook would read as a placeholder") }
     } as JsonObject
+
+/** A {{sN…}} left for replay: each [field=p] becomes the literal [field="<value>"], so the approved plan carries the value. */
+private fun keepForReplay(expr: String, params: Map<String, String>): JsonElement =
+    JsonPrimitive("{{" + FILTER.replace(expr) { m ->
+        val v = params[m.groupValues[2]] ?: throw BindingFailure("no value for input ${m.groupValues[2]}")
+        if ("{{" in v) throw BindingFailure("${m.groupValues[2]} contains {{ … }}, which a runbook would read as a placeholder")
+        // braces escaped so the value can't end the placeholder at replay
+        "[${m.groupValues[1]}=" + JsonPrimitive(v).toString().replace("{", "\\u007b").replace("}", "\\u007d") + "]"
+    } + "}}")
 
 /** Replay: fills {{sN.path}} from step N's result (JSON). [results] = step n → result text of steps that ran ok. */
 fun fillStepRefs(argsJson: String, results: Map<Int, String>): String {
@@ -41,7 +53,8 @@ fun fillStepRefs(argsJson: String, results: Map<Int, String>): String {
 private val PLACEHOLDER = Regex("""\{\{\s*([^{}]+?)\s*\}\}""")
 private val ROOT = Regex("""^([rs]\d+)((?:[.\[].*)?)$""")
 private val INPUT = Regex("""^[A-Za-z_][A-Za-z0-9_-]*$""")
-private val SEGMENT = Regex("""\.([A-Za-z0-9_-]+)|\[(\d+)]|\[([A-Za-z0-9_-]+)=([A-Za-z_][A-Za-z0-9_-]*)]""")
+private val FILTER = Regex("""\[([A-Za-z0-9_-]+)=([A-Za-z_][A-Za-z0-9_-]*)]""")
+private val SEGMENT = Regex("""\.([A-Za-z0-9_-]+)|\[(\d+)]|\[([A-Za-z0-9_-]+)=([A-Za-z_][A-Za-z0-9_-]*)]|\[([A-Za-z0-9_-]+)=("(?:[^"\\]|\\.)*")]""")
 
 private val PATH = Regex("(?:${SEGMENT.pattern})*")
 
@@ -81,12 +94,14 @@ private fun eval(expr: String, params: Map<String, String>, kind: Char, source: 
     while (pos < rest.length) {
         val s = SEGMENT.matchAt(rest, pos)!!
         pos = s.range.last + 1
-        val (key, idx, field, param) = s.destructured
+        val (key, idx, pfield, param, lfield, lit) = s.destructured
+        val field = pfield.ifEmpty { lfield }
         cur = when {
             key.isNotEmpty() -> (cur as? JsonObject)?.get(key) ?: throw BindingFailure("$root has no $key")
             idx.isNotEmpty() -> (cur as? JsonArray)?.getOrNull(idx.toIntOrNull() ?: -1) ?: throw BindingFailure("$root has no [$idx]")
             else -> {
-                val want = params[param] ?: throw BindingFailure("no value for input $param")
+                val want = if (lfield.isNotEmpty()) (Json.parseToJsonElement(lit) as JsonPrimitive).content
+                    else params[param] ?: throw BindingFailure("no value for input $param")
                 val hits = (cur as? JsonArray ?: throw BindingFailure("$root is not a list")).filter { el ->
                     ((el as? JsonObject)?.get(field) as? JsonPrimitive)?.let { inputMatches(want, it.content) } == true
                 }

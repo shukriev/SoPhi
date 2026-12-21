@@ -43,13 +43,30 @@ class RunbookBindingTest : FunSpec({
         listOf("{{r1[0].nope}}", "{{r1[9].id}}").forEach { p -> shouldThrow<BindingFailure> { bind(args("x" to p)) } }
         shouldThrow<BindingFailure> { bind(args("x" to "{{r1.id}}"), reads = mapOf("r1" to "not json")) }
     }
-    test("an input with quotes, braces and placeholder syntax is inserted once, escaped") {
-        val evil = "a\"b}{{r1[0].id}}"
-        bind(args("name" to "{{user}}", "note" to "hi {{user}}"), mapOf("user" to evil)).let {
+    test("an input with quotes and braces is inserted once, escaped") {
+        val v = "a\"b}"
+        bind(args("name" to "{{user}}", "note" to "hi {{user}}"), mapOf("user" to v)).let {
             it.keys shouldBe setOf("name", "note")
-            it["name"] shouldBe JsonPrimitive(evil)
-            it["note"] shouldBe JsonPrimitive("hi $evil")
+            it["name"] shouldBe JsonPrimitive(v)
+            it["note"] shouldBe JsonPrimitive("hi $v")
         }
+    }
+    test("a value with placeholder syntax stops the run") {
+        shouldThrow<BindingFailure> { bind(args("name" to "{{user}}"), mapOf("user" to "{{r1.id}}")) }
+            .message shouldContain "contains {{"
+        shouldThrow<BindingFailure> { bind(args("x" to "{{r1[0].id}}"), reads = mapOf("r1" to """[{"id":"{{s1.id}}"}]""")) }
+    }
+    test("a filter in an sN ref is pinned to the input's value and filled at replay") {
+        val bound = bind(args("id" to "{{s1.users[email=user].id}}"), mapOf("user" to "Sam@Acme.com"))
+        bound["id"] shouldBe JsonPrimitive("{{s1.users[email=\"Sam@Acme.com\"].id}}")
+        fillStepRefs(bound.toString(), mapOf(1 to """{"users":[{"email":"sam@acme.com","id":"u-9"},{"email":"x@y.z","id":"u-1"}]}""")) shouldBe
+            """{"id":"u-9"}"""
+        shouldThrow<BindingFailure> { bind(args("id" to "{{s1.users[email=nope].id}}")) }.message shouldContain "nope"
+    }
+    test("a pinned filter value with a quote, bracket and brace survives replay") {
+        val v = "a\"]b}"
+        val bound = bind(args("id" to "{{s1[name=q].id}}"), mapOf("q" to v))
+        fillStepRefs(bound.toString(), mapOf(1 to """[{"name":"a\"]b}","id":"hit"}]""")) shouldBe """{"id":"hit"}"""
     }
     test("an unreadable placeholder fails") {
         shouldThrow<BindingFailure> { bind(args("x" to "{{r1.a.b c}}")) }.message shouldContain "can't read placeholder"
