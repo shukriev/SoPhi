@@ -22,7 +22,6 @@ import kotlin.io.path.deleteIfExists
 import kotlin.io.path.exists
 import kotlin.io.path.getLastModifiedTime
 import kotlin.io.path.listDirectoryEntries
-import kotlin.io.path.readText
 
 @Serializable
 data class RunbookParam(val description: String = "", val default: String? = null, val pattern: String? = null)
@@ -81,10 +80,10 @@ class RunbookStore(val dir: Path) {
     fun get(name: String): Runbook? {
         val file = file(name)
         if (!file.exists()) return null
-        return parse(name, file.readText())
+        return parse(name, file)
     }
 
-    fun text(name: String): String? = file(name).let { if (it.exists()) it.readText() else null }
+    fun text(name: String): String? = file(name).let { if (it.exists()) Files.readString(it) else null }
 
     /** Returns the text written. */
     fun save(runbook: Runbook): String {
@@ -93,13 +92,18 @@ class RunbookStore(val dir: Path) {
         return text
     }
 
-    /** Raw text, for `versions revert`. */
+    /** Raw text, for `versions revert`; refused unless [get] would accept it. */
     fun writeText(name: String, text: String) {
         val target = file(name)
+        parse(name, text)
         Files.createDirectories(dir)
         val tmp = Files.createTempFile(dir, name, ".tmp")
-        Files.writeString(tmp, text)
-        Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+        try {
+            Files.writeString(tmp, text)
+            Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+        } finally {
+            tmp.deleteIfExists()
+        }
     }
 
     fun remove(name: String): Boolean = file(name).deleteIfExists()
@@ -109,8 +113,13 @@ class RunbookStore(val dir: Path) {
         return dir.resolve("$name.yaml")
     }
 
-    private fun parse(name: String, text: String): Runbook {
+    private fun parse(name: String, file: Path): Runbook = parse(name) { Files.readString(file) } // strict UTF-8
+
+    private fun parse(name: String, text: String): Runbook = parse(name) { text }
+
+    private fun parse(name: String, read: () -> String): Runbook {
         val rb = try {
+            val text = read()
             val root = Load(LoadSettings.builder().build()).loadOne(text) ?: error("the file is empty")
             rbJson.decodeFromJsonElement(Runbook.serializer(), toJson(root))
         } catch (e: Exception) {
@@ -131,7 +140,7 @@ private fun toJson(v: Any?): JsonElement = when (v) {
     is List<*> -> JsonArray(v.map(::toJson))
     is Boolean -> JsonPrimitive(v)
     is Number -> JsonPrimitive(v)
-    else -> JsonPrimitive(v.toString())
+    else -> JsonPrimitive(v.toString()) // unexpected nodes and non-string keys are stringified
 }
 
 private fun fromJson(e: JsonElement): Any? = when (e) {

@@ -10,6 +10,9 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlin.io.path.exists
+import kotlin.io.path.listDirectoryEntries
+import kotlin.io.path.readText
+import kotlin.io.path.writeBytes
 import kotlin.io.path.writeText
 
 class RunbookStoreTest : FunSpec({
@@ -57,14 +60,20 @@ class RunbookStoreTest : FunSpec({
         shouldThrow<IllegalArgumentException> { RunbookStore(dir).get("t") }.message shouldContain "t.yaml"
     }
     test("names that are paths or not [a-z0-9-]+ are refused") {
-        listOf("../plans/x", "Offboard", "a/b", "").forEach { n ->
-            shouldThrow<IllegalArgumentException> { RunbookStore(tempdir().toPath()).get(n) }
+        val outer = tempdir().toPath(); val dir = outer.resolve("rb")
+        val victim = outer.resolve("x.yaml"); victim.writeText("name: x\nsteps: []\n")
+        listOf("../x", "../plans/x", "Offboard", "a/b", "").forEach { n ->
+            shouldThrow<IllegalArgumentException> { RunbookStore(dir).get(n) }
+            shouldThrow<IllegalArgumentException> { RunbookStore(dir).remove(n) }
+            shouldThrow<IllegalArgumentException> { RunbookStore(dir).writeText(n, "name: x\nsteps: []\n") }
         }
+        victim.readText() shouldBe "name: x\nsteps: []\n"
     }
     test("remove deletes the file only") {
         val dir = tempdir().toPath(); val s = RunbookStore(dir)
-        s.save(Runbook("x", steps = emptyList()))
+        s.save(Runbook("x", steps = emptyList())); s.save(Runbook("other", steps = emptyList()))
         s.remove("x") shouldBe true
+        s.get("other")!!.name shouldBe "other"
         s.get("x") shouldBe null
         s.remove("x") shouldBe false
         dir.exists() shouldBe true
@@ -74,5 +83,23 @@ class RunbookStoreTest : FunSpec({
         s.text("nope") shouldBe null
         s.writeText("y", "name: y\nsteps: []\n")
         s.get("y")!!.name shouldBe "y"
+    }
+    test("a file whose name differs from its file name is refused and skipped by list") {
+        val dir = tempdir().toPath(); dir.resolve("a.yaml").writeText("name: b\nsteps: []\n")
+        shouldThrow<IllegalArgumentException> { RunbookStore(dir).get("a") }.message shouldContain "a.yaml"
+        RunbookStore(dir).list() shouldBe emptyList()
+    }
+    test("a non-UTF-8 file names itself") {
+        val dir = tempdir().toPath()
+        dir.resolve("u.yaml").writeBytes("name: u\nsteps: []\ndescription: ".toByteArray() + byteArrayOf(0xff.toByte(), 0xfe.toByte()))
+        shouldThrow<IllegalArgumentException> { RunbookStore(dir).get("u") }.message shouldContain "u.yaml"
+    }
+    test("writeText refuses text that get would reject, and leaves the old file and no temp") {
+        val dir = tempdir().toPath(); val s = RunbookStore(dir)
+        s.writeText("y", "name: y\nsteps: []\n")
+        shouldThrow<IllegalArgumentException> { s.writeText("y", "name: y\nsteps: [\n") }.message shouldContain "y.yaml"
+        shouldThrow<IllegalArgumentException> { s.writeText("y", "name: z\nsteps: []\n") }
+        s.text("y") shouldBe "name: y\nsteps: []\n"
+        dir.listDirectoryEntries().map { it.fileName.toString() } shouldBe listOf("y.yaml")
     }
 })
