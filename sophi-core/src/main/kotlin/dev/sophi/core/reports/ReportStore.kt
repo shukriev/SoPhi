@@ -126,6 +126,19 @@ class ReportStore(val dir: Path, private val zone: ZoneId = ZoneId.systemDefault
             .sortedWith(compareByDescending<Report> { it.createdAtMs }.thenByDescending { it.id })
     }
 
+    /**
+     * Reports created at or after [ms], newest first. Files last written before [ms] (less 2s, for coarse file-system
+     * timestamps) are skipped unparsed, so asking for one run's reports stays cheap as the folder grows.
+     */
+    fun since(ms: Long): List<Report> {
+        if (!Files.isDirectory(dir)) return emptyList()
+        return dir.listDirectoryEntries("*.md")
+            .filter { runCatching { Files.getLastModifiedTime(it).toMillis() >= ms - 2_000 }.getOrDefault(false) }
+            .mapNotNull { f -> runCatching { parse(f.name.removeSuffix(".md"), f) }.getOrNull() }
+            .filter { it.createdAtMs >= ms }
+            .sortedWith(compareByDescending<Report> { it.createdAtMs }.thenByDescending { it.id })
+    }
+
     fun search(query: String, limit: Int): List<Report> {
         val terms = query.lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }.distinct()
         if (terms.isEmpty()) return emptyList()

@@ -11,7 +11,13 @@ import dev.sophi.core.agent.plan.StopCondition
 import dev.sophi.core.reports.RESEARCH_INSTRUCTIONS
 import dev.sophi.core.reports.ReportRun
 import dev.sophi.core.reports.ReportStore
+import dev.sophi.core.dryrun.ChangePlan
+import dev.sophi.core.dryrun.PlanFirst
 import dev.sophi.core.session.FileSessionManager
+import dev.sophi.core.session.SessionIdContext
+import dev.sophi.ai.api.ModelUnavailableException
+import dev.sophi.core.tools.Reach
+import dev.sophi.core.tools.RiskLevel
 import dev.sophi.core.tools.Tool
 import dev.sophi.core.tools.ToolRegistry
 import dev.sophi.schedule.model.RunOutcome
@@ -27,6 +33,7 @@ import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldStartWith
+import io.kotest.matchers.string.shouldContain
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -38,7 +45,10 @@ import java.time.ZoneId
 private const val WINDOW = 100_000
 
 class ScheduleEngineReportTest : FunSpec({
-    class Rig(provider: LLMProvider, withStore: Boolean = true, extraTools: List<Tool> = emptyList()) {
+    class Rig(
+        provider: LLMProvider, withStore: Boolean = true, extraTools: List<Tool> = emptyList(),
+        planFirst: PlanFirst = PlanFirst.OFF, savePendingPlan: ((ChangePlan) -> Unit)? = null,
+    ) {
         val home = tempdir().toPath()
         val reports = ReportStore(home.resolve("reports"))
         val tasks = TaskStore(home.resolve("tasks.json"))
@@ -50,7 +60,8 @@ class ScheduleEngineReportTest : FunSpec({
             override val description = "saves a report"
             override val parametersJson = "{}"
             override suspend fun execute(argumentsJson: String): String =
-                reports.save("Found", "schedule", "x", emptyList(), null, null,
+                reports.save("Found", "schedule", "x", emptyList(),
+                    kotlin.coroutines.coroutineContext[SessionIdContext]?.sessionId, null,
                     taskId = kotlin.coroutines.coroutineContext[ReportRun]?.taskId).id
         }
         val engine = ScheduleEngine(
@@ -58,7 +69,7 @@ class ScheduleEngineReportTest : FunSpec({
             fullRegistry = (listOf(saveTool) + extraTools).fold(ToolRegistry()) { r, t -> r.register(t) },
             sessionManager = FileSessionManager(home.resolve("sessions")),
             notifier = Notifier { _, run -> notified.add(run) }, model = "m", contextWindowTokens = WINDOW,
-            reports = reports.takeIf { withStore },
+            reports = reports.takeIf { withStore }, planFirst = planFirst, savePendingPlan = savePendingPlan,
         )
         fun task(
             mode: TaskMode = TaskMode.Recurring, saveReport: Boolean = true, name: String = "advisories",
@@ -213,5 +224,62 @@ class ScheduleEngineReportTest : FunSpec({
         r.outcome shouldBe RunOutcome.Succeeded
         rig.reports.list().shouldBeEmpty()
         r.summary.startsWith("Report saved") shouldBe false
+    }
+
+    test("a report of the same task from another session inside the window is not taken as the run's own") {
+        val rig = Rig(replying("Three advisories overnight."))
+        val task = rig.task()
+        val other = rig.reports.save("Other run", "schedule", "x", emptyList(), "another-session", null, taskId = task.id,
+            nowMs = System.currentTimeMillis() + 60_000) // inside the run's window, and newer than anything the run saves
+        val r = rig.run(task)
+        val own = rig.reports.list().single { it.id != other.id }
+        own.verified shouldBe false
+        own.sessionId shouldBe r.sessionId
+        r.summary.lines().first() shouldBe "Report saved: sophi reports show ${own.id}"
+    }
+
+    test("a failed fallback save leaves the run as it is: same outcome, reply as summary, no line") {
+        val rig = Rig(replying("Three advisories overnight."))
+        // a plain file where the reports directory should be: the save fails
+        java.nio.file.Files.writeString(rig.reports.dir, "not a directory")
+        val r = rig.run(rig.task())
+        r.outcome shouldBe RunOutcome.Succeeded
+        r.summary shouldBe "Three advisories overnight."
+    }
+
+    test("the report line comes before the plan-waiting line") {
+        val deactivate = object : Tool {
+            override val name = "okta__deactivate_user"
+            override val description = "fake"
+            override val parametersJson = "{}"
+            override fun riskLevel(argumentsJson: String) = RiskLevel.DESTRUCTIVE
+            override fun reach(argumentsJson: String) = Reach.OUTSIDE_CHANGE
+            override suspend fun execute(argumentsJson: String) = "done"
+        }
+        val provider = mockk<LLMProvider>()
+        every { provider.stream(any()) } returnsMany listOf(
+            flowOf(StreamEvent.ToolCallsReady(listOf(ToolCall("c1", "okta__deactivate_user", "{}")))),
+            flowOf(StreamEvent.Content("planned")),
+        )
+        val saved = mutableListOf<ChangePlan>()
+        val rig = Rig(provider, extraTools = listOf(deactivate), planFirst = PlanFirst.OUTSIDE, savePendingPlan = { saved += it })
+        val task = rig.tasks.add(ScheduledTask(name = "leavers", trigger = Trigger.Manual, mode = TaskMode.Recurring,
+            prompt = "offboard", toolGrants = setOf("okta__deactivate_user"), saveReport = true))
+        val r = rig.run(task)
+        val report = rig.reports.list().single()
+        r.summary.lines().size shouldBe 2
+        r.summary.lines()[0] shouldBe "Report saved: sophi reports show ${report.id}"
+        r.summary.lines()[1] shouldContain "Plan waiting for your approval"
+        r.pendingPlanId shouldBe saved.single().id
+    }
+
+    test("a Skipped run (model unavailable) gets no fallback report and no line") {
+        val provider = mockk<LLMProvider>()
+        every { provider.stream(any()) } throws ModelUnavailableException("gone")
+        val rig = Rig(provider)
+        val r = rig.run(rig.task())
+        (r.outcome is RunOutcome.Skipped) shouldBe true
+        rig.reports.list().shouldBeEmpty()
+        r.summary shouldBe ""
     }
 })

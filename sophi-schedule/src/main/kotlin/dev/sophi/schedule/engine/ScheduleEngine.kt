@@ -344,9 +344,9 @@ class ScheduleEngine(
                     ?: limit?.takeIf { it.tripped }?.reason()?.let { RunOutcome.Failed(it) to it } ?: ran!!
                 val pending = recorder?.takeIf { it.steps.isNotEmpty() }?.toPlan(task.prompt, session.id)
                     ?.also { savePendingPlan?.invoke(it) }
-                // The model's own report, else (a finished run with news) an unverified one from the reply.
+                // The model's own report (this task, this session), else (a finished run with news) an unverified one from the reply.
                 val report = reports?.takeIf { keep }?.let { store ->
-                    store.list().firstOrNull { it.taskId == task.id && it.createdAtMs >= startedAtMs }
+                    store.since(startedAtMs).firstOrNull { it.taskId == task.id && it.sessionId == session.id }
                         ?: if ((outcome == RunOutcome.Succeeded || outcome == RunOutcome.GoalMet || outcome == RunOutcome.GoalExhausted) &&
                             quietSummary(ranSummary) == null && ranSummary.isNotBlank()) {
                             val day = java.time.Instant.ofEpochMilli(startedAtMs).atZone(java.time.ZoneId.systemDefault()).toLocalDate()

@@ -123,4 +123,32 @@ class ReportStoreTest : FunSpec({
         s.save("T", "research", "b", emptyList(), null, null, nowMs = now)
         s.dir.toFile().list()!!.toList().map { it.substringAfterLast('.') } shouldBe listOf("md")
     }
+
+    test("since returns only reports created at or after the cutoff, newest first") {
+        val s = store()
+        s.save("Old", "research", "b", emptyList(), null, null, nowMs = now - 5_000)
+        val a = s.save("New a", "research", "b", emptyList(), null, null, nowMs = now)
+        val b = s.save("New b", "research", "b", emptyList(), null, null, nowMs = now + 1_000)
+        s.since(now).map { it.id } shouldBe listOf(b.id, a.id)
+    }
+    test("since skips a file whose mtime is older than the cutoff without reading it") {
+        val s = store()
+        val old = s.save("Old file", "research", "b", emptyList(), null, null, nowMs = now)
+        val fresh = s.save("Fresh", "research", "b", emptyList(), null, null, nowMs = now)
+        // created: says in-window, but the file was last written long before the cutoff
+        Files.setLastModifiedTime(old.path, java.nio.file.attribute.FileTime.fromMillis(now - 86_400_000))
+        Files.setLastModifiedTime(fresh.path, java.nio.file.attribute.FileTime.fromMillis(now))
+        s.list().map { it.id }.toSet() shouldBe setOf(old.id, fresh.id)
+        s.since(now).map { it.id } shouldBe listOf(fresh.id)
+    }
+    test("since survives a file it can't parse and a dir that isn't one") {
+        val s = store()
+        Files.writeString(s.dir.resolve("junk.md"), "not a report")
+        val ok = s.save("Fine", "research", "b", emptyList(), null, null, nowMs = now)
+        Files.setLastModifiedTime(ok.path, java.nio.file.attribute.FileTime.fromMillis(now))
+        s.since(0).map { it.id } shouldBe listOf(ok.id)
+        val file = tempdir().toPath().resolve("afile")
+        Files.writeString(file, "x")
+        ReportStore(file, zone).since(0) shouldBe emptyList()
+    }
 })
