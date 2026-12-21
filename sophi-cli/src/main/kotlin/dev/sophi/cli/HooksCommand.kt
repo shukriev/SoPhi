@@ -8,31 +8,41 @@ import dev.sophi.extensions.hooks.ForeignHooks
 import dev.sophi.extensions.hooks.HookFile
 import java.nio.file.Path
 
-/** Where Claude Code and Codex hooks are read from, and where project trust is kept (shared with permissions). */
-data class HookDirs(val home: Path, val codexHome: Path, val cwd: Path, val trustFile: Path) {
+/**
+ * Where Claude Code and Codex hooks are read from, and where project trust is kept (shared with permissions).
+ * User files (~/.claude, ~/.codex) run only when [userHooks] is on (`--other-agent-user-hooks`, off by default).
+ */
+data class HookDirs(val home: Path, val codexHome: Path, val cwd: Path, val trustFile: Path, val userHooks: Boolean = false) {
     fun load(): List<HookFile> = ForeignHooks.load(home, codexHome, cwd, trustFile)
+    fun runs(f: HookFile) = f.active && (f.project || userHooks)
 
     companion object {
-        fun default(): HookDirs {
+        fun default(userHooks: Boolean): HookDirs {
             val home = Path.of(System.getProperty("user.home"))
-            return HookDirs(home, ForeignHooks.codexHome(home), Path.of("").toAbsolutePath(), home.resolve(".sophi/permissions-trust.json"))
+            return HookDirs(home, ForeignHooks.codexHome(home), Path.of("").toAbsolutePath(), home.resolve(".sophi/permissions-trust.json"), userHooks)
         }
     }
 }
 
-/** The hooks the chat runs, and a start-line notice when project hook files wait for trust. */
+private const val USER_HOOKS_HOW = "turn on with --other-agent-user-hooks or the other-agent-user-hooks setting"
+
+/** The hooks the chat runs, and a start-line notice when user hook files are off or project ones wait for trust. */
 data class LoadedHooks(val hooks: List<ForeignHook>, val notice: String?)
 
 fun loadForeignHooks(dirs: HookDirs): LoadedHooks {
     val files = dirs.load()
+    val off = files.filter { !it.project && !dirs.userHooks }
     val waiting = files.filter { !it.active }
-    return LoadedHooks(
-        files.filter { it.active }.flatMap { it.parsed.hooks },
+    val notices = listOfNotNull(
+        off.takeIf { it.isNotEmpty() }?.let { o ->
+            "${o.size} user hook file(s) (${o.joinToString { it.path.toString() }}) are off — $USER_HOOKS_HOW."
+        },
         waiting.takeIf { it.isNotEmpty() }?.let { w ->
             "${w.size} project hook file(s) (${w.joinToString { dirs.cwd.relativize(it.path).toString() }}) are not trusted yet — " +
                 "sophi hooks list to review, sophi hooks trust to run them."
         },
     )
+    return LoadedHooks(files.filter(dirs::runs).flatMap { it.parsed.hooks }, notices.takeIf { it.isNotEmpty() }?.joinToString(" "))
 }
 
 private val POINT_LABEL = mapOf(
@@ -53,7 +63,7 @@ class HooksList(private val dirs: HookDirs, private val echo: (String) -> Unit) 
         }
         for (f in files) {
             val state = when {
-                !f.project -> ""
+                !f.project -> if (dirs.userHooks) "" else ", off: user hooks are off; $USER_HOOKS_HOW"
                 f.trusted -> ", trusted"
                 else -> ", not trusted: sophi hooks trust to run it"
             }
@@ -84,9 +94,12 @@ class HooksCommand : CliktCommand(name = "hooks", help = "Claude Code and Codex 
 }
 
 class HooksListCommand : CliktCommand(name = "list", help = "Show the hooks SoPhi loaded, and the ones it skipped and why") {
-    override fun run() = HooksList(HookDirs.default()) { echo(it) }.run()
+    override fun run() = HooksList(HookDirs.default(savedUserHooks())) { echo(it) }.run()
 }
 
 class HooksTrustCommand : CliktCommand(name = "trust", help = "Run this project's hook files (until they change)") {
-    override fun run() = HooksTrust(HookDirs.default()) { echo(it) }.run()
+    override fun run() = HooksTrust(HookDirs.default(savedUserHooks())) { echo(it) }.run()
 }
+
+/** The saved `other-agent-user-hooks` setting: subcommands don't read the settings file (see [readSettingsFrom]). */
+private fun CliktCommand.savedUserHooks() = CliSettingsStore { echo(it, err = true) }.usable()["other-agent-user-hooks"] == "true"
