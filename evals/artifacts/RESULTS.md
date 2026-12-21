@@ -295,3 +295,30 @@ formulas wrong (s3, s7). Ideas, not tried: a check that refuses a typed number i
 like Total/Profit (makes the model retry with a formula); one worked running-total example in the help (costs prefix,
 which is at 24,617 of 24,700). Run-to-run noise is about two cases either way, so this kind may need Phase B (a larger
 model) rather than more nudges.
+
+### Run 3 (after the typed-total check)
+
+**Result: still misses (5/10 accepted).** The rubric was not loosened.
+
+- Same model, engine, server args and flags; commit fd287cba (jar built from it). Run label 5. Date: 2026-12-21.
+- What changed: when the model writes a sheet, a number typed in a row labelled Total/Sum/Average or in a
+  Total/Profit/Difference/Balance column is refused, asking for a formula. A person typing a total in the browser
+  is not refused.
+
+| case | valid | retries | accepted | note |
+|---|---|---|---|---|
+| art-s1 | yes | 0 | yes | Total is `=SUM(B2:B6)` (run 2's typed, wrong total). |
+| art-s2 | yes | 0 | yes | Weight and battery now numbers in unit-named columns. |
+| art-s3 | yes | 1 | yes | Running total `=SUM(B2:B2)` … `=SUM(B2:B5)`, right values. |
+| art-s4 | yes | 2 | no | Check fails: the chart carries its own copy of the numbers instead of reading the sheet. |
+| art-s5 | yes | 0 | yes | Hours sheet, pie chart reading it. |
+| art-s6 | yes | 0 | no | Sheet right (`=SUM`, `=AVERAGE`), but the chart copies the numbers. |
+| art-s7 | yes | 0 | no | All formulas and right sums, but the row says "Difference (Buy - Rent)" and computes rent minus buy. |
+| art-s8 | yes | 1 | no | Profit now `=B2-C2` (run 2's miss), but the chart copies the numbers. |
+| art-s9 | yes | 0 | no | One right sheet (`=B2*C2`, `=SUM(D2:D5)`), plus a near-empty sheet and a copy with wrong formulas (`=A2*B2`). |
+| art-s10 | yes | 0 | yes | Negatives as numbers, line chart reading the sheet. |
+
+The typed-total check did what it was for (s1, s3, s8's sheets). This run's new failure is charts holding their own
+data (s4, s6, s8): the chart kind accepts inline `data`, so the model sometimes skips the sheet id. Idea for the owner,
+not tried: when the model makes a chart and a sheet with those labels exists, refuse inline `data` and ask for
+`sheet`. Scores across three runs: 5, 5, 5, with a different five each time, so the 9B model's noise is the ceiling.
