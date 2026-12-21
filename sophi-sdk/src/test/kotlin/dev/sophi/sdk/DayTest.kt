@@ -195,4 +195,9 @@ class DayTest : FunSpec({
         val o = Outcome("schedule", "t1", "backup", now, OutcomeStatus.WAITING, "d", null, planId = null)
         renderBriefing(listOf(o), emptyList(), now - 3_600_000, now, utc) shouldBe "Nothing ran since 07:12."
     }
+
+    test("a running event that ends at a local midnight reads midnight, by the day it closes") {
+        day(dir(), events = listOf(DayEvent("Late", at(7), at(0, dayOffset = 1), false))) shouldContain "  - until midnight Late"
+        day(dir(), n = at(19), events = listOf(DayEvent("Late", at(18), at(0, dayOffset = 2), false))) shouldContain "  - until tomorrow midnight Late"
+    }
 })

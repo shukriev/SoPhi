@@ -46,6 +46,13 @@ internal fun daySections(
         return (if (t.toLocalDate().isAfter(today)) "tomorrow " else "") + hm.format(t)
     }
 
+    /** An end exactly on a local midnight is "midnight" of the day it closes, not 00:00 of the next. */
+    fun endTime(ms: Long): String {
+        val t = Instant.ofEpochMilli(ms).atZone(zone)
+        if (t.toLocalTime() != java.time.LocalTime.MIDNIGHT) return time(ms)
+        return (if (t.toLocalDate().minusDays(1).isAfter(today)) "tomorrow " else "") + "midnight"
+    }
+
     val live = events.filter { it.endMs > nowMs && it.startMs < endMs }
     fun where(e: DayEvent) = e.location?.let { " (${oneLine(it)})" }.orEmpty()
     fun startsAfterToday(e: DayEvent) = Instant.ofEpochMilli(e.startMs).atZone(zone).toLocalDate().isAfter(today)
@@ -53,7 +60,7 @@ internal fun daySections(
     val (running, upcoming) = timedEvents.partition { it.startMs < nowMs }
     val calendar = allDay.sortedBy { startsAfterToday(it) }.map { "  - ${if (startsAfterToday(it)) "tomorrow " else ""}all day  ${oneLine(it.title)}" } +
         running.sortedBy { it.startMs }.map {
-            if (it.endMs > endMs) "  - ongoing ${oneLine(it.title)}${where(it)}" else "  - until ${time(it.endMs)} ${oneLine(it.title)}${where(it)}"
+            if (it.endMs > endMs) "  - ongoing ${oneLine(it.title)}${where(it)}" else "  - until ${endTime(it.endMs)} ${oneLine(it.title)}${where(it)}"
         } +
         upcoming.sortedBy { it.startMs }.map {
             "  - ${time(it.startMs)}–${hm.format(Instant.ofEpochMilli(it.endMs).atZone(zone))} ${oneLine(it.title)}${where(it)}"
