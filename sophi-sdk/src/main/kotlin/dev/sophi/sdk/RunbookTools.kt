@@ -10,11 +10,13 @@ import dev.sophi.core.permissions.PermissionScope
 import dev.sophi.core.permissions.PermissionSubject
 import dev.sophi.core.runbook.RUNBOOK_NAME
 import dev.sophi.core.runbook.ref
+import dev.sophi.core.session.SessionIdContext
 import dev.sophi.core.tools.Tool
 import dev.sophi.core.tools.Unattended
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
@@ -106,7 +108,7 @@ private data class ToolArgs(val name: String, val params: Map<String, String>, v
 /** Null = the arguments aren't an object with a string `name` and an object of scalar `params`. */
 private fun readArgs(json: String): ToolArgs? = runCatching {
     val o = Json.parseToJsonElement(json).jsonObject
-    fun str(e: kotlinx.serialization.json.JsonElement?): String? = (e as? JsonPrimitive)?.takeIf { it.isString }?.content
+    fun str(e: JsonElement?): String? = (e as? JsonPrimitive)?.takeIf { it.isString }?.content
     // a JSON null (or a number) is not a value: a null param is dropped, so the run stops on the missing input
     val params = (o["params"] as? JsonObject).orEmpty().mapNotNull { (k, v) -> str(v)?.let { k to it } }.toMap()
     ToolArgs(str(o["name"])!!, params, str(o["description"]), str(o["plan_id"]))
@@ -190,7 +192,7 @@ internal class RunRunbookTool(private val service: RunbookService) : Tool {
         }
         val actor = ctx[ActorContext]
         // runbook.run is written here, before the turn saves the plan: a turn cancelled after this names a plan that never exists.
-        service.auditRun(recorder.toPlan(bound.task, ctx[dev.sophi.core.session.SessionIdContext]?.sessionId ?: "runbook:${a.name}", actor?.actorId ?: LOCAL_ACTOR, actor?.tenantId))
+        service.auditRun(recorder.toPlan(bound.task, ctx[SessionIdContext]?.sessionId ?: "runbook:${a.name}", actor?.actorId ?: LOCAL_ACTOR, actor?.tenantId))
         return buildString {
             append("Recorded runbook ${bound.ref} as this turn's plan (not run yet; the user approves it after this turn):")
             bound.steps.forEach { append("\n${it.n}. ${oneLine("${it.tool.replace("__", " ")} ${it.args}").take(200)}") }
