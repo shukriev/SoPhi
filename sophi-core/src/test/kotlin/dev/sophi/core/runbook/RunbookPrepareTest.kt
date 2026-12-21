@@ -282,6 +282,16 @@ class RunbookPrepareTest : FunSpec({
             steps = listOf(RunbookStep("okta__suspend_user", obj("id" to "x")), RunbookStep("slack__deactivate_user", obj("id" to "{{r1[email=user].id}}"))))
         shouldThrow<RunbookStopped> { bindRunbook(rb, sam, scope(bad, suspendUser, deactivate), true) }.message shouldContain "contains {{"
     }
+    test("an input holding {{s1.id}} is refused at bind, so no plan reaches replay and nothing runs") {
+        val rb = Runbook(name = "x", version = 1, params = mapOf("user" to RunbookParam()), reads = emptyList(),
+            steps = listOf(RunbookStep("okta__suspend_user", obj("id" to "a")), RunbookStep("slack__deactivate_user", obj("id" to "{{user}}"))))
+        val n = IntArray(1)
+        shouldThrow<RunbookStopped> { bindRunbook(rb, mapOf("user" to "{{s1.id}}"), scope(suspendUser, deactivate, counter = n), true) }
+            .message shouldContain "contains {{"
+        n[0] shouldBe 0
+        suspendUser.calls shouldBe emptyList()
+        deactivate.calls shouldBe emptyList()
+    }
     test("a lookup is judged again on its bound args, before its call") {
         // reads like a read until r1's result steers it
         val tricky = FakeTool("github__list_org_members", result = """[{"id":"CHANGE"}]""",

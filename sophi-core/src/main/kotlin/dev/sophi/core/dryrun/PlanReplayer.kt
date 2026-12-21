@@ -5,9 +5,9 @@ import dev.sophi.core.audit.auditEntry
 import dev.sophi.core.audit.recordQuietly
 import dev.sophi.core.permissions.Effect
 import dev.sophi.core.permissions.PermissionRules
-import dev.sophi.core.runbook.BindingFailure
 import dev.sophi.core.runbook.fillStepRefs
 import dev.sophi.core.tools.Reach
+import dev.sophi.core.tools.Tool
 import dev.sophi.core.tools.ToolRegistry
 import dev.sophi.core.tools.callEffects
 import dev.sophi.core.tools.isToolError
@@ -27,7 +27,7 @@ class PlanReplayer(
     private val audit: AuditSink? = null,
     /** Called once before the first step whose tool has reach LOCAL (EVERY mode), so /undo covers replayed local edits. */
     private val checkpoint: (suspend () -> Unit)? = null,
-    /** Judges a runbook step's args once {{sN}} values are filled in; null = no rules configured. */
+    /** Judges a runbook step's args once {{sN}} values are filled in. Null = no rules configured: the re-check is skipped (fails open). */
     private val rules: PermissionRules? = null,
 ) {
     suspend fun run(plan: ChangePlan, onStep: suspend (StepResult) -> Unit = {}): ChangePlan {
@@ -56,14 +56,8 @@ class PlanReplayer(
             for (planned in steps) {
                 val tool = registry.getOrNull(planned.tool)
                 // A runbook plan's {{sN.path}} placeholders are filled from earlier results; the hash stays over the approved text.
-                var filled: String? = null
-                var failure: String? = null
-                if (plan.runbook != null) try {
-                    filled = fillStepRefs(planned.args, okResults).takeIf { "{{" in planned.args }
-                    if (filled != null && tool != null && rules?.decide(tool.name, runCatching { tool.permissionSubjects(filled) }.getOrNull(),
-                            tool.callEffects(filled), unattended = false) == Effect.DENY) failure = "Error: step ${planned.n} is denied by a permission rule"
-                } catch (e: BindingFailure) { failure = "Error: ${e.message}" }
-                val step = if (filled != null) planned.copy(args = filled) else planned
+                val (step, failure, outcome) = if (plan.runbook != null && "{{" in planned.args) fillAndJudge(planned, tool, okResults)
+                    else Triple(planned, null, "error")
                 if (!checkpointed && failure == null && tool?.reach(step.args) == Reach.LOCAL && checkpoint != null) {
                     checkpoint.invoke(); checkpointed = true
                 }
@@ -81,11 +75,11 @@ class PlanReplayer(
                 } catch (e: Exception) {
                     "Error: ${e.message}"
                 }
-                val ok = !isToolError(result)
+                val ok = failure == null && !isToolError(result)
                 if (ok) okResults[step.n] = result
                 audit?.recordQuietly {
                     auditEntry(plan.actor, plan.tenant, plan.sessionId, step.tool, step.risk, step.args, "plan",
-                        if (ok) "ok" else "error", result, start, plan = "${plan.id}#${step.n}")
+                        if (ok) "ok" else if (failure != null) outcome else "error", result, start, plan = "${plan.id}#${step.n}")
                 }
                 val r = StepResult(step.n, if (ok) "ok" else "error", result)
                 results += r
@@ -98,5 +92,13 @@ class PlanReplayer(
             withContext(NonCancellable) { finish(PlanStatus.CANCELLED) }
             throw e
         }
+    }
+
+    /** The step with its args filled, or an error line and the audit outcome ("unfilled", "denied") when it can't run. */
+    private fun fillAndJudge(step: PlanStep, tool: Tool?, okResults: Map<Int, String>): Triple<PlanStep, String?, String> {
+        val filled = try { fillStepRefs(step.args, okResults) } catch (e: Exception) { return Triple(step, "Error: ${e.message}", "unfilled") }
+        val denied = tool != null && rules?.decide(tool.name, runCatching { tool.permissionSubjects(filled) }.getOrNull(),
+            tool.callEffects(filled), unattended = false) == Effect.DENY
+        return Triple(step.copy(args = filled), "Error: step ${step.n} is denied by a permission rule".takeIf { denied }, "denied")
     }
 }

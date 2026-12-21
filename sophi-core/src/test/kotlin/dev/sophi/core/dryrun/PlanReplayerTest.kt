@@ -18,7 +18,9 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import java.nio.file.Files
 
-private class Recording(override val name: String, private val where: Reach = Reach.OUTSIDE_CHANGE, private val run: suspend (String) -> String = { "ok" }) : Tool {
+private class Recording(override val name: String, private val where: Reach = Reach.OUTSIDE_CHANGE, private val subjectKey: String? = null, private val run: suspend (String) -> String = { "ok" }) : Tool {
+    override fun permissionSubjects(argumentsJson: String) =
+        if (subjectKey == null) emptyList() else listOf(dev.sophi.core.permissions.PermissionSubject(Regex("\"$subjectKey\":\"([^\"]*)\"").find(argumentsJson)?.groupValues?.get(1) ?: ""))
     val calls = mutableListOf<String>()
     override val description = "fake"
     override val parametersJson = "{}"
@@ -85,6 +87,31 @@ class PlanReplayerTest : FunSpec({
     test("a step with nothing filled isn't re-checked") {
         val add = Recording("idp__add_to_group"); val s = store()
         PlanReplayer(ToolRegistry().register(add), s, rules = denyAdd).run(rb("idp__add_to_group" to """{"g":"eng"}""", s = s)).status shouldBe PlanStatus.DONE
+    }
+
+    test("a runbook step with non-JSON args replays like before") {
+        val t = Recording("a__x"); val s = store()
+        PlanReplayer(ToolRegistry().register(t), s).run(rb("a__x" to "not json", s = s)).status shouldBe PlanStatus.DONE
+        t.calls shouldBe listOf("not json")
+    }
+    test("the rule judges the filled value, not the template; the stop is audited as denied") {
+        val create = Recording("idp__create_user") { """{"id":"u-106"}""" }; val add = Recording("idp__add_to_group", subjectKey = "id")
+        val rule = PermissionRules(listOf(PermissionRule(tool = "idp__add_to_group", pattern = "u-106", effect = Effect.DENY)), emptyList(), null, null, emptySet())
+        rule.decide("idp__add_to_group", add.permissionSubjects("""{"id":"{{s1.id}}"}"""), unattended = false) shouldBe null
+        val s = store(); val audited = mutableListOf<AuditEntry>()
+        val out = PlanReplayer(ToolRegistry().register(create).register(add), s, audit = { audited += it }, rules = rule)
+            .run(rb("idp__create_user" to "{}", "idp__add_to_group" to """{"id":"{{s1.id}}"}""", s = s))
+        out.results[1].result shouldBe "Error: step 2 is denied by a permission rule"
+        add.calls shouldBe emptyList()
+        audited.last().outcome shouldBe "denied"
+        audited.last().args shouldBe """{"id":"u-106"}"""
+    }
+    test("an unfillable step is audited as unfilled") {
+        val create = Recording("idp__create_user") { "created" }; val add = Recording("idp__add_to_group")
+        val s = store(); val audited = mutableListOf<AuditEntry>()
+        PlanReplayer(ToolRegistry().register(create).register(add), s, audit = { audited += it })
+            .run(rb("idp__create_user" to "{}", "idp__add_to_group" to """{"id":"{{s1.id}}"}""", s = s))
+        audited.last().outcome shouldBe "unfilled"
     }
 
     test("replays approved steps in order with the same arguments") {
