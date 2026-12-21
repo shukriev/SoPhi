@@ -14,8 +14,9 @@ import kotlinx.serialization.json.Json
  * raise the ceiling on purpose, never by accident.
  */
 class ToolPrefixSizeTest : FunSpec({
-    // 18,674 chars when set (A11), plus ~10% headroom. Counts name + description + schema JSON per tool, `skill` excluded.
-    val ceilingChars = 20_500
+    // 21,105 chars measured with save_runbook and run_runbook added (20,496 before them), plus ~10% headroom.
+    // Counts name + description + schema JSON per tool, `skill` and run_runbook's runbook list excluded.
+    val ceilingChars = 23_200
 
     test("the tool prefix a session sends stays under its ceiling") {
         val dir = tempdir().toPath()
@@ -31,10 +32,12 @@ class ToolPrefixSizeTest : FunSpec({
         val total = sent.sumOf { it.second }
         // `skill` lists the skills installed on this machine (~/.sophi, ~/.claude), so it is reported, not held to the ceiling.
         val skills = sent.single { it.first == "skill" }.second
+        // `run_runbook` lists the runbooks in ~/.sophi/runbooks, so its list is reported the same way.
+        val runbookList = registry.get("run_runbook").description.substringAfter("Runbooks:").length
         // chars/4 is a rough token estimate; no tokenizer dependency for a ceiling check.
-        println("tool prefix: ${sent.size} tools, $total chars, ~${total / 4} tokens (skill list here: $skills chars)")
+        println("tool prefix: ${sent.size} tools, $total chars, ~${total / 4} tokens (skill list here: $skills chars, runbook list: $runbookList chars)")
         println("deferred (behind tool_search, not in the prompt): ${deferred.size} tools, ${deferred.sumOf { it.second }} chars")
         sent.sortedByDescending { it.second }.take(10).forEach { (name, chars) -> println("  %-28s %6d chars  ~%5d tokens".format(name, chars, chars / 4)) }
-        total - skills shouldBeLessThan ceilingChars
+        total - skills - runbookList shouldBeLessThan ceilingChars
     }
 })

@@ -10,6 +10,7 @@ import dev.sophi.core.audit.AuditEntry
 import dev.sophi.core.audit.AuditSink
 import dev.sophi.core.dryrun.PlanFirst
 import dev.sophi.core.dryrun.PlanRecorder
+import dev.sophi.core.dryrun.PlanStep
 import dev.sophi.core.dryrun.planStepStub
 import dev.sophi.core.permissions.Effect
 import dev.sophi.core.permissions.PermissionRule
@@ -55,6 +56,7 @@ class AgentLoopPlanModeTest : FunSpec({
         override val name: String,
         private val risk: RiskLevel = RiskLevel.DESTRUCTIVE,
         private val where: Reach = Reach.OUTSIDE_CHANGE,
+        override val outsideText: Boolean = false,
         private val run: suspend (String) -> String = { "ok" },
     ) : Tool {
         var executed = 0
@@ -97,6 +99,35 @@ class AgentLoopPlanModeTest : FunSpec({
         policy.asked shouldBe 0
         toolMessages(1).single().content shouldBe planStepStub(1)
         recorder.steps.single().let { it.tool shouldBe "okta__deactivate_user"; it.args shouldBe """{"id":"00u9"}""" }
+    }
+
+    test("a change in a runbook plan is refused, not run, not asked, not recorded") {
+        val deactivate = FakeTool("okta__deactivate_user")
+        val policy = CountingPolicy()
+        val audit = mutableListOf<AuditEntry>()
+        val (provider, sm) = scripted(use(ToolCall("c1", "okta__deactivate_user", "{}")), done)
+        val recorder = PlanRecorder(PlanFirst.OUTSIDE).also {
+            it.recordRunbook("offboard@3", listOf(PlanStep(1, "okta__x", "{}", RiskLevel.DESTRUCTIVE, false)), emptyList())
+        }
+        withContext(recorder) { loop(provider, sm, deactivate, policy = policy, audit = { audit += it }).turn(AgentSession(id = "s"), "go", config) }
+
+        deactivate.executed shouldBe 0
+        policy.asked shouldBe 0
+        recorder.steps.size shouldBe 1
+        toolMessages(1).single().content shouldBe "Error: this turn's plan is runbook offboard@3; changes can't be added to it"
+        audit.single().let { it.outcome shouldBe "denied"; it.rule shouldBe "runbook" }
+    }
+
+    test("a refusal written by the loop is never fenced as outside data, and counts as a denial") {
+        val change = FakeTool("okta__deactivate_user", outsideText = true)
+        val (provider, sm) = scripted(use(ToolCall("c1", "okta__deactivate_user", "{}")), done)
+        val recorder = PlanRecorder(PlanFirst.OUTSIDE).also {
+            it.recordRunbook("offboard@3", listOf(PlanStep(1, "okta__x", "{}", RiskLevel.DESTRUCTIVE, false)), emptyList())
+        }
+        val limit = dev.sophi.core.tools.DenialLimit(kotlinx.coroutines.Job())
+        withContext(recorder + limit) { loop(provider, sm, change).turn(AgentSession(id = "s"), "go", config) }
+        toolMessages(1).single().content shouldBe "Error: this turn's plan is runbook offboard@3; changes can't be added to it"
+        limit.reason() shouldContain "okta__deactivate_user"
     }
 
     test("a granted outside change is still recorded") {

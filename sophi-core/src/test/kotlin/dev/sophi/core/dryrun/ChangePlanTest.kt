@@ -5,6 +5,7 @@ import dev.sophi.core.tools.RiskLevel
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
+import io.kotest.matchers.types.shouldBeInstanceOf
 import io.kotest.matchers.string.shouldContain
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -18,6 +19,27 @@ private fun plan(id: String = "plan_a", createdAtMs: Long = 1L, vararg steps: Pa
 )
 
 class ChangePlanTest : FunSpec({
+
+    test("recordRunbook keeps the runbook, its notes and step numbers; nothing else can be recorded after it") {
+        val r = PlanRecorder(PlanFirst.OUTSIDE)
+        fun step(n: Int) = PlanStep(n, "okta__t$n", "{}", RiskLevel.DESTRUCTIVE, false)
+        r.recordRunbook("onboard@1", listOf(step(1), step(2)), listOf("note"))
+        r.runbook shouldBe "onboard@1"
+        val p = r.toPlan("t", "s1")
+        p.runbook shouldBe "onboard@1"
+        p.notes shouldBe listOf("note")
+        p.steps.map { it.n } shouldBe listOf(1, 2)
+        runCatching { r.record("okta__x", "{}", RiskLevel.DESTRUCTIVE, false) }.exceptionOrNull().shouldBeInstanceOf<IllegalStateException>()
+        runCatching { r.recordRunbook("onboard@1", listOf(step(1)), emptyList()) }.exceptionOrNull().shouldBeInstanceOf<IllegalStateException>()
+    }
+
+    test("recordRunbook refuses a recorder that already holds a step") {
+        val r = PlanRecorder(PlanFirst.OUTSIDE)
+        r.record("okta__x", "{}", RiskLevel.DESTRUCTIVE, false)
+        runCatching { r.recordRunbook("onboard@1", listOf(PlanStep(1, "a", "{}", RiskLevel.DESTRUCTIVE, false)), emptyList()) }
+            .exceptionOrNull().shouldBeInstanceOf<IllegalStateException>()
+        r.runbook shouldBe null
+    }
 
     test("record numbers steps from 1 in call order, even from parallel coroutines") {
         val recorder = PlanRecorder(PlanFirst.OUTSIDE)

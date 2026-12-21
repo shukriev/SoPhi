@@ -16,6 +16,8 @@ fun main(args: Array<String>) {
             McpServeCommand(),
             McpCommand().subcommands(McpLoginCommand(), McpLogoutCommand()),
             PlansCommand(),
+            RunCommand(),
+            RunbooksCommand(),
             SecretCommand().subcommands(SecretSetCommand(), SecretListCommand(), SecretRemoveCommand()),
             MemoryCommand(),
             LessonsCommand().subcommands(LessonsListCommand(), LessonsArchiveCommand(), LessonsForgetCommand()),

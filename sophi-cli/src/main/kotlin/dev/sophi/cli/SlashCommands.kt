@@ -56,6 +56,8 @@ val SLASH_HELP: List<Pair<String, String>> = listOf(
     "/subagents [cancel <id>]" to "list background subagents, or cancel one",
     "/mcp login|logout <server>" to "sign in to or out of an MCP server",
     "/plans [id [action]]" to "review plans the plan-first check saved",
+    "/run <name> [input=value ...]" to "run a saved runbook: look things up, then review the plan",
+    "/runbooks [list|show|save|remove]" to "saved runbooks; save turns the last plan into one",
     "/release [id]" to "list reads held by the read check, or release one",
     "/feedback [list|delete <id>]" to "inspect and manage explicit feedback records",
     "/lessons [list|archive <id>|forget <id>]" to "inspect and manage learned lessons",
@@ -291,6 +293,16 @@ class SlashHandler(
             "plans" -> {
                 val words = arg?.split(" ")?.filter { it.isNotBlank() }.orEmpty()
                 planFirst?.command(words.getOrNull(0), words.getOrNull(1)) ?: output("Plan-first is off in this session.")
+                session
+            }
+            "run" -> {
+                val name = arg?.trim()?.substringBefore(' ')?.takeIf { it.isNotEmpty() }
+                if (name == null) output("Usage: /run <name> [input=value ...]")
+                else planFirst?.runbook(name, parseInputs(arg.trim().substringAfter(' ', "")), session) ?: output("Plan-first is off in this session.")
+                session
+            }
+            "runbooks" -> {
+                planFirst?.runbooks(arg?.split(" ")?.filter { it.isNotBlank() }.orEmpty(), session.id) ?: output("Plan-first is off in this session.")
                 session
             }
             "help" -> {

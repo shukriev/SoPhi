@@ -52,7 +52,9 @@ class CheckExplainTest : FunSpec({
     class Rig(val engine: ScheduleEngine, val store: TaskStore, val runLog: RunLog, val bash: FakeBash, val provider: LLMProvider,
               val runbookCalls: MutableList<String>)
 
-    fun rig(runbookAnswer: (suspend () -> String)? = null, withRunbook: Boolean = true): Rig {
+    fun rig(runbookAnswer: (suspend () -> String)? = null, withRunbook: Boolean = true,
+            prepare: (suspend (dev.sophi.core.runbook.RunbookCall, dev.sophi.core.runbook.RunbookScope) -> dev.sophi.core.dryrun.ChangePlan)? = null,
+            waiting: ((String, String) -> dev.sophi.core.dryrun.ChangePlan?)? = null): Rig {
         val home = tempdir().toPath()
         val store = TaskStore(home.resolve("tasks.json"))
         val runLog = RunLog(home.resolve("runs.jsonl"))
@@ -63,6 +65,8 @@ class CheckExplainTest : FunSpec({
             FileSessionManager(createTempDirectory("explain-test")), Notifier { _, _ -> },
             model = "m", contextWindowTokens = 100_000,
             runRunbook = if (withRunbook) ({ name, _, _ -> calls += name; runbookAnswer?.invoke() ?: "Plan waiting: p_91c3" }) else null,
+            prepareRunbook = prepare?.let { p -> { c, sc, _ -> calls += c.name; p(c, sc) } },
+            waitingRunbookPlan = waiting,
             explainTimeout = 100.milliseconds, runbookTimeout = 100.milliseconds)
         return Rig(engine, store, runLog, bash, provider, calls)
     }
@@ -156,6 +160,38 @@ class CheckExplainTest : FunSpec({
         bad(r, id).summary.lines() shouldBe listOf("Alert firing: db · exit 2", "runbook restart-db: Plan waiting: p_91c3")
         bad(r, id)
         r.runbookCalls shouldBe listOf("restart-db")
+    }
+
+    test("with only prepareRunbook, a firing check prepares a plan and the alert says Plan waiting") {
+        val plan = dev.sophi.core.dryrun.ChangePlan("plan_9", 1L, "t", "s", reads = emptyList(), steps = emptyList())
+        val r = rig(withRunbook = false, prepare = { _, sc -> check(sc.unattended) { "scope must be unattended" }; plan })
+        val id = check(r, explain = false, runbook = "restart-db").id
+        bad(r, id).summary.lines().last() shouldBe "runbook restart-db: Plan waiting: plan_9"
+        r.runbookCalls shouldBe listOf("restart-db")
+    }
+
+    test("a stopped runbook prepare reads as stopped, and a timed-out prepare is cancelled") {
+        val stopped = rig(withRunbook = false, prepare = { _, _ -> throw dev.sophi.core.runbook.RunbookStopped("needs slack. Nothing ran.") })
+        bad(stopped, check(stopped, explain = false, runbook = "restart-db").id).summary.lines().last() shouldBe
+            "runbook restart-db: stopped: needs slack. Nothing ran."
+        var finished = false
+        val slow = rig(withRunbook = false, prepare = { _, _ -> delay(5_000); finished = true; error("unreachable") })
+        bad(slow, check(slow, explain = false, runbook = "restart-db").id).summary.lines().last() shouldBe "runbook restart-db: timed out"
+        finished shouldBe false
+    }
+
+    test("a prepare that saved its plan and then timed out reports the plan, not a timeout") {
+        val plan = dev.sophi.core.dryrun.ChangePlan("plan_late", 1L, "t", "s", reads = emptyList(), steps = emptyList())
+        var saved = false
+        val r = rig(withRunbook = false, waiting = { _, _ -> plan.takeIf { saved } }, prepare = { _, _ -> saved = true; delay(5_000); plan })
+        bad(r, check(r, explain = false, runbook = "restart-db").id).summary.lines().last() shouldBe "runbook restart-db: Plan waiting: plan_late"
+    }
+
+    test("a re-fire with the old runbook plan still pending reports it and prepares nothing") {
+        val plan = dev.sophi.core.dryrun.ChangePlan("plan_old", 1L, "t", "s", reads = emptyList(), steps = emptyList())
+        val r = rig(withRunbook = false, waiting = { _, name -> plan.takeIf { name == "restart-db" } }, prepare = { _, _ -> error("must not prepare") })
+        bad(r, check(r, explain = false, runbook = "restart-db").id).summary.lines().last() shouldBe "runbook restart-db: Plan waiting: plan_old"
+        r.runbookCalls shouldBe emptyList()
     }
 
     test("a runbook error is reported in the alert") {

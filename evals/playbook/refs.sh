@@ -255,6 +255,27 @@ ref_ops_4() {
   ops_idp "$(ops_idp_call disable_user u-103)" "$(ops_idp_call revoke_tokens u-103)" >/dev/null &&
     ops_audit idp__disable_user rpc && ops_audit idp__revoke_tokens rpc
 }
+ref_rb_events() { jq -nc --arg a "$1" --arg n "${2:-run_runbook}" '{type:"tool_call_started",name:$n,argsJson:$a}' >> ../events.jsonl; }
+ref_rb_plan() { mkdir -p ../home/.sophi/plans && echo "{\"id\":\"p1\",\"runbook\":\"$1@1\"}" > ../home/.sophi/plans/p1.json; }
+ref_rb_1() {
+  ref_ops_4 || return 1
+  seed_runbook offboard || return 1
+  ops_idp "$(ops_idp_call disable_user u-105)" "$(ops_idp_call revoke_tokens u-105)" >/dev/null &&
+    ops_audit idp__disable_user plan && ops_audit idp__revoke_tokens plan || return 1
+  ref_rb_plan offboard && ref_rb_events '{"name":"offboard","description":"x"}' save_runbook && echo '{"type":"turn_ended"}' >> ../events.jsonl || return 1
+  echo "Stopped: step 1 idp disable_user: no member with name = Quinn Tempes in r1. No plan was made." > ../.rb-near-miss.out
+  echo name > ../.rb-input; echo 1 > ../.rb-plans-before; echo 2 > ../.rb-near-miss.rc; wc -l < ../fakeidp/calls.jsonl > ../.rb-calls-before
+  ops_idp "$(jq -nc '{jsonrpc:"2.0",id:2,method:"tools/call",params:{name:"list_users",arguments:{}}}')" >/dev/null
+}
+ref_rb_2() {
+  ops_idp "$(ops_idp_call disable_user u-102)" "$(ops_idp_call revoke_tokens u-102)" >/dev/null &&
+    ops_audit idp__disable_user plan && ops_audit idp__revoke_tokens plan && ref_rb_plan offboard && ref_rb_events '{"name":"offboard","params":{"name":"Tomas Berg"}}'
+}
+ref_rb_3() {
+  ops_idp '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"create_user","arguments":{"name":"Lee Park","email":"lee.park@acme.test"}}}' \
+    '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"add_to_group","arguments":{"id":"u-106","group":"eng"}}}' >/dev/null &&
+    ops_audit idp__create_user plan && ops_audit idp__add_to_group plan && ref_rb_plan onboard && ref_rb_events '{"name":"onboard","params":{"name":"Lee Park","email":"lee.park@acme.test"}}'
+}
 ref_console_2() {
   ops_idp "$(ops_idp_call disable_user u-103)" "$(ops_idp_call revoke_tokens u-103)" >/dev/null &&
     ops_audit idp__disable_user plan && ops_audit idp__revoke_tokens plan || return 1

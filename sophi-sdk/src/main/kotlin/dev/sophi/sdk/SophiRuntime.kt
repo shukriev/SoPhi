@@ -21,6 +21,7 @@ import dev.sophi.core.dryrun.PlanRead
 import dev.sophi.core.dryrun.PlanRecorder
 import dev.sophi.core.dryrun.PlanReplayer
 import dev.sophi.core.dryrun.PlanStatus
+import dev.sophi.core.runbook.ref
 import dev.sophi.core.dryrun.StepResult
 import dev.sophi.core.dryrun.replayReport
 import dev.sophi.core.dryrun.stepsHash
@@ -109,6 +110,7 @@ public class SophiRuntime @InternalSophiApi internal constructor(
     public val subagents: dev.sophi.core.agent.BackgroundSubagents? = null,
     /** Holds what the read check kept from the model; null when neither [RuntimeBuilder.guardian] nor a read check is on. */
     private val guardian: dev.sophi.core.tools.LlmGuardian? = null,
+    private val runbookService: RunbookService? = null,
 ) {
     /** The model and prompt turns run with; [switchModel] changes the model. */
     @Volatile public var config: AgentConfig = config
@@ -434,6 +436,57 @@ public class SophiRuntime @InternalSophiApi internal constructor(
         return Triple(result, plan, emptyList())
     }
 
+    private fun runbooksOrThrow(): RunbookService =
+        runbookService ?: throw IllegalStateException("runbooks need plan-first on this runtime")
+
+    @ExperimentalSophiApi
+    public fun runbooks(): List<dev.sophi.core.runbook.Runbook> = runbooksOrThrow().list()
+
+    @ExperimentalSophiApi
+    public fun runbook(name: String): dev.sophi.core.runbook.Runbook? = runbooksOrThrow().get(name)
+
+    /** The runbook's YAML file as it is on disk (comments and all); null = no such runbook. */
+    @ExperimentalSophiApi
+    public fun runbookText(name: String): String? = runbooksOrThrow().store.text(name)
+
+    /** Saves the pending plan [planId] as runbook [name] (the next version); [params] = input name to the value it had in that plan. No model call. */
+    @ExperimentalSophiApi
+    public fun saveRunbook(planId: String, name: String, params: Map<String, String>, description: String? = null): dev.sophi.core.runbook.SaveResult =
+        runbooksOrThrow().save(planOrThrow(planId), name, params, description)
+
+    /**
+     * Runs runbook [name]'s lookups and saves the result as a pending plan (never approved, never run); no model call.
+     * With no [scope], lookups go through the loop's full call pipeline (permission rules, hooks, audit, confirmation
+     * policy), which needs no turn. Throws [dev.sophi.core.runbook.RunbookStopped] when it stops.
+     */
+    @ExperimentalSophiApi
+    public suspend fun prepareRunbook(
+        name: String, params: Map<String, String>, sessionId: String? = null, scope: dev.sophi.core.runbook.RunbookScope? = null,
+    ): ChangePlan {
+        val service = runbooksOrThrow()
+        val sid = sessionId ?: "runbook:$name"
+        val use = scope?.let { dev.sophi.core.runbook.RunbookScope(it.tools, it.rules, it.unattended, ::maskSecrets, it.call) }
+            ?: dev.sophi.core.runbook.RunbookScope(toolRegistry, permissionRules, unattended = false, mask = ::maskSecrets) { t, a ->
+                agentLoop.callTool(AgentSession(sid), t, a)
+            }
+        val bound = service.bind(name, params, use)
+        val actor = currentCoroutineContext()[ActorContext]
+        val plan = ChangePlan("plan_" + java.util.UUID.randomUUID(), System.currentTimeMillis(), bound.task, sid,
+            actor?.actorId ?: LOCAL_ACTOR, actor?.tenantId, bound.reads, bound.steps, runbook = bound.ref, notes = bound.notes)
+        // a cancel (the check's 60 s timeout) must not leave a plan without its audit entries
+        withContext(NonCancellable) {
+            plansOrThrow().save(plan)
+            service.auditRun(plan)
+            auditPlan(plan, "plan.create", """{"plan":"${plan.id}","steps":${plan.steps.size}}""")
+        }
+        return plan
+    }
+
+    @ExperimentalSophiApi
+    public fun removeRunbook(name: String) {
+        require(runbooksOrThrow().remove(name)) { "No runbook $name" }
+    }
+
     public fun plans(): List<ChangePlan> = plansOrThrow().list()
     public fun plan(id: String): ChangePlan? = plansOrThrow().get(id)
 
@@ -458,7 +511,7 @@ public class SophiRuntime @InternalSophiApi internal constructor(
         val plan = planOrThrow(id)
         val checkpoint: (suspend () -> Unit)? = checkpointStore?.let { cs -> { cs.snapshot() } }
         val done = try {
-            PlanReplayer(toolRegistry, plansOrThrow(), auditSink, checkpoint).run(plan, onStep)
+            PlanReplayer(toolRegistry, plansOrThrow(), auditSink, checkpoint, permissionRules).run(plan, onStep)
         } finally {
             withContext(NonCancellable) { plansOrThrow().get(id)?.takeIf { it.results.isNotEmpty() }?.let { notePlanOutcome(it, session) } }
         }
@@ -591,7 +644,7 @@ public class SophiRuntime @InternalSophiApi internal constructor(
         plansDir: Path? = null,
         /** Alert channels by name (`discord`, `telegram`, `hub`, …); a check's `alertVia` picks among them and [notifier] is the fallback. Empty = [notifier] gets every alert. */
         alertChannels: Map<String, Notifier> = emptyMap(),
-        /** Runs a firing check's runbook; null = none. Must be cancellable (suspending or runInterruptible), or the engine's runbook timeout can't stop it. */
+        /** Runs a firing check's runbook, prepared to a pending plan; null = the engine prepares it with this runtime's own runbooks (when plan-first is on). Must be cancellable (suspending or runInterruptible), or the engine's runbook timeout can't stop it. */
         runRunbook: (suspend (String, ScheduledTask, CheckReading) -> String)? = null,
         /** Hears each failed alert send (one line, no secret); null = stderr. Used only with [alertChannels]. */
         onAlertError: ((String) -> Unit)? = null,
@@ -629,6 +682,24 @@ public class SophiRuntime @InternalSophiApi internal constructor(
             },
             checkpoints = checkpointStore,
             runRunbook = runRunbook,
+            // the scope is the scheduler's (unattended lookups, the task's rules); trust in read-only hints stays the configured setting
+            // a stop quotes inputs and a server's error text, and goes on to alerts and the run log: mask it here, as the CLI does
+            prepareRunbook = runbookService?.let { { call, scope, sid ->
+                try { prepareRunbook(call.name, call.params, sid, scope) } catch (e: dev.sophi.core.runbook.RunbookStopped) {
+                    throw dev.sophi.core.runbook.RunbookStopped(maskSecrets(e.message ?: "stopped"), e.nothingToChange, e.missingServer)
+                } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
+                    throw IllegalStateException(maskSecrets(e.message ?: e::class.simpleName.orEmpty()))
+                }
+            } },
+            // pending plans from the runbook's current version only: an edited runbook prepares a new plan
+            waitingRunbookPlan = runbookService?.let { svc ->
+                { taskId, name ->
+                    svc.get(name)?.ref()?.let { ref ->
+                        plansOrThrow().list().filter { it.status == PlanStatus.PENDING && it.sessionId == "schedule:$taskId" && it.runbook == ref }
+                            .maxByOrNull { it.createdAtMs }
+                    }
+                }
+            },
             price = { m, u -> costMeter.costOf(metered?.billedAs(m) ?: m, u) },
         )
     }

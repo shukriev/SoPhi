@@ -25,6 +25,7 @@ import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import io.mockk.clearMocks
 import io.mockk.coEvery
 import io.mockk.every
@@ -377,5 +378,72 @@ class SlashCommandsTest : FunSpec({
         output.clear()
         handler.handle("/nope", AgentSession(id = "x"))
         output.single() shouldBe "Unknown command: /nope  Type /help for the list."
+    }
+
+    context("runbooks") {
+        fun handlerFor(f: RunbookFixture, vararg answers: String): SlashHandler {
+            f.rt.saveRunbook("plan_q", "offboard", mapOf("name" to "Quinn Tempest"), "Offboard a person")
+            val input = ScriptedInputSource(answers.toList())
+            return SlashHandler(sessionManager, f.rt, config, input = input, planFirst = PlanFirstHost(f.rt, input, output = { output.add(it) })) { output.add(it) }
+        }
+
+        test("/run replays: the plan is reviewed, approved, and the change runs") {
+            val f = runbookFixture()
+            handlerFor(f, "A").handle("/run offboard name=Ari Novak", AgentSession(id = "s1"))
+            f.disable.calls shouldBe listOf("""{"user_id":"u-105"}""")
+            output.joinToString("\n") shouldContain "runbook offboard v1"
+            output.joinToString("\n") shouldNotContain "Save it to run again"
+            f.rt.plans().single { it.id != "plan_q" }.sessionId shouldBe "s1"
+        }
+
+        test("/run with no name prints usage; a typo'd input stops before any prompt") {
+            val f = runbookFixture()
+            val h = handlerFor(f)
+            h.handle("/run", AgentSession(id = "s1"))
+            output.last() shouldContain "Usage: /run <name>"
+            output.clear()
+            h.handle("/run offboard nmae=x", AgentSession(id = "s1"))
+            output.joinToString("\n") shouldContain "has no input nmae"
+            output.joinToString("\n") shouldNotContain "name ("
+            f.disable.calls shouldBe emptyList()
+        }
+
+        test("/runbooks save without an id takes the newest plan of this session, not another session's, and the report speaks REPL") {
+            val f = runbookFixture()
+            val h = handlerFor(f)
+            val store = f.rt.planFirst!!.store
+            val ari = QUINN_PLAN.copy(steps = listOf(QUINN_PLAN.steps[0].copy(args = """{"user_id":"u-105"}""")))
+            store.save(ari.copy(id = "plan_new", createdAtMs = 5, sessionId = "s"))
+            store.save(QUINN_PLAN.copy(id = "plan_other", createdAtMs = 9, sessionId = "other"))
+            h.handle("/runbooks save ari name=Ari Novak", AgentSession(id = "s"))
+            output.joinToString("\n") shouldContain "Saved ari v1"
+            output.joinToString("\n") shouldContain "run it with: /run ari"
+            output.joinToString("\n") shouldNotContain "sophi run"
+        }
+
+        test("/runbooks save without an id skips a runbook's own plan, as save_runbook does") {
+            val f = runbookFixture()
+            val h = handlerFor(f)
+            f.rt.planFirst!!.store.save(QUINN_PLAN.copy(id = "plan_rb", createdAtMs = 9, runbook = "offboard@1"))
+            h.handle("/runbooks save quinn name=Quinn Tempest", AgentSession(id = "s"))
+            output.joinToString("\n") shouldContain "Saved quinn v1"
+            f.rt.runbook("quinn")!!.from shouldBe "plan_q"
+        }
+
+        test("/runbooks lists; save without a plan id takes this session's newest plan; /help lists both") {
+            val f = runbookFixture()
+            val h = handlerFor(f)
+            h.handle("/runbooks", AgentSession(id = "s1"))
+            output.joinToString("\n") shouldContain "offboard  v1  name"
+            output.clear()
+            h.handle("/runbooks save offboard2 name=Quinn Tempest", AgentSession(id = "s"))
+            output.joinToString("\n") shouldContain "Saved offboard2 v1"
+            output.clear()
+            h.handle("/runbooks save offboard3 name=x", AgentSession(id = "none"))
+            output.joinToString("\n") shouldContain "No plan to save"
+            output.clear()
+            h.handle("/help", AgentSession(id = "s1"))
+            output.joinToString("\n").let { it shouldContain "/run <name>"; it shouldContain "/runbooks" }
+        }
     }
 })

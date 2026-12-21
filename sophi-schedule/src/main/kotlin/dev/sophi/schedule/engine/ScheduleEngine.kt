@@ -30,9 +30,14 @@ import dev.sophi.core.agent.plan.PlanRunnerConfig
 import dev.sophi.core.agent.plan.StepCritic
 import dev.sophi.core.agent.plan.TreePlanner
 import dev.sophi.core.audit.AuditSink
+import dev.sophi.core.runbook.RunbookCall
+import dev.sophi.core.runbook.RunbookScope
+import dev.sophi.core.runbook.RunbookStopped
+import dev.sophi.core.session.AgentSession
 import dev.sophi.core.session.SessionIdContext
 import dev.sophi.core.session.SessionManager
 import dev.sophi.core.tools.ToolRegistry
+import dev.sophi.core.tools.Unattended
 import dev.sophi.core.tools.oneLine
 import dev.sophi.extensions.HookContext
 import dev.sophi.extensions.HookPoint
@@ -105,6 +110,10 @@ private val PLAN_CRITIC_TIMEOUT = 300.seconds
 
 /** This many runs in a row failing with the same [causeKey] pause the task until the user resumes it. */
 internal const val FAILURE_STREAK = 3
+
+/** The line a run leaves when it made a pending plan; the briefing lists it under Needs you. */
+internal fun planWaitingSummary(plan: ChangePlan): String =
+    "Plan waiting for your approval: ${plan.steps.size} change${if (plan.steps.size == 1) "" else "s"} — sophi plans show ${plan.id}"
 
 /**
  * "Fails the same way": the error's first line with every digit-bearing token (counts, ports,
@@ -191,13 +200,17 @@ class ScheduleEngine(
     private val permissions: dev.sophi.core.permissions.PermissionRules? = null,
     /** Replays an approved change plan (a task's [ScheduledTask.changePlanId]); null = this scheduler can't. */
     private val runChangePlan: (suspend (planId: String) -> ChangePlan)? = null,
+    /** Prepares a runbook to a pending plan ([ScheduledTask.runbook], or a firing check's); never approved, never replayed here. Null = this scheduler can't. */
+    private val prepareRunbook: (suspend (RunbookCall, RunbookScope, sessionId: String) -> ChangePlan)? = null,
+    /** The newest pending plan [runbook] prepared for [taskId] ([ScheduledTask.runbook] or a check's), or null; stops a re-fire piling up plans. */
+    private val waitingRunbookPlan: ((taskId: String, runbook: String) -> ChangePlan?)? = null,
     /** Plan-first for model runs: changes are recorded into a pending plan ([savePendingPlan]) instead of made. */
     private val planFirst: PlanFirst = PlanFirst.OFF,
     private val trustReadOnlyHints: Boolean = true,
     private val savePendingPlan: ((ChangePlan) -> Unit)? = null,
     /** Snapshots the workspace before a round that changes files, so a scheduled run can be undone like a chat turn. */
     private val checkpoints: dev.sophi.core.undo.CheckpointStore? = null,
-    /** Runs a firing check's runbook (a skill) and returns a one-line result; null = this scheduler can't. */
+    /** Runs a firing check's runbook, prepared to a pending plan, and returns a one-line result; null = this scheduler can't. */
     private val runRunbook: (suspend (name: String, task: ScheduledTask, reading: CheckReading) -> String)? = null,
     /** Cap on the one explanation call; a plain parameter so a test can shorten it. */
     private val explainTimeout: Duration = 60.seconds,
@@ -241,6 +254,7 @@ class ScheduleEngine(
         } else try {
             withTimeout(taskTimeoutMs) {
                 task.changePlanId?.let { return@withTimeout replayChangePlan(task, it, startedAtMs) }
+                task.runbook?.let { return@withTimeout prepareFromRunbook(task, it, startedAtMs) }
                 (task.mode as? TaskMode.Watch)?.let { return@withTimeout checkPage(task, it.url, startedAtMs) }
                 (task.mode as? TaskMode.Check)?.let { return@withTimeout runCheck(task, it, startedAtMs, tally, history) }
                 tally.overCap()?.let { return@withTimeout RunRecord(task.id, startedAtMs, System.currentTimeMillis(),
@@ -252,19 +266,7 @@ class ScheduleEngine(
                 val session = sessionManager.create(title = "schedule:${task.name}")
                 val recorder = if (planFirst != PlanFirst.OFF && savePendingPlan != null) PlanRecorder(planFirst, trustReadOnlyHints) else null
                 sessionId = session.id
-                val scopedRegistry = when (val type = task.subagentType) {
-                    null -> fullRegistry
-                    else -> {
-                        val def = agentDefinitions.find { it.name == type }
-                            ?: throw IllegalStateException(
-                                "Scheduled task '${task.name}' (${task.id}) references unknown subagentType '$type'"
-                            )
-                        fullRegistry.subset(def.allowedTools)
-                    }
-                }.let { r ->
-                    val servers = task.mcpServers ?: return@let r
-                    r.subset(r.names().filter { n -> PLAN_TOOL_SERVER_SEPARATOR !in n || servers.any { n.startsWith(it + PLAN_TOOL_SERVER_SEPARATOR) } })
-                }
+                val scopedRegistry = scopedRegistry(task)
                 val loop = loopFor(task, scopedRegistry, tally)
                 val config = AgentConfig(model = model, maxTokens = maxTokens, systemPrompt = systemPrompt)
                 // Same collectContext path every interactive entry point already uses (SophiRuntime.
@@ -335,7 +337,7 @@ class ScheduleEngine(
                 val pending = recorder?.takeIf { it.steps.isNotEmpty() }?.toPlan(task.prompt, session.id)
                     ?.also { savePendingPlan?.invoke(it) }
                 val summary = pending?.let {
-                    "Plan waiting for your approval: ${it.steps.size} change${if (it.steps.size == 1) "" else "s"} — sophi plans show ${it.id}"
+                    planWaitingSummary(it)
                 } ?: ranSummary.takeIf { outcome is RunOutcome.Failed } ?: quietSummary(ranSummary) ?: ranSummary
                 runCatching {
                     pluginRegistry?.dispatch(
@@ -350,7 +352,10 @@ class ScheduleEngine(
                 )
             }
         } catch (e: TimeoutCancellationException) {
-            RunRecord(task.id, startedAtMs, System.currentTimeMillis(),
+            // a runbook's save is NonCancellable: a timeout during it can leave a plan, which is news, not a failure
+            val saved = task.runbook?.let { waitingRunbookPlan?.invoke(task.id, it.name) }
+            if (saved != null) RunRecord(task.id, startedAtMs, System.currentTimeMillis(), RunOutcome.Succeeded, planWaitingSummary(saved), pendingPlanId = saved.id)
+            else RunRecord(task.id, startedAtMs, System.currentTimeMillis(),
                 RunOutcome.Failed("timed out after ${taskTimeoutMs / 1000}s"), "", sessionId = sessionId)
         } catch (e: CancellationException) {
             // A real cancellation (shutdown, the caller cancelling) propagates; a stray one thrown by a tool still becomes a Failed run.
@@ -379,7 +384,9 @@ class ScheduleEngine(
         runLog.append(logged)
         taskStore.recordRun(task.id, logged.finishedAtMs)
         if (pauseFor != null) taskStore.update(task.id) { it.copy(enabled = false, pausedReason = pauseFor) }
-        if (!repeatSkip && !logged.isQuiet()) notifier.notify(task, logged)
+        // a plan this task already told the owner about (a runbook run that found it still pending) is logged, not announced again
+        val repeatPlan = logged.pendingPlanId != null && history.any { it.pendingPlanId == logged.pendingPlanId }
+        if (!repeatSkip && !repeatPlan && !logged.isQuiet()) notifier.notify(task, logged)
         return logged
     }
 
@@ -388,6 +395,59 @@ class ScheduleEngine(
         val previous = history.filter { it.outcome !is RunOutcome.Skipped }.takeLast(FAILURE_STREAK - 1)
         return previous.size == FAILURE_STREAK - 1 &&
             previous.all { (it.outcome as? RunOutcome.Failed)?.error?.let(::causeKey) == causeKey(error) }
+    }
+
+    /** The tools [task] may use: its subagent's allowed tools, and only the connectors in its [ScheduledTask.mcpServers]. */
+    private fun scopedRegistry(task: ScheduledTask): ToolRegistry = when (val type = task.subagentType) {
+        null -> fullRegistry
+        else -> {
+            val def = agentDefinitions.find { it.name == type }
+                ?: throw IllegalStateException(
+                    "Scheduled task '${task.name}' (${task.id}) references unknown subagentType '$type'"
+                )
+            fullRegistry.subset(def.allowedTools)
+        }
+    }.let { r ->
+        val servers = task.mcpServers ?: return@let r
+        r.subset(r.names().filter { n -> PLAN_TOOL_SERVER_SEPARATOR !in n || servers.any { n.startsWith(it + PLAN_TOOL_SERVER_SEPARATOR) } })
+    }
+
+    /** What a runbook may touch for [task]: nobody is present, so its lookups are judged unattended and go through the task's own pipeline. */
+    private fun runbookScope(task: ScheduledTask): RunbookScope {
+        val scoped = scopedRegistry(task)
+        return RunbookScope(scoped, taskRules(task, permissions), unattended = true) { t, a ->
+            withContext(Unattended) {
+                loopFor(task, scoped).callTool(AgentSession("schedule:${task.id}"), t, a)
+            }
+        }
+    }
+
+    /** A runbook run: lookups only, ending at a pending plan. The engine never approves or replays it. */
+    private suspend fun prepareFromRunbook(task: ScheduledTask, call: RunbookCall, startedAtMs: Long): RunRecord {
+        fun record(outcome: RunOutcome, summary: String = "", pending: String? = null) =
+            RunRecord(task.id, startedAtMs, System.currentTimeMillis(), outcome, summary, pendingPlanId = pending)
+        waitingRunbookPlan?.invoke(task.id, call.name)?.let { return record(RunOutcome.Succeeded, planWaitingSummary(it), it.id) }
+        val prepare = prepareRunbook ?: return record(RunOutcome.Failed("runbook ${call.name} can't run: this scheduler has no plan-first runtime"))
+        return try {
+            val plan = prepare(call, runbookScope(task), "schedule:${task.id}")
+            record(RunOutcome.Succeeded, planWaitingSummary(plan), plan.id)
+        } catch (e: RunbookStopped) {
+            val why = alertLine(e.message ?: "runbook ${call.name} stopped")
+            // nothing to change is no news: quiet, like a model's NOTHING_TO_REPORT
+            if (e.nothingToChange) record(RunOutcome.Succeeded, "$NOTHING_TO_REPORT\n\n$why") else record(RunOutcome.Failed(why))
+        } catch (e: CancellationException) { throw e } catch (e: Exception) {
+            record(RunOutcome.Failed(alertLine(e.message ?: e::class.simpleName.orEmpty())))
+        }
+    }
+
+    /** What a firing check's runbook says in its alert: the prepared plan, or why it stopped. Used unless the host gave [runRunbook]. */
+    private val runbookStarter: (suspend (String, ScheduledTask, CheckReading) -> String)? = runRunbook ?: prepareRunbook?.let { prepare ->
+        { name, task, _ ->
+            val waiting = waitingRunbookPlan?.invoke(task.id, name)
+            if (waiting != null) "Plan waiting: ${waiting.id}" else try {
+                "Plan waiting: ${prepare(RunbookCall(name), runbookScope(task), "schedule:${task.id}").id}"
+            } catch (e: RunbookStopped) { "stopped: ${e.message}" }
+        }
     }
 
     /** The loop a task's calls run through: nobody to ask, the task's grants and rules, the host's audit and hooks. */
@@ -468,6 +528,9 @@ class ScheduleEngine(
         catch (e: kotlinx.serialization.SerializationException) { null to RunOutcome.Failed("unreadable probe result") }
     }
 
+    /** Text from a failure that reaches an alert or the log: one line, capped. */
+    private fun alertLine(s: String) = oneLine(s).take(300)
+
     private data class CheckCall(val name: String, val registry: ToolRegistry, val args: String, val subject: String)
 
     /** A check run: one probe, a pure comparison, an alert only when the state changes. No model call. */
@@ -475,7 +538,7 @@ class ScheduleEngine(
         val (reading, stopped) = probeCheck(task, mode)
         if (reading == null) return RunRecord(task.id, startedAtMs, System.currentTimeMillis(), stopped!!, "")
         // ponytail: [past] is read when the run starts, appended only after it, so a manual and a scheduled run overlapping can both see a
-        // fresh FIRING and alert twice; take a per-task file lock around read-to-append if duplicate alerts are reported.
+        // fresh FIRING and alert twice; take a per-task file lock around read-to-append if duplicate alerts are reported (it can also prepare two runbook plans for one change).
         val event = alertEvent(past, reading.state, mode.confirmRuns)
         var out = reading.copy(event = event)
         val extra = mutableListOf<String>()
@@ -487,8 +550,8 @@ class ScheduleEngine(
                 else (tally.unavailable?.let { "no model server" } ?: tally.spent?.let { "budget spent" })?.let { extra += "(no explanation: $it)" }
             }
             mode.runbook?.let { name ->
-                val line = runRunbook?.let { run ->
-                    try { withTimeoutOrNull(runbookTimeout) { oneLine(run(name, task, out)) } ?: "timed out" } catch (e: CancellationException) { throw e } catch (e: Exception) { "failed: ${e.message ?: e::class.simpleName}" }
+                val line = runbookStarter?.let { run ->
+                    try { withTimeoutOrNull(runbookTimeout) { alertLine(run(name, task, out)) } ?: (waitingRunbookPlan?.invoke(task.id, name)?.let { "Plan waiting: ${it.id}" } ?: "timed out") } catch (e: CancellationException) { throw e } catch (e: Exception) { "failed: ${alertLine(e.message ?: e::class.simpleName.orEmpty())}" }
                 } ?: "not available"
                 extra += "runbook $name: $line"
             }

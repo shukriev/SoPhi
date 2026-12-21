@@ -88,7 +88,46 @@ class PlanReviewFlowTest : FunSpec({
         runBlocking { PlanFirstHost(rt, ScriptedInputSource(listOf("a")), output = out::add).review(rt.plans().single()) }
         val text = out.joinToString("\n")
         text shouldContain "✓ okta  deactivate_user  done"
-        text.lines().last() shouldBe "1 of 1 changes done · each one is in the audit log"
+        text.lines().dropLast(1).last() shouldBe "1 of 1 changes done · each one is in the audit log"
+        text.lines().last() shouldContain "Save it to run again: /runbooks save"
+    }
+
+    test("a done plan that is no runbook run offers the save hint with its plan id; a runbook plan doesn't") {
+        val rt = runtime(Change())
+        val out = mutableListOf<String>()
+        runBlocking { rt.streamTurn(rt.sessionManager.load(rt.newSession()), "offboard jane") {} }
+        val plan = rt.plans().single()
+        runBlocking { PlanFirstHost(rt, ScriptedInputSource(listOf("a")), output = out::add).review(plan) }
+        out.last() shouldBe "Save it to run again: /runbooks save ${plan.id} <name> <input>=<value>"
+        out.dropLast(1).last() shouldBe planSummary(rt.plan(plan.id)!!)
+        val out2 = mutableListOf<String>()
+        val rbPlan = plan.copy(id = "plan_rb", runbook = "x@1")
+        rt.planFirst!!.store.save(rbPlan)
+        runBlocking { PlanFirstHost(rt, ScriptedInputSource(listOf("a")), output = out2::add).review(rbPlan) }
+        rt.plan("plan_rb")!!.status shouldBe dev.sophi.core.dryrun.PlanStatus.DONE
+        out2.joinToString("\n") shouldNotContain "Save it to run again"
+        val out3 = mutableListOf<String>()
+        val rt3 = runtime(Change())
+        runBlocking { rt3.streamTurn(rt3.sessionManager.load(rt3.newSession()), "offboard jane") {} }
+        runBlocking { PlanFirstHost(rt3, ScriptedInputSource(listOf("c")), output = out3::add).review(rt3.plans().single()) }
+        out3.joinToString("\n") shouldNotContain "Save it to run again"
+    }
+
+    test("/plans <id> approve and run in the REPL end with the hint; the CLI's plansAction stays without") {
+        for (action in listOf("approve", "run")) {
+            val rt = runtime(Change())
+            val out = mutableListOf<String>()
+            runBlocking { rt.streamTurn(rt.sessionManager.load(rt.newSession()), "offboard jane") {} }
+            val id = rt.plans().single().id
+            if (action == "run") rt.approvePlan(id)
+            runBlocking { PlanFirstHost(rt, ScriptedInputSource(emptyList()), output = out::add).command(action, id) }
+            out.last() shouldBe saveHint(id)
+        }
+        val rt = runtime(Change())
+        val out = mutableListOf<String>()
+        runBlocking { rt.streamTurn(rt.sessionManager.load(rt.newSession()), "offboard jane") {} }
+        runBlocking { plansAction("approve", rt.plans().single().id, rt, ScriptedInputSource(emptyList()), out::add) }
+        out.joinToString("\n") shouldNotContain "Save it to run again"
     }
 
     test("a failing step prints its message; the summary counts what worked, mixed too") {

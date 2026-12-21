@@ -9,7 +9,7 @@ import kotlin.coroutines.CoroutineContext
 /**
  * One tool call, as written to the audit log. `args` and `result` are already redacted and truncated.
  * `decision` is `allowed`, `denied` or `held` (recorded into a plan, not run); `outcome` is `ok`, `error`, `denied`,
- * `recorded` or `cancelled` (stopped mid-run, `result` empty).
+ * `recorded`, `unfilled` (a runbook step whose {{sN}} reference had no value; nothing ran) or `cancelled` (stopped mid-run, `result` empty).
  */
 @Serializable
 data class AuditEntry(
