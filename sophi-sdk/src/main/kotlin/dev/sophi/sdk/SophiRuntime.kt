@@ -405,10 +405,12 @@ public class SophiRuntime @InternalSophiApi internal constructor(
      * What to send as the next turn of [sessionId] to resume its interrupted turn, or null when it has none.
      * It repeats the request and names the tool calls that were in flight, for the model to check rather than
      * repeat; send it with [streamTurn] like a user message, so it is logged. That turn replaces the marker.
+     * Null too once the turn was resumed [dev.sophi.core.session.TurnMarker.MAX_RESUMES] times
+     * ([dev.sophi.core.session.TurnMarker.resumable] is false): it stays listed until [forgetInterrupted].
      */
     @ExperimentalSophiApi
     public fun resumeMessage(sessionId: String): String? =
-        interruptedTurns().firstOrNull { it.sessionId == sessionId }?.marker?.continuation()
+        interruptedTurns().firstOrNull { it.sessionId == sessionId }?.marker?.takeIf { it.resumable }?.continuation()
 
     /** Drops [sessionId]'s interrupted turn without resuming it. */
     @ExperimentalSophiApi

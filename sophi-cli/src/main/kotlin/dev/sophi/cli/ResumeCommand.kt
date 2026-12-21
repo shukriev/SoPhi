@@ -8,6 +8,7 @@ import com.github.ajalt.clikt.parameters.options.default
 import com.github.ajalt.clikt.parameters.options.option
 import dev.sophi.core.session.FileSessionManager
 import dev.sophi.core.session.InterruptedTurn
+import dev.sophi.core.session.TurnMarker
 import dev.sophi.core.session.interruptedTurns
 import java.nio.file.Path
 
@@ -30,7 +31,8 @@ internal fun interruptedListing(turns: List<InterruptedTurn>, title: (String) ->
             append('\n')
             append("  ").append(m.request.lineSequence().first().let { if (it.length > 80) it.take(80) + "…" else it }).append('\n')
             if (m.inFlight.isNotEmpty()) append("  in the middle of: ").append(m.inFlight.joinToString { it.name }).append('\n')
-            if (m.crashLoop) append("  SoPhi stopped within a minute of starting, so this is never resumed by itself\n")
+            if (!m.resumable) append("  ${TurnMarker.NOT_RESUMABLE_NOTE}; sophi resume --forget ${t.sessionId} drops it\n")
+            else if (m.crashLoop) append("  SoPhi stopped within a minute of starting, so this is never resumed by itself\n")
         }
         append("\nsophi resume <id> resumes one (SoPhi checks what it did before going on); sophi resume --forget <id> drops it.")
     }
@@ -60,7 +62,8 @@ class ResumeCommand : CliktCommand(name = "resume",
             return
         }
         val resume = id ?: return echo(interruptedListing(turns, { sid -> runCatching { sessions.load(sid).title }.getOrNull() }, System.currentTimeMillis()))
-        if (turns.none { it.sessionId == resume }) throw UsageError("No interrupted turn in session $resume — sophi resume lists them")
+        val turn = turns.firstOrNull { it.sessionId == resume } ?: throw UsageError("No interrupted turn in session $resume — sophi resume lists them")
+        if (!turn.marker.resumable) throw UsageError("Session $resume was ${TurnMarker.NOT_RESUMABLE_NOTE}. Check what it did; sophi resume --forget $resume drops it.")
         val parent = currentContext.parent?.command as? SophiCli ?: throw UsageError("run it as sophi resume $resume")
         parent.startInteractive(resume, sessionsDirStr)
     }

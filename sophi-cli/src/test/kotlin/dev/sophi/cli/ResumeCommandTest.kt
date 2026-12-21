@@ -48,4 +48,15 @@ class ResumeCommandTest : FunSpec({
         sessions.turnMarkers() shouldBe emptyMap()
         ResumeCommand().test("--sessions-dir $dir").output shouldContain "No interrupted sessions."
     }
+
+    test("a turn resumed too often is listed with the note, and sophi resume <id> refuses it") {
+        val dir = tempdir().toPath()
+        val m = turn("s1").marker.copy(resumes = TurnMarker.MAX_RESUMES)
+        interruptedListing(listOf(InterruptedTurn("s1", m)), { null }, now) shouldContain TurnMarker.NOT_RESUMABLE_NOTE
+        FileSessionManager(dir).markTurn("s1", m)
+        val r = ResumeCommand().test("--sessions-dir $dir s1")
+        r.statusCode shouldBe 1
+        r.output shouldContain TurnMarker.NOT_RESUMABLE_NOTE
+        r.output shouldContain "--forget s1"
+    }
 })

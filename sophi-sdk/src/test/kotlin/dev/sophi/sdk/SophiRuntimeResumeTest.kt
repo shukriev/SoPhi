@@ -73,4 +73,23 @@ class SophiRuntimeResumeTest : FunSpec({
         rt.interruptedTurns().shouldBeEmpty()
         rt.resumeMessage(id).shouldBeNull()
     }
+
+    test("a turn resumed ${TurnMarker.MAX_RESUMES} times stays listed but gets no resume message") {
+        val rt = runtime()
+        val id = rt.newSession()
+        rt.sessionManager.markTurn(id, deadMarker(processAge = 120_000).copy(resumes = TurnMarker.MAX_RESUMES))
+        rt.interruptedTurns().single().marker.resumable shouldBe false
+        rt.resumeMessage(id).shouldBeNull()
+    }
+
+    test("a resume that is cut off again counts one resume") {
+        lateinit var rt: SophiRuntime
+        var during: TurnMarker? = null
+        rt = runtime { during = rt.sessionManager.turnMarkers().values.single() }
+        val id = rt.newSession()
+        rt.sessionManager.markTurn(id, deadMarker(processAge = 120_000))
+        rt.turn(id, rt.resumeMessage(id)!!)
+        during!!.resumes shouldBe 1
+        during!!.request shouldBe "tidy the folder"
+    }
 })
