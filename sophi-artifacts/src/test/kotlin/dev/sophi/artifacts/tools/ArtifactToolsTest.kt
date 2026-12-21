@@ -144,6 +144,14 @@ class ArtifactToolsTest : FunSpec({
         text shouldContain "id returned by an earlier artifact_create"
     }
 
+    test("run 3 nudges: deck theme required, the question is the diamond, only named parts") {
+        val t = Rig().tool("artifact_create")
+        val deck = Json.parseToJsonElement(t.parametersJson).jsonObject["properties"]!!.jsonObject["deck"]!!.jsonObject
+        deck["required"].toString() shouldContain "\"theme\""
+        t.description shouldContain "the question itself is the diamond"
+        t.description shouldContain "only the parts the user named"
+    }
+
     test("schemas are valid JSON and never mention a token or url") {
         Rig().tools.forEach {
             Json.parseToJsonElement(it.parametersJson)

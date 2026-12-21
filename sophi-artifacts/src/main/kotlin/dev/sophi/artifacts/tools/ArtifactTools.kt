@@ -52,7 +52,8 @@ private suspend fun ArtifactListener.tell(meta: ArtifactMeta, created: Boolean) 
 }
 
 private const val KINDS_HELP =
-    "diagram: boxes and arrows. flowchart: steps; a decision is shape diamond with yes/no edge labels, e.g. " +
+    "diagram: boxes and arrows; draw only the parts the user named. flowchart: steps; the question itself is the " +
+        "diamond, its outcomes and other steps are boxes; label its edges yes/no, e.g. " +
         "nodes [{\"id\":\"paid\",\"label\":\"Paid?\",\"shape\":\"diamond\"},...], edges [{\"from\":\"paid\",\"to\":\"ship\",\"label\":\"yes\"}," +
         "{\"from\":\"paid\",\"to\":\"remind\",\"label\":\"no\"}]. architecture: systems in groups; omit parent for a top-level " +
         "group; every group must list its node ids in nodes, e.g. nodes [{\"id\":\"api\",\"label\":\"API\"},{\"id\":\"db\"," +
@@ -85,7 +86,7 @@ private const val DECK_SCHEMA = """{"type":"object","properties":{
     "bullets":{"type":"array","items":{"type":"string"}},"left":{"type":"array","items":{"type":"string"}},
     "right":{"type":"array","items":{"type":"string"}},"diagram":{"type":"string"},"quote":{"type":"string"},
     "notes":{"type":"string"}},"required":["id","layout"]}}},
-  "required":["slides"]}"""
+  "required":["theme","slides"]}"""
 
 class CreateArtifactTool(private val store: ArtifactStore, private val listener: ArtifactListener) : Tool {
     override val name = "artifact_create"
