@@ -659,6 +659,12 @@ public class RuntimeBuilder {
             )
         }
 
+        val runbookService = planFirstSettings?.let { RunbookService(dev.sophi.core.runbook.RunbookStore(runbooksDir), runbooksDir.resolve(".versions"), it.trustReadOnlyHints, auditSink) }
+        if (runbookService != null && planFirstSettings!!.mode != dev.sophi.core.dryrun.PlanFirst.OFF) {
+            registry.register(SaveRunbookTool(runbookService, planFirstSettings!!.store))
+            registry.register(RunRunbookTool(runbookService))
+        }
+
         // Applied last, after every other tool registration above, so an override reaches
         // whichever tool ends up registered under that name regardless of registration order.
         harnessConfig?.toolDescriptionOverrides?.forEach { (toolName, overrideDescription) ->
@@ -673,7 +679,7 @@ public class RuntimeBuilder {
             skillsDir, memoryPlugin, agentDefinitions, schedulesDir, contextConfig?.takeIf { it.third }?.first, compactionMode,
             deferOver, checkpointStore, auditSink, permissionRules, bashSandbox, metered, jobs,
             credentialStore.takeIf { mcpClientManager == null }, oauth, planFirstSettings, subagents, guardian,
-            planFirstSettings?.let { RunbookService(dev.sophi.core.runbook.RunbookStore(runbooksDir), runbooksDir.resolve(".versions"), it.trustReadOnlyHints, auditSink) },
+            runbookService,
         )
     }
 }
