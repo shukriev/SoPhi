@@ -20,9 +20,9 @@ internal val ORCHESTRATOR_PROMPT = """
     - ~/.sophi/learning/tool-events.jsonl — tool call success/failure history
     - ~/.sophi/learning/session-outcomes.jsonl — how sessions concluded
     - ~/.sophi/skills/.attribution.jsonl — per-skill-version invocation counts and adjacent tool
-      failures, refreshed by `sophi skill review`; may be missing or empty if no one has run it yet
+      failures, refreshed by `sophi skills review`; may be missing or empty if no one has run it yet
     - ~/.sophi/skills/.unattributed.jsonl — invocations of a skill with no matching recorded
-      version, also refreshed by `sophi skill review`
+      version, also refreshed by `sophi skills review`
     - ~/.sophi/memory/consolidations.jsonl — every memory consolidation run: merged/strengthened/
       compressed/pruned/purged counts, which memory ids were soft-deleted or physically purged,
       and whether auto-purge was enabled for that run
