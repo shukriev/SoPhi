@@ -267,3 +267,31 @@ a sheet check that refuses a cell matching `^\], \[$`, and a few worked formula 
 (`["Mon", "3"]`), so the model retries instead of saving a broken sheet (s6, s10 above). Second run: **not done**.
 The llama-server on 127.0.0.1:18431 did not answer (`curl` exit 7, connection refused), so no new numbers; the result
 above (5/10) still stands until the ten cases are run again.
+
+### Run 2 (after the JSON-fragment check)
+
+**Result: still misses (5/10 accepted).** The rubric was not loosened. The new check did its job (s6 and s10, the two
+`], [` failures, now pass), but other cases missed this time.
+
+- Same model, engine, server args and flags as run 1; llama-server on 127.0.0.1:18431, `LLAMA_API_KEY` unset.
+- Commit: 0dfc9517 (jar built from it). Run label 3 in `results.tsv` (s1: label 4, because label 3 was voided by a
+  backend error mid-run). Date: 2026-12-21.
+
+| case | valid | retries | accepted | note |
+|---|---|---|---|---|
+| art-s1 | yes | 0 | no | Total typed as a number, and wrong: 3130 for items that add up to 2130. |
+| art-s2 | yes | 0 | yes | Three laptops; weight and battery kept as text ("1.24 kg", "18 h"), price as currency. |
+| art-s3 | yes | 0 | no | Running total formulas add only the last two months (`=B3+B4`), so March and April are wrong. |
+| art-s4 | yes | 1 | yes | Sales sheet, bar chart reading it. |
+| art-s5 | yes | 0 | yes | Hours sheet, pie chart reading it. |
+| art-s6 | yes | 2 | yes | `=SUM` and `=AVERAGE` rows, line chart reading the sheet; no stray broken sheets this time. |
+| art-s7 | yes | 0 | no | Difference is `=C3-D3`, which subtracts years from rent; a repeated header row; two junk sheets of cell names (`", A1"`, `"B1"` …). |
+| art-s8 | yes | 1 | no | Check fails: Profit typed as numbers, not `=B2-C2`. Chart reads the sheet with both series. |
+| art-s9 | no | 3 | no | Three invalid sources (rows with 1 cell for 5 columns); nothing saved. |
+| art-s10 | yes | 0 | yes | Negatives kept as numbers; line chart reads the sheet (run 1's `], [` miss). |
+
+Causes for the owner: the model still types computed numbers (s1, s8) despite the help line, and sets up multi-row
+formulas wrong (s3, s7). Ideas, not tried: a check that refuses a typed number in a total/sum row or a column named
+like Total/Profit (makes the model retry with a formula); one worked running-total example in the help (costs prefix,
+which is at 24,617 of 24,700). Run-to-run noise is about two cases either way, so this kind may need Phase B (a larger
+model) rather than more nudges.
