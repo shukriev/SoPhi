@@ -65,6 +65,15 @@ private val ARRAY_SEAM = Regex("""\]\s*,\s*\[""")
 /** A cell that is only JSON punctuation (`], [`, `{`, `"`), or holds the seam between two arrays: a broken row. */
 internal fun isJsonPiece(text: String): Boolean = JSON_PUNCTUATION.matches(text) || ARRAY_SEAM.containsMatchIn(text)
 
+// ponytail: by name only; a user who types a given total under "Total" gets one retry, add an opt-out if that bites.
+private val WORKED_OUT = Regex("""\b(total|subtotal|sum|average|profit|difference|balance)\b""", RegexOption.IGNORE_CASE)
+private val TOTAL_ROW = Regex("""^\s*(\w+\s+)?(total|subtotal|sum|average)\s*:?\s*$""", RegexOption.IGNORE_CASE)
+
+/** A number typed where it is worked out from other cells: in a row labelled Total/Sum/Average or a Profit/Total column. */
+private fun Sheet.typedWorkedOut(r: Int, c: Int, text: String): Boolean = !text.startsWith("=") &&
+    c > 0 && text.isNotBlank() && canonicalNumber(text, currency = true) != null &&
+        (WORKED_OUT.containsMatchIn(columns.getOrNull(c)?.name.orEmpty()) || TOTAL_ROW.matches(rows[r].getOrNull(0).orEmpty()))
+
 internal fun Sheet.problems(): List<String> = buildList {
     if (columns.size !in 1..MAX_SHEET_COLUMNS) add("a sheet needs 1 to $MAX_SHEET_COLUMNS columns (got ${columns.size})")
     if (rows.size > MAX_SHEET_ROWS) add("a sheet has at most $MAX_SHEET_ROWS rows (got ${rows.size})")
@@ -84,6 +93,15 @@ internal fun Sheet.problems(): List<String> = buildList {
                     "of cell strings, e.g. [\"Mon\", \"3\"]; write the rows again with the value itself in this cell",
             )
         }
+    }
+}
+
+/** Only for what the model writes: a person may type a total by hand in the browser. */
+internal fun Sheet.typedTotals(): List<String> = rows.flatMapIndexed { r, row ->
+    row.mapIndexedNotNull { c, text ->
+        if (!typedWorkedOut(r, c, text)) null
+        else "${columnLetters(c)}${r + 2}: \"$text\" is worked out from other cells, so write it as a formula " +
+            "(e.g. =SUM(B2:B5) or =B2-C2), not a typed number"
     }
 }
 

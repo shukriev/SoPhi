@@ -30,6 +30,7 @@ object Kinds {
         kind: Kind,
         raw: JsonElement,
         find: (String) -> Pair<Kind, String>? = { null },
+        byModel: Boolean = false,
         isDiagram: (String) -> Boolean,
     ): Checked = when (kind) {
         Kind.PAGE -> page(raw)
@@ -44,7 +45,7 @@ object Kinds {
             val canonical = json.encodeToString(Sheet.serializer(), s.withDefaults())
             val bytes = canonical.toByteArray().size
             val size = if (bytes > MAX_SHEET_BYTES) listOf("a sheet is at most 100 KB of source (this one is ${bytes / 1024} KB); drop rows or split it") else emptyList()
-            (s.problems() + size) to { canonical }
+            (s.problems() + (if (byModel) s.typedTotals() else emptyList()) + size) to { canonical }
         }
         Kind.CHART -> structured(raw, Chart.serializer(), "chart") { c ->
             c.problems { id -> find(id)?.takeIf { it.first == Kind.SHEET }?.let { sheet(it.second) } } to

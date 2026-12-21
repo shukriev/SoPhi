@@ -201,6 +201,30 @@ class KindsTest : FunSpec({
         val cols = ok.indices.joinToString(",") { """{"name":"c$it"}""" }
         sheet("""{"columns":[$cols],"rows":[[$row]]}""").shouldBeInstanceOf<Checked.Ok>()
     }
+    test("a typed number in a total row or a computed column is refused for the model, asking for a formula") {
+        fun sheet(s: String) = Kinds.check(Kind.SHEET, j(s), isDiagram = none, byModel = true)
+        // A person typing a total in the browser is not refused.
+        Kinds.check(Kind.SHEET, j("""{"columns":[{"name":"Item"},{"name":"Amount"}],"rows":[["Total","1400"]]}"""), isDiagram = none)
+            .shouldBeInstanceOf<Checked.Ok>()
+        val budget = sheet("""{"columns":[{"name":"Item"},{"name":"Amount","type":"number"}],
+            "rows":[["Rent","1200"],["Fun","200"],["Total","1400"]]}""")
+        invalid(budget, "B4: \"1400\" is worked out from other cells, so write it as a formula")
+        val profit = sheet("""{"columns":[{"name":"Quarter"},{"name":"Revenue"},{"name":"Costs"},{"name":"Profit"}],
+            "rows":[["Q1","50000","40000","10000"]]}""")
+        invalid(profit, "D2: \"10000\" is worked out from other cells")
+        for (label in listOf("Grand total", "AVERAGE", "Weekly Total", "Sum")) {
+            val row = sheet("""{"columns":[{"name":"Day"},{"name":"km"}],"rows":[["Mon","5"],["$label","5"]]}""")
+            invalid(row, "B3: ")
+        }
+    }
+    test("formulas, given numbers and text in total rows and computed columns are fine") {
+        fun sheet(s: String) = Kinds.check(Kind.SHEET, j(s), isDiagram = none, byModel = true)
+        sheet("""{"columns":[{"name":"Item"},{"name":"Amount"},{"name":"Line total"}],
+            "rows":[["Eggs","6","=B2*0.3"],["Total","=SUM(B2)","=SUM(C2)"],["Total cost","","n/a"]]}""")
+            .shouldBeInstanceOf<Checked.Ok>()
+        sheet("""{"columns":[{"name":"Team"},{"name":"Score"}],"rows":[["Totals United","3"],["Sumo club","1"]]}""")
+            .shouldBeInstanceOf<Checked.Ok>()
+    }
     test("a cycle is valid: it shows as #CYCLE, not as a refusal") {
         sheet("""{"columns":[{"name":"A"},{"name":"B"}],"rows":[["=B2","=A2"]]}""").shouldBeInstanceOf<Checked.Ok>()
     }
