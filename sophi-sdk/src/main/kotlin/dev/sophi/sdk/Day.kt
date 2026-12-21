@@ -22,6 +22,9 @@ import java.util.Locale
 @ExperimentalSophiApi
 public data class DayEvent(val title: String, val startMs: Long, val endMs: Long, val allDay: Boolean, val location: String? = null)
 
+/** A watch or a check: it runs all the time rather than at a moment, so it is never "ahead". */
+internal fun ScheduledTask.isStanding(): Boolean = mode is TaskMode.Watch || mode is TaskMode.Check
+
 /** [count] is what the header shows; it is the line count unless the lines are cut short ('and 2 more'). */
 internal data class DaySection(val title: String, val lines: List<String>, val count: Int = lines.size)
 
@@ -67,7 +70,7 @@ internal fun daySections(
         }
 
     val enabled = tasks.filter { it.enabled }
-    val timed = enabled.filter { it.mode !is TaskMode.Watch && it.mode !is TaskMode.Check }.mapNotNull { t ->
+    val timed = enabled.filterNot { it.isStanding() }.mapNotNull { t ->
         // A stored time already past (the engine was down) is no use; a cron task still has a next fire.
         val at = t.nextRunAtMs?.takeIf { it >= nowMs }
             ?: (t.trigger as? Trigger.Cron)?.let { CronSchedules.nextFireTimeAfter(it.expression, nowMs, zone) }

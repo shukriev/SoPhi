@@ -16,7 +16,6 @@ import dev.sophi.schedule.model.AlertEvent
 import dev.sophi.schedule.model.RunOutcome
 import dev.sophi.schedule.model.RunRecord
 import dev.sophi.schedule.model.ScheduledTask
-import dev.sophi.schedule.model.TaskMode
 import dev.sophi.schedule.store.RunLog
 import dev.sophi.schedule.store.TaskStore
 import kotlinx.coroutines.CancellationException
@@ -184,7 +183,7 @@ public suspend fun briefing(
     val runs = RunLog(scheduleDir.resolve("runs.jsonl")).readAll()
     val outcomes = outcomes(runs, tasks, subagents, sinceMs, nowMs, plans)
     // Today is what is still ahead: watches and checks are standing, not ahead, so they stay out of it.
-    val ahead = tasks.filter { it.mode !is TaskMode.Watch && it.mode !is TaskMode.Check }
+    val ahead = tasks.filterNot { it.isStanding() }
     val today = daySections(nowMs, dayWindowEnd(nowMs, zone), zone, events, ahead, emptyList(), emptyList(), emptyList())
         .filter { it.title in setOf("Calendar", "Scheduled") }.flatMap { it.lines }
     val template = renderBriefing(outcomes, tasks, sinceMs, nowMs, zone, runs) +
