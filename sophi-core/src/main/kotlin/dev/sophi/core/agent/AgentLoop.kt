@@ -440,6 +440,7 @@ class AgentLoop(
         }
         val held = mutableMapOf<String, Int>()
         val hintedReads = mutableSetOf<String>()
+        val refused = mutableSetOf<String>()
         if (recorder != null) {
             val unattended = currentCoroutineContext()[Unattended.Key] != null
             classified.forEach { (call, req) ->
@@ -455,13 +456,14 @@ class AgentLoop(
                 val preAllowed = effect == Effect.ALLOW || call.name in grants
                 when {
                     // Unattended, only tools the run was granted may be planned; the rest are denied as today.
+                    change && (!unattended || preAllowed) && recorder.runbook != null -> refused += call.id
                     change && (!unattended || preAllowed) ->
                         held[call.id] = recorder.record(call.name, call.argumentsJson, req.riskLevel, preAllowed)
                     hinted && effect == null && (!unattended || preAllowed) -> hintedReads += call.id
                 }
             }
         }
-        val needsDecision = classified.filter { (_, req) -> req.callId !in held && req.callId !in hintedReads && req.callId !in vetoes }.filter { (_, req) ->
+        val needsDecision = classified.filter { (_, req) -> req.callId !in held && req.callId !in refused && req.callId !in hintedReads && req.callId !in vetoes }.filter { (_, req) ->
             when (effects[req.callId]) {
                 Effect.ASK -> true
                 null -> req.riskLevel != RiskLevel.SAFE && req.toolName !in grants
@@ -487,7 +489,7 @@ class AgentLoop(
             }
         }
         val decided = classified.map { (call, req) ->
-            val allowed = if (req.callId in held || req.callId in vetoes) false else if (req.callId in hintedReads) true else when (effects[req.callId]) {
+            val allowed = if (req.callId in held || req.callId in refused || req.callId in vetoes) false else if (req.callId in hintedReads) true else when (effects[req.callId]) {
                 Effect.DENY -> false
                 Effect.ALLOW -> true
                 Effect.ASK -> decisions[req.callId] == true
@@ -563,7 +565,7 @@ class AgentLoop(
                     var readHeld = false
                     fun audit(outcome: String, result: String, resultId: String? = null) {
                         val verdict = verdicts[call.id]
-                        val rule = if (step != null) "plan" else if (call.id in hintedReads) "read-hint" else if (call.id in vetoes) "hook" else if (readHeld) "read-check"
+                        val rule = if (step != null) "plan" else if (call.id in hintedReads) "read-hint" else if (call.id in vetoes) "hook" else if (call.id in refused) "runbook" else if (readHeld) "read-check"
                             else when (verdict?.effect) { Effect.DENY -> "guardian"; Effect.ASK -> guardNotes.rules[call.id] ?: "policy"; else -> null }
                         val plan = step?.let { "${recorder!!.planId}#$it" }
                         if (auditSink != null) recordAudit(auditSink, actor, session, req, effects[req.callId], notes, outcome, result, start, rule, plan,
@@ -575,6 +577,9 @@ class AgentLoop(
                     } else if (call.id in vetoes) {
                         failed = true
                         "Error: Tool '${call.name}' vetoed by a hook: ${vetoes[call.id]}"
+                    } else if (call.id in refused) {
+                        failed = true
+                        "Error: this turn's plan is runbook ${recorder!!.runbook}; changes can't be added to it"
                     } else if (!allowed) {
                         failed = true
                         val why = effects[call.id]?.let { rules?.why(it, call.name, kindsOf[call.id].orEmpty(), unattended) }
@@ -813,7 +818,15 @@ class AgentLoop(
                 )
             ))
             // A tool that drives other tools (code_mode) runs each of them through this same pipeline, one call at a time.
-            val callScope = ToolCallScope { name, args ->
+            val callRaw: suspend (String, String) -> DirectCallResult = { name, args ->
+                val inner = listOf(ToolCall("inner-" + java.util.UUID.randomUUID().toString().take(8), name, args))
+                val (one, veto) = applyBeforeToolHooks(hooks, session.id, inner)
+                var raw = ""
+                val outcome = executeCalls(session, userInput, one, veto, { if (it is TurnEvent.ToolCallFinished) raw = it.result; onEvent(it) },
+                    window, takeCheckpoint = false) {}.single()
+                DirectCallResult(raw, outcome.denied)
+            }
+            val callScope = ToolCallScope(registry, callRaw) { name, args ->
                 val inner = listOf(ToolCall("inner-" + java.util.UUID.randomUUID().toString().take(8), name, args))
                 val (one, veto) = applyBeforeToolHooks(hooks, session.id, inner)
                 // No checkpoint of its own: the round took one before the driving call. Its moves and bash commands

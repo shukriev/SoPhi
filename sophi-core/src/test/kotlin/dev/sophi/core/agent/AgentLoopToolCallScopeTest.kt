@@ -133,4 +133,42 @@ class AgentLoopToolCallScopeTest : FunSpec({
         audit.single { it.tool == "risky" }.guardian shouldBe "deny: wipes the disk"
         audit.single { it.tool == "code_mode" }.result shouldStartWith "Error: Tool 'risky' denied by the guardian"
     }
+
+    test("callRaw returns the raw text, flags a denial, exposes the registry, and reports the inner call") {
+        class Reader : Tool {
+            override val name = "reader"
+            override val description = "reader"
+            override val parametersJson = "{}"
+            override val outsideText = true
+            override fun riskLevel(argumentsJson: String) = RiskLevel.SAFE
+            override suspend fun execute(argumentsJson: String): String = "x".repeat(60_000)
+        }
+        class Raw : Tool {
+            val got = mutableListOf<dev.sophi.core.agent.DirectCallResult>()
+            var registry: ToolRegistry? = null
+            override val name = "driver"
+            override val description = "driver"
+            override val parametersJson = "{}"
+            override suspend fun execute(argumentsJson: String): String {
+                val scope = currentCoroutineContext()[ToolCallScope]!!
+                registry = scope.registry
+                got += scope.callRaw!!("reader", "{}")
+                got += scope.callRaw!!("risky", "{}")
+                return "ok"
+            }
+        }
+        val (p, sm) = provider()
+        val driver = Raw(); val risky = Risky()
+        val registry = ToolRegistry().register(driver).register(Reader()).register(risky)
+        val finished = mutableListOf<String>()
+        AgentLoop(p, registry, sm, confirmationPolicy = ConfirmationPolicy.ALLOW_ALL, contextWindowTokens = 100_000,
+            permissions = PermissionRules(listOf(PermissionRule("risky", null, Effect.DENY)), emptyList(), null, null, emptySet()))
+            .turn(AgentSession(id = "s"), "go", config) { e -> if (e is TurnEvent.ToolCallFinished) finished += e.name }
+        driver.got[0].result shouldBe "x".repeat(60_000)
+        driver.got[0].denied shouldBe false
+        driver.got[1].denied shouldBe true
+        risky.executed shouldBe 0
+        (driver.registry === registry) shouldBe true
+        finished shouldBe listOf("reader", "risky", "driver")
+    }
 })

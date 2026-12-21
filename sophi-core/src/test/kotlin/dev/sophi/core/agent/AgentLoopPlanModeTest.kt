@@ -10,6 +10,7 @@ import dev.sophi.core.audit.AuditEntry
 import dev.sophi.core.audit.AuditSink
 import dev.sophi.core.dryrun.PlanFirst
 import dev.sophi.core.dryrun.PlanRecorder
+import dev.sophi.core.dryrun.PlanStep
 import dev.sophi.core.dryrun.planStepStub
 import dev.sophi.core.permissions.Effect
 import dev.sophi.core.permissions.PermissionRule
@@ -97,6 +98,23 @@ class AgentLoopPlanModeTest : FunSpec({
         policy.asked shouldBe 0
         toolMessages(1).single().content shouldBe planStepStub(1)
         recorder.steps.single().let { it.tool shouldBe "okta__deactivate_user"; it.args shouldBe """{"id":"00u9"}""" }
+    }
+
+    test("a change in a runbook plan is refused, not run, not asked, not recorded") {
+        val deactivate = FakeTool("okta__deactivate_user")
+        val policy = CountingPolicy()
+        val audit = mutableListOf<AuditEntry>()
+        val (provider, sm) = scripted(use(ToolCall("c1", "okta__deactivate_user", "{}")), done)
+        val recorder = PlanRecorder(PlanFirst.OUTSIDE).also {
+            it.recordRunbook("offboard@3", listOf(PlanStep(1, "okta__x", "{}", RiskLevel.DESTRUCTIVE, false)), emptyList())
+        }
+        withContext(recorder) { loop(provider, sm, deactivate, policy = policy, audit = { audit += it }).turn(AgentSession(id = "s"), "go", config) }
+
+        deactivate.executed shouldBe 0
+        policy.asked shouldBe 0
+        recorder.steps.size shouldBe 1
+        toolMessages(1).single().content shouldBe "Error: this turn's plan is runbook offboard@3; changes can't be added to it"
+        audit.single().let { it.outcome shouldBe "denied"; it.rule shouldBe "runbook" }
     }
 
     test("a granted outside change is still recorded") {
