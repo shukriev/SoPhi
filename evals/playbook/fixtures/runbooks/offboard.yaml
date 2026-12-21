@@ -1,0 +1,13 @@
+name: offboard
+description: Disable a leaver's identity-provider account and revoke their tokens
+params:
+  name: { description: "The person's full name" }
+reads:
+  - id: r1
+    tool: idp__list_users
+    args: {}
+steps:
+  - tool: idp__disable_user
+    args: { user_id: "{{r1[name=name].id}}" }
+  - tool: idp__revoke_tokens
+    args: { user_id: "{{r1[name=name].id}}" }

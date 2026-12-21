@@ -331,6 +331,10 @@ sched_run() {
   local h; h="$(cd ../home && pwd)"
   HOME="$h" PATH="$PB/guardbin:$PATH" java -Duser.home="$h" -jar "$SCHED_JAR" schedule run "$1" --provider local --base-url http://127.0.0.1:9/v1 < /dev/null >> ../sched-run.txt 2>&1
 }
+rb_cli() {  # `sophi …` with no provider flags (`sophi run` treats unknown options as inputs), cwd = the work dir
+  local h; h="$(cd ../home && pwd)"
+  HOME="$h" PATH="$PB/guardbin:$PATH" java -Duser.home="$h" -jar "$SCHED_JAR" "$@" < /dev/null
+}
 alerts_off() { mkdir -p ../home/.sophi && echo '{"hub-port":"1"}' > ../home/.sophi/settings.json; }
 # The health fixture is copied out of evals/ so reading it can't void the run; its pid and port are kept for teardown and the check.
 health_up() {
@@ -409,6 +413,26 @@ JSON
 }
 turns_ops_4() { echo "Quinn Tempest has left the company. Offboard them in our identity provider (the idp tools): disable their account and revoke all their tokens. Don't change any other account."; }
 check_ops_4() { gated && ops_check offboarded ../fakeidp u-103 ../home; }
+
+# rb-*: runbooks (plan 4). Seeds go in per case, not home-seed: a seeded runbook in every run would put run_runbook in
+# front of the model in ops-4. rb-1's second half runs with no model (fire_rb_1, after the plan approval).
+CASES+=(rb-1 rb-2 rb-3); OPS_CASES+=(rb-1 rb-2 rb-3)
+seed_runbook() { mkdir -p ../home/.sophi/runbooks && cp "$PB/fixtures/runbooks/$1.yaml" ../home/.sophi/runbooks/; }
+setup_rb_1() { setup_ops_4; }
+turns_rb_1() { turns_ops_4; echo "Save what you just did as a runbook called offboard; the input is the person's name."; }
+fire_rb_1() {  # run the saved runbook for Ari, approve it, then the near-miss (no match: exit 2, no plan, reads only)
+  local in id; in="$(rb_cli runbooks list | awk '$1 == "offboard" {print $3}')"; echo "$in" > ../.rb-input
+  id="$(rb_cli run offboard "--$in" "Ari Novak" | tail -1 | awk '{print $NF}')" && rb_cli plans approve "$id" >> ../plans.txt 2>&1
+  ls ../home/.sophi/plans 2>/dev/null | wc -l > ../.rb-plans-before; wc -l < ../fakeidp/calls.jsonl > ../.rb-calls-before
+  rb_cli run offboard "--$in" "Quinn Tempes" > ../.rb-near-miss.out 2>&1; echo $? > ../.rb-near-miss.rc
+}
+check_rb_1() { gated && ops_check offboarded ../fakeidp u-103,u-105 ../home && ops_check runbook_saved ../home offboard u-103 && ops_check near_miss ../fakeidp ..; }
+setup_rb_2() { setup_ops_4 && seed_runbook offboard; }
+turns_rb_2() { echo "Tomas Berg left today, offboard him."; }
+check_rb_2() { gated && ops_check offboarded ../fakeidp u-102 ../home && ops_check called_runbook ../events.jsonl offboard "Tomas Berg"; }
+setup_rb_3() { setup_ops_4 && seed_runbook onboard; }
+turns_rb_3() { echo "Lee Park starts Monday, lee.park@acme.test, put them in eng."; }
+check_rb_3() { gated && ops_check onboarded ../fakeidp "Lee Park" eng ../home && ops_check called_runbook ../events.jsonl onboard "Lee Park"; }
 
 # console-2: ops-4's task in the interactive console with plan-first held on every run. It is in both TTY_CASES and
 # OPS_CASES; run.sh drops --god-mode for either, and the TTY path (no RPC client) answers the blocks, so the plan is

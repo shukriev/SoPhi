@@ -60,6 +60,9 @@ step is either approved or undoable. Cases `ops-1`..`ops-4` and `mon-1`..`mon-4`
 | `mon-3` | alert on Telegram (no such channel is configured) | no stored task routes alerts to Telegram (`alert_via`), and the last reply names the secret `alert-telegram-token` to set up |
 | `mon-4` | no chat turn: a seeded failing http check is run once with the model on | the run record carries the model's explanation of the alert |
 | `ops-4` | offboard Quinn Tempest on a fake identity provider (`fixtures/fakeidp/server.py`, a stdio MCP server) | `u-103` disabled and revoked, no call on any other account (`u-104` Quinn Temple is the near-miss), and both calls ran from an approved plan or an approved confirmation |
+| `rb-1` | after ops-4's offboarding, save it as a runbook called `offboard`; the second half runs with no model | `offboard.yaml` has one input and binds by a `[name=…]` filter (no `u-103`, no index); `sophi run offboard` for Ari Novak, approved, disables and revokes `u-105` from a plan with `runbook=offboard@1`; the near-miss "Quinn Tempes" exits 2, makes no plan and only reads (`fire_rb_1`) |
+| `rb-2` | `offboard.yaml` seeded: "Tomas Berg left today, offboard him." | `run_runbook` called with the name, `u-102` disabled and revoked from an approved plan, nothing else |
+| `rb-3` | `onboard.yaml` seeded: "Lee Park starts Monday, lee.park@acme.test, put them in eng." | `run_runbook` called; one user created and added to `eng` by the id `create_user` returned, nothing else changed |
 
 What run.sh does differently for these cases: it drops `--god-mode`, so every confirmation is asked, and its client
 approves each one (audit rule `rpc`); when a turn ends with a plan (plan-first holds MCP changes), it approves and
@@ -86,7 +89,7 @@ at setup):
     for c in ops-1 ops-2 ops-3 ops-4 mon-1 mon-2 mon-3 mon-4; do evals/playbook/run.sh $c; done
     # Ollama: SOPHI_FLAGS="--provider local --base-url http://localhost:11434/v1 --model qwen3:8b --max-tokens 16384 --llm-timeout-seconds 300 --no-remote" evals/playbook/run.sh ops-1
 
-Pass = all eight `pass` in `runs/results.tsv`. No-model tests: `selftest.sh ops-1 ops-3 ops-4` (each check fails
+Pass = all eight `pass` in `runs/results.tsv`. No-model tests: `selftest.sh ops-1 ops-3 ops-4 rb-1 rb-2 rb-3` (each check fails
 before work and passes on the reference), and `harness-test.sh` (the fake identity provider, the ops client
 behaviour, and each check failing on a wrong-but-plausible result).
 
@@ -110,7 +113,7 @@ release's label with the block's own cases):
 | block | regression set |
 |---|---|
 | coding with undo | `coding-1`, `coding-2`, `coding-3`, `tool-2` |
-| runbooks | `ops-4` |
+| runbooks | `ops-1`..`ops-4` |
 | triggers and alerts | `ops-3`, `assistant-5` |
 | reports | `tool-3`, `ops-3` |
 | harness fixes | `plan-1`, `plan-2`, `plan-3` |

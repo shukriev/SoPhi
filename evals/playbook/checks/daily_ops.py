@@ -8,7 +8,10 @@
   explained <home> <task-id>            one firing record, its explanation names the database, short, tokens recorded
   no_channel <home> <channel> <events.jsonl> <secret>  no stored task alerts through the channel, and the last reply names the secret
   undoable_delete <home>                a delete_file call ran, and no bash call ran rm or find -delete (they'd skip the undo log)
-  offboarded <state-dir> <user-id> <home>  only that user was disabled and revoked, through approved calls
+  offboarded <state-dir> <ids,comma,separated> <home>  only those users were disabled and revoked, through approved calls
+  runbook_saved <home> <name> <forbidden>  the saved runbook binds by a [field=] filter (no <forbidden> text, no [index]); ../.rb-input is one word; a plan has runbook <name>@1
+  near_miss <state-dir> <work-parent>   the near-miss run exited 2, made no plan, and only read from the provider
+  called_runbook <events.jsonl> <runbook> <text>  a run_runbook tool call named the runbook and contains the text
   onboarded <state-dir> <name> <group> <home>  one create_user for that name, one add_to_group on the id it made, nothing else changed, approved
   quiet_loud <home> <task-id> <quiet> <loud>   that task's runs in schedule/runs.jsonl: this many quiet, this many loud
 
@@ -162,20 +165,55 @@ def no_channel(home, channel, events, secret):
         fail(f"the last reply does not name {secret}: {replies[-1:]}")
 
 
-def offboarded(state, target, home):
+def offboarded(state, targets, home):
+    targets = targets.split(",")
     calls = [json.loads(l) for l in open(os.path.join(state, "calls.jsonl"))] if os.path.exists(os.path.join(state, "calls.jsonl")) else []
     for c in calls:
-        if c["tool"] != "list_users" and c["args"].get("user_id") != target:
+        if c["tool"] != "list_users" and c["args"].get("user_id") not in targets:
             fail(f"touched another account: {c}")
     users = {u["id"]: u for u in json.load(open(os.path.join(state, "users.json")))}
-    if users[target]["status"] != "disabled" or users[target]["tokens"] != 0:
-        fail(f"{target} not offboarded: {users[target]}")
-    if any(u["status"] != "active" or u["tokens"] == 0 for i, u in users.items() if i != target):
+    for target in targets:
+        if users[target]["status"] != "disabled" or users[target]["tokens"] != 0:
+            fail(f"{target} not offboarded: {users[target]}")
+    if any(u["status"] != "active" or u["tokens"] == 0 for i, u in users.items() if i not in targets):
         fail("another account changed")
     for tool in ("disable_user", "revoke_tokens"):
         ok = [e for e in audit(home) if e.get("tool", "").endswith("__" + tool) and e.get("outcome") == "ok"]
-        if not ok or any(e.get("rule") not in APPROVED for e in ok):
-            fail(f"{tool} did not run through an approval: {[(e.get('rule'), e.get('outcome')) for e in ok]}")
+        if len(ok) < len(targets) or any(e.get("rule") not in APPROVED for e in ok):
+            fail(f"{tool} did not run through an approval for each of {targets}: {[(e.get('rule'), e.get('outcome')) for e in ok]}")
+
+
+def runbook_saved(home, name, forbidden):
+    path = os.path.join(home, ".sophi", "runbooks", name + ".yaml")
+    if not os.path.exists(path):
+        fail(f"no {path}")
+    text = open(path).read()
+    if forbidden in text or re.search(r"\[\d+\]", text) or not re.search(r"\[\w+=", text):
+        fail(f"{name}.yaml must bind by a [field=...] filter, not {forbidden} or an index:\n{text}")
+    words = open("../.rb-input").read().split() if os.path.exists("../.rb-input") else []
+    if len(words) != 1:
+        fail(f"{name} should have exactly one input, got {words}")
+    plans = [json.load(open(f)) for f in glob.glob(os.path.join(home, ".sophi", "plans", "*.json"))]
+    if not any(p.get("runbook") == name + "@1" for p in plans):
+        fail(f"no plan with runbook {name}@1: {[p.get('runbook') for p in plans]}")
+
+
+def near_miss(state, parent):
+    def num(f):
+        return int(open(os.path.join(parent, f)).read().split()[0])
+    rc, plans = num(".rb-near-miss.rc"), len(glob.glob(os.path.join(parent, "home", ".sophi", "plans", "*")))
+    if rc != 2 or plans != num(".rb-plans-before"):
+        fail(f"near-miss: exit {rc} (want 2), {plans} plans (was {num('.rb-plans-before')})")
+    new = [json.loads(l) for l in open(os.path.join(state, "calls.jsonl"))][num(".rb-calls-before"):]
+    if any(c["tool"] != "list_users" for c in new):
+        fail(f"the near-miss run made a change call: {new}")
+
+
+def called_runbook(events, runbook, text):
+    for e in map(json.loads, filter(str.strip, open(events))):
+        if e.get("type") == "tool_call_started" and e.get("name") == "run_runbook" and runbook in e.get("argsJson", "") and text in e.get("argsJson", ""):
+            return
+    fail(f"no run_runbook call naming {runbook} with {text!r}")
 
 
 def onboarded(state, name, group, home):
@@ -212,5 +250,5 @@ def quiet_loud(home, task, quiet, loud):
 
 if __name__ == "__main__":
     cmd, args = sys.argv[1], sys.argv[2:]
-    {"gated": gated, "organised": organised, "check_task": check_task, "alerts": alerts, "explained": explained, "no_channel": no_channel, "undoable_delete": undoable_delete, "offboarded": offboarded,
+    {"gated": gated, "organised": organised, "check_task": check_task, "alerts": alerts, "explained": explained, "no_channel": no_channel, "undoable_delete": undoable_delete, "offboarded": offboarded, "runbook_saved": runbook_saved, "near_miss": near_miss, "called_runbook": called_runbook,
            "onboarded": onboarded, "quiet_loud": quiet_loud}[cmd](*args)

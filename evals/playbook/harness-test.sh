@@ -3,6 +3,7 @@
 # Usage: evals/playbook/harness-test.sh
 set -o pipefail
 PB="$(cd "$(dirname "$0")" && pwd)"
+REAL_JAVA="$(command -v java)"
 export PATH="$PB/fakebin:$PATH" SOPHI_JAR="$PB/fakebin/java" RESULTS="$(mktemp)" PB_RUNS_ROOT="$(mktemp -d)"
 export PLAYBOOK_RUNS="$PB_RUNS_ROOT"
 fails=0
@@ -182,6 +183,26 @@ for r in 'Succeeded|NOTHING_TO_REPORT' 'Succeeded|Page unchanged since 9:00' 'Su
 jq -nc '{taskId:"t2",outcome:{type:"dev.sophi.schedule.model.RunOutcome.Succeeded"},summary:"NOTHING_TO_REPORT"}' >> "$h/.sophi/schedule/runs.jsonl"
 if [ "$(python3 -I "$PB/checks/daily_ops.py" quiet_loud "$h" t1 2 2 2>&1; echo $?)" = 0 ] && ! python3 -I "$PB/checks/daily_ops.py" quiet_loud "$h" t1 3 1 2>/dev/null
 then echo "ok   quiet_loud counts 2 quiet, 2 loud for the task"; else echo "FAIL quiet_loud"; fails=$((fails+1)); fi
+# --- runbooks, no model: `sophi run` against the built jar (the fake java is left off PATH) ---
+RB_JAR="$PB/../../sophi-cli/target/sophi-cli-1.3.0-SNAPSHOT.jar"
+rbcase() {  # rbcase <setup fn> <label> <shell run in the work dir after setup>; prints ok/FAIL lines
+  ( d="$(mktemp -d)" && mkdir "$d/work" && cd "$d/work" && cp -R "$PB/fixtures/ledger/." . \
+    && export SOPHI_JAR="$RB_JAR" PATH="$(dirname "$REAL_JAVA"):${PATH#"$PB/fakebin:"}" && source "$PB/cases.sh" && source "$PB/refs.sh" \
+    && { "$1" >/dev/null && eval "$3"; } && echo "ok   $2" || echo "FAIL $2" )
+}
+if [ ! -e "$RB_JAR" ]; then echo "skip runbooks (build sophi-cli first: $RB_JAR)"; else
+  rbout="$(
+    rbcase setup_rb_2 "sophi run offboard for Ari, approved, offboards u-105 only" \
+      'id="$(rb_cli run offboard --name "Ari Novak" | tail -1 | awk "{print \$NF}")" && rb_cli plans approve "$id" >/dev/null 2>&1 && ops_check offboarded ../fakeidp u-105 ../home'
+    rbcase setup_rb_2 "near-miss run exits 2, makes no plan, only reads" \
+      'n="$(ls ../home/.sophi/plans 2>/dev/null | wc -l)"; c="$(wc -l < ../fakeidp/calls.jsonl 2>/dev/null || echo 0)"
+       rb_cli run offboard --name "Quinn Tempes" >/dev/null 2>&1; rc=$?
+       [ $rc = 2 ] && [ "$(ls ../home/.sophi/plans 2>/dev/null | wc -l)" = "$n" ] && ! tail -n +$((c+1)) ../fakeidp/calls.jsonl | grep -v "\"list_users\""'
+    rbcase setup_rb_3 "sophi run onboard for Lee Park, approved, adds them to eng by the new id" \
+      'id="$(rb_cli run onboard --name "Lee Park" --email lee.park@acme.test | tail -1 | awk "{print \$NF}")" && rb_cli plans approve "$id" >/dev/null 2>&1 && ops_check onboarded ../fakeidp "Lee Park" eng ../home'
+  )"
+  echo "$rbout"; fails=$((fails + $(grep -c '^FAIL' <<< "$rbout")))
+fi
 # each ops check fails on a wrong-but-plausible result
 opsneg() {  # opsneg <label> <case> <shell run after setup>
   local c="${2//-/_}"
@@ -213,6 +234,9 @@ out="$(sed -n 's/^RUN=\([^ ]*\).*/\1/p' <<< "$full")"
 if [ -d "$out" ] && [ ! -e "$out/home/checkout.txt" ] && [ ! -e "$out/.before-undo" ] && grep -q "no USER entry 2" "$out/stderr.txt" && grep -q "result=fail" <<< "$full" && [ $el -lt 15 ]
 then echo "ok   !undo-from with no such turn sends nothing and doesn't hang"
 else echo "FAIL undo-from missing turn (${el}s): $out"; fails=$((fails+1)); fi
+opsneg "rb-1 rejects a runbook holding u-103" rb-1 'ref_rb_1 && sed -i "" -e "s/{{r1\[name=name\].id}}/u-103/" ../home/.sophi/runbooks/offboard.yaml'
+opsneg "rb-1 rejects a near-miss that made a plan" rb-1 'ref_rb_1 && echo 2 > ../.rb-plans-before'
+opsneg "rb-3 rejects an add_to_group on an existing id" rb-3 'ref_rb_3 && ops_idp '"'"'{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"add_to_group","arguments":{"id":"u-101","group":"eng"}}}'"'"' >/dev/null'
 opsneg "undo-1 rejects an undo that left a change" undo-1 'ref_undo_1 && echo "# x" >> ledger/cli.py'
 opsneg "undo-2 rejects an undo that reached back past turn 2" undo-2 'ref_undo_2 && cp "$PB/fixtures/ledger/ledger/report.py" ledger/report.py'
 opsneg "undo-2 rejects a turn 2 that also touched report.py" undo-2 'ref_undo_2 && echo "# touched" >> ../.before-undo/ledger/report.py'

@@ -1,0 +1,11 @@
+name: onboard
+description: Create a starter's account and add them to a group
+params:
+  name: { description: Full name }
+  email: { description: Work email, pattern: ".+@.+" }
+  group: { description: Group to join, default: eng }
+steps:
+  - tool: idp__create_user
+    args: { name: "{{name}}", email: "{{email}}" }
+  - tool: idp__add_to_group
+    args: { id: "{{s1.id}}", group: "{{group}}" }
