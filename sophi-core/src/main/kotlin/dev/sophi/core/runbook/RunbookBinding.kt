@@ -2,28 +2,30 @@ package dev.sophi.core.runbook
 
 import dev.sophi.core.dryrun.ChangePlan
 import dev.sophi.core.dryrun.PLAN_READ_CAP
+import dev.sophi.core.dryrun.PLAN_TOOL_SERVER_SEPARATOR
 import dev.sophi.core.dryrun.PlanFirst
 import dev.sophi.core.dryrun.PlanRead
 import dev.sophi.core.dryrun.PlanRecorder
-import dev.sophi.core.dryrun.PLAN_TOOL_SERVER_SEPARATOR
+import dev.sophi.core.dryrun.PlanStep
+import dev.sophi.core.dryrun.approvedSteps
 import dev.sophi.core.permissions.Effect
+import dev.sophi.core.tools.EffectKind
 import dev.sophi.core.tools.Reach
 import dev.sophi.core.tools.RiskLevel
 import dev.sophi.core.tools.Tool
 import dev.sophi.core.tools.callEffects
 import dev.sophi.core.tools.isToolError
+import dev.sophi.core.tools.oneLine
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.withContext
-import kotlin.coroutines.EmptyCoroutineContext
-import dev.sophi.core.dryrun.PlanStep
-import dev.sophi.core.dryrun.approvedSteps
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlin.coroutines.EmptyCoroutineContext
 
 open class BindingFailure(message: String) : Exception(message)
 
@@ -380,51 +382,72 @@ suspend fun bindRunbook(runbook: Runbook, params: Map<String, String>, scope: Ru
 
     // 1. inputs: an unknown key first, so a typo'd name is never read as a missing input
     params.keys.filter { it !in runbook.params }.let { extra ->
-        if (extra.isNotEmpty()) before("has no input ${extra.joinToString(", ")}; its inputs: ${runbook.params.keys.joinToString(", ").ifEmpty { "none" }}.")
+        if (extra.isNotEmpty()) before("has no input ${safe(extra.joinToString(", "))}; its inputs: ${runbook.params.keys.joinToString(", ").ifEmpty { "none" }}.")
     }
     val values = LinkedHashMap<String, String>()
     runbook.params.forEach { (p, spec) ->
         val v = params[p] ?: spec.default ?: before("needs input $p.")
         spec.pattern?.let { pat ->
             val re = runCatching { Regex(pat) }.getOrNull() ?: before("input $p has a pattern that isn't a regular expression.")
-            if (!re.matches(v)) before("input $p must match $pat; got $v.")
+            if (!re.matches(v)) before("input $p must match ${safe(pat)}; got ${safe(v)}.")
         }
         values[p] = v
     }
 
-    // 2. connectors and rules, from the templates, before any call
-    fun toolOf(name: String): Tool = scope.tools.getOrNull(name)
-        ?: before(if (PLAN_TOOL_SERVER_SEPARATOR in name) "needs ${name.substringBefore(PLAN_TOOL_SERVER_SEPARATOR)}, which isn't connected here." else "needs tool $name.")
-    fun decide(tool: Tool, args: String) =
-        scope.rules?.decide(tool.name, runCatching { tool.permissionSubjects(args) }.getOrNull(), tool.callEffects(args), scope.unattended)
+    // 2. connectors and rules, from the templates, before any call. Lookups run now (scope.unattended); change steps run
+    // after a person approves the plan, so their rules are judged attended.
+    val tools = HashMap<String, Tool>()
+    fun toolOf(name: String): Tool = tools.getOrPut(name) {
+        scope.tools.getOrNull(name)
+            ?: before(if (PLAN_TOOL_SERVER_SEPARATOR in name) "needs ${name.substringBefore(PLAN_TOOL_SERVER_SEPARATOR)}, which isn't connected here." else "needs tool $name.")
+    }
+    fun decide(tool: Tool, args: String, unattended: Boolean) =
+        scope.rules?.decide(tool.name, runCatching { tool.permissionSubjects(args) }.getOrNull(), tool.callEffects(args), unattended)
+    /** Why [tool] with [args] is not a read here, or null. */
+    fun notARead(tool: Tool, args: String): String? {
+        if (tool.name in STARTS_WORK) return "is not a read"
+        return when (tool.reach(args)) {
+            Reach.OUTSIDE_READ -> null
+            Reach.OUTSIDE_HINTED_READ -> if (trustReadOnlyHints) null else "needs trust in read-only hints turned on"
+            Reach.LOCAL -> if (tool.riskLevel(args) == RiskLevel.SAFE &&
+                tool.callEffects(args).none { it == EffectKind.WRITES || it == EffectKind.PROCESS }) null else "is not a read"
+            Reach.OUTSIDE_CHANGE -> "is not a read"
+        }
+    }
     runbook.reads.forEach { r ->
         val tool = toolOf(r.tool)
         val args = r.args.toString()
-        val reach = tool.reach(args)
-        val read = reach == Reach.OUTSIDE_READ || (reach == Reach.OUTSIDE_HINTED_READ && trustReadOnlyHints) ||
-            (reach == Reach.LOCAL && tool.riskLevel(args) == RiskLevel.SAFE)
-        if (!read) before("lookup ${r.id} ${shown(r.tool)} isn't a read here (it can change things, or needs trust in read-only hints).")
-        if (decide(tool, args) == Effect.DENY) before("lookup ${r.id} ${shown(r.tool)} is denied by a permission rule.")
+        notARead(tool, args)?.let { before("lookup ${r.id} (${r.tool}) $it.") }
+        if (decide(tool, args, scope.unattended) == Effect.DENY) before("lookup ${r.id} ${shown(r.tool)} is denied by a permission rule.")
     }
     runbook.steps.forEachIndexed { i, st ->
-        if (decide(toolOf(st.tool), st.args.toString()) == Effect.DENY) before("step ${i + 1} ${shown(st.tool)} is denied by a permission rule.")
+        if (decide(toolOf(st.tool), st.args.toString(), false) == Effect.DENY) before("step ${i + 1} ${shown(st.tool)} is denied by a permission rule.")
     }
 
     // 3. lookups, in file order, one at a time, through the pipeline; an outer recorder keeps the reads
     val own = if (currentCoroutineContext()[PlanRecorder] == null) PlanRecorder(PlanFirst.OUTSIDE, trustReadOnlyHints) else null
     val results = LinkedHashMap<String, String>()
+    var called = false
     withContext(own ?: EmptyCoroutineContext) {
         for (r in runbook.reads) {
-            fun stop(why: String): Nothing = throw RunbookStopped("Stopped: lookup ${r.id} ${shown(r.tool)}: $why")
-            val args = try { bindArgs(r.args, values, results, replayed = false) } catch (e: BindingFailure) { stop(e.message ?: "can't bind") }
+            fun stop(why: String): Nothing =
+                throw RunbookStopped("Stopped: lookup ${r.id} ${shown(r.tool)}: $why. " + if (called) "No plan was made." else "Nothing ran.")
+            val args = try { bindArgs(r.args, values, results, replayed = false) } catch (e: BindingFailure) { stop(safe(e.message ?: "can't bind")) }
+            val json = args.toString()
+            if (STEP_REF.containsMatchIn(json)) stop("a lookup can't use a step's result")
+            // the template was checked; the bound args decide the class of an arg-dependent tool
+            val tool = toolOf(r.tool)
+            notARead(tool, json)?.let { throw RunbookStopped("Stopped: lookup ${r.id} (${r.tool}) $it. " + if (called) "No plan was made." else "Nothing ran.") }
+            if (decide(tool, json, scope.unattended) == Effect.DENY) stop("denied by a permission rule")
             val out = try {
-                scope.call(r.tool, args.toString())
+                called = true
+                scope.call(r.tool, json)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                stop(e.message ?: e.javaClass.simpleName)
+                stop(safe(e.message ?: e.javaClass.simpleName))
             }
-            if (out.denied || isToolError(out.result)) stop(out.result.take(300))
+            if (out.denied || isToolError(out.result)) stop(safe(out.result))
             results[r.id] = out.result
         }
     }
@@ -441,17 +464,25 @@ suspend fun bindRunbook(runbook: Runbook, params: Map<String, String>, scope: Ru
             skipped += n
             notes += "skipped $n ${shown(st.tool)}: $why"
         }
-        val args = try { bindArgs(st.args, values, results) } catch (e: BindingFailure) { return@forEachIndexed skipOrStop(e.message ?: "can't bind") }
+        val args = try { bindArgs(st.args, values, results) } catch (e: BindingFailure) { return@forEachIndexed skipOrStop(safe(e.message ?: "can't bind")) }
         val json = args.toString()
-        STEP_REF.findAll(json).map { it.groupValues[1].toInt() }.firstOrNull { it in skipped }
-            ?.let { return@forEachIndexed skipOrStop("needs step $it's result, which was skipped") }
+        for (m in STEP_REF.findAll(json).map { it.groupValues[1].toInt() }) {
+            if (m !in 1 until n) return@forEachIndexed skipOrStop("needs step $m's result, but step $m doesn't run before it")
+            if (m in skipped) return@forEachIndexed skipOrStop("needs step $m's result, which was skipped")
+        }
         val tool = toolOf(st.tool)
-        val effect = decide(tool, json)
+        val effect = decide(tool, json, false)
         if (effect == Effect.DENY) throw RunbookStopped("Stopped: $label is denied by a permission rule. No plan was made.")
         steps += PlanStep(n, st.tool, json, tool.riskLevel(json), effect == Effect.ALLOW)
     }
-    if (steps.isEmpty()) throw RunbookStopped("Stopped: nothing to change. " + notes.joinToString("; "), nothingToChange = true)
+    if (steps.isEmpty()) throw RunbookStopped("Nothing to change" + if (notes.isEmpty()) "." else ": " + notes.joinToString("; "), nothingToChange = true)
     return BoundRunbook(runbook.ref(), name + values.values.joinToString("") { " $it" }, own?.reads ?: emptyList(), steps, notes)
 }
 
 private val STEP_REF = Regex("""\{\{\s*s(\d+)""")
+
+/** Tools that start work of their own; never a lookup. */
+private val STARTS_WORK = setOf("save_runbook", "run_runbook", "task", "decompose_goal")
+
+/** Untrusted text in a stop reason: one line, safe for a terminal, cut at 300 without splitting a surrogate pair. */
+private fun safe(s: String): String = oneLine(s).let { if (it.length <= 300) it else it.take(300).dropLastWhile { c -> c.isHighSurrogate() } }

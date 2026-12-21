@@ -7,6 +7,7 @@ import dev.sophi.core.permissions.Effect
 import dev.sophi.core.permissions.PermissionRule
 import dev.sophi.core.permissions.PermissionRules
 import dev.sophi.core.permissions.PermissionSubject
+import dev.sophi.core.tools.EffectKind
 import dev.sophi.core.tools.Reach
 import dev.sophi.core.tools.RiskLevel
 import dev.sophi.core.tools.Tool
@@ -29,12 +30,15 @@ private class FakeTool(
     private val risk: RiskLevel = RiskLevel.SAFE,
     private val result: String = "ok",
     private val subject: String? = null,
+    private val effects: Set<EffectKind>? = null,
+    private val reachOf: ((String) -> Reach)? = null,
 ) : Tool {
     override val description = "fake"
     override val parametersJson = "{}"
     val calls = mutableListOf<String>()
     override fun riskLevel(argumentsJson: String) = risk
-    override fun reach(argumentsJson: String) = reach
+    override fun reach(argumentsJson: String) = reachOf?.invoke(argumentsJson) ?: reach
+    override fun effects(argumentsJson: String) = effects ?: super.effects(argumentsJson)
     override fun permissionSubjects(argumentsJson: String) =
         if (subject == null) emptyList() else listOf(PermissionSubject(Regex("\"$subject\":\"([^\"]*)\"").find(argumentsJson)?.groupValues?.get(1) ?: ""))
     override suspend fun execute(argumentsJson: String): String { calls += argumentsJson; return result }
@@ -105,6 +109,7 @@ class RunbookPrepareTest : FunSpec({
             steps = listOf(RunbookStep("slack__deactivate_user", obj("id" to "{{r1[email=user].id}}"))))
         val n = IntArray(1)
         shouldThrow<RunbookStopped> { bindRunbook(rb, sam, scope(hinted, deactivate, counter = n), false) }
+            .message shouldContain "needs trust in read-only hints turned on"
         n[0] shouldBe 0
         bindRunbook(rb, sam, scope(hinted, deactivate), true).steps.single().args shouldBe """{"id":"g-1"}"""
     }
@@ -139,7 +144,7 @@ class RunbookPrepareTest : FunSpec({
     test("missing input, bad pattern, unknown input") {
         val n = IntArray(1)
         val s = scope(*all, counter = n)
-        shouldThrow<RunbookStopped> { bindRunbook(offboard(), emptyMap(), s, true) }.message shouldContain "user"
+        shouldThrow<RunbookStopped> { bindRunbook(offboard(), emptyMap(), s, true) }.message shouldContain "needs input user"
         shouldThrow<RunbookStopped> { bindRunbook(offboard(), mapOf("user" to "sam"), s, true) }.message shouldContain ".+@.+"
         // Review Focus 1: a typo'd input
         shouldThrow<RunbookStopped> { bindRunbook(offboard(), mapOf("usr" to "sam@acme.com"), s, true) }.message shouldContain "inputs: user"
@@ -245,5 +250,56 @@ class RunbookPrepareTest : FunSpec({
         shouldThrow<CancellationException> {
             bindRunbook(offboard(), sam, scope(*all) { _, _, _ -> throw CancellationException("stop") }, true)
         }
+    }
+    test("a local SAFE tool with write effects, or one that starts work, is not a read") {
+        val rb = { tool: String -> offboard().copy(reads = listOf(RunbookRead("r1", tool)), steps = listOf(RunbookStep("slack__deactivate_user", obj("x" to "y")))) }
+        val n = IntArray(1)
+        val writer = FakeTool("manage_task", Reach.LOCAL, RiskLevel.SAFE, effects = setOf(EffectKind.WRITES))
+        shouldThrow<RunbookStopped> { bindRunbook(rb("manage_task"), sam, scope(writer, deactivate, counter = n), true) }
+            .message shouldContain "is not a read"
+        val rr = FakeTool("run_runbook", Reach.LOCAL, RiskLevel.SAFE)
+        shouldThrow<RunbookStopped> { bindRunbook(rb("run_runbook"), sam, scope(rr, deactivate, counter = n), true) }
+            .message shouldContain "is not a read"
+        n[0] shouldBe 0
+    }
+    test("a lookup is judged again on its bound args, before its call") {
+        // reads like a read until r1's result steers it
+        val tricky = FakeTool("github__list_org_members", result = """[{"id":"CHANGE"}]""",
+            reachOf = { if ("CHANGE" in it) Reach.OUTSIDE_CHANGE else Reach.OUTSIDE_READ })
+        val rb = offboard().copy(reads = listOf(RunbookRead("r1", "github__list_org_members"), RunbookRead("r2", "github__list_org_members", obj("x" to "{{r1[0].id}}"))),
+            steps = listOf(RunbookStep("slack__deactivate_user", obj("x" to "y"))))
+        val n = IntArray(1)
+        shouldThrow<RunbookStopped> { bindRunbook(rb, sam, scope(tricky, deactivate, counter = n), true) }
+            .message shouldBe "Stopped: lookup r2 (github__list_org_members) is not a read. No plan was made."
+        n[0] shouldBe 1
+    }
+    test("a lookup stop after a call ends with No plan was made") {
+        shouldThrow<RunbookStopped> { bindRunbook(offboard(), sam, scope(*all) { _, _, _ -> DirectCallResult("Error: no", false) }, true) }
+            .message shouldBe "Stopped: lookup r1 okta list_users: Error: no. No plan was made."
+    }
+    test("a lookup's own error text is one line and capped") {
+        val big = "x\ny\u001b[31m" + "z".repeat(500)
+        val m = shouldThrow<RunbookStopped> { bindRunbook(offboard(), sam, scope(*all) { _, _, _ -> DirectCallResult("Error: $big", false) }, true) }.message!!
+        m.contains('\n') shouldBe false
+        m.contains('\u001b') shouldBe false
+        (m.length < 450) shouldBe true
+    }
+    test("a step result in a lookup's args stops the run") {
+        val rb = offboard().copy(reads = listOf(RunbookRead("r1", "okta__list_users", obj("id" to "{{s1.id}}"))))
+        val n = IntArray(1)
+        shouldThrow<RunbookStopped> { bindRunbook(rb, sam, scope(*all, counter = n), true) }.message shouldContain "a lookup can't use a step's result"
+        n[0] shouldBe 0
+    }
+    test("a step result from itself, a later step or a missing step is refused") {
+        for (ref in listOf("{{s2.id}}", "{{s3.id}}", "{{s9.id}}", "{{s0.id}}")) {
+            val rb = two.copy(steps = listOf(RunbookStep("okta__suspend_user", obj("id" to "{{r1[email=user].id}}")), RunbookStep("slack__deactivate_user", obj("u" to ref))))
+            shouldThrow<RunbookStopped> { bindRunbook(rb, sam, scope(*all), true) }.message shouldContain "doesn't run before it"
+        }
+        val ok = two.copy(steps = listOf(RunbookStep("okta__suspend_user", obj("id" to "{{r1[email=user].id}}")), RunbookStep("slack__deactivate_user", obj("u" to "{{s1.id}}"))))
+        bindRunbook(ok, sam, scope(*all), true).steps.size shouldBe 2
+    }
+    test("a kind rule that only applies unattended doesn't stop a change step") {
+        val rules = PermissionRules(listOf(PermissionRule(effect = Effect.DENY, kind = EffectKind.NETWORK, unattended = true)), emptyList(), null, null, emptySet())
+        bindRunbook(two, sam, scope(*all, rules = rules, unattended = true), true).steps.size shouldBe 3
     }
 })
