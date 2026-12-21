@@ -8,6 +8,7 @@ import com.github.ajalt.clikt.parameters.options.default
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.int
 import dev.sophi.context.AddResult
+import dev.sophi.context.ChunkEmbedder
 import dev.sophi.context.ContextEngine
 import dev.sophi.context.DocumentReader
 import dev.sophi.context.KnowledgeBase
@@ -19,6 +20,16 @@ import dev.sophi.office.documentText
 import java.nio.file.Path
 
 internal const val KB_NOT_READY_MSG = "knowledge index not ready (another SoPhi may be starting, or it's from a different version) — try again"
+
+internal const val KB_WORD_SEARCH = "Search mode: word search only — to search by meaning, run an embedding model " +
+    "(e.g. nomic-embed-text) in LM Studio, Ollama or llama.cpp on this computer, or set SOPHI_CONTEXT_EMBED=<model>"
+
+// ponytail: names this process's embedder; when another SoPhi hosts the index, its embedder decides which vectors exist.
+internal fun searchMode(kb: KnowledgeBase) = kb.embedder?.let { "Search mode: meaning search with ${it.model}" } ?: KB_WORD_SEARCH
+
+/** A local embedding model for knowledge stores: SOPHI_CONTEXT_EMBED, else one running at [urls] (loopback only) or the default ports. */
+internal fun kbEmbedder(urls: List<String?>): ChunkEmbedder? =
+    ChunkEmbedder.detect(System.getenv(), urls.filterNotNull() + ChunkEmbedder.defaultUrls())
 
 /** PDF, Office and text files (sophi-office's reader). */
 val kbReader = DocumentReader(DOCUMENT_EXTENSIONS, ::documentText)
@@ -44,13 +55,14 @@ class KbAdd(private val kb: KnowledgeBase, private val store: String, private va
 class KbList(private val kb: KnowledgeBase, private val echo: (String) -> Unit) {
     fun run() {
         val all = kb.sources() ?: run { echo(KB_NOT_READY_MSG); return }
-        if (all.isEmpty()) { echo("No knowledge stores."); return }
+        if (all.isEmpty()) echo("No knowledge stores.")
         all.groupBy { it.store }.forEach { (store, sources) ->
             val noText = sources.sumOf { it.noText.size }; val unreadable = sources.sumOf { it.unreadable.size }
             echo("$store  ${files(sources.sumOf { it.files ?: 0 })}" + (if (noText > 0) ", $noText without text" else "") +
                 if (unreadable > 0) ", $unreadable could not be read" else "")
             sources.forEach { s -> echo("  ${s.path}  ${when { s.missing -> "missing"; s.files == null -> "indexing…"; else -> files(s.files!!) }}") }
         }
+        echo(searchMode(kb))
     }
 }
 
@@ -69,12 +81,13 @@ class KbSearch(private val kb: KnowledgeBase, private val store: String, private
         if (sources.none { it.store == store }) { echo(noStore(store)); return }
         val hits = kb.search(listOf(store), query, limit.coerceIn(1, 20), 60_000) ?: run { echo(KB_NOT_READY_MSG); return }
         echo(if (hits.isEmpty()) noPassages(listOf(store), query) else formatPassages(hits))
+        echo(searchMode(kb))
     }
 }
 
 /** Runs [block] with a ready knowledge base, or prints the not-ready line. */
 private fun withKb(echo: (String) -> Unit, block: (KnowledgeBase) -> Unit) =
-    KnowledgeBase(reader = kbReader).start().use { if (it.awaitReady(5_000)) block(it) else echo(KB_NOT_READY_MSG) }
+    KnowledgeBase(reader = kbReader, embedder = CliSettingsStore {}.usable().let { kbEmbedder(listOf(it["embedding-base-url"], it["base-url"])) }).start().use { if (it.awaitReady(5_000)) block(it) else echo(KB_NOT_READY_MSG) }
 
 class KbCommand : CliktCommand(name = "kb", help = "Knowledge stores: named sets of documents SoPhi searches and cites (chat with --kb <store>)") { override fun run() = Unit }
 

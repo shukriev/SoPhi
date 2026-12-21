@@ -206,7 +206,7 @@ internal suspend fun buildCliRuntime(
         .apply { isDaemon = true }.start()
 
     val kbConfig = opts.kbStores.takeIf { it.isNotEmpty() }?.let { stores ->
-        dev.sophi.context.KnowledgeBase(opts.contextRoot, kbReader).let { if (opts.startContext) it.start() else it }.also { kb ->
+        dev.sophi.context.KnowledgeBase(opts.contextRoot, kbReader, kbEmbedder(listOf(opts.embeddingBaseUrl, opts.baseUrl))).let { if (opts.startContext) it.start() else it }.also { kb ->
             Thread({
                 if (opts.startContext && kb.awaitReady(5_000)) {
                     val known = kb.sources()?.map { it.store }?.toSet() ?: return@Thread
