@@ -6,10 +6,10 @@ import dev.sophi.gateway.channels.messageCreate
 import dev.sophi.gateway.channels.obj
 import dev.sophi.gateway.channels.plainText
 import dev.sophi.gateway.channels.str
-import dev.sophi.gateway.discord.ActionRow
-import dev.sophi.gateway.discord.Button
-import dev.sophi.gateway.discord.DiscordAction
-import dev.sophi.gateway.discord.OutgoingMessage
+import dev.sophi.gateway.chat.ActionRow
+import dev.sophi.gateway.chat.Button
+import dev.sophi.gateway.chat.ChatEvent
+import dev.sophi.gateway.chat.OutgoingMessage
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -27,8 +27,8 @@ private val IMAGE_TYPES = setOf("image/png", "image/jpeg", "image/webp", "image/
 /** Kinds of message SoPhi can't take; they get the gateway's "text, voice messages and photos" line. */
 private val OTHER_CONTENT = listOf("sticker", "video", "video_note", "audio", "document", "animation", "location", "contact", "poll")
 
-/** A Telegram update as the Discord gateway reads it; null for what SoPhi ignores (groups, bots, edits). */
-fun telegramDispatch(update: JsonObject, aliases: Aliases = Aliases()): DiscordAction.Dispatch? {
+/** A Telegram update as the chat gateway reads it; null for what SoPhi ignores (groups, bots, edits). */
+fun telegramDispatch(update: JsonObject, aliases: Aliases = Aliases()): ChatEvent? {
     update.obj("callback_query")?.let { cb ->
         val message = cb.obj("message") ?: return null
         val chat = message.obj("chat") ?: return null

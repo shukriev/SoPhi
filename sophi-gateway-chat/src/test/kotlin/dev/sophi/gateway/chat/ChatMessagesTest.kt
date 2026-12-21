@@ -1,4 +1,4 @@
-package dev.sophi.gateway.discord
+package dev.sophi.gateway.chat
 
 import dev.sophi.gateway.GatewayOut
 import dev.sophi.gateway.GatewayResult
@@ -13,17 +13,17 @@ import io.kotest.matchers.string.shouldStartWith
 import java.time.Instant
 import java.time.ZoneOffset
 
-class DiscordMessagesTest : FunSpec({
+class ChatMessagesTest : FunSpec({
     val utc = ZoneOffset.UTC
     val now = Instant.parse("2026-11-01T14:02:00Z").toEpochMilli()
 
     test("short text is one part") {
-        splitForDiscord("hello") shouldBe listOf("hello")
+        splitMessage("hello") shouldBe listOf("hello")
     }
 
     test("long text splits at paragraphs with (1/2) (2/2), every part ≤ 2000") {
         val para = "word ".repeat(250).trim()   // 1,249 characters
-        val parts = splitForDiscord("$para\n\n$para")
+        val parts = splitMessage("$para\n\n$para")
         parts shouldHaveSize 2
         parts[0] shouldBe "$para\n(1/2)"
         parts[1] shouldBe "$para\n(2/2)"
@@ -32,7 +32,7 @@ class DiscordMessagesTest : FunSpec({
 
     test("a fence across the cut is closed and reopened") {
         val code = (1..120).joinToString("\n") { "val line$it = $it // some padding text" }
-        val parts = splitForDiscord("Here:\n```kotlin\n$code\n```\nDone.")
+        val parts = splitMessage("Here:\n```kotlin\n$code\n```\nDone.")
         parts.size shouldBe 3
         parts.forEach { it.length shouldBeLessThanOrEqual 2000 }
         parts[0].substringBeforeLast("\n(") shouldEndWith "```"

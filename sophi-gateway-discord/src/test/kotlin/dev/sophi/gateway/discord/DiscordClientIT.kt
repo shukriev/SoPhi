@@ -1,5 +1,7 @@
 package dev.sophi.gateway.discord
 
+import dev.sophi.gateway.chat.ChatStatus
+
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.types.shouldBeInstanceOf
 import kotlinx.coroutines.CoroutineScope
@@ -15,7 +17,7 @@ class DiscordClientIT : FunSpec({
         val client = DiscordClient({ token }, CoroutineScope(SupervisorJob() + Dispatchers.IO))
         client.start()
         try {
-            withTimeout(30_000) { client.status.first { it is DiscordStatus.Connected } }.shouldBeInstanceOf<DiscordStatus.Connected>()
+            withTimeout(30_000) { client.status.first { it is ChatStatus.Connected } }.shouldBeInstanceOf<ChatStatus.Connected>()
         } finally { client.stop() }
     }
 })

@@ -6,10 +6,10 @@ import dev.sophi.gateway.GatewayResult
 import dev.sophi.gateway.channels.GatewayRig
 import dev.sophi.gateway.channels.eventually
 import dev.sophi.gateway.channels.voiceNotHeard
-import dev.sophi.gateway.discord.ActionRow
-import dev.sophi.gateway.discord.Button
-import dev.sophi.gateway.discord.DiscordStatus
-import dev.sophi.gateway.discord.OutgoingMessage
+import dev.sophi.gateway.chat.ActionRow
+import dev.sophi.gateway.chat.Button
+import dev.sophi.gateway.chat.ChatStatus
+import dev.sophi.gateway.chat.OutgoingMessage
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
@@ -124,8 +124,8 @@ private class FakeDaemon : AutoCloseable {
 class SignalClientTest : FunSpec({
     test("pairs, takes a message and a photo, and a typed letter answers a card, all through the gateway") {
         FakeDaemon().use { daemon ->
-            val rig = GatewayRig({ SignalClient({ daemon.address }, it) }, { (it as SignalClient)::fetch })
-            withTimeout(5_000) { rig.port.status.first { it is DiscordStatus.Connected } }
+            val rig = GatewayRig({ SignalClient({ daemon.address }, it) })
+            withTimeout(5_000) { rig.port.status.first { it is ChatStatus.Connected } }
             daemon.receive(envelope("123456"))
             eventually { rig.state.pairing != null }
             daemon.receive(envelope("hello"))
@@ -154,8 +154,8 @@ class SignalClientTest : FunSpec({
         val free = ServerSocket(0).use { it.localPort }
         val c = SignalClient({ "127.0.0.1:$free" }, CoroutineScope(SupervisorJob() + Dispatchers.IO))
         c.start()
-        withTimeout(5_000) { c.status.first { it is DiscordStatus.Offline && it.reason != null } }
-            .shouldBeInstanceOf<DiscordStatus.Offline>().reason shouldBe signalNotRunning("127.0.0.1:$free")
+        withTimeout(5_000) { c.status.first { it is ChatStatus.Offline && it.reason != null } }
+            .shouldBeInstanceOf<ChatStatus.Offline>().reason shouldBe signalNotRunning("127.0.0.1:$free")
         c.stop()
     }
 })

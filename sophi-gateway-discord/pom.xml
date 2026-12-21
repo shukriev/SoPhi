@@ -16,13 +16,7 @@
     <dependencies>
         <dependency>
             <groupId>com.sophiloop</groupId>
-            <artifactId>sophi-gateway</artifactId>
-        </dependency>
-        <!-- Opus decoder for Discord voice messages. BSD-3-Clause; pure Java, no native code. -->
-        <dependency>
-            <groupId>io.github.jaredmdobson</groupId>
-            <artifactId>concentus</artifactId>
-            <version>1.0.2</version>
+            <artifactId>sophi-gateway-chat</artifactId>
         </dependency>
         <dependency>
             <groupId>io.kotest</groupId>

@@ -1,4 +1,4 @@
-package dev.sophi.gateway.discord
+package dev.sophi.gateway.chat
 
 import dev.sophi.gateway.GatewayAddress
 import dev.sophi.gateway.GatewayHost
@@ -37,9 +37,11 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.io.path.createTempDirectory
 
-private class FakeDiscord : DiscordPort {
-    override val status = MutableStateFlow<DiscordStatus>(DiscordStatus.Offline(null))
-    override val events = MutableSharedFlow<DiscordAction.Dispatch>(extraBufferCapacity = 64)
+/** Attachments are read through the port itself: [fetchFrom] is copied to where the gateway asks. */
+private class FakePort(var fetchFrom: Path? = null) : ChatPort {
+    override val service = "fake"
+    override val status = MutableStateFlow<ChatStatus>(ChatStatus.Offline(null))
+    override val events = MutableSharedFlow<ChatEvent>(extraBufferCapacity = 64)
     val sent = CopyOnWriteArrayList<Pair<String, OutgoingMessage>>()
     /** channelId, messageId, message */
     val edits = CopyOnWriteArrayList<Triple<String, String, OutgoingMessage>>()
@@ -47,14 +49,17 @@ private class FakeDiscord : DiscordPort {
     var started = 0
     var stopped = 0
     private val ids = AtomicInteger()
-    override fun start() { started++; status.value = DiscordStatus.Connected("SoPhi", "app1") }
-    override fun stop() { stopped++; status.value = DiscordStatus.Offline(null) }
+    override fun start() { started++; status.value = ChatStatus.Connected("SoPhi", "app1") }
+    override fun stop() { stopped++; status.value = ChatStatus.Offline(null) }
     override suspend fun openDm(userId: String) = "dm-$userId"
     override suspend fun send(channelId: String, message: OutgoingMessage): String { sent += channelId to message; return "m${ids.incrementAndGet()}" }
     override suspend fun edit(channelId: String, messageId: String, message: OutgoingMessage) { edits += Triple(channelId, messageId, message) }
     override suspend fun answerInteraction(id: String, token: String, message: OutgoingMessage) { answers += message }
+    override suspend fun fetch(url: String, maxBytes: Long, to: Path): Result<Path> = runCatching {
+        Files.createDirectories(to.parent); Files.copy(fetchFrom!!, to); to
+    }
 
-    fun dispatch(type: String, json: String) = runBlocking { events.emit(DiscordAction.Dispatch(type, Json.parseToJsonElement(json).jsonObject)) }
+    fun dispatch(type: String, json: String) = runBlocking { events.emit(ChatEvent(type, Json.parseToJsonElement(json).jsonObject)) }
 }
 
 private class FakeGatewayHost(var result: (GatewayIn) -> GatewayResult = { GatewayResult.Sent("phone-1") }) : GatewayHost {
@@ -74,18 +79,17 @@ private class Rig(
     val fetchFrom: Path? = null,
 ) {
     val dir: Path = createTempDirectory("gateway")
-    val discord = FakeDiscord()
+    val port = FakePort(fetchFrom)
     val host = FakeGatewayHost()
     val tokens = MemoryTokens()
-    val state = DiscordState(dir.resolve("phone.json"))
+    val state = ChatState(dir.resolve("phone.json"))
     val people = People(dir.resolve("people.json"))
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     val log: Path = dir.resolve("phone.log")
-    val gateway = DiscordGateway(
-        discord, state, people, tokens,
+    val gateway = ChatGateway(
+        port, state, people, tokens,
         transcribe = { transcriber }, photoText = { "Total 42" }, inbox = dir.resolve("inbox"), log = log, scope = scope,
         nowMs = { now }, zone = ZoneOffset.UTC,
-        fetch = { _, _, to -> Files.createDirectories(to.parent); Files.copy(fetchFrom!!, to); Result.success(to) },
         newCode = { codes.removeFirstOrNull() ?: "999999" },
     )
     @Volatile var now = 1_000_000L
@@ -94,13 +98,13 @@ private class Rig(
     init {
         gateway.start(); gateway.bind(host)
         // Both flows drop what is emitted before anyone collects: wait until the gateway's collectors subscribed (CI flake).
-        runBlocking { withTimeout(5_000) { discord.events.subscriptionCount.first { it > 0 }; host.out.subscriptionCount.first { it > 0 } } }
+        runBlocking { withTimeout(5_000) { port.events.subscriptionCount.first { it > 0 }; host.out.subscriptionCount.first { it > 0 } } }
     }
     fun close() { gateway.stop(); scope.cancel() }
     fun logHas(text: String) = Files.exists(log) && Files.readString(log).contains(text)
 
     fun dm(content: String, author: String = "u1", extra: String = "", channel: String = "dm1") =
-        discord.dispatch("MESSAGE_CREATE", """{"id":"msg1","channel_id":"$channel","content":${Json.encodeToString(kotlinx.serialization.serializer<String>(), content)},"author":{"id":"$author","username":"sam"}$extra}""")
+        port.dispatch("MESSAGE_CREATE", """{"id":"msg1","channel_id":"$channel","content":${Json.encodeToString(kotlinx.serialization.serializer<String>(), content)},"author":{"id":"$author","username":"sam"}$extra}""")
 
     fun pair() { runBlocking { waitFor { gateway.pairingCode.value != null } }; dm("482 913"); runBlocking { waitFor { state.pairing != null } } }
 
@@ -113,13 +117,13 @@ private class Rig(
         return alex
     }
 
-    fun click(customId: String, user: String = "u1") = discord.dispatch("INTERACTION_CREATE",
+    fun click(customId: String, user: String = "u1") = port.dispatch("INTERACTION_CREATE",
         """{"type":3,"id":"i1","token":"t1","user":{"id":"$user"},"data":{"custom_id":"$customId"},"message":{"content":"**SoPhi asks** · Chat\nSend email"}}""")
 }
 
 private suspend fun waitFor(poll: () -> Boolean) = withTimeout(5_000) { while (!poll()) delay(10) }
 
-class DiscordGatewayTest : FunSpec({
+class ChatGatewayTest : FunSpec({
     test("pairs with the code and only then answers") {
         val r = Rig()
         r.dm("hello")
@@ -129,7 +133,7 @@ class DiscordGatewayTest : FunSpec({
         r.state.pairing shouldBe Pairing("u1", "sam", "dm1")
         r.dm("hi")
         runBlocking { waitFor { r.host.received.isNotEmpty() } }
-        (r.host.received.single() as GatewayIn.Message).let { it.text shouldBe "hi"; it.from.gatewayId shouldBe "discord:u1" }
+        (r.host.received.single() as GatewayIn.Message).let { it.text shouldBe "hi"; it.from.gatewayId shouldBe "fake:u1" }
         r.close()
     }
 
@@ -165,50 +169,50 @@ class DiscordGatewayTest : FunSpec({
         val r = Rig(); r.pair()
         r.host.result = { if (it is GatewayIn.NewChat) GatewayResult.NewChatStarted else GatewayResult.Sent("phone-1") }
         r.dm(" New ")
-        runBlocking { waitFor { r.discord.sent.isNotEmpty() } }
+        runBlocking { waitFor { r.port.sent.isNotEmpty() } }
         (r.host.received.single() is GatewayIn.NewChat).shouldBeTrue()
-        r.discord.sent.single() shouldBe ("dm1" to OutgoingMessage(NEW_CHAT_STARTED))
+        r.port.sent.single() shouldBe ("dm1" to OutgoingMessage(NEW_CHAT_STARTED))
         r.close()
     }
 
     test("voice without model gets the install text") {
         val r = Rig(transcriber = null); r.pair()
         r.dm("", extra = ""","flags":8192,"attachments":[{"url":"https://cdn.discordapp.com/v.ogg","content_type":"audio/ogg","duration_secs":4.0,"size":1000}]""")
-        runBlocking { waitFor { r.discord.sent.isNotEmpty() } }
-        r.discord.sent.single().second.content shouldBe VOICE_NEEDS_MODEL
+        runBlocking { waitFor { r.port.sent.isNotEmpty() } }
+        r.port.sent.single().second.content shouldBe VOICE_NEEDS_MODEL
         r.close()
     }
 
     test("voice over 5 minutes gets the too-long text") {
         val r = Rig(); r.pair()
         r.dm("", extra = ""","flags":8192,"attachments":[{"url":"https://cdn.discordapp.com/v.ogg","content_type":"audio/ogg","duration_secs":301.5,"size":1000}]""")
-        runBlocking { waitFor { r.discord.sent.isNotEmpty() } }
-        r.discord.sent.single().second.content shouldBe VOICE_TOO_LONG
+        runBlocking { waitFor { r.port.sent.isNotEmpty() } }
+        r.port.sent.single().second.content shouldBe VOICE_TOO_LONG
         r.close()
     }
 
     test("voice is transcribed and the reply starts with what was heard") {
-        val ogg = Path.of(DiscordGatewayTest::class.java.getResource("/discord/voice-3s.ogg")!!.toURI())
+        val ogg = Path.of(ChatGatewayTest::class.java.getResource("/voice/voice-3s.ogg")!!.toURI())
         val r = Rig(fetchFrom = ogg); r.pair()
         r.dm("", extra = ""","flags":8192,"attachments":[{"url":"https://cdn.discordapp.com/v.ogg","content_type":"audio/ogg","duration_secs":3.0,"size":48811}]""")
         runBlocking { waitFor { r.host.received.isNotEmpty() } }
         (r.host.received.single() as GatewayIn.Message).let { it.voice.shouldBeTrue(); it.text shouldBe dev.sophi.gateway.voiceMessage("what's on today") }
         runBlocking { r.host.out.emit(GatewayOut.Reply("phone-1", "Two meetings.", 1_000_000L)) }
-        runBlocking { waitFor { r.discord.sent.isNotEmpty() } }
-        r.discord.sent.single().second.content shouldBe "*Heard: what's on today*\nTwo meetings."
+        runBlocking { waitFor { r.port.sent.isNotEmpty() } }
+        r.port.sent.single().second.content shouldBe "*Heard: what's on today*\nTwo meetings."
         Files.list(r.dir.resolve("inbox")).use { it.count() } shouldBe 0L   // the ogg and wav are gone
         r.close()
     }
 
     test("a click is answered while a voice message is still being transcribed") {
-        val ogg = Path.of(DiscordGatewayTest::class.java.getResource("/discord/voice-3s.ogg")!!.toURI())
+        val ogg = Path.of(ChatGatewayTest::class.java.getResource("/voice/voice-3s.ogg")!!.toURI())
         val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
         val r = Rig(transcriber = { gate.await(); Result.success("hi") }, fetchFrom = ogg); r.pair()
         r.dm("", extra = ""","flags":8192,"attachments":[{"url":"https://cdn.discordapp.com/v.ogg","content_type":"audio/ogg","duration_secs":3.0,"size":48811}]""")
         runBlocking { delay(200) }
         r.host.result = { GatewayResult.Answered(true) }
         r.click("p:permission:s1:abc:allow")
-        runBlocking { waitFor { r.discord.answers.isNotEmpty() } }   // before the transcription is let go
+        runBlocking { waitFor { r.port.answers.isNotEmpty() } }   // before the transcription is let go
         gate.complete(Unit)
         runBlocking { waitFor { r.host.received.any { it is GatewayIn.Message } } }
         r.close()
@@ -223,31 +227,31 @@ class DiscordGatewayTest : FunSpec({
         }
         r.gateway.start()
         runBlocking { delay(200) }
-        r.discord.sent.shouldBeEmpty()
+        r.port.sent.shouldBeEmpty()
         r.close()
     }
 
     test("a card answered before it went out is never sent, and a card is sent once") {
         val r = Rig(); r.pair()
-        r.discord.status.value = DiscordStatus.Connecting
+        r.port.status.value = ChatStatus.Connecting
         runBlocking {
             r.host.out.emit(GatewayOut.Permission("permission:s1:a", "s1", "Chat", "Send email", canAnswer = true, tainted = false, 1_000_000L))
             r.host.out.emit(GatewayOut.Resolved("permission:s1:a", Resolution.ELSEWHERE, 1_000_000L))
             r.host.out.emit(GatewayOut.Permission("permission:s1:b", "s1", "Chat", "Send it", canAnswer = true, tainted = false, 1_000_000L))
             delay(100)
         }
-        r.discord.status.value = DiscordStatus.Connected("SoPhi", "app1")
-        runBlocking { waitFor { r.discord.sent.isNotEmpty() }; delay(100) }
+        r.port.status.value = ChatStatus.Connected("SoPhi", "app1")
+        runBlocking { waitFor { r.port.sent.isNotEmpty() }; delay(100) }
         runBlocking { r.host.out.emit(GatewayOut.Permission("permission:s1:b", "s1", "Chat", "Send it", canAnswer = true, tainted = false, 1_000_000L)); delay(150) }
-        r.discord.sent.map { it.second.content } shouldBe listOf("**SoPhi asks** · Chat\nSend it")
+        r.port.sent.map { it.second.content } shouldBe listOf("**SoPhi asks** · Chat\nSend it")
         r.close()
     }
 
     test("pdf gets the take-text-voice-photos text") {
         val r = Rig(); r.pair()
         r.dm("", extra = ""","attachments":[{"url":"https://cdn.discordapp.com/a.pdf","content_type":"application/pdf","size":1000}]""")
-        runBlocking { waitFor { r.discord.sent.isNotEmpty() } }
-        r.discord.sent.single().second.content shouldBe TAKES_TEXT_VOICE_PHOTOS
+        runBlocking { waitFor { r.port.sent.isNotEmpty() } }
+        r.port.sent.single().second.content shouldBe TAKES_TEXT_VOICE_PHOTOS
         r.host.received.shouldBeEmpty()
         r.close()
     }
@@ -257,8 +261,8 @@ class DiscordGatewayTest : FunSpec({
         val r = Rig(fetchFrom = png); r.pair()
         r.host.result = { GatewayResult.Sent("phone-1", pictureDropped = true) }
         r.dm("receipt", extra = ""","attachments":[{"url":"https://cdn.discordapp.com/p.png","content_type":"image/png","size":3}]""")
-        runBlocking { waitFor { r.discord.sent.isNotEmpty() } }
-        r.discord.sent.single().second.content shouldBe BUSY_PHOTO
+        runBlocking { waitFor { r.port.sent.isNotEmpty() } }
+        r.port.sent.single().second.content shouldBe BUSY_PHOTO
         (r.host.received.single() as GatewayIn.Message).let { it.photoPath shouldNotBe null; it.text shouldContain "Total 42" }
         r.close()
     }
@@ -271,11 +275,11 @@ class DiscordGatewayTest : FunSpec({
             GatewayResult.Answered(true) to "Allowed from your phone · 00:16",
         ).forEach { (result, text) ->
             r.host.result = { result }
-            r.discord.answers.clear()
+            r.port.answers.clear()
             r.click("p:permission:s1:allow")
-            runBlocking { waitFor { r.discord.answers.isNotEmpty() } }
-            r.discord.answers.single().content shouldEndWith "\n$text"
-            r.discord.answers.single().components.shouldBeEmpty()
+            runBlocking { waitFor { r.port.answers.isNotEmpty() } }
+            r.port.answers.single().content shouldEndWith "\n$text"
+            r.port.answers.single().components.shouldBeEmpty()
         }
         (r.host.received.last() as GatewayIn.AnswerPermission).let { it.key shouldBe "permission:s1"; it.allow.shouldBeTrue() }
         r.click("p:permission:s1:allow", user = "u2")
@@ -287,38 +291,38 @@ class DiscordGatewayTest : FunSpec({
     test("plan buttons answer the plan, and the card says so") {
         val r = Rig(); r.pair()
         runBlocking { r.host.out.emit(GatewayOut.Plan("plan:p1", "s1", "Chat", "offboard jane", listOf("okta deactivate_user"), canAnswer = true, 1_000_000L)) }
-        runBlocking { waitFor { r.discord.sent.isNotEmpty() } }
-        r.discord.sent.single().second.components.single().components.map { it.customId } shouldBe listOf("pl:plan:p1:approve", "pl:plan:p1:cancel")
+        runBlocking { waitFor { r.port.sent.isNotEmpty() } }
+        r.port.sent.single().second.components.single().components.map { it.customId } shouldBe listOf("pl:plan:p1:approve", "pl:plan:p1:cancel")
         r.host.result = { GatewayResult.Answered(true) }
         r.click("pl:plan:p1:approve")
-        runBlocking { waitFor { r.discord.answers.isNotEmpty() } }
+        runBlocking { waitFor { r.port.answers.isNotEmpty() } }
         (r.host.received.single() as GatewayIn.AnswerPlan).let { it.key shouldBe "plan:p1"; it.approve.shouldBeTrue() }
-        r.discord.answers.single().content shouldEndWith "\nApproved from your phone · 00:16"
+        r.port.answers.single().content shouldEndWith "\nApproved from your phone · 00:16"
         r.close()
     }
 
     test("Mac answer edits the phone card to Answered on the Mac") {
         val r = Rig(); r.pair()
         runBlocking { r.host.out.emit(GatewayOut.Permission("permission:s1", "s1", "Chat", "Send email", canAnswer = true, tainted = false, 1_000_000L)) }
-        runBlocking { waitFor { r.discord.sent.isNotEmpty() } }
+        runBlocking { waitFor { r.port.sent.isNotEmpty() } }
         runBlocking { r.host.out.emit(GatewayOut.Resolved("permission:s1", Resolution.ELSEWHERE, 1_000_000L)) }
-        runBlocking { waitFor { r.discord.edits.isNotEmpty() } }
-        r.discord.edits.single().let { (_, id, m) -> id shouldBe "m1"; m.content shouldEndWith "\nAnswered on the Mac"; m.components.shouldBeEmpty() }
+        runBlocking { waitFor { r.port.edits.isNotEmpty() } }
+        r.port.edits.single().let { (_, id, m) -> id shouldBe "m1"; m.content shouldEndWith "\nAnswered on the Mac"; m.components.shouldBeEmpty() }
         r.close()
     }
 
     test("rebind keeps the connection and ends old cards") {
         val r = Rig(); r.pair()
         runBlocking { r.host.out.emit(GatewayOut.Permission("permission:s1", "s1", "Chat", "Send email", canAnswer = true, tainted = false, 1_000_000L)) }
-        runBlocking { waitFor { r.discord.sent.isNotEmpty() } }
+        runBlocking { waitFor { r.port.sent.isNotEmpty() } }
         val next = FakeGatewayHost()
         r.gateway.bind(next)
-        runBlocking { waitFor { r.discord.edits.isNotEmpty() } }
-        r.discord.edits.single().third.content shouldEndWith "\n$ENDED_ON_MAC"
-        r.discord.stopped shouldBe 0
+        runBlocking { waitFor { r.port.edits.isNotEmpty() } }
+        r.port.edits.single().third.content shouldEndWith "\n$ENDED_ON_MAC"
+        r.port.stopped shouldBe 0
         runBlocking { waitFor { next.out.subscriptionCount.value > 0 } }
         runBlocking { next.out.emit(GatewayOut.Permission("permission:s1", "s1", "Chat", "Send email", canAnswer = true, tainted = false, 1_000_000L)) }
-        runBlocking { waitFor { r.discord.sent.size == 2 } }
+        runBlocking { waitFor { r.port.sent.size == 2 } }
         r.dm("still there?")
         runBlocking { waitFor { next.received.isNotEmpty() } }
         r.host.received.shouldBeEmpty()
@@ -339,16 +343,16 @@ class DiscordGatewayTest : FunSpec({
 
     test("queued while offline, sent on connect") {
         val r = Rig(); r.pair()
-        r.discord.status.value = DiscordStatus.Connecting
+        r.port.status.value = ChatStatus.Connecting
         runBlocking {
             r.host.out.emit(GatewayOut.Notice("Reminder", "one", 1_000_000L))
             r.host.out.emit(GatewayOut.Notice("Reminder", "two", 1_000_000L))
             delay(100)
         }
-        r.discord.sent.shouldBeEmpty()
-        r.discord.status.value = DiscordStatus.Connected("SoPhi", "app1")
-        runBlocking { waitFor { r.discord.sent.size == 2 } }
-        r.discord.sent.map { it.second.content } shouldBe listOf("**Reminder** · one", "**Reminder** · two")
+        r.port.sent.shouldBeEmpty()
+        r.port.status.value = ChatStatus.Connected("SoPhi", "app1")
+        runBlocking { waitFor { r.port.sent.size == 2 } }
+        r.port.sent.map { it.second.content } shouldBe listOf("**Reminder** · one", "**Reminder** · two")
         r.close()
     }
 
@@ -356,9 +360,9 @@ class DiscordGatewayTest : FunSpec({
         val r = Rig(); r.pair()
         r.gateway.unpair()
         r.tokens.token shouldBe null
-        (r.discord.stopped > 0).shouldBeTrue()
+        (r.port.stopped > 0).shouldBeTrue()
         r.state.pairing shouldBe null
-        DiscordState(r.dir.resolve("phone.json")).pairing shouldBe null
+        ChatState(r.dir.resolve("phone.json")).pairing shouldBe null
         r.gateway.start()
         r.dm("hi")
         runBlocking { delay(100) }
@@ -377,15 +381,15 @@ class DiscordGatewayTest : FunSpec({
     test("a member's reply goes to the member's DM") {
         val r = Rig(); r.pair()
         r.state.pairMember(Pairing("u2", "alex", "dm2", "p2"))
-        runBlocking { r.host.out.emit(GatewayOut.Reply("s1", "hi Alex", 0, personId = "p2")); waitFor { r.discord.sent.isNotEmpty() } }
-        r.discord.sent.single().first shouldBe "dm2"
+        runBlocking { r.host.out.emit(GatewayOut.Reply("s1", "hi Alex", 0, personId = "p2")); waitFor { r.port.sent.isNotEmpty() } }
+        r.port.sent.single().first shouldBe "dm2"
         r.close()
     }
 
     test("reply for an unpaired person is dropped") {
         val r = Rig(); r.pair()
         runBlocking { r.host.out.emit(GatewayOut.Reply("s1", "hi", 0, personId = "gone")); delay(200) }
-        r.discord.sent.shouldBeEmpty()
+        r.port.sent.shouldBeEmpty()
         Files.readString(r.log) shouldContain "no door for gone"
         r.close()
     }
@@ -395,9 +399,9 @@ class DiscordGatewayTest : FunSpec({
         r.state.pairMember(Pairing("u2", "alex", "dm2", "p2"))
         runBlocking {
             r.host.out.emit(GatewayOut.Question("question:s1:q", "Which?", listOf("A", "B"), allowFreeText = false, 0, personId = "p2"))
-            waitFor { r.discord.sent.isNotEmpty() }
+            waitFor { r.port.sent.isNotEmpty() }
         }
-        r.discord.sent.single().first shouldBe "dm2"
+        r.port.sent.single().first shouldBe "dm2"
         r.close()
     }
 
@@ -421,7 +425,7 @@ class DiscordGatewayTest : FunSpec({
         val r = Rig(); val alex = r.pairAlex()
         r.dm("add eggs", author = "u2", channel = "dm2")
         runBlocking { waitFor { r.host.received.isNotEmpty() } }
-        (r.host.received.single() as GatewayIn.Message).from shouldBe GatewayAddress(alex.id, "discord:u2")
+        (r.host.received.single() as GatewayIn.Message).from shouldBe GatewayAddress(alex.id, "fake:u2")
         r.close()
     }
 
@@ -430,8 +434,8 @@ class DiscordGatewayTest : FunSpec({
         r.host.result = { if (it is GatewayIn.NewChat) GatewayResult.NewChatStarted else GatewayResult.Sent("phone-1") }
         r.dm("new", author = "u2", channel = "dm2")
         r.dm("", author = "u2", channel = "dm2", extra = ""","attachments":[{"url":"https://cdn.discordapp.com/a.pdf","content_type":"application/pdf","size":1000}]""")
-        runBlocking { waitFor { r.discord.sent.size == 2 } }
-        r.discord.sent shouldBe listOf("dm2" to OutgoingMessage(NEW_CHAT_STARTED_MEMBER), "dm2" to OutgoingMessage(TAKES_TEXT_VOICE_PHOTOS))
+        runBlocking { waitFor { r.port.sent.size == 2 } }
+        r.port.sent shouldBe listOf("dm2" to OutgoingMessage(NEW_CHAT_STARTED_MEMBER), "dm2" to OutgoingMessage(TAKES_TEXT_VOICE_PHOTOS))
         r.close()
     }
 
@@ -477,10 +481,10 @@ class DiscordGatewayTest : FunSpec({
     test("member can't answer the owner's card") {
         val r = Rig(); r.pairAlex()
         runBlocking { r.host.out.emit(GatewayOut.Permission("permission:k1", "s1", "Chat", "Send email", canAnswer = true, tainted = false, 1_000_000L)) }
-        runBlocking { waitFor { r.discord.sent.isNotEmpty() } }
+        runBlocking { waitFor { r.port.sent.isNotEmpty() } }
         r.click("p:permission:k1:allow", user = "u2")
-        runBlocking { waitFor { r.discord.answers.isNotEmpty() } }
-        r.discord.answers.single().content shouldBe "**SoPhi asks** · Chat\nSend email"
+        runBlocking { waitFor { r.port.answers.isNotEmpty() } }
+        r.port.answers.single().content shouldBe "**SoPhi asks** · Chat\nSend email"
         r.host.received.shouldBeEmpty()
         r.close()
     }
@@ -490,9 +494,9 @@ class DiscordGatewayTest : FunSpec({
         runBlocking {
             r.host.out.emit(GatewayOut.Permission("permission:k1", "s1", "Chat", "Send email", canAnswer = true, tainted = false, 1_000_000L))
             r.host.out.emit(GatewayOut.Plan("plan:p1", "s1", "Chat", "offboard jane", listOf("okta deactivate_user"), canAnswer = true, 1_000_000L))
-            waitFor { r.discord.sent.size == 2 }
+            waitFor { r.port.sent.size == 2 }
         }
-        r.discord.sent.map { it.first } shouldBe listOf("dm1", "dm1")
+        r.port.sent.map { it.first } shouldBe listOf("dm1", "dm1")
         r.close()
     }
 
@@ -501,15 +505,15 @@ class DiscordGatewayTest : FunSpec({
         r.host.result = { GatewayResult.Answered(true) }
         runBlocking {
             r.host.out.emit(GatewayOut.Question("question:s1:q", "Which?", listOf("A", "B"), allowFreeText = false, 0, personId = alex.id))
-            waitFor { r.discord.sent.isNotEmpty() }
+            waitFor { r.port.sent.isNotEmpty() }
         }
         r.click("q:question:s1:q:0", user = "u1")   // the owner can't click it
-        runBlocking { waitFor { r.discord.answers.isNotEmpty() } }
-        r.discord.answers.single().content shouldBe "**SoPhi asks** · Chat\nSend email"
+        runBlocking { waitFor { r.port.answers.isNotEmpty() } }
+        r.port.answers.single().content shouldBe "**SoPhi asks** · Chat\nSend email"
         r.host.received.shouldBeEmpty()
         r.click("q:question:s1:q:0", user = "u2")
         runBlocking { waitFor { r.host.received.isNotEmpty() } }
-        (r.host.received.single() as GatewayIn.AnswerQuestion).let { it.from shouldBe GatewayAddress(alex.id, "discord:u2"); it.key shouldBe "question:s1:q" }
+        (r.host.received.single() as GatewayIn.AnswerQuestion).let { it.from shouldBe GatewayAddress(alex.id, "fake:u2"); it.key shouldBe "question:s1:q" }
         r.close()
     }
 
@@ -517,11 +521,11 @@ class DiscordGatewayTest : FunSpec({
         val r = Rig(); val alex = r.pairAlex()
         runBlocking {
             r.host.out.emit(GatewayOut.Question("question:s1:q", "Which?", listOf("A", "B"), allowFreeText = false, 0, personId = alex.id))
-            waitFor { r.discord.sent.isNotEmpty() }
+            waitFor { r.port.sent.isNotEmpty() }
             r.host.out.emit(GatewayOut.Resolved("question:s1:q", Resolution.ELSEWHERE, 1_000_000L))
-            waitFor { r.discord.edits.isNotEmpty() }
+            waitFor { r.port.edits.isNotEmpty() }
         }
-        r.discord.edits.single().first shouldBe "dm2"
+        r.port.edits.single().first shouldBe "dm2"
         r.close()
     }
 
@@ -529,17 +533,17 @@ class DiscordGatewayTest : FunSpec({
         val r = Rig(); val alex = r.pairAlex()
         runBlocking {
             r.host.out.emit(GatewayOut.Question("question:s1:q", "Which?", listOf("A", "B"), allowFreeText = false, 0, personId = alex.id))
-            waitFor { r.discord.sent.isNotEmpty() }
+            waitFor { r.port.sent.isNotEmpty() }
         }
         r.gateway.removeMember(alex.id)
         r.state.members.shouldBeEmpty()
         r.gateway.members.value.shouldBeEmpty()
         r.dm("hi", author = "u2", channel = "dm2")
         r.click("q:question:s1:q:0", user = "u2")
-        runBlocking { waitFor { r.logHas("ignored a DM from u2") && r.discord.answers.isNotEmpty() } }
+        runBlocking { waitFor { r.logHas("ignored a DM from u2") && r.port.answers.isNotEmpty() } }
         r.host.received.shouldBeEmpty()
         runBlocking { r.host.out.emit(GatewayOut.Resolved("question:s1:q", Resolution.ELSEWHERE, 1_000_000L)); delay(100) }
-        r.discord.edits.shouldBeEmpty()   // the card was dropped
+        r.port.edits.shouldBeEmpty()   // the card was dropped
         r.gateway.removeMember(alex.id)   // not paired: a no-op
         r.close()
     }
@@ -591,13 +595,13 @@ class DiscordGatewayTest : FunSpec({
         val r = Rig(); val alex = r.pairAlex()
         runBlocking {
             r.host.out.emit(GatewayOut.Question("question:s1:q", "Which?", listOf("A", "B"), allowFreeText = false, 0, personId = alex.id))
-            waitFor { r.discord.sent.isNotEmpty() }
+            waitFor { r.port.sent.isNotEmpty() }
         }
         r.people.remove(alex.id).shouldBeTrue()   // without removeMember
         r.dm("hi", author = "u2", channel = "dm2")
         r.click("q:question:s1:q:0", user = "u2")
-        runBlocking { waitFor { r.logHas("ignored a DM from u2") && r.discord.answers.isNotEmpty() } }
-        r.discord.answers.single().content shouldBe "**SoPhi asks** · Chat\nSend email"
+        runBlocking { waitFor { r.logHas("ignored a DM from u2") && r.port.answers.isNotEmpty() } }
+        r.port.answers.single().content shouldBe "**SoPhi asks** · Chat\nSend email"
         r.host.received.shouldBeEmpty()
         r.close()
     }
@@ -607,19 +611,19 @@ class DiscordGatewayTest : FunSpec({
         runBlocking {
             r.host.out.emit(GatewayOut.Question("question:s1:q", "Which?", listOf("A", "B"), allowFreeText = false, 0, personId = alex.id))
             r.host.out.emit(GatewayOut.Permission("permission:s1", "s1", "Chat", "Send email", canAnswer = true, tainted = false, 1_000_000L))
-            waitFor { r.discord.sent.size == 2 }
+            waitFor { r.port.sent.size == 2 }
         }
         r.gateway.bind(FakeGatewayHost())
-        runBlocking { waitFor { r.discord.edits.size == 2 } }
-        r.discord.edits.single { it.first == "dm2" }.third.content shouldEndWith "\n$QUESTION_ENDED_MEMBER"
-        r.discord.edits.single { it.first == "dm1" }.third.content shouldEndWith "\n$ENDED_ON_MAC"
+        runBlocking { waitFor { r.port.edits.size == 2 } }
+        r.port.edits.single { it.first == "dm2" }.third.content shouldEndWith "\n$QUESTION_ENDED_MEMBER"
+        r.port.edits.single { it.first == "dm1" }.third.content shouldEndWith "\n$ENDED_ON_MAC"
         r.close()
     }
 
     test("a notice for a member goes to the member's DM") {
         val r = Rig(); val alex = r.pairAlex()
-        runBlocking { r.host.out.emit(GatewayOut.Notice("Reminder", "Bins out", 0, personId = alex.id)); waitFor { r.discord.sent.isNotEmpty() } }
-        r.discord.sent.single().first shouldBe "dm2"
+        runBlocking { r.host.out.emit(GatewayOut.Notice("Reminder", "Bins out", 0, personId = alex.id)); waitFor { r.port.sent.isNotEmpty() } }
+        r.port.sent.single().first shouldBe "dm2"
         r.close()
     }
 
@@ -627,12 +631,12 @@ class DiscordGatewayTest : FunSpec({
         val r = Rig(); r.pairAlex()
         runBlocking {
             r.host.out.emit(GatewayOut.Question("question:s1:q", "Which?", listOf("A", "B"), allowFreeText = false, 0))
-            waitFor { r.discord.sent.isNotEmpty() }
+            waitFor { r.port.sent.isNotEmpty() }
         }
-        r.discord.sent.single().first shouldBe "dm1"
+        r.port.sent.single().first shouldBe "dm1"
         r.click("q:question:s1:q:0", user = "u2")
-        runBlocking { waitFor { r.discord.answers.isNotEmpty() } }
-        r.discord.answers.single().content shouldBe "**SoPhi asks** · Chat\nSend email"
+        runBlocking { waitFor { r.port.answers.isNotEmpty() } }
+        r.port.answers.single().content shouldBe "**SoPhi asks** · Chat\nSend email"
         r.host.received.shouldBeEmpty()
         r.close()
     }

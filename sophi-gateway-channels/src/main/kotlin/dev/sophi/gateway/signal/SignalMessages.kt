@@ -7,8 +7,8 @@ import dev.sophi.gateway.channels.obj
 import dev.sophi.gateway.channels.plainText
 import dev.sophi.gateway.channels.str
 import dev.sophi.gateway.channels.voiceNotHeard
-import dev.sophi.gateway.discord.DiscordAction
-import dev.sophi.gateway.discord.OutgoingMessage
+import dev.sophi.gateway.chat.ChatEvent
+import dev.sophi.gateway.chat.OutgoingMessage
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -27,7 +27,7 @@ fun signalAddress(raw: String): Pair<String, Int>? {
 }
 
 sealed interface SignalIn {
-    data class Event(val dispatch: DiscordAction.Dispatch) : SignalIn
+    data class Event(val dispatch: ChatEvent) : SignalIn
     /** SoPhi answers this itself; the gateway never sees it. */
     data class Say(val recipient: String, val text: String) : SignalIn
 }
@@ -35,7 +35,7 @@ sealed interface SignalIn {
 private val IMAGE_TYPES = setOf("image/png", "image/jpeg", "image/webp", "image/gif")
 
 /**
- * A signal-cli `receive` envelope as the Discord gateway reads it; null for groups, sync, receipts and anything with no text or attachment.
+ * A signal-cli `receive` envelope as the chat gateway reads it; null for groups, sync, receipts and anything with no text or attachment.
  * [openCard] is the sender's newest card still waiting (its timestamp and message): a typed answer to it is a click.
  */
 fun signalInbound(envelope: JsonObject, openCard: (String) -> Pair<String, OutgoingMessage>?): SignalIn? {
