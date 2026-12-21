@@ -11,12 +11,15 @@ import dev.sophi.core.permissions.PermissionSubject
 import dev.sophi.core.runbook.RUNBOOK_NAME
 import dev.sophi.core.runbook.ref
 import dev.sophi.core.session.SessionIdContext
+import dev.sophi.core.tools.EffectKind
 import dev.sophi.core.tools.Tool
+import dev.sophi.core.tools.fenceAsData
 import dev.sophi.core.tools.Unattended
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
@@ -109,10 +112,13 @@ private data class ToolArgs(val name: String, val params: Map<String, String>, v
 private fun readArgs(json: String): ToolArgs? = runCatching {
     val o = Json.parseToJsonElement(json).jsonObject
     fun str(e: JsonElement?): String? = (e as? JsonPrimitive)?.takeIf { it.isString }?.content
-    // a JSON null (or a number) is not a value: a null param is dropped, so the run stops on the missing input
-    val params = (o["params"] as? JsonObject).orEmpty().mapNotNull { (k, v) -> str(v)?.let { k to it } }.toMap()
+    // a JSON null is not a value: it is dropped, so the run stops on the missing input; any other non-string makes the args unreadable
+    val params = (o["params"] as? JsonObject).orEmpty().mapNotNull { (k, v) -> if (v is JsonNull) null else k to str(v)!! }.toMap()
     ToolArgs(str(o["name"])!!, params, str(o["description"]), str(o["plan_id"]))
 }.getOrNull()
+
+/** An error whose [reason] quotes outside text (a server's error, a plan's values): fixed lead, the reason fenced as data. The loop does not fence a LOCAL tool's error itself. */
+private fun fencedError(tool: String, lead: String, reason: String) = "Error: $lead\n" + fenceAsData(tool, reason.take(RESULT_CAP))
 
 private const val BAD_ARGS = "Error: name must be a string and params an object of strings"
 
@@ -121,8 +127,10 @@ private const val PARAMS_SCHEMA = """"params":{"type":"object","additionalProper
 /** Saves a recorded plan as a runbook; no model is called. */
 internal class SaveRunbookTool(private val service: RunbookService, private val plans: ChangePlanStore) : Tool {
     override val name = "save_runbook"
-    /** Its report and refusals quote lookup results, so the read check judges them. */
+    /** Its report quotes lookup results, so the read check judges it; a refusal is fenced here (the loop skips a LOCAL tool's error). */
     override val outsideText = true
+    /** It writes a file under the runbooks folder. */
+    override fun effects(argumentsJson: String) = setOf(EffectKind.WRITES)
     override val description = "Save a change plan as a reusable runbook. params maps each input name to the value it had in that plan."
     override val parametersJson =
         """{"type":"object","properties":{"plan_id":{"type":"string"},"name":{"type":"string"},$PARAMS_SCHEMA,"description":{"type":"string"}},"required":["name","params"]}"""
@@ -132,7 +140,7 @@ internal class SaveRunbookTool(private val service: RunbookService, private val 
         val plan = (a.planId?.let { plans.get(it) ?: return "Error: no plan ${oneLine(it).take(80)}" } ?: plans.list().firstOrNull { it.runbook == null })
             ?: return "Error: there is no plan to save"
         return when (val r = service.save(plan, a.name, a.params, a.description)) {
-            is SaveResult.Refused -> "Error: ${r.why}".take(RESULT_CAP)
+            is SaveResult.Refused -> fencedError(name, "the runbook was not saved; the reason quotes the plan and its lookups:", r.why)
             is SaveResult.Saved -> buildString {
                 append("Saved runbook ${r.runbook.ref()} from ${plan.id}")
                 r.bindings.forEach { append("\nstep ${it.step} ${it.arg} <- ${it.source}") }
@@ -183,7 +191,7 @@ internal class RunRunbookTool(private val service: RunbookService) : Tool {
         val bound = try {
             service.bind(a.name, a.params, scope, recorder.trustReadOnlyHints)
         } catch (e: RunbookStopped) {
-            return "Error: ${e.message}".take(RESULT_CAP)
+            return fencedError(name, "the runbook stopped; the reason may quote a server's text:", e.message ?: "stopped")
         }
         try {
             recorder.recordRunbook(bound.ref, bound.steps, bound.notes)

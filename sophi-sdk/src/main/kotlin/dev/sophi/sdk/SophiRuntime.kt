@@ -682,7 +682,12 @@ public class SophiRuntime @InternalSophiApi internal constructor(
             checkpoints = checkpointStore,
             runRunbook = runRunbook,
             // the scope is the scheduler's (unattended lookups, the task's rules); trust in read-only hints stays the configured setting
-            prepareRunbook = runbookService?.let { { call, scope, sid -> prepareRunbook(call.name, call.params, sid, scope) } },
+            // a stop quotes inputs and a server's error text, and goes on to alerts and the run log: mask it here, as the CLI does
+            prepareRunbook = runbookService?.let { { call, scope, sid ->
+                try { prepareRunbook(call.name, call.params, sid, scope) } catch (e: dev.sophi.core.runbook.RunbookStopped) {
+                    throw dev.sophi.core.runbook.RunbookStopped(maskSecrets(e.message ?: "stopped"), e.nothingToChange, e.missingServer)
+                }
+            } },
             // pending plans from the runbook's current version only: an edited runbook prepares a new plan
             waitingRunbookPlan = runbookService?.let { svc ->
                 { taskId, name ->
