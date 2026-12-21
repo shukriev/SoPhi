@@ -35,14 +35,52 @@ class RunCommandTest : FunSpec({
         f.rt.plans().map { it.id } shouldBe listOf("plan_q")
     }
 
-    test("a missing connector gets a how-to-connect hint") {
-        val f = runbookFixture()
-        f.rt.saveRunbook("plan_q", "offboard", mapOf("name" to "Quinn Tempest"))
-        val rb = f.rt.runbook("offboard")!!
-        val out = mutableListOf<String>()
-        stopLines(dev.sophi.core.runbook.RunbookStopped("offboard needs slack, which isn't connected here. Nothing ran.")).let { out += it }
-        out.joinToString("\n") shouldContain "mcp.json"
-        rb.name shouldBe "offboard"
+    test("a run with a missing connector names the server, exits 2, and other stops get no hint") {
+        val f = fx(); val out = mutableListOf<String>()
+        java.nio.file.Files.writeString(f.runbooksDir.resolve("ghost.yaml"), "name: ghost\nsteps:\n  - tool: slack__post\n    args:\n      text: hi\n")
+        runAction(f.rt, "ghost", emptyMap(), interactive = false, NoEscInput, out::add) shouldBe 2
+        out.joinToString("\n") shouldContain "Add slack to .sophi/mcp.json or ~/.sophi/mcp.json (or pass --mcp-config), then run it again."
+        stopLines(dev.sophi.core.runbook.RunbookStopped("Stopped: lookup r1: it says isn't connected here. No plan was made.")).joinToString("\n") shouldNotContain "mcp.json"
+    }
+
+    test("stop lines are masked before they are cleaned") {
+        val e = dev.sophi.core.runbook.RunbookStopped("Stopped: lookup r1 idp list_users: bad token sekret-1\u001b[2J. No plan was made.")
+        val text = stopLines(e) { it.replace("sekret-1", "[REDACTED:secret]") }.joinToString("\n")
+        text shouldContain "[REDACTED:secret]"
+        text shouldNotContain "sekret-1"
+        text shouldNotContain "\u001b"
+    }
+
+    test("in a terminal a typo'd input stops before anything is asked") {
+        val f = fx(); val out = mutableListOf<String>()
+        runAction(f.rt, "offboard", mapOf("nmae" to "x"), interactive = true, ScriptedInputSource(emptyList()), out::add) shouldBe 2
+        val text = out.joinToString("\n")
+        text shouldContain "has no input nmae; its inputs: name"
+        text shouldNotContain "Full name"
+        text shouldNotContain "name ("
+    }
+
+    test("a bad name or a broken file is one line, exit 2, in a terminal too") {
+        val f = fx()
+        for (bad in listOf("../x", "Offboard")) {
+            val out = mutableListOf<String>()
+            runAction(f.rt, bad, emptyMap(), interactive = true, ScriptedInputSource(emptyList()), out::add) shouldBe 2
+            out.single() shouldContain "✗"
+            out.single() shouldContain "Nothing ran."
+        }
+    }
+
+    test("parseRunArgs refuses a stray argument, a valueless key and a repeated key") {
+        for ((rest, param, why) in listOf(
+            Triple(listOf("--name", "a", "extra"), emptyList<String>(), "unexpected argument extra"),
+            Triple(listOf("--name"), emptyList(), "--name needs a value"),
+            Triple(listOf("--name", "--other", "b"), emptyList(), "--name needs a value"),
+            Triple(listOf("--name", "a"), listOf("name=b"), "name was given twice"),
+        )) {
+            val e = io.kotest.assertions.throwables.shouldThrow<IllegalArgumentException> { parseRunArgs(rest, param) }
+            e.message shouldContain why
+            e.message shouldContain "Nothing ran."
+        }
     }
 
     test("a terminal asks for a missing input, then reviews") {

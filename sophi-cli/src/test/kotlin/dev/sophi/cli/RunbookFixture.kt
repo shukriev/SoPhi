@@ -30,16 +30,17 @@ internal val QUINN_PLAN = ChangePlan(
     steps = listOf(PlanStep(1, "idp__disable_user", """{"user_id":"u-104"}""", RiskLevel.DESTRUCTIVE, false)),
 )
 
-internal class RunbookFixture(val rt: SophiRuntime, val disable: IdpTool)
+internal class RunbookFixture(val rt: SophiRuntime, val disable: IdpTool, val runbooksDir: java.nio.file.Path)
 
 /** A plan-first runtime with idp tools, the `plan_q` plan pending, and no model. */
-internal fun io.kotest.core.TestConfiguration.runbookFixture(withPlan: Boolean = true): RunbookFixture {
+internal fun io.kotest.core.TestConfiguration.runbookFixture(): RunbookFixture {
     val disable = IdpTool("idp__disable_user", Reach.OUTSIDE_CHANGE)
+    val rbDir = tempdir().toPath()
     val rt = RuntimeBuilder().apply {
         provider = mockk<LLMProvider>(); sessionsDir = tempdir().toPath(); model = "m"
         tool(IdpTool("idp__list_users", Reach.OUTSIDE_READ, IDP_USERS)); tool(disable)
-        planFirst(PlanFirst.OUTSIDE, dir = tempdir().toPath()); runbooks(tempdir().toPath())
+        planFirst(PlanFirst.OUTSIDE, dir = tempdir().toPath()); runbooks(rbDir)
     }.contextWindowTokens(100_000).build()
-    if (withPlan) rt.planFirst!!.store.save(QUINN_PLAN)
-    return RunbookFixture(rt, disable)
+    rt.planFirst!!.store.save(QUINN_PLAN)
+    return RunbookFixture(rt, disable, rbDir)
 }

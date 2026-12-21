@@ -2,6 +2,7 @@ package dev.sophi.cli
 
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 
@@ -30,6 +31,25 @@ class RunbooksCommandTest : FunSpec({
         act(f, "remove offboard") shouldContain "No runbook offboard"
     }
 
+    test("failures print with a cross and report false") {
+        val f = runbookFixture()
+        for (line in listOf("show nope", "show", "remove nope", "save plan_nope x", "bogus")) {
+            val out = mutableListOf<String>()
+            runbooksAction(line.split(" "), f.rt, null, out::add) shouldBe false
+            out.single() shouldContain "✗"
+        }
+        runbooksAction(listOf("list"), f.rt, null) {} shouldBe true
+    }
+
+    test("a saved report masks its text, show masks YAML lines") {
+        val rb = dev.sophi.core.runbook.Runbook("x", 1, "d", steps = emptyList())
+        val r = dev.sophi.core.runbook.SaveResult.Saved(rb, listOf(dev.sophi.core.runbook.Binding(1, "token", "= sekret-1 (fixed)")), listOf("note sekret-1"))
+        val mask: (String) -> String = { it.replace("sekret-1", "[REDACTED:secret]") }
+        saveReport(r, mask).joinToString("\n").let { it shouldContain "[REDACTED:secret]"; it shouldNotContain "sekret-1" }
+        saveReport(dev.sophi.core.runbook.SaveResult.Refused("why sekret-1"), mask).joinToString("\n") shouldNotContain "sekret-1"
+        safeLines("a: sekret-1\nb: \u001b[2J", mask).joinToString("\n").let { it shouldContain "[REDACTED:secret]"; it shouldNotContain "sekret-1"; it shouldNotContain "\u001b" }
+    }
+
     test("a description from a hand-written file is cleaned before it reaches the terminal") {
         val f = runbookFixture()
         act(f, "save plan_q offboard name=Quinn Tempest")
@@ -44,8 +64,6 @@ class RunbooksCommandTest : FunSpec({
         val f = runbookFixture()
         act(f, "save offboard name=Quinn Tempest", last = "plan_q") shouldContain "r1 [name=name].id"
         f.rt.runbook("offboard") shouldNotBe null
-        act(f, "save other name=Quinn Tempest") shouldContain "plan"
+        act(f, "save other name=Quinn Tempest") shouldContain "No plan to save"
     }
 })
-
-private infix fun Any?.shouldNotBe(x: Any?) { (this != x) shouldBe true }

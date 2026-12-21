@@ -151,7 +151,7 @@ Known limits of permission rules:
 
 | Command | Does |
 |---|---|
-| `sophi run <name> [--<input> value ...]` | Looks things up and makes the plan. In a terminal it asks for a missing input, shows the plan and replays it on your choice. Piped, it saves the pending plan, prints `Saved for approval: sophi plans approve <id>` and exits 0. A run that stops prints the reason and exits 2. `--param k=v` also works. |
+| `sophi run <name> [--<input> value ...]` | Looks things up and makes the plan. In a terminal it asks for a missing input, shows the plan and replays it on your choice. Piped, it saves the pending plan, prints `Saved for approval: sophi plans approve <id>` and exits 0. A run that stops prints the reason and exits 2 (a run with nothing to change exits 0); a missing connector's stop names the server to add. A typo'd input stops before anything runs. `sophi plans` now also loads your permission rules. `--param k=v` also works. |
 | `sophi runbooks [list]` | `name  vN  inputs  description` |
 | `sophi runbooks show <name>` | The YAML, then where each argument comes from |
 | `sophi runbooks save <plan-id> <name> [input=value ...]` | Saves a plan as the next version, or says why it can't |

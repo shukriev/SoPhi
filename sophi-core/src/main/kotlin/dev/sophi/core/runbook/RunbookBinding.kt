@@ -399,7 +399,9 @@ suspend fun bindRunbook(runbook: Runbook, params: Map<String, String>, scope: Ru
     val tools = HashMap<String, Tool>()
     fun toolOf(name: String): Tool = tools.getOrPut(name) {
         scope.tools.getOrNull(name)
-            ?: before(if (PLAN_TOOL_SERVER_SEPARATOR in name) "needs ${name.substringBefore(PLAN_TOOL_SERVER_SEPARATOR)}, which isn't connected here." else "needs tool $name.")
+            ?: if (PLAN_TOOL_SERVER_SEPARATOR in name) name.substringBefore(PLAN_TOOL_SERVER_SEPARATOR).let { server ->
+                throw RunbookStopped("${runbook.name} needs $server, which isn't connected here. Nothing ran.", missingServer = server)
+            } else before("needs tool $name.")
     }
     fun decide(tool: Tool, args: String, unattended: Boolean) =
         scope.rules?.decide(tool.name, runCatching { tool.permissionSubjects(args) }.getOrNull(), tool.callEffects(args), unattended)

@@ -24,27 +24,37 @@ internal fun parseInputs(text: String): Map<String, String> {
     }.toMap()
 }
 
-/** Clikt leftovers: `--k v`, `--k=v`, plus `--param k=v` values. */
+/** Clikt leftovers: `--k v`, `--k=v`, plus `--param k=v` values. Throws [IllegalArgumentException] (one line, "Nothing ran.") on a stray argument, a valueless key or a key given twice. */
 internal fun parseRunArgs(rest: List<String>, param: List<String>): Map<String, String> {
     val out = linkedMapOf<String, String>()
+    fun put(k: String, v: String) {
+        require(k !in out) { "$k was given twice. Nothing ran." }
+        out[k] = v
+    }
     var i = 0
     while (i < rest.size) {
         val a = rest[i++]
-        if (!a.startsWith("--")) continue
+        require(a.startsWith("--")) { "unexpected argument ${oneLine(a)}. Nothing ran." }
         val body = a.removePrefix("--")
-        if ('=' in body) out[body.substringBefore('=')] = body.substringAfter('=')
-        else out[body] = if (i < rest.size && !rest[i].startsWith("--")) rest[i++] else ""
+        if ('=' in body) put(body.substringBefore('='), body.substringAfter('='))
+        else {
+            require(i < rest.size && !rest[i].startsWith("--")) { "--${oneLine(body)} needs a value. Nothing ran." }
+            put(body, rest[i++])
+        }
     }
-    param.forEach { p -> out[p.substringBefore('=')] = p.substringAfter('=', "") }
+    param.forEach { p ->
+        require('=' in p) { "--param ${oneLine(p)} needs the form name=value. Nothing ran." }
+        put(p.substringBefore('='), p.substringAfter('='))
+    }
     return out
 }
 
-/** First line `✗ …` in DEL, the rest M. Text may quote data a tool returned, so it goes through [oneLine]. */
-internal fun stopLines(e: RunbookStopped): List<String> {
-    val msg = oneLine(e.message ?: "stopped")
+/** First line `✗ …` in DEL, the rest M. The text may quote data a tool returned: [mask] first, then [oneLine]. */
+internal fun stopLines(e: RunbookStopped, mask: (String) -> String = { it }): List<String> {
+    val msg = oneLine(mask(e.message ?: "stopped"))
     return buildList {
         add(paint(Role.DEL, "✗ $msg"))
-        if ("isn't connected here" in msg) add(paint(Role.M, "  Add that server to .sophi/mcp.json (or pass --mcp-config), then run it again."))
+        e.missingServer?.let { add(paint(Role.M, "  Add ${oneLine(mask(it))} to .sophi/mcp.json or ~/.sophi/mcp.json (or pass --mcp-config), then run it again.")) }
     }
 }
 
@@ -54,26 +64,31 @@ internal suspend fun runAction(
     input: InputSource, output: (String) -> Unit,
 ): Int {
     val params = inputs.toMutableMap()
+    val mask = runtime::maskSecrets
     try {
-        if (interactive) runtime.runbook(name)?.params?.forEach { (p, spec) ->
+        // a typo'd key stops in prepareRunbook (naming the real inputs); never prompt first
+        if (interactive) runtime.runbook(name)?.takeIf { rb -> inputs.keys.all { it in rb.params } }?.params?.forEach { (p, spec) ->
             if (p !in params && spec.default == null) {
-                output("$p (${oneLine(spec.description)}): ")
+                output("$p (${oneLine(mask(spec.description))}): ")
                 params[p] = input.readLine()?.trim().orEmpty()
             }
         }
         val plan = runtime.prepareRunbook(name, params)
-        plan.notes.forEach { output(paint(Role.M, oneLine(it))) }
+        plan.notes.forEach { output(paint(Role.M, oneLine(mask(it)))) }
         if (interactive) PlanFirstHost(runtime, input, output = output).review(plan)
         else {
-            output(renderPlan(plan, runtime::maskSecrets, prompt = false))
+            output(renderPlan(plan, mask, prompt = false))
             output("Saved for approval: sophi plans approve ${plan.id}")
         }
         return 0
     } catch (e: RunbookStopped) {
-        stopLines(e).forEach(output)
+        stopLines(e, mask).forEach(output)
         return if (e.nothingToChange) 0 else 2
     } catch (e: IllegalStateException) {
-        output(paint(Role.DEL, "✗ " + oneLine(e.message ?: "That didn't work")))
+        output(paint(Role.DEL, "✗ " + oneLine(mask(e.message ?: "That didn't work"))))
+        return 2
+    } catch (e: IllegalArgumentException) {
+        output(paint(Role.DEL, "✗ " + oneLine(mask(e.message ?: "That didn't work")).removeSuffix(".") + ". Nothing ran."))
         return 2
     }
 }
@@ -87,8 +102,11 @@ class RunCommand : CliktCommand(name = "run", help = "Run a saved runbook: look 
     override fun run() = runBlocking {
         val interactive = System.console() != null
         val runtime = noModelRuntime(mcpConfig)
+        val inputs = try { parseRunArgs(rest, param) } catch (e: IllegalArgumentException) {
+            runtime.close(); echo(paint(Role.DEL, "✗ " + e.message)); throw ProgramResult(2)
+        }
         val code = try {
-            runAction(runtime, name, parseRunArgs(rest, param), interactive, if (interactive) LegacyReadLineInputSource() else NoEscInput) { echo(it) }
+            runAction(runtime, name, inputs, interactive, if (interactive) LegacyReadLineInputSource() else NoEscInput) { echo(it) }
         } finally { runtime.close() }
         if (code != 0) throw ProgramResult(code)
     }

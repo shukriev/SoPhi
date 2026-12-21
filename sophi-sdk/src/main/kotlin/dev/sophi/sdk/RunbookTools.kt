@@ -73,7 +73,7 @@ internal class RunbookService(
             val rb = store.get(name) ?: throw RunbookStopped("No runbook $name. Nothing ran.")
             rb to versions().use { synced(it, name) }
         } catch (e: IllegalArgumentException) {
-            throw RunbookStopped(oneLine(e.message ?: "can't read $name") + " Nothing ran.")
+            throw RunbookStopped(oneLine(e.message ?: "can't read $name").removeSuffix(".") + ". Nothing ran.")
         }
         return bindRunbook(rb.copy(version = n), params, scope, trustHints)
     }

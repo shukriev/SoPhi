@@ -57,8 +57,8 @@ class RunbookScope(
     val call: suspend (tool: String, argumentsJson: String) -> DirectCallResult,
 )
 
-/** A run that stops before it changes anything; [nothingToChange] marks a stop that made no plan on purpose. */
-class RunbookStopped(message: String, val nothingToChange: Boolean = false) : Exception(message)
+/** A run that stops before it changes anything; [nothingToChange] marks a stop that made no plan on purpose; [missingServer] names a connector that isn't connected. */
+class RunbookStopped(message: String, val nothingToChange: Boolean = false, val missingServer: String? = null) : Exception(message)
 
 val RUNBOOK_NAME = Regex("[a-z0-9-]+")
 

@@ -1,6 +1,7 @@
 package dev.sophi.cli
 
 import com.github.ajalt.clikt.core.CliktCommand
+import com.github.ajalt.clikt.core.ProgramResult
 import com.github.ajalt.clikt.parameters.arguments.argument
 import com.github.ajalt.clikt.parameters.arguments.multiple
 import com.github.ajalt.clikt.parameters.options.option
@@ -14,50 +15,59 @@ import kotlinx.coroutines.runBlocking
 private const val RUNBOOKS_USAGE = "Usage: runbooks [list] | show <name> | save [<plan-id>] <name> [input=value ...] | remove <name>"
 
 /** What a save did, or why it was refused. Shared with `/runbooks save`. */
-internal fun saveReport(result: SaveResult): List<String> = when (result) {
-    is SaveResult.Refused -> listOf(paint(Role.DEL, "✗ " + oneLine(result.why)))
+internal fun saveReport(result: SaveResult, mask: (String) -> String = { it }): List<String> = when (result) {
+    is SaveResult.Refused -> listOf(paint(Role.DEL, "✗ " + oneLine(mask(result.why))))
     is SaveResult.Saved -> buildList {
         val rb = result.runbook
         add(paint(Role.OK, "✓ Saved ${oneLine(rb.name)} v${rb.version}") + paint(Role.F, " · run it with: sophi run ${oneLine(rb.name)}"))
-        result.bindings.forEach { add(modelLine("  step ${it.step}  ${it.arg}  ${it.source}")) }
-        result.notes.forEach { add(paint(Role.M, "  " + oneLine(it))) }
+        result.bindings.forEach { add(modelLine(mask("  step ${it.step}  ${it.arg}  ${it.source}"))) }
+        result.notes.forEach { add(paint(Role.M, "  " + oneLine(mask(it)))) }
     }
 }
 
-/** `list` (default), `show`, `save`, `remove`. Shared with `/runbooks` (Task 11). */
-internal fun runbooksAction(words: List<String>, runtime: SophiRuntime, lastPlanId: String?, output: (String) -> Unit) {
+/** Text not written by Sophi (YAML, stop reasons): secrets masked, then cleaned for the terminal, line by line. */
+internal fun safeLines(text: String, mask: (String) -> String): List<String> = text.lines().map { modelLine(mask(it)) }
+
+/** `list` (default), `show`, `save`, `remove`. False = it failed (the reason was printed with `✗`). Shared with `/runbooks` (Task 11). */
+internal fun runbooksAction(words: List<String>, runtime: SophiRuntime, lastPlanId: String?, output: (String) -> Unit): Boolean {
     val name = words.getOrNull(1)
+    val mask = runtime::maskSecrets
+    fun fail(why: String): Boolean { output(paint(Role.DEL, "✗ " + oneLine(mask(why)))); return false }
     try {
         when (words.firstOrNull() ?: "list") {
             "list" -> runtime.runbooks().let { all ->
                 if (all.isEmpty()) output("No runbooks.")
-                else all.forEach { output("${oneLine(it.name)}  v${it.version}  ${it.params.keys.joinToString(",") { k -> oneLine(k) }}  ${oneLine(it.description)}".trimEnd()) }
+                else all.forEach { output("${oneLine(it.name)}  v${it.version}  ${it.params.keys.joinToString(",") { k -> oneLine(k) }}  ${oneLine(mask(it.description))}".trimEnd()) }
             }
             "show" -> {
-                val rb = name?.let { runtime.runbook(it) } ?: return output(if (name == null) RUNBOOKS_USAGE else "No runbook $name")
-                runtime.runbookText(rb.name)?.lineSequence()?.forEach { output(modelLine(it)) }
-                saveReport(SaveResult.Saved(rb, bindingsOf(rb), emptyList())).forEach(output)
+                if (name == null) return fail(RUNBOOKS_USAGE)
+                val rb = runtime.runbook(name) ?: return fail("No runbook $name")
+                runtime.runbookText(rb.name)?.let { safeLines(it, mask).forEach(output) }
+                saveReport(SaveResult.Saved(rb, bindingsOf(rb), emptyList()), mask).forEach(output)
             }
             "save" -> {
                 val args = words.drop(1)
                 val byId = args.firstOrNull()?.startsWith("plan_") == true
                 val planId = if (byId) args[0] else lastPlanId
-                val saveAs = args.drop(if (byId) 1 else 0).firstOrNull() ?: return output(RUNBOOKS_USAGE)
+                val saveAs = args.drop(if (byId) 1 else 0).firstOrNull() ?: return fail(RUNBOOKS_USAGE)
                 val inputs = parseInputs(args.drop(if (byId) 2 else 1).joinToString(" "))
-                if (planId == null) return output("No plan to save: give a plan id (sophi plans lists them).")
-                saveReport(runtime.saveRunbook(planId, saveAs, inputs)).forEach(output)
+                if (planId == null) return fail("No plan to save: give a plan id (sophi plans lists them).")
+                val result = runtime.saveRunbook(planId, saveAs, inputs)
+                saveReport(result, mask).forEach(output)
+                return result is SaveResult.Saved
             }
             "remove" -> {
-                if (name == null) return output(RUNBOOKS_USAGE)
+                if (name == null) return fail(RUNBOOKS_USAGE)
                 runtime.removeRunbook(name)
                 output("Removed $name; its versions are kept (sophi versions list runbook $name).")
             }
-            else -> output(RUNBOOKS_USAGE)
+            else -> return fail(RUNBOOKS_USAGE)
         }
+        return true
     } catch (e: IllegalStateException) {
-        output(oneLine(e.message ?: "That didn't work"))
+        return fail(e.message ?: "That didn't work")
     } catch (e: IllegalArgumentException) {
-        output(oneLine(e.message ?: "That didn't work"))
+        return fail(e.message ?: "That didn't work")
     }
 }
 
@@ -67,6 +77,7 @@ class RunbooksCommand : CliktCommand(name = "runbooks", help = "Saved runbooks: 
 
     override fun run() = runBlocking {
         val runtime = noModelRuntime(mcpConfig)
-        try { runbooksAction(words, runtime, lastPlanId = null) { echo(it) } } finally { runtime.close() }
+        val ok = try { runbooksAction(words, runtime, lastPlanId = null) { echo(it) } } finally { runtime.close() }
+        if (!ok) throw ProgramResult(1)
     }
 }
