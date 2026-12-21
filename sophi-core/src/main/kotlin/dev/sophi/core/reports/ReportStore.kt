@@ -224,6 +224,7 @@ fun checkCitations(body: String, sources: List<ReportSource>, evidence: List<Ses
     val cited = tokens.mapNotNull { it.toIntOrNull() }.toSet()
     val have = sources.map { it.n }.toSet()
     val problems = mutableListOf<String>()
+    sources.groupBy { it.n }.filterValues { it.size > 1 }.keys.forEach { problems += "source number $it is used twice: give each source its own number" }
     // a number too big for an Int cannot be a source number: it is a citation with no source, shown as written
     tokens.filter { it.toIntOrNull() == null }.forEach { problems += "[$it] has no source" }
     cited.filter { it !in have }.sorted().forEach { problems += "[$it] has no source" }

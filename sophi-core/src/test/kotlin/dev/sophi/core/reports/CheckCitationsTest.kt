@@ -21,6 +21,16 @@ class CheckCitationsTest : FunSpec({
         checkCitations("a [1] b [3]", two, emptyList()) shouldBe
             listOf("[3] has no source", "source 2 is never cited in the body: cite it as [2], or remove it")
     }
+    test("a source number used twice is listed first, once per number") {
+        val dup = listOf(ReportSource(1, "memory:x"), ReportSource(1, "memory:y"), ReportSource(2, "memory:z"), ReportSource(2, "memory:w"))
+        checkCitations("a [1] [3]", dup, emptyList()) shouldBe listOf(
+            "source number 1 is used twice: give each source its own number",
+            "source number 2 is used twice: give each source its own number",
+            "[3] has no source",
+            "source 2 is never cited in the body: cite it as [2], or remove it",
+            "source 2 is never cited in the body: cite it as [2], or remove it",
+        )
+    }
     test("[1, 2] and [1][2] both cite 1 and 2") {
         checkCitations("a [1, 2]. b [1][2]", two, emptyList()) shouldBe emptyList()
     }

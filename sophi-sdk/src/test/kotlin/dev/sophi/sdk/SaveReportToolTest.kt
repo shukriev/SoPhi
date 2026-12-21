@@ -58,7 +58,7 @@ class SaveReportToolTest : FunSpec({
     val readA = listOf(call("c1", "read_file", """{"path":"docs/a.md"}"""), result("c1", "read_file", "max 5 retries"))
     val readAB = readA + listOf(call("c2", "read_file", """{"path":"docs/b.md"}"""), result("c2", "read_file", "backoff"))
 
-    fun run(ctx: kotlin.coroutines.CoroutineContext, json: String): String = runBlocking { withContext(ctx) { tool.execute(json) } }
+    fun exec(ctx: kotlin.coroutines.CoroutineContext, json: String): String = runBlocking { withContext(ctx) { tool.execute(json) } }
 
     test("is SAFE and named save_report") {
         tool.name shouldBe "save_report"
@@ -66,7 +66,7 @@ class SaveReportToolTest : FunSpec({
     }
 
     test("refuses with every problem listed and writes nothing") {
-        val out = run(TurnEvidence { emptyList() }, args(body = "a [1] [3]", sources = """[{"n":1,"ref":"https://x.io"}]"""))
+        val out = exec(TurnEvidence { emptyList() }, args(body = "a [1] [3]", sources = """[{"n":1,"ref":"https://x.io"}]"""))
         out shouldBe "Error: not saved. Fix and call save_report again:\n- [3] has no source\n" +
             "- https://x.io was never fetched in this session: fetch it with fetch_url, or remove it"
         store.list() shouldBe emptyList()
@@ -80,7 +80,7 @@ class SaveReportToolTest : FunSpec({
     }
 
     test("success line names the id, source count and path with home as ~; kind research, session from SessionIdContext") {
-        val homeTool = SaveReportTool(store,"qwen3-8b", dir.parent)
+        val homeTool = SaveReportTool(store, "qwen3-8b", dir.parent)
         val out = runBlocking { withContext(SessionIdContext("s1") + TurnEvidence { readA }) { homeTool.execute(args()) } }
         out shouldMatch Regex("""Saved report \d{4}-\d\d-\d\d-retry-policy \(1 source\): ~/${Regex.escape(dir.fileName.toString())}/\d{4}-\d\d-\d\d-retry-policy\.md""")
         store.list().single().let {
@@ -90,29 +90,29 @@ class SaveReportToolTest : FunSpec({
     }
 
     test("two sources are counted in the plural") {
-        val out = run(TurnEvidence { readAB }, args(body = "x [1] y [2]", sources = """[{"n":1,"ref":"docs/a.md"},{"n":2,"ref":"docs/b.md"}]"""))
+        val out = exec(TurnEvidence { readAB }, args(body = "x [1] y [2]", sources = """[{"n":1,"ref":"docs/a.md"},{"n":2,"ref":"docs/b.md"}]"""))
         out shouldMatch Regex("""Saved report \S+ \(2 sources\): .+\.md""")
     }
 
     test("with ReportRun in context: kind schedule and task set") {
-        run(TurnEvidence { readA } + ReportRun("task_1"), args()) shouldStartWith "Saved report "
+        exec(TurnEvidence { readA } + ReportRun("task_1"), args()) shouldStartWith "Saved report "
         store.list().single().let { it.kind shouldBe "schedule"; it.taskId shouldBe "task_1" }
     }
 
     test("a memory: source saves, but the report is not verified") {
-        val out = run(TurnEvidence { emptyList() }, args(sources = """[{"n":1,"ref":"memory:retries are capped"}]"""))
+        val out = exec(TurnEvidence { emptyList() }, args(sources = """[{"n":1,"ref":"memory:retries are capped"}]"""))
         out shouldStartWith "Saved report "
         store.list().single().verified shouldBe false
     }
 
     test("sources as a JSON-encoded string are accepted") {
         val encoded = JsonPrimitive("""[{"n":1,"ref":"docs/a.md"}]""").toString()
-        run(TurnEvidence { readA }, args(sources = encoded)) shouldStartWith "Saved report "
+        exec(TurnEvidence { readA }, args(sources = encoded)) shouldStartWith "Saved report "
         store.list().single().sources.map { it.n to it.ref } shouldBe listOf(1 to "docs/a.md")
     }
 
     test("sources as bare strings are numbered 1, 2, and a read one saves verified") {
-        val out = run(TurnEvidence { readAB }, args(body = "x [1] y [2]", sources = """["docs/a.md","docs/b.md"]"""))
+        val out = exec(TurnEvidence { readAB }, args(body = "x [1] y [2]", sources = """["docs/a.md","docs/b.md"]"""))
         out shouldStartWith "Saved report "
         store.list().single().let { r ->
             r.sources.map { it.n to it.ref } shouldBe listOf(1 to "docs/a.md", 2 to "docs/b.md")
@@ -121,24 +121,46 @@ class SaveReportToolTest : FunSpec({
     }
 
     test("a bare string source that was never read is refused") {
-        run(TurnEvidence { emptyList() }, args(sources = """["https://a"]""")) shouldBe
+        exec(TurnEvidence { emptyList() }, args(sources = """["https://a"]""")) shouldBe
             "Error: not saved. Fix and call save_report again:\n- https://a was never fetched in this session: fetch it with fetch_url, or remove it"
     }
 
     test("a blank ref is refused with what to put there") {
-        run(TurnEvidence { emptyList() }, args(sources = """[{"n":1,"ref":" "}]""")) shouldBe
+        exec(TurnEvidence { emptyList() }, args(sources = """[{"n":1,"ref":" "}]""")) shouldBe
             "Error: not saved. Fix and call save_report again:\n- source 1 has no ref: give a URL, a file path, session:<id> or memory:<text>"
     }
 
     test("blank title is refused with what to do") {
-        run(TurnEvidence { readA }, args(title = "  ")) shouldBe "Error: title is empty: give the report a short title"
+        exec(TurnEvidence { readA }, args(title = "  ")) shouldBe "Error: title is empty: give the report a short title"
         store.list() shouldBe emptyList()
     }
 
     test("blank body, or a body that is only a Sources section, is refused with what to do") {
         val msg = "Error: body is empty: write the answer in markdown, citing sources as [1], [2]"
-        run(TurnEvidence { readA }, args(body = "")) shouldBe msg
-        run(TurnEvidence { readA }, args(body = "## Sources\n1. docs/a.md")) shouldBe msg
+        exec(TurnEvidence { readA }, args(body = "")) shouldBe msg
+        exec(TurnEvidence { readA }, args(body = "## Sources\n1. docs/a.md")) shouldBe msg
+        store.list() shouldBe emptyList()
+    }
+
+    val missing = "Error: not saved. Fix and call save_report again:\n"
+    fun badSource(pos: Int) = """Error: source $pos needs "n" (a whole number) and "ref" (a URL, a file path, session:<id> or memory:<text>)"""
+
+    test("null title or body counts as empty") {
+        exec(TurnEvidence { readA }, """{"title":null,"body":"b [1]","sources":[]}""") shouldBe "Error: title is empty: give the report a short title"
+        exec(TurnEvidence { readA }, """{"title":"t","body":null,"sources":[]}""") shouldBe "Error: body is empty: write the answer in markdown, citing sources as [1], [2]"
+    }
+
+    test("a source with a missing n, a string n, a missing ref, or a bare number names its position") {
+        exec(TurnEvidence { readA }, args(sources = """[{"n":1,"ref":"docs/a.md"},{"ref":"docs/b.md"}]""")) shouldBe badSource(2)
+        exec(TurnEvidence { readA }, args(sources = """[{"n":"one","ref":"docs/a.md"}]""")) shouldBe badSource(1)
+        exec(TurnEvidence { readA }, args(sources = """[{"n":1}]""")) shouldBe badSource(1)
+        exec(TurnEvidence { readA }, args(sources = """[1,2]""")) shouldBe badSource(1)
+        store.list() shouldBe emptyList()
+    }
+
+    test("a bare string numbered by position that collides with an explicit n is refused") {
+        exec(TurnEvidence { readAB }, args(body = "x [2]", sources = """[{"n":2,"ref":"docs/a.md"},"docs/b.md"]""")) shouldBe
+            missing + "- source number 2 is used twice: give each source its own number"
         store.list() shouldBe emptyList()
     }
 

@@ -15,7 +15,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.int
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.nio.file.Path
@@ -34,10 +34,14 @@ internal class SaveReportTool(
     private val shape = """Error: arguments must be {"title": "...", "body": "...", "sources": [{"n": 1, "ref": "https://..."}]}"""
 
     override suspend fun execute(argumentsJson: String): String {
-        val parsed = runCatching {
+        val parsed = try {
             val o = Json.parseToJsonElement(argumentsJson).jsonObject
-            Triple(o.getValue("title").jsonPrimitive.content, o.getValue("body").jsonPrimitive.content, sources(o.getValue("sources")))
-        }.getOrNull() ?: return shape
+            Triple(text(o.getValue("title")), text(o.getValue("body")), sources(o.getValue("sources")))
+        } catch (e: BadSource) {
+            return """Error: source ${e.pos} needs "n" (a whole number) and "ref" (a URL, a file path, session:<id> or memory:<text>)"""
+        } catch (_: Exception) {
+            return shape
+        }
         val (title, rawBody, sources) = parsed
         if (title.isBlank()) return "Error: title is empty: give the report a short title"
         val body = withoutSourcesSection(rawBody)
@@ -56,12 +60,24 @@ internal class SaveReportTool(
         return "Saved report ${r.id} (${sources.size} source${if (sources.size == 1) "" else "s"}): $shown"
     }
 
+    private class BadSource(val pos: Int) : Exception()
+
+    /** A JSON null counts as empty. */
+    private fun text(e: JsonElement): String = e.jsonPrimitive.contentOrNull.orEmpty()
+
     /** An array of objects, an array of bare strings (numbered 1, 2, ...), or either of those as a JSON-encoded string. */
     private fun sources(e: JsonElement): List<ReportSource> {
         val arr = if (e is JsonPrimitive && e.isString) Json.parseToJsonElement(e.content) else e
         return (arr as JsonArray).mapIndexed { i, it ->
-            if (it is JsonObject) ReportSource(it.getValue("n").jsonPrimitive.int, it.getValue("ref").jsonPrimitive.content, it["title"]?.jsonPrimitive?.contentOrNull)
-            else ReportSource(i + 1, it.jsonPrimitive.content)
+            fun str(x: JsonElement?) = (x as? JsonPrimitive)?.takeIf { it.isString }?.content
+            when {
+                it is JsonObject -> ReportSource(
+                    (it["n"] as? JsonPrimitive)?.takeIf { n -> !n.isString }?.intOrNull ?: throw BadSource(i + 1),
+                    str(it["ref"]) ?: throw BadSource(i + 1), str(it["title"]),
+                )
+                str(it) != null -> ReportSource(i + 1, str(it)!!)
+                else -> throw BadSource(i + 1)
+            }
         }
     }
 }
