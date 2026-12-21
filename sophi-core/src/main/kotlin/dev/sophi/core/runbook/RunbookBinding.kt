@@ -216,6 +216,9 @@ private class Drafter(val params: Map<String, String>) {
 
     private fun leaf(p: JsonPrimitive, srcs: List<Src>): JsonElement {
         val text = p.content
+        // naming an input fixes a string; a number can't be one
+        val way = if (p.isString) "; to keep it, name it as an input: <name>=$text"
+            else " (a number can't be an input; edit the plan's step to a value no lookup returns, or write the runbook by hand)"
         if (p.isString) {
             live.entries.firstOrNull { inputMatches(it.value, text) }?.let { used += it.key; return JsonPrimitive("{{${it.key}}}") }
             var swapped = false
@@ -224,7 +227,7 @@ private class Drafter(val params: Map<String, String>) {
                 live.entries.first { inputMatches(it.value, m.value) }.key.also { used += it }.let { "{{$it}}" }
             }
             if (swapped) {
-                if ("{{" in text) throw Refuse("$text contains {{ … }}, which a runbook would read as a placeholder")
+                if ("{{" in text) throw Refuse("$text contains {{ … }}, which a runbook would read as a placeholder$way")
                 return JsonPrimitive(out)
             }
         }
@@ -235,7 +238,6 @@ private class Drafter(val params: Map<String, String>) {
         }
         // a lookup that was cut or isn't JSON may hold the value too: then no other source can be trusted
         // (numbers are never blocked this way, as they are never matched to inputs)
-        val way = "; to keep it, name it as an input: <name>=$text"
         if (p.isString) {
             srcs.firstOrNull { it.cut }?.let { throw Refuse("$text might be in the cut lookup ${it.ref}$way") }
             val token = Regex("(?<![A-Za-z0-9_])" + Regex.escape(text) + "(?![A-Za-z0-9_])")
@@ -243,7 +245,7 @@ private class Drafter(val params: Map<String, String>) {
                 ?.let { throw Refuse("$text might be in the lookup ${it.ref}, which isn't JSON$way") }
         }
         if (hits.isEmpty()) {
-            if (p.isString && "{{" in text) throw Refuse("$text contains {{ … }}, which a runbook would read as a placeholder")
+            if (p.isString && "{{" in text) throw Refuse("$text contains {{ … }}, which a runbook would read as a placeholder$way")
             return p
         }
         if (hits.any { it.first.readIdx != null } && hits.any { it.first.readIdx == null })

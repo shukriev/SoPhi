@@ -11,6 +11,7 @@ import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
@@ -229,5 +230,19 @@ class RunbookDraftTest : FunSpec({
         saved(cut, mapOf("org" to "acme")).runbook.steps[0].args["org"] shouldBe JsonPrimitive("{{org}}")
         val two = plan(listOf(read("a__get", "{}", """{"id":"u-103"}"""), read("b__get", "{}", """{"id":"u-103"}""")), listOf(step(1, "a__t", """{"x":"u-103"}""")))
         refused(two, emptyMap()) shouldContain "to keep it, name it as an input: <name>=u-103"
+    }
+    test("a number refusal says a number can't be an input") {
+        val two = plan(listOf(read("a__get", "{}", """{"n":7}"""), read("b__get", "{}", """{"n":7}""")), listOf(step(1, "a__t", """{"x":7}""")))
+        val why = refused(two, emptyMap())
+        why shouldContain "a number can't be an input; edit the plan's step to a value no lookup returns, or write the runbook by hand"
+        why shouldNotContain "name it as an input"
+        val mixed = plan(listOf(read("a__get", "{}", """{"n":7}""")), listOf(step(1, "a__x", "{}"), step(2, "a__t", """{"x":7}""")),
+            results = listOf(StepResult(1, "ok", """{"n":7}""")), status = PlanStatus.DONE)
+        refused(mixed, emptyMap()) shouldContain "a number can't be an input"
+    }
+    test("a {{ value gets the input hint, and naming the input saves it") {
+        val p = plan(emptyList(), listOf(step(1, "a__t", """{"t":"{{r1.id}}"}""")))
+        refused(p, emptyMap()) shouldContain "to keep it, name it as an input: <name>={{r1.id}}"
+        saved(p, mapOf("t" to "{{r1.id}}")).runbook.steps[0].args["t"] shouldBe JsonPrimitive("{{t}}")
     }
 })
