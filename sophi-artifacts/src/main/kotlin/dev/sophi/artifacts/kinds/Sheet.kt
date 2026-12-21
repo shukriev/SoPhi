@@ -59,6 +59,12 @@ fun canonicalNumber(text: String, currency: Boolean): String? {
     return sign + (if (group != null) whole.replace(group.toString(), "") else whole) + (fraction?.let { ".$it" } ?: "")
 }
 
+private val JSON_PUNCTUATION = Regex("""[\[\]{}",:\s]*[\[\]{}"][\[\]{}",:\s]*""")
+private val ARRAY_SEAM = Regex("""\]\s*,\s*\[""")
+
+/** A cell that is only JSON punctuation (`], [`, `{`, `"`), or holds the seam between two arrays: a broken row. */
+internal fun isJsonPiece(text: String): Boolean = JSON_PUNCTUATION.matches(text) || ARRAY_SEAM.containsMatchIn(text)
+
 internal fun Sheet.problems(): List<String> = buildList {
     if (columns.size !in 1..MAX_SHEET_COLUMNS) add("a sheet needs 1 to $MAX_SHEET_COLUMNS columns (got ${columns.size})")
     if (rows.size > MAX_SHEET_ROWS) add("a sheet has at most $MAX_SHEET_ROWS rows (got ${rows.size})")
@@ -73,6 +79,10 @@ internal fun Sheet.problems(): List<String> = buildList {
         if (row.size != columns.size) add("row ${r + 2} has ${row.size} cells; it needs ${columns.size}, one per column (use \"\" for an empty cell)")
         row.forEachIndexed { c, text ->
             if (text.startsWith("=")) Formula.problem(text)?.let { add("${columnLetters(c)}${r + 2}: $it") }
+            else if (isJsonPiece(text)) add(
+                "${columnLetters(c)}${r + 2}: \"$text\" looks like a piece of the JSON, not a value. Each row is one array " +
+                    "of cell strings, e.g. [\"Mon\", \"3\"]; write the rows again with the value itself in this cell",
+            )
         }
     }
 }

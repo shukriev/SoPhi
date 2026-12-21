@@ -186,6 +186,21 @@ class KindsTest : FunSpec({
         invalid(sheet("""{"columns":[{"name":"A"},{"name":"B"}],"rows":[["1","=SUM(A2"]]}"""), "B2: SUM( is not closed")
         invalid(sheet("""{"columns":[{"name":"A"}],"rows":[["=MEDIAN(1)"]]}"""), "A2: unknown function MEDIAN")
     }
+    test("a cell holding a piece of the JSON is refused, naming the cell and how to write the row") {
+        for (bad in listOf("], [", "{", "]", "\"", "\",", "},{", "3], [4")) {
+            val row = listOf("Mon", bad).joinToString(",") { Json.encodeToString(JsonPrimitive(it)) }
+            val p = problems(sheet("""{"columns":[{"name":"Day"},{"name":"Hours"}],"rows":[[$row]]}""")).joinToString("\n")
+            p shouldContain "B2: "
+            p shouldContain "looks like a piece of the JSON"
+            p shouldContain "[\"Mon\", \"3\"]"
+        }
+    }
+    test("ordinary text with brackets, quotes or dashes is not a JSON piece") {
+        val ok = listOf("[draft]", "{tbd}", "\"quoted\"", "-", "a, b", "", "Q1 [est.]", "=SUM(B2:B3)")
+        val row = ok.joinToString(",") { Json.encodeToString(JsonPrimitive(it)) }
+        val cols = ok.indices.joinToString(",") { """{"name":"c$it"}""" }
+        sheet("""{"columns":[$cols],"rows":[[$row]]}""").shouldBeInstanceOf<Checked.Ok>()
+    }
     test("a cycle is valid: it shows as #CYCLE, not as a refusal") {
         sheet("""{"columns":[{"name":"A"},{"name":"B"}],"rows":[["=B2","=A2"]]}""").shouldBeInstanceOf<Checked.Ok>()
     }

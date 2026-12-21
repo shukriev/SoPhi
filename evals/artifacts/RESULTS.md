@@ -261,3 +261,9 @@ one line went into the `artifact_create` sheet help: "never type a computed numb
 What fails is the model's JSON and arithmetic, not the kinds: a cell sometimes holds a fragment of the JSON around it
 (`], [`, s6 and s10), and multi-step sums are set up wrong (s7) or left out (s9). Ideas for the owner, not tried:
 a sheet check that refuses a cell matching `^\], \[$`, and a few worked formula examples in the help (costs prefix).
+
+**Follow-up (owner decision, 2026-12-21):** the sheet check now refuses a cell that is only JSON punctuation (`], [`,
+`{`, `"`, `},{` …) or holds the seam between two arrays (`3], [4`), naming the cell and showing a row written right
+(`["Mon", "3"]`), so the model retries instead of saving a broken sheet (s6, s10 above). Second run: **not done**.
+The llama-server on 127.0.0.1:18431 did not answer (`curl` exit 7, connection refused), so no new numbers; the result
+above (5/10) still stands until the ten cases are run again.
