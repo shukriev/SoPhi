@@ -46,6 +46,7 @@ import dev.sophi.core.tools.ReadVerdict
 import dev.sophi.core.tools.GuardianVerdict
 import dev.sophi.core.tools.LlmGuardian
 import dev.sophi.core.tools.Unattended
+import dev.sophi.core.dryrun.PLAN_READ_CAP
 import dev.sophi.core.dryrun.PlanFirst
 import dev.sophi.core.dryrun.PlanRecorder
 import dev.sophi.core.dryrun.planStepStub
@@ -638,7 +639,7 @@ class AgentLoop(
                     audit(outcome, if (allowed) result else "", resultId)
                     val reach = reaches[call.id]
                     if (recorder != null && allowed && !failed && (reach == Reach.OUTSIDE_READ || reach == Reach.OUTSIDE_HINTED_READ)) {
-                        recorder.read(call.name, call.argumentsJson, result.take(500), viaHint = reach == Reach.OUTSIDE_HINTED_READ)
+                        recorder.read(call.name, call.argumentsJson, result.take(PLAN_READ_CAP), viaHint = reach == Reach.OUTSIDE_HINTED_READ)
                     }
                     val took = System.currentTimeMillis() - start
                     hooks?.afterTool(session.id, call.name, call.argumentsJson, result, failed, took)

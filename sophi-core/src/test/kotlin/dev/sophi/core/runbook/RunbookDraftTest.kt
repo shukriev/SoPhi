@@ -1,0 +1,157 @@
+package dev.sophi.core.runbook
+
+import dev.sophi.core.dryrun.ChangePlan
+import dev.sophi.core.dryrun.PLAN_READ_CAP
+import dev.sophi.core.dryrun.PlanRead
+import dev.sophi.core.dryrun.PlanStatus
+import dev.sophi.core.dryrun.PlanStep
+import dev.sophi.core.dryrun.StepResult
+import dev.sophi.core.tools.RiskLevel
+import io.kotest.core.spec.style.FunSpec
+import io.kotest.matchers.collections.shouldContain
+import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+
+class RunbookDraftTest : FunSpec({
+    val users = """[{"id":"u-101","name":"Dana Okafor","email":"dana@acme.test"},{"id":"u-102","name":"Lee Park","email":"lee.park@acme.test"},
+        {"id":"u-103","name":"Quinn Tempest","email":"quinn.tempest@acme.test"},{"id":"u-105","name":"Ari Novak","email":"ari@acme.test"}]"""
+
+    fun read(tool: String, args: String, result: String) = PlanRead(tool, args, result, viaHint = false)
+    fun step(n: Int, tool: String, args: String) = PlanStep(n, tool, args, RiskLevel.CAUTION, allowedByRule = false)
+    fun plan(reads: List<PlanRead>, steps: List<PlanStep>, dropped: Set<Int> = emptySet(), results: List<StepResult> = emptyList(),
+             status: PlanStatus = PlanStatus.PENDING) =
+        ChangePlan("plan_x", 1L, "t", "s", reads = reads, steps = steps, dropped = dropped, results = results, status = status)
+    fun saved(p: ChangePlan, params: Map<String, String>, name: String = "rb") = draftRunbook(p, name, params) as SaveResult.Saved
+    fun refused(p: ChangePlan, params: Map<String, String>) = (draftRunbook(p, "rb", params) as SaveResult.Refused).why
+
+    val listUsers = read("idp__list_users", "{}", users)
+    val offboard = plan(
+        listOf(listUsers),
+        listOf(step(1, "idp__disable_user", """{"user_id":"u-103"}"""), step(2, "idp__revoke_tokens", """{"user_id":"u-103"}""")),
+    )
+
+    test("a list read gets a filter on the input, never an index") {
+        val s = saved(offboard, mapOf("name" to "Quinn Tempest"), "offboard")
+        s.runbook.reads.single() shouldBe RunbookRead("r1", "idp__list_users", JsonObject(emptyMap()))
+        s.runbook.steps.map { it.args["user_id"] } shouldBe List(2) { JsonPrimitive("{{r1[name=name].id}}") }
+        s.runbook.from shouldBe "plan_x"
+        s.runbook.params.keys shouldBe setOf("name")
+        s.bindings shouldBe listOf(Binding(1, "user_id", "r1 [name=name].id"), Binding(2, "user_id", "r1 [name=name].id"))
+    }
+    test("an input swapped exactly and inside text") {
+        val s = saved(plan(emptyList(), listOf(step(1, "m__t", """{"email":"jane@acme.com","note":"Offboarded jane@acme.com"}"""))), mapOf("user" to "jane@acme.com"))
+        s.runbook.steps[0].args["email"] shouldBe JsonPrimitive("{{user}}")
+        s.runbook.steps[0].args["note"] shouldBe JsonPrimitive("Offboarded {{user}}")
+    }
+    test("an email input matches ignoring case") {
+        val s = saved(plan(emptyList(), listOf(step(1, "m__t", """{"email":"Jane@ACME.com","note":"bye JANE@acme.com"}"""))), mapOf("user" to "jane@acme.com"))
+        s.runbook.steps[0].args["email"] shouldBe JsonPrimitive("{{user}}")
+        s.runbook.steps[0].args["note"] shouldBe JsonPrimitive("bye {{user}}")
+    }
+    test("r1.id bound from an object read") {
+        val p = plan(listOf(read("okta__get_user", """{"login":"jane@acme.com"}""", """{"id":"00u9","email":"jane@acme.com"}""")),
+            listOf(step(1, "okta__deactivate", """{"id":"00u9"}""")))
+        val s = saved(p, mapOf("user" to "jane@acme.com"))
+        s.runbook.steps[0].args["id"] shouldBe JsonPrimitive("{{r1.id}}")
+        s.runbook.reads[0].args["login"] shouldBe JsonPrimitive("{{user}}")
+    }
+    test("a value found nowhere stays fixed and is reported") {
+        val s = saved(plan(listOf(listUsers), listOf(step(1, "m__t", """{"org":"acme","who":"u-103"}"""))), mapOf("name" to "Quinn Tempest"))
+        s.runbook.steps[0].args["org"] shouldBe JsonPrimitive("acme")
+        s.bindings shouldContain Binding(1, "org", "= acme (fixed)")
+    }
+    test("a number is searched too, and a string is not a number") {
+        val p = plan(listOf(read("a__get", "{}", """{"n":7,"s":"8"}""")), listOf(step(1, "a__t", """{"x":7,"y":8,"z":"8"}""")))
+        val s = saved(p, emptyMap())
+        s.runbook.steps[0].args["x"] shouldBe JsonPrimitive("{{r1.n}}")
+        s.runbook.steps[0].args["y"] shouldBe JsonPrimitive(8)
+        s.runbook.steps[0].args["z"] shouldBe JsonPrimitive("{{r1.s}}")
+    }
+    test("a value at two equally short paths is refused, naming it") {
+        val p = plan(listOf(read("a__get", "{}", """{"id":"u-103"}"""), read("b__get", "{}", """{"id":"u-103"}""")), listOf(step(1, "a__t", """{"x":"u-103"}""")))
+        refused(p, emptyMap()) shouldContain "u-103"
+        val q = plan(listOf(read("a__get", "{}", """{"id":"u-103","alt":"u-103"}""")), listOf(step(1, "a__t", """{"x":"u-103"}""")))
+        refused(q, emptyMap()) shouldContain "u-103"
+    }
+    test("the shortest of several paths wins") {
+        val p = plan(listOf(read("a__get", "{}", """{"id":"u-103","manager":{"id":"u-103"}}""")), listOf(step(1, "a__t", """{"x":"u-103"}""")))
+        saved(p, emptyMap()).runbook.steps[0].args["x"] shouldBe JsonPrimitive("{{r1.id}}")
+    }
+    test("an index with no element field matching an input is refused") {
+        refused(offboard, mapOf("name" to "Nobody Here")) shouldContain "u-103"
+    }
+    test("a filter that matches two elements is refused") {
+        val p = plan(listOf(read("a__list", "{}", """[{"id":"a","name":"Sam"},{"id":"b","name":"Sam"}]""")), listOf(step(1, "a__t", """{"x":"a"}""")))
+        refused(p, mapOf("name" to "Sam")) shouldContain "Sam"
+    }
+    test("a read cut at PLAN_READ_CAP that might hold a value is refused") {
+        val p = plan(listOf(read("a__list", "{}", "x".repeat(PLAN_READ_CAP))), listOf(step(1, "a__t", """{"org":"acme"}""")))
+        refused(p, emptyMap()) shouldContain "acme"
+    }
+    test("a text read holding the value is refused, one that doesn't leaves it fixed") {
+        val holds = plan(listOf(read("a__search", "{}", "found acme in group 3")), listOf(step(1, "a__t", """{"org":"acme"}""")))
+        refused(holds, emptyMap()) shouldContain "acme"
+        val no = plan(listOf(read("a__search", "{}", "no results")), listOf(step(1, "a__t", """{"org":"acme"}""")))
+        saved(no, emptyMap()).runbook.steps[0].args["org"] shouldBe JsonPrimitive("acme")
+    }
+    test("dropped steps are left out") {
+        val s = saved(plan(listOf(listUsers), offboard.steps, dropped = setOf(2)), mapOf("name" to "Quinn Tempest"))
+        s.runbook.steps.map { it.tool } shouldBe listOf("idp__disable_user")
+    }
+    test("a done plan's step-2 id found in step 1's result is {{s1.id}}, not fixed") {
+        val done = plan(emptyList(),
+            listOf(step(1, "idp__create_user", """{"name":"Lee Park","email":"lee.park@acme.test"}"""), step(2, "idp__add_to_group", """{"id":"u-106","group":"eng"}""")),
+            results = listOf(StepResult(1, "ok", """{"id":"u-106"}"""), StepResult(2, "ok", "added")), status = PlanStatus.DONE)
+        val s = saved(done, mapOf("name" to "Lee Park", "email" to "lee.park@acme.test"))
+        s.runbook.steps[1].args["id"] shouldBe JsonPrimitive("{{s1.id}}")
+        s.runbook.steps[1].args["group"] shouldBe JsonPrimitive("eng")
+        s.bindings shouldContain Binding(2, "id", "s1 .id")
+    }
+    test("a text step result is no source and refuses nothing") {
+        val done = plan(emptyList(), listOf(step(1, "a__x", """{"v":"u-103"}"""), step(2, "a__y", """{"v":"u-103"}""")),
+            results = listOf(StepResult(1, "ok", "x done for u-103")), status = PlanStatus.DONE)
+        saved(done, emptyMap()).runbook.steps[1].args["v"] shouldBe JsonPrimitive("u-103")
+    }
+    test("a value in a read and in a change result is refused") {
+        val done = plan(listOf(read("a__get", "{}", """{"id":"u-9"}""")), listOf(step(1, "a__x", "{}"), step(2, "a__y", """{"v":"u-9"}""")),
+            results = listOf(StepResult(1, "ok", """{"id":"u-9"}""")), status = PlanStatus.DONE)
+        refused(done, emptyMap()) shouldContain "u-9"
+    }
+    test("a read nothing binds from is dropped and reported") {
+        val p = plan(listOf(listUsers, read("idp__search", """{"q":"zed"}""", "[]")), offboard.steps)
+        val s = saved(p, mapOf("name" to "Quinn Tempest"))
+        s.runbook.reads.size shouldBe 1
+        s.notes.single() shouldContain "dropped lookup idp search"
+    }
+    test("a read bound from an earlier read keeps its order, renumbered") {
+        val p = plan(
+            listOf(read("a__noise", "{}", "[]"), read("a__list", "{}", users), read("a__get_user", """{"id":"u-103"}""", """{"id":"u-103","org":"o-7"}""")),
+            listOf(step(1, "a__x", """{"org":"o-7"}""")),
+        )
+        val s = saved(p, mapOf("name" to "Quinn Tempest"))
+        s.runbook.reads.map { it.id to it.tool } shouldBe listOf("r1" to "a__list", "r2" to "a__get_user")
+        s.runbook.reads[1].args["id"] shouldBe JsonPrimitive("{{r1[name=name].id}}")
+        s.runbook.steps[0].args["org"] shouldBe JsonPrimitive("{{r2.org}}")
+    }
+    test("the same tool and arguments read twice is kept once") {
+        val p = plan(listOf(listUsers, read("idp__list_users", "{ }", users)), offboard.steps)
+        saved(p, mapOf("name" to "Quinn Tempest")).runbook.reads.size shouldBe 1
+    }
+    test("an input used nowhere is refused") {
+        refused(offboard, mapOf("name" to "Quinn Tempest", "extra" to "Nobody")) shouldContain "extra"
+    }
+    test("a bad name and an input named like a lookup are refused") {
+        (draftRunbook(offboard, "Off Board", mapOf("name" to "Quinn Tempest")) as SaveResult.Refused).why shouldContain "Off Board"
+        refused(offboard, mapOf("r1" to "Quinn Tempest")) shouldContain "r1"
+    }
+    test("a fixed value or text holding {{ is refused, naming it") {
+        refused(plan(emptyList(), listOf(step(1, "a__x", """{"t":"{{r1.id}}"}"""))), emptyMap()) shouldContain "{{r1.id}} contains {{ … }}, which a runbook would read as a placeholder"
+        refused(plan(emptyList(), listOf(step(1, "a__x", """{"t":"hi {{x}} jane@acme.com"}"""))), mapOf("u" to "jane@acme.com")) shouldContain "{{x}}"
+    }
+    test("bindingsOf reads a saved runbook") {
+        val rb = saved(offboard, mapOf("name" to "Quinn Tempest")).runbook
+        bindingsOf(rb) shouldBe saved(offboard, mapOf("name" to "Quinn Tempest")).bindings
+    }
+})

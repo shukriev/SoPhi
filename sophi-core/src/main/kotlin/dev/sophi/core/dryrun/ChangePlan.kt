@@ -14,6 +14,9 @@ enum class PlanFirst { OFF, OUTSIDE, EVERY }
 @Serializable
 enum class PlanStatus { PENDING, APPROVED, RUNNING, DONE, FAILED, CANCELLED }
 
+/** Chars of a read result kept in the plan file; a longer one is cut, and a runbook can't be saved from the cut part. */
+const val PLAN_READ_CAP = 65_536
+
 /** A lookup that ran for real during the dry run; [viaHint] = it ran only because the server called it read-only. */
 @Serializable
 data class PlanRead(val tool: String, val args: String, val result: String, val viaHint: Boolean)
@@ -44,6 +47,10 @@ data class ChangePlan(
     val approvedHash: String? = null,
     val dropped: Set<Int> = emptySet(),
     val results: List<StepResult> = emptyList(),
+    /** `offboard@3` when the plan came from a runbook. */
+    val runbook: String? = null,
+    /** Lines about how the plan was made (a runbook's lookups, for one); shown with the plan. */
+    val notes: List<String> = emptyList(),
 )
 
 fun ChangePlan.approvedSteps(): List<PlanStep> = steps.filter { it.n !in dropped }.sortedBy { it.n }
