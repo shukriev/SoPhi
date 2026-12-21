@@ -25,6 +25,7 @@ import io.kotest.matchers.types.shouldBeInstanceOf
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 
 class ScheduleEngineResumeTest : FunSpec({
     // No process has this pid on macOS, Linux or Windows.
@@ -44,12 +45,12 @@ class ScheduleEngineResumeTest : FunSpec({
             tasks, runs, sessions, requests)
     }
 
-    fun Setup.interruptedRun(processAge: Long): Pair<ScheduledTask, String> {
+    fun Setup.interruptedRun(processAge: Long, resumes: Int = 0): Pair<ScheduledTask, String> {
         val task = tasks.add(ScheduledTask(name = "digest", trigger = Trigger.Interval(3600), mode = TaskMode.Recurring, prompt = "send the digest"))
         val session = sessions.create(title = "schedule:digest").also { sessions.save(it) }
         sessions.markTurn(session.id, TurnMarker(
             request = "send the digest", startedAt = 1_000, updatedAt = 1_000 + processAge, pid = deadPid, processStartedAt = 1_000,
-            inFlight = listOf(TurnMarker.Call("c1", "send_email", "{}")), taskId = task.id,
+            inFlight = listOf(TurnMarker.Call("c1", "send_email", "{}")), taskId = task.id, resumes = resumes,
         ))
         return task to session.id
     }
@@ -88,5 +89,30 @@ class ScheduleEngineResumeTest : FunSpec({
         val record = s.runs.forTask(task.id).single()
         record.outcome.shouldBeInstanceOf<RunOutcome.Failed>().error shouldContain "sophi resume $sessionId"
         s.sessions.interruptedTurns().single().sessionId shouldBe sessionId
+    }
+
+    test("a run resumed ${TurnMarker.MAX_RESUMES} times is not resumed again: one failed record with the note, and it stays listed") {
+        val s = setup()
+        val (task, sessionId) = s.interruptedRun(processAge = 120_000, resumes = TurnMarker.MAX_RESUMES)
+
+        s.engine().tickOnce()
+        s.engine().tickOnce()
+
+        s.requests.shouldBeEmpty()
+        val error = s.runs.forTask(task.id).single().outcome.shouldBeInstanceOf<RunOutcome.Failed>().error
+        error shouldContain TurnMarker.NOT_RESUMABLE_NOTE
+        error shouldContain "sophi resume --forget $sessionId"
+        s.sessions.interruptedTurns().single().sessionId shouldBe sessionId
+    }
+
+    test("two engines starting together resume an interrupted run once") {
+        val s = setup()
+        val (task, _) = s.interruptedRun(processAge = 120_000)
+        val a = s.engine(); val b = s.engine()
+        kotlinx.coroutines.coroutineScope {
+            listOf(a, b).map { e -> launch(kotlinx.coroutines.Dispatchers.IO) { e.tickOnce() } }.forEach { it.join() }
+        }
+        s.requests shouldHaveSize 1
+        s.runs.forTask(task.id) shouldHaveSize 1
     }
 })

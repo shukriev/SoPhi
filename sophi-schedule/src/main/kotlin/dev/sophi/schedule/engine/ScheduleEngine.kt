@@ -40,6 +40,9 @@ import dev.sophi.core.runbook.RunbookStopped
 import dev.sophi.core.session.AgentSession
 import dev.sophi.core.session.SessionIdContext
 import dev.sophi.core.session.SessionManager
+import dev.sophi.core.session.InterruptedTurn
+import dev.sophi.core.session.TurnMarker
+import dev.sophi.core.session.claimInterrupted
 import dev.sophi.core.session.interruptedTurns
 import dev.sophi.core.session.trackTurn
 import dev.sophi.core.tools.ToolRegistry
@@ -265,31 +268,34 @@ class ScheduleEngine(
     }
 
     /**
-     * Runs this engine's scheduled turns that a dead process left interrupted (once per engine). A crash loop
-     * (the process died within a minute of starting) is not resumed: one Failed record says how to resume it
-     * by hand, and the task waits for its next slot. Others resume in their own session with the continuation
-     * message, which names the call in flight for the model to check rather than run again.
+     * Runs this engine's scheduled turns that a dead process left interrupted (once per engine). Each is claimed
+     * first ([claimInterrupted], under a file lock), so of two processes starting together only one takes it.
+     * A crash loop (the process died within a minute of starting) or a run already resumed
+     * [TurnMarker.MAX_RESUMES] times is not resumed: one Failed record says what to do, and the task waits
+     * for its next slot. Others resume in their own session with the continuation message, which names the
+     * call in flight for the model to check rather than run again.
      */
     private suspend fun resumeInterrupted() {
         val interrupted = runCatching { sessionManager.interruptedTurns() }.getOrDefault(emptyList())
-        // ponytail: two processes starting together could both resume one run; claim the marker first if that shows.
         for (turn in interrupted) {
-            val m = turn.marker
-            val task = m.taskId?.let { taskStore.get(it) } ?: continue // chat turns, removed tasks: `sophi resume` lists them
-            if (m.noticed || !task.enabled || task.pausedReason != null) continue
-            if (!m.crashLoop) { runTask(task, turn); continue }
+            val task = turn.marker.taskId?.let { taskStore.get(it) } ?: continue // chat turns, removed tasks: `sophi resume` lists them
+            if (!task.enabled || task.pausedReason != null) continue
+            val m = runCatching { sessionManager.claimInterrupted(turn.sessionId) { !it.noticed } }.getOrNull() ?: continue
+            if (!m.crashLoop && m.resumable) { runTask(task, InterruptedTurn(turn.sessionId, m)); continue }
             val now = System.currentTimeMillis()
-            val record = RunRecord(task.id, now, now, RunOutcome.Failed(
-                "SoPhi stopped within a minute of starting while this ran, so it was not resumed by itself. " +
-                    "Check what it did, then `sophi resume ${turn.sessionId}` to go on."), "", sessionId = turn.sessionId)
+            val why = if (!m.resumable) "This run was ${TurnMarker.NOT_RESUMABLE_NOTE}. Check what it did, then " +
+                "`sophi resume --forget ${turn.sessionId}` to drop it."
+            else "SoPhi stopped within a minute of starting while this ran, so it was not resumed by itself. " +
+                "Check what it did, then `sophi resume ${turn.sessionId}` to go on."
+            val record = RunRecord(task.id, now, now, RunOutcome.Failed(why), "", sessionId = turn.sessionId)
             runLog.append(record)
             taskStore.recordRun(task.id, now) // not again at once: it may be what crashed
-            sessionManager.markTurn(turn.sessionId, m.copy(noticed = true))
+            sessionManager.markTurn(turn.sessionId, m.copy(noticed = true)) // the dead owner again: listed, not running
             notifier.notify(task, record)
         }
     }
 
-    private suspend fun runTask(task: ScheduledTask, resume: dev.sophi.core.session.InterruptedTurn? = null): RunRecord {
+    private suspend fun runTask(task: ScheduledTask, resume: InterruptedTurn? = null): RunRecord {
         val startedAtMs = System.currentTimeMillis()
         var sessionId: String? = null
         // Read once per run: the budget, the check's state, the failure streak and the repeat-skip rule all come from it.
