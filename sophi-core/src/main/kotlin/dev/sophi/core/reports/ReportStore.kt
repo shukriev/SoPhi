@@ -157,9 +157,12 @@ class ReportStore(val dir: Path, private val zone: ZoneId = ZoneId.systemDefault
         }.take(limit)
     }
 
-    // Redacted first (as session_search redacts), so a secret in a title never reaches a file name.
+    // Redacted first (as session_search redacts), so a secret in a title never reaches a file name. Redaction knows only
+    // known key formats, so a word of 12+ chars with a digit in it (a token's shape, rarely a title's) is dropped too.
     private fun slug(title: String): String =
-        redactWindowed(title, 20_000).lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-').take(60).trim('-').ifEmpty { "report" }
+        redactWindowed(title, 20_000).lowercase().split(Regex("[^a-z0-9]+"))
+            .filter { it.isNotEmpty() && !(it.length >= 12 && it.any(Char::isDigit)) }
+            .joinToString("-").take(60).trim('-').ifEmpty { "report" }
 
     private fun render(s: ReportSource): String = when {
         s.ref.startsWith("memory:") -> "From memory: ${s.ref.removePrefix("memory:")}"
