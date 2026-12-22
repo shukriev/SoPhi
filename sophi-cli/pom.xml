@@ -60,6 +60,10 @@
         </dependency>
         <dependency>
             <groupId>com.sophiloop</groupId>
+            <artifactId>sophi-office</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.sophiloop</groupId>
             <artifactId>sophi-skills</artifactId>
         </dependency>
         <dependency>

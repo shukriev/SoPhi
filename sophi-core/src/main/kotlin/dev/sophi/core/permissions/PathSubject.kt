@@ -12,7 +12,7 @@ import kotlin.io.path.invariantSeparatorsPathString
  * before comparing, because that is the file the tool will actually touch.
  * Null when that can't be told (a dangling symlink, a loop, no permission): the caller fails closed.
  */
-internal fun pathSubject(root: Path, resolved: Path): PermissionSubject? {
+fun pathSubject(root: Path, resolved: Path): PermissionSubject? {
     val base = realPath(root.normalize()) ?: return null
     val path = realPath(resolved.normalize()) ?: return null
     val text = when {

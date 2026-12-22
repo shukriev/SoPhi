@@ -9,6 +9,7 @@ import dev.sophi.artifacts.ArtifactEditsPlugin
 import dev.sophi.artifacts.ArtifactStore
 import dev.sophi.artifacts.tools.artifactTools
 import dev.sophi.core.tools.SystemDesktop
+import dev.sophi.office.officeTools
 import dev.sophi.context.ContextEngine
 import dev.sophi.core.agent.AgentLoop
 import dev.sophi.core.agent.LoopGuardPolicy
@@ -192,6 +193,7 @@ internal suspend fun buildCliRuntime(
         CliArtifactListener(artifactStore, interactive && opts.openArtifacts, SystemDesktop.detect(), onWarning),
         registry::names, // read when a flow is saved, so tools registered later (MCP, builtins) count
     ).forEach { registry.register(it) }
+    officeTools().forEach { registry.register(it) }
 
     val mcpConfigPath = Path.of(opts.mcpConfigPath)
 

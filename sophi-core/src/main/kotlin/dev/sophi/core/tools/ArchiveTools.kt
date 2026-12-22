@@ -43,7 +43,7 @@ private fun insideRoot(root: Path, raw: String): Path {
 }
 
 /** The nearest existing ancestor of [p] (a dangling link fails) has its real path inside [root]'s. */
-private fun realInside(root: Path, p: Path): Boolean = runCatching {
+fun realInside(root: Path, p: Path): Boolean = runCatching {
     var existing = p
     while (!existing.exists(LinkOption.NOFOLLOW_LINKS)) existing = existing.parent ?: return false
     existing.toRealPath().startsWith(root.toRealPath())

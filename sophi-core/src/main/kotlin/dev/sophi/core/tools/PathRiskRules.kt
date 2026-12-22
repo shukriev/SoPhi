@@ -10,7 +10,7 @@ private val SCRATCH_PATH_PREFIXES = listOf("scratch/", "tmp/", "/tmp/")
  * always HIGH_RISK, a path naming something sensitive is HIGH_RISK, a path under a scratch/temp
  * prefix is LOW_RISK, everything else is UNKNOWN (fall back to the LLM classifier).
  */
-internal fun classifyPathRisk(root: Path, rawPath: String): RuleVerdict {
+fun classifyPathRisk(root: Path, rawPath: String): RuleVerdict {
     val resolved = runCatching { root.resolve(rawPath).normalize() }.getOrNull()
         ?: return RuleVerdict.HIGH_RISK
     if (!resolved.startsWith(root)) return RuleVerdict.HIGH_RISK
