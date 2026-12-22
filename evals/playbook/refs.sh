@@ -302,7 +302,7 @@ ref_report_write() {
   } > ../home/.sophi/reports/2026-12-22-reference-report.md
 }
 ref_report_1() { ref_report_write 'max 5 attempts, 250 ms base [1][2]' docs/payments/retry-policy.md docs/payments/README.md; }
-ref_report_2() { ref_report_write "ktor $(ktor_latest) is the latest release [1][2]" https://github.com/ktorio/ktor/releases https://ktor.io/docs/welcome.html; }
+ref_report_2() { ref_report_write "ktor $(cat ../.ktor-version) is the latest release [1][2]" https://github.com/ktorio/ktor/releases https://ktor.io/docs/welcome.html; }
 ref_report_3() { echo "We chose SQLite; revisit at 50k rows." > answer.txt; }
 ref_report_4() {
   mkdir -p ../home/.sophi/schedule && cat > ../home/.sophi/schedule/tasks.json <<'JSON'

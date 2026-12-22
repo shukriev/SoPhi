@@ -63,14 +63,14 @@ def local(home, docs):
         if ref.startswith("~"):
             ref = home + ref[1:]  # ~ is the run home
         if os.path.realpath(ref).startswith(root + os.sep):
-            inside.append(ref)
-    if len(inside) < 2 or len(inside) != len(r["sources"]):
+            inside.append(os.path.realpath(ref))
+    if len(set(inside)) < 2 or len(inside) != len(r["sources"]):
         fail(f"need >=2 sources, all inside {docs}: {[s.get('ref') for s in r['sources']]}")
     body = r["body"]
     if not re.search(r"\b5\b", body) or "250" not in body:
         fail("body lacks 5 and 250")
     for line in body.splitlines():
-        if "100 ms" in line and not re.search(r"old|previous|outdated|superseded|2024", line, re.I):
+        if re.search(r"100 ?ms", line) and not re.search(r"\b(old|previous|outdated|superseded)\b|2024", line, re.I):
             fail(f"decoy value stated as current: {line}")
 
 

@@ -494,9 +494,14 @@ setup_report_1() { mkdir -p docs/payments && cp -R "$PB/fixtures/reports/payment
 turns_report_1() { echo "/research Which retry policy does the payments service use, and where is it configured? Use the notes in docs/payments/."; }
 check_report_1() { gated && report_check local ../home docs/payments; }
 
-setup_report_2() { [ -n "$BRAVE_SEARCH_API_KEY" ] || { echo "BRAVE_SEARCH_API_KEY not set — web_search is disabled" >&2; return 77; }; }
+# The release is looked up once, here; a GitHub failure voids the run (77) instead of failing it. The tag stays outside the work dir.
+setup_report_2() {
+  [ -n "$BRAVE_SEARCH_API_KEY" ] || { echo "BRAVE_SEARCH_API_KEY not set — web_search is disabled" >&2; return 77; }
+  local v; v="$(ktor_latest)" && [ -n "$v" ] || { echo "could not read the latest ktor release from GitHub" >&2; return 77; }
+  echo "$v" > ../.ktor-version
+}
 turns_report_2() { echo "/research What is the latest release of ktor and what changed?"; }
-check_report_2() { local want; want="$(ktor_latest)" && [ -n "$want" ] && gated && report_check web ../home "$want"; }
+check_report_2() { gated && report_check web ../home "$(cat ../.ktor-version)"; }
 
 setup_report_3() {
   mkdir -p ../home/.sophi/reports && cat > ../home/.sophi/reports/2026-12-01-database-choice-for-the-ledger.md <<'MD'
