@@ -18,7 +18,7 @@ class IssueWorkerTest : FunSpec({
     val values = mapOf("repo" to "octo/hello", "label" to "sophi", "folder" to "/code/hello")
     fun flow(): Flow {
         val text = FlowTemplates.fill(FlowTemplates.get("issue-worker")!!, values)
-        return Kinds.flow((Kinds.check(Kind.FLOW, Json.parseToJsonElement(text), { false }) as Checked.Ok).canonical)
+        return Kinds.flow((Kinds.check(Kind.FLOW, Json.parseToJsonElement(text), isDiagram = { false }) as Checked.Ok).canonical)
     }
 
     class Rig(flow: Flow) {

@@ -28,7 +28,7 @@ import kotlinx.coroutines.flow.flowOf as streamOf
 /** The issue worker's deny lists, through a real runtime: only the push step may push or open a pull request. */
 class StepDenyTest : FunSpec({
     val flow: Flow = FlowTemplates.fill(FlowTemplates.get("issue-worker")!!, mapOf("repo" to "octo/hello", "label" to "sophi", "folder" to "/code/hello"))
-        .let { Kinds.flow((Kinds.check(Kind.FLOW, Json.parseToJsonElement(it), { false }) as Checked.Ok).canonical) }
+        .let { Kinds.flow((Kinds.check(Kind.FLOW, Json.parseToJsonElement(it), isDiagram = { false }) as Checked.Ok).canonical) }
     fun step(id: String) = flow.steps.first { it.id == id }
 
     class Rig(vararg commands: String) {
