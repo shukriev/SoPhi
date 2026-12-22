@@ -267,4 +267,39 @@ class ArtifactServerTest : FunSpec({
         val diagramUrl = "${r.origin}/api/$d/export?format=pptx&t=${h.token}"
         post(diagramUrl, """{"pngs":{}}""", r.origin).statusCode() shouldBe 400
     }
+
+    test("a flow's runs: the latest run's step states, for the overlay") {
+        val store = ArtifactStore(tempdir().toPath())
+        val runs = tempdir().toPath()
+        val h = ArtifactServer.ensure(store, runsDir = runs).also { handles += it }
+        val r = Rig(store, h)
+        val id = store.create(Kind.FLOW, "Morning", null, dev.sophi.artifacts.kinds.MORNING_CHECK, Author.SOPHI).id
+        get(r.api(id, "/runs")).body() shouldBe """{"run":null}"""
+        fun run(runId: String, flow: String, at: Long, status: String, steps: String) = Files.writeString(runs.resolve("$runId.json"),
+            """{"id":"$runId","flowId":"$flow","version":1,"versionHash":"h","startedAtMs":$at,"status":"$status","tokens":[],"results":$steps,"stepsTaken":1}""")
+        run("run-00000001", id, 1, "DONE", """{"look":{"status":"done"}}""")
+        run("run-00000002", id, 2, "WAITING_FOR_YOU", """{"look":{"status":"done","result":"x"},"tell":{"status":"asked"}}""")
+        run("run-00000003", "art-99999999", 3, "RUNNING", """{"look":{"status":"started"}}""")
+        Files.writeString(runs.resolve("run-00000004.json.tmp"), "{")
+        get(r.api(id, "/runs")).body() shouldBe """{"run":"run-00000002","status":"WAITING_FOR_YOU","steps":{"look":"done","tell":"asked"}}"""
+        get(r.api(id, "/runs", t = null)).statusCode() shouldBe 403
+        val d = store.create(Kind.DIAGRAM, "D", null, flow, Author.SOPHI).id
+        get(r.api(d, "/runs")).statusCode() shouldBe 404
+    }
+
+    test("a flow exports as BPMN with the page's positions; other kinds don't") {
+        val store = ArtifactStore(tempdir().toPath())
+        val out = tempdir().toPath()
+        val h = ArtifactServer.ensure(store, exportDir = out).also { handles += it }
+        val r = Rig(store, h)
+        val id = store.create(Kind.FLOW, "Morning", null, dev.sophi.artifacts.kinds.MORNING_CHECK, Author.SOPHI).id
+        val url = "${r.origin}/api/$id/export?format=bpmn&t=${h.token}"
+        post(url, """{"positions":{"look":{"x":1000,"y":2000,"w":100,"h":80}}}""", r.origin).statusCode() shouldBe 200
+        val xml = Files.readString(out.resolve("Morning.bpmn"))
+        xml shouldContain "<bpmn:definitions"
+        xml shouldContain "x=\"1000\" y=\"2000\""
+        post(url, """{}""", r.origin).statusCode() shouldBe 200 // no positions: laid out here
+        val d = store.create(Kind.DIAGRAM, "D", null, flow, Author.SOPHI).id
+        post("${r.origin}/api/$d/export?format=bpmn&t=${h.token}", "{}", r.origin).statusCode() shouldBe 400
+    }
 })

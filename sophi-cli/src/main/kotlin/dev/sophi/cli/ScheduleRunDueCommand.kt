@@ -8,6 +8,7 @@ import com.github.ajalt.clikt.parameters.options.default
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.int
 import com.github.ajalt.clikt.parameters.types.long
+import dev.sophi.flows.needsRuntime
 import dev.sophi.schedule.engine.ScheduleEngine
 import dev.sophi.schedule.notify.CrossPlatformNotifier
 import dev.sophi.schedule.notify.Notifier
@@ -40,13 +41,16 @@ class ScheduleRunDueCommand(
             val now = System.currentTimeMillis()
             val due = TaskStore(Path.of(options.scheduleDirStr).resolve("tasks.json")).list()
                 .any { it.enabled && (it.nextRunAtMs ?: Long.MAX_VALUE) <= now }
-            if (!due) return@runBlocking report.tick(emptyList())
+            // A flow run waiting for a time that has come, or left mid-step by a stopped process, needs a runtime too.
+            val flowsDue = FlowHome(FlowHome.DEFAULT).runs.unfinished().any { it.needsRuntime(now) }
+            if (!due && !flowsDue) return@runBlocking report.tick(emptyList())
             val settings = CliSettingsStore(settingsFile, onWarning = report::warn)
             val saved = settings.saved()
             val workdir = scheduleWorkdir(saved, daemon = false)!!
             // Resolution's warnings are standing facts (printed, not counted); no model server is worth a look.
-            val engine = options.engine(provider, settings, workdir, report::warn, report::note, alerts(saved), alertFallback)
-            report.tick(engine.tickOnce(now))
+            val scheduled = options.scheduled(provider, settings, workdir, report::warn, report::note, alerts(saved), alertFallback)
+            report.tick(scheduled.engine.tickOnce(now))
+            scheduled.flowTick()
         } catch (e: Throwable) {
             // Bad permission rules land here too: the log is the only place anyone will look.
             System.err.println(schedulerLine("crashed: ${e.message ?: e::class.simpleName} at ${e.stackTrace.firstOrNull()}"))
@@ -81,11 +85,17 @@ internal class ScheduleRunOptions : OptionGroup() {
     fun engine(
         provider: ProviderOptions, settings: CliSettingsStore, workdir: Path,
         warn: (String) -> Unit, note: (String) -> Unit, alerts: Map<String, Notifier>, alertFallback: Notifier,
-    ): ScheduleEngine {
+    ): ScheduleEngine = scheduled(provider, settings, workdir, warn, note, alerts, alertFallback).engine
+
+    /** [engine] plus the flow scheduler that shares its runtime (`run-due` also advances flow runs). */
+    fun scheduled(
+        provider: ProviderOptions, settings: CliSettingsStore, workdir: Path,
+        warn: (String) -> Unit, note: (String) -> Unit, alerts: Map<String, Notifier>, alertFallback: Notifier,
+    ) = run {
         val (resolved, unavailable) = provider.resolveForSchedule(note, loadModelCatalog(note))
         unavailable?.let(warn)
         val (planFirst, trustHints) = savedPlanFirst(settings)
-        return buildScheduleEngine(
+        buildScheduleEngine(
             resolved, provider.apiKey,
             Path.of(scheduleDirStr), Path.of(sessionsDirStr), Path.of(agentsDirStr), braveApiKeyOption,
             taskTimeoutSeconds, maxTokens,
@@ -98,6 +108,6 @@ internal class ScheduleRunOptions : OptionGroup() {
             unavailable = unavailable,
             alertChannels = alerts,
             alertFallback = alertFallback,
-        ).engine
+        )
     }
 }

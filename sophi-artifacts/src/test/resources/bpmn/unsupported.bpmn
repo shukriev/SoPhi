@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" id="Definitions_0u" targetNamespace="http://bpmn.io/schema/bpmn" exporter="Camunda Modeler" exporterVersion="5.31.0">
+  <bpmn:process id="Process_0u" isExecutable="true">
+    <bpmn:startEvent id="StartEvent_1">
+      <bpmn:outgoing>Flow_1</bpmn:outgoing>
+    </bpmn:startEvent>
+    <bpmn:subProcess id="Activity_sub" name="Inner">
+      <bpmn:incoming>Flow_1</bpmn:incoming>
+      <bpmn:outgoing>Flow_2</bpmn:outgoing>
+      <bpmn:startEvent id="Event_innerStart" />
+    </bpmn:subProcess>
+    <bpmn:intermediateCatchEvent id="Event_msg" name="Reply came">
+      <bpmn:incoming>Flow_2</bpmn:incoming>
+      <bpmn:outgoing>Flow_3</bpmn:outgoing>
+      <bpmn:messageEventDefinition id="MessageEventDefinition_0" />
+    </bpmn:intermediateCatchEvent>
+    <bpmn:subProcess id="Activity_sub2" name="Inner again" />
+    <bpmn:endEvent id="Event_end">
+      <bpmn:incoming>Flow_3</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:sequenceFlow id="Flow_1" sourceRef="StartEvent_1" targetRef="Activity_sub" />
+    <bpmn:sequenceFlow id="Flow_2" sourceRef="Activity_sub" targetRef="Event_msg" />
+    <bpmn:sequenceFlow id="Flow_3" sourceRef="Event_msg" targetRef="Event_end" />
+  </bpmn:process>
+</bpmn:definitions>

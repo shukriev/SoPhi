@@ -48,6 +48,7 @@
         <module>sophi-schedule</module>
         <module>sophi-calendar</module>
         <module>sophi-artifacts</module>
+        <module>sophi-flows</module>
         <module>sophi-cli</module>
         <module>sophi-web</module>
         <module>sophi-sdk</module>
@@ -224,6 +225,11 @@
             <dependency>
                 <groupId>com.sophiloop</groupId>
                 <artifactId>sophi-artifacts</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.sophiloop</groupId>
+                <artifactId>sophi-flows</artifactId>
                 <version>${project.version}</version>
             </dependency>
             <dependency>

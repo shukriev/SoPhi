@@ -17,6 +17,7 @@ let pending = null; // the unsaved source, while an edit waits to save
 let saveTimer = null;
 let saving = false;
 let toolbar = null;
+let flowView = null; // a drawn flow: positions for a BPMN export, and the run overlay
 
 const q = (path) => `${path}?t=${encodeURIComponent(token)}`;
 
@@ -43,6 +44,7 @@ async function loadSource(artifactId) {
 
 async function render(data) {
   if (cleanup) { cleanup(); cleanup = null; }
+  flowView = null;
   view.replaceChildren();
   view.className = `kind-${data.meta.kind}${editing ? ' editing' : ''}`;
   document.title = `${data.meta.title} · SoPhi`;
@@ -63,6 +65,16 @@ async function render(data) {
     } else {
       const { renderDiagram } = await import('./diagram.js');
       cleanup = renderDiagram(view, source);
+    }
+  } else if (data.meta.kind === 'flow') {
+    if (editing) {
+      const { editFlow } = await import('./edit-flow.js');
+      cleanup = editFlow(view, source, hooks);
+    } else {
+      const { renderFlow } = await import('./flow.js');
+      flowView = renderFlow(view, source);
+      cleanup = flowView.cleanup;
+      pollRuns();
     }
   } else if (data.meta.kind === 'deck') {
     if (editing) {
@@ -160,6 +172,8 @@ function exportsFor(kind) {
     if (kind === 'deck') await ex.printDeck(shown(), loadSource); else ex.printDiagram();
   }];
   if (kind === 'deck') return [pdf, ['PowerPoint', () => saveDeckPptx(shown())]];
+  // Positions from the drawing on screen; while editing, the server lays it out.
+  if (kind === 'flow') return [['BPMN (Camunda Modeler, bpmn.io)', () => saveExport('bpmn', 'application/json', JSON.stringify({ positions: flowView?.positions() }))], pdf];
   return [
     ['SVG', async () => { const ex = await import('./export.js'); await saveExport('svg', 'image/svg+xml', ex.diagramSvg(shown()).text); }],
     ['PNG', async () => { const ex = await import('./export.js'); await saveExport('png', 'image/png', await ex.diagramPng(shown())); }],
@@ -206,5 +220,15 @@ async function poll() {
   }
 }
 
+/** Colours a flow's steps by its latest run: running, done, failed, waiting for you. */
+async function pollRuns() {
+  if (!flowView) return;
+  try {
+    const run = await getJson(`/api/${id}/runs`);
+    flowView?.setRunState(run.steps || {});
+  } catch (e) { /* the version poll reports offline */ }
+}
+
 load().then(() => setOffline(false), () => setOffline(true));
 setInterval(poll, 2000);
+setInterval(pollRuns, 2000);

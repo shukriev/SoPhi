@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" xmlns:di="http://www.omg.org/spec/DD/20100524/DI" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:modeler="http://camunda.org/schema/modeler/1.0" id="Definitions_0x1kq2m" targetNamespace="http://bpmn.io/schema/bpmn" exporter="Camunda Modeler" exporterVersion="5.31.0" modeler:executionPlatform="Camunda Cloud" modeler:executionPlatformVersion="8.6.0">
+  <bpmn:process id="Process_1qdz3nv" name="Invoice check" isExecutable="true">
+    <bpmn:startEvent id="StartEvent_1">
+      <bpmn:outgoing>Flow_0a1</bpmn:outgoing>
+    </bpmn:startEvent>
+    <bpmn:task id="Activity_0read" name="Read the invoice">
+      <bpmn:documentation>Plain BPMN task: becomes an agent step with its name as the goal.</bpmn:documentation>
+      <bpmn:incoming>Flow_0a1</bpmn:incoming>
+      <bpmn:outgoing>Flow_0a2</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:exclusiveGateway id="Gateway_0big" name="Over 1000?" default="Flow_0small">
+      <bpmn:incoming>Flow_0a2</bpmn:incoming>
+      <bpmn:outgoing>Flow_0large</bpmn:outgoing>
+      <bpmn:outgoing>Flow_0small</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:userTask id="Activity_0ok" name="Approve payment">
+      <bpmn:incoming>Flow_0large</bpmn:incoming>
+      <bpmn:outgoing>Flow_0a4</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:serviceTask id="Activity_0file" name="File it">
+      <bpmn:incoming>Flow_0small</bpmn:incoming>
+      <bpmn:incoming>Flow_0a4</bpmn:incoming>
+      <bpmn:outgoing>Flow_0a5</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:endEvent id="Event_0end" name="Filed">
+      <bpmn:incoming>Flow_0a5</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:sequenceFlow id="Flow_0a1" sourceRef="StartEvent_1" targetRef="Activity_0read" />
+    <bpmn:sequenceFlow id="Flow_0a2" sourceRef="Activity_0read" targetRef="Gateway_0big" />
+    <bpmn:sequenceFlow id="Flow_0large" name="yes" sourceRef="Gateway_0big" targetRef="Activity_0ok">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">${Activity_0read.result} &gt; 1000</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_0small" name="no" sourceRef="Gateway_0big" targetRef="Activity_0file" />
+    <bpmn:sequenceFlow id="Flow_0a4" sourceRef="Activity_0ok" targetRef="Activity_0file" />
+    <bpmn:sequenceFlow id="Flow_0a5" sourceRef="Activity_0file" targetRef="Event_0end" />
+  </bpmn:process>
+  <bpmndi:BPMNDiagram id="BPMNDiagram_1">
+    <bpmndi:BPMNPlane id="BPMNPlane_1" bpmnElement="Process_1qdz3nv">
+      <bpmndi:BPMNShape id="_BPMNShape_StartEvent_2" bpmnElement="StartEvent_1">
+        <dc:Bounds x="152" y="102" width="36" height="36" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Activity_0read_di" bpmnElement="Activity_0read">
+        <dc:Bounds x="240" y="80" width="100" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Gateway_0big_di" bpmnElement="Gateway_0big" isMarkerVisible="true">
+        <dc:Bounds x="395" y="95" width="50" height="50" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="Flow_0a1_di" bpmnElement="Flow_0a1">
+        <di:waypoint x="188" y="120" />
+        <di:waypoint x="240" y="120" />
+      </bpmndi:BPMNEdge>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+</bpmn:definitions>

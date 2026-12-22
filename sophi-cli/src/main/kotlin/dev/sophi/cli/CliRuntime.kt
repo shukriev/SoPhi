@@ -190,6 +190,7 @@ internal suspend fun buildCliRuntime(
     artifactTools(
         artifactStore,
         CliArtifactListener(artifactStore, interactive && opts.openArtifacts, SystemDesktop.detect(), onWarning),
+        registry::names, // read when a flow is saved, so tools registered later (MCP, builtins) count
     ).forEach { registry.register(it) }
 
     val mcpConfigPath = Path.of(opts.mcpConfigPath)

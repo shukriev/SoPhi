@@ -1,0 +1,23 @@
+{"name":"Issue worker","start":{"type":"manual"},
+ "steps":[
+  {"id":"which","type":"user","label":"Which issue?","question":"Paste the link of the issue to work on, and the folder of the project."},
+  {"id":"read","type":"agent","label":"Read the issue","goal":"Read the issue the owner named and say what needs to change, and where in the project."},
+  {"id":"go","type":"user","label":"Go ahead?","question":"Fix it on a new branch?","choices":["Yes","No"]},
+  {"id":"ok","type":"exclusive","label":"Approved?"},
+  {"id":"fix","type":"agent","label":"Fix it on a branch","goal":"Make a new git branch for the issue and make the change. Don't push.","retries":1},
+  {"id":"test","type":"agent","label":"Run the tests","goal":"Run the project's tests. Start your reply with PASS or FAIL, then the failures if any."},
+  {"id":"passed","type":"exclusive","label":"Tests pass?"},
+  {"id":"pr","type":"agent","label":"Write the pull request","goal":"Write a pull request title and description for the change. Don't open it; show it to the owner."},
+  {"id":"done","type":"end","label":"Done"},
+  {"id":"skip","type":"end","label":"Not now"}],
+ "links":[
+  {"from":"which","to":"read"},
+  {"from":"read","to":"go"},
+  {"from":"go","to":"ok"},
+  {"from":"ok","to":"fix","condition":"${go.answer} == \"Yes\""},
+  {"from":"ok","to":"skip","default":true},
+  {"from":"fix","to":"test"},
+  {"from":"test","to":"passed"},
+  {"from":"passed","to":"fix","condition":"${test.result} contains \"FAIL\""},
+  {"from":"passed","to":"pr","default":true},
+  {"from":"pr","to":"done"}]}

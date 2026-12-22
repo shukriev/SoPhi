@@ -58,6 +58,7 @@ val SLASH_HELP: List<Pair<String, String>> = listOf(
     "/plans [id [action]]" to "review plans the plan-first check saved",
     "/run <name> [input=value ...]" to "run a saved runbook: look things up, then review the plan",
     "/runbooks [list|show|save|remove]" to "saved runbooks; save turns the last plan into one",
+    "/flow save [name]" to "save this chat's last approved plan as a flow you can run again",
     "/release [id]" to "list reads held by the read check, or release one",
     "/feedback [list|delete <id>]" to "inspect and manage explicit feedback records",
     "/lessons [list|archive <id>|forget <id>]" to "inspect and manage learned lessons",
@@ -116,6 +117,8 @@ class SlashHandler(
     private val reports: dev.sophi.core.reports.ReportStore? = null,
     /** `/day`: the text of what is still ahead today; null = not available. */
     private val day: (suspend () -> String)? = null,
+    /** `/flow save [name]`: saves the chat's last approved plan as a flow, returns what to tell you; null = not available. */
+    private val flowSave: ((sessionId: String, name: String?) -> String)? = null,
     private val output: (String) -> Unit
 ) {
     private val startConfig = config
@@ -312,6 +315,15 @@ class SlashHandler(
             "settings" -> { handleSettings(arg); session }
             "model" -> { handleModel(arg); session }
             "jobs" -> { handleJobs(arg); session }
+            "flow" -> {
+                val words = arg.orEmpty().split(" ", limit = 2)
+                when {
+                    words[0] != "save" -> output("Usage: /flow save [name]  (other flow commands: sophi flow)")
+                    flowSave == null -> output("Saving flows isn't available here.")
+                    else -> output(flowSave.invoke(session.id, words.getOrNull(1)?.trim()))
+                }
+                session
+            }
             "subagents" -> { handleSubagents(arg); session }
             "release" -> { handleRelease(arg); session }
             "mcp" -> { handleMcp(arg); session }

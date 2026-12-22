@@ -387,14 +387,15 @@ class AgentLoop(
      * model's call: before-tool hooks, rules, grants, confirmation, guardian, audit, after-tool hooks. Returns the
      * tool's raw result (not cut or fenced: the caller reads it, not a model) or the pipeline's error when denied.
      * [session] only names the call in audit and hooks; nothing is saved to it. It installs no [TurnEvidence]
-     * (called from inside a turn it inherits that turn's, since [turnScope] doesn't clear it).
+     * (called from inside a turn it inherits that turn's, since [turnScope] doesn't clear it). [policy], when given,
+     * decides in place of this loop's confirmation policy (DENY_ALL when nobody is there to ask).
      */
-    suspend fun callTool(session: AgentSession, name: String, argumentsJson: String): DirectCallResult = withContext(turnScope()) {
+    suspend fun callTool(session: AgentSession, name: String, argumentsJson: String, policy: ConfirmationPolicy? = null): DirectCallResult = withContext(turnScope()) {
         val call = ToolCall("call-" + java.util.UUID.randomUUID().toString().take(8), name, argumentsJson)
         val (one, veto) = applyBeforeToolHooks(currentCoroutineContext()[HookScope]?.hooks, session.id, listOf(call))
         var raw = ""
         val outcome = executeCalls(session, "", one, veto, { if (it is TurnEvent.ToolCallFinished) raw = it.result },
-            contextWindowTokens, takeCheckpoint = false) {}.single()
+            contextWindowTokens, takeCheckpoint = false, policy = policy ?: confirmationPolicy) {}.single()
         DirectCallResult(raw, outcome.denied)
     }
 
@@ -418,7 +419,7 @@ class AgentLoop(
      */
     private suspend fun executeCalls(
         session: AgentSession, userInput: String, calls: List<ToolCall>, vetoes: Map<String, String>, onEvent: suspend (TurnEvent) -> Unit,
-        window: Int, takeCheckpoint: Boolean, onUndo: (Map<String, String>) -> Unit,
+        window: Int, takeCheckpoint: Boolean, policy: ConfirmationPolicy = confirmationPolicy, onUndo: (Map<String, String>) -> Unit,
     ): List<ToolCallOutcome> {
         val hooks = currentCoroutineContext()[HookScope]?.hooks
         val rules = currentCoroutineContext()[PermissionScope]?.rules
@@ -494,7 +495,7 @@ class AgentLoop(
             val requests = asked.map { it.second }
             onEvent(TurnEvent.ConfirmationStarted(requests.map { it.toolName }))
             try {
-                withContext(notes) { confirmationPolicy.confirm(requests) }
+                withContext(notes) { policy.confirm(requests) }
             } finally {
                 onEvent(TurnEvent.ConfirmationFinished)
             }
@@ -529,7 +530,7 @@ class AgentLoop(
             }
             onEvent(TurnEvent.ConfirmationStarted(requests.map { it.toolName }))
             try {
-                withContext(guardNotes) { confirmationPolicy.confirm(requests) }
+                withContext(guardNotes) { policy.confirm(requests) }
             } finally {
                 onEvent(TurnEvent.ConfirmationFinished)
             }

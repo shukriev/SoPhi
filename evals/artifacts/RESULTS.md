@@ -227,3 +227,182 @@ the edit list never reached the turn (art-e1 run 1 failed for that reason).
 
 Seen but not A2's: in 4 of 6 cases the first turn (the create) ended `EmptyResponse`: Qwen3.5 wrote its closing
 summary inside its reasoning and returned no text. The artifact was saved each time.
+
+# Artifacts A5 flow eval (art-f1 … art-f10)
+
+Pass mark: 8 of 10 on Qwen3.5 9B, where a case passes when a flow artifact is saved with at most 2
+`artifact source invalid` results, the reviewer finds it matches the prompt (rubric.md, Artifacts), and it runs to
+DONE with fake tools.
+
+## Run 1
+
+**Result: miss (2/10).** 6 of 10 saved a valid flow, all 6 ran to DONE with fake tools, but only 2 match the prompt.
+A5's eval is not passed; stopped for the owner. The rubric was not loosened.
+
+- Model: Qwen3.5 9B (`Qwen3.5-9B-Q4_K_M.gguf`), built-in llama.cpp engine b11717, the Companion's server args
+  (`-c 32768 -ngl 999 --jinja -fa on`), 127.0.0.1:18431, `LLAMA_API_KEY` unset, macOS arm64, one run per case.
+- Commit: 1938474c (jar built from it). Run number 1 (`run.sh art-f<i> 1`).
+- Flags: `--provider local --model qwen3.5-9b --max-tokens 16384 --llm-timeout-seconds 300 --god-mode --no-remote`.
+- Date: 2026-12-21. An earlier attempt the same day was blocked: nothing was listening on 18431.
+
+| case | valid | retries | runs to DONE | accepted | note |
+|---|---|---|---|---|---|
+| art-f1 | no | 3 | - | no | Paused after 3 invalid tries. Conditions `${clashes} is not null`, `contains item`; first try put conditions on links from an agent step. |
+| art-f2 | yes | 1 | yes | no | Watch start on the URL, compare and sum steps are right, but there is no branch: it always asks "Any prices went up..." whether or not one did. |
+| art-f3 | yes | 2 | yes | yes | Ask name, draft, ask approval, checklist, end. No branch for a rejected draft (the prompt doesn't ask for one). |
+| art-f4 | yes | 1 | yes | no | Start is `watch https://example.com`, not a Monday 9:00 timer (it made a separate scheduled task instead). The overdue question is asked always. |
+| art-f5 | no | 3 | - | no | Paused after 3 invalid tries: conditions `== 'pass'` / `== pass` (single quotes, bare words). |
+| art-f6 | yes | 1 | yes | no | Steps are right, but tool args hold `${folder}` and `${invoices_data}`, which nothing fills in: tool args are sent as written, so the glob and write_file would get the literal text. |
+| art-f7 | yes | 0 | yes | no | Uses a tool `weather_forecast` that doesn't exist (tool_search found none), and the two checks run one after the other, not in a parallel step. |
+| art-f8 | yes | 1 | yes | yes | Draft, wait 30 min, ask yes/no, end. Nothing sends on "yes", but the prompt only asks for the question. |
+| art-f9 | no | 1 | - | no | One invalid try (condition on a link from a tool step, `=` for `==`), then the model returned no text and no tool call. |
+| art-f10 | no | 3 | - | no | Paused after 3 invalid tries: `'` in conditions, `does not`, a condition on a link from a user step. |
+
+`FlowEvalDryRunTest` printed `DONE` for all 6 saved flows (steps 4-6 each).
+
+Causes, by fault tag:
+
+1. **Condition syntax (f1, f5, f9, f10): tool-description.** The model writes `is not null`, `contains item`,
+   `== 'pass'`, `=`. The schema shows one example (`${check.result} contains "late"`); it should list the operators,
+   say text goes in double quotes and that a value is `${step.result}`.
+2. **Where branches go (f1, f9, f10; f2 and f4 have none): tool-description.** Conditions are put on links from
+   agent, tool and user steps; only an `exclusive` step may branch. The description doesn't say so, nor that a flow
+   needs an `end` step (missing in an early try of f2, f3, f8, f10).
+3. **Placeholders in tool args (f6): harness-bug or tool-description.** Tool steps send `args` as written; agent
+   steps see earlier results, tool steps don't. Either fill `${step.result}` in args, or reject `${...}` in args and
+   say "use an agent step to pass on a value". Owner's call.
+4. **Unknown tools (f7): harness-bug.** A tool step naming a tool that doesn't exist is saved as valid; it would only
+   fail when the flow runs.
+5. **Triggers (f4): tool-description.** "Every Monday at 9:00" became a watch start on a made-up URL; the
+   description should say a time-based flow uses a `timer` start with cron.
+6. **Empty reply after an error (f9): model-capacity.** Same `EmptyResponse` seen in the A2 eval.
+
+Run directories were kept outside the repo (`~/Library/Caches/sophi-playbook/sophi-pb-art-f*-1.*`) and are not
+committed.
+
+How to run:
+
+```
+mvn -q -pl sophi-cli -am package -DskipTests
+export SOPHI_JAR=$PWD/sophi-cli/target/sophi-cli-<version>.jar
+export SOPHI_FLAGS="--provider local --base-url http://127.0.0.1:<llama-server port>/v1 --model <model name> --max-tokens 16384 --llm-timeout-seconds 300 --god-mode --no-remote"
+for i in 1 2 3 4 5 6 7 8 9 10; do evals/playbook/run.sh art-f$i; done
+# Runs each saved flow with fake tools (user steps get their first choice, waits are skipped) and prints one line per flow:
+FLOW_EVAL_DIR=~/Library/Caches/sophi-playbook mvn -q -pl sophi-flows -am test -Dtest=FlowEvalDryRunTest -Dsurefire.failIfNoSpecifiedTests=false
+```
+
+## Run 2 (flows on demand, filled tool args, teaching errors)
+
+**Result: miss (0/10).** Commits c9e83979, 0ebd2f19, ced4e464 (flows moved to the deferred `flow_create` tool;
+`artifact_create` no longer mentions flows, to keep the tool prefix at 23,475 chars). Run label 2. Date: 2026-12-22.
+The model never called `tool_search` for flows: it made scheduled tasks (f1, f2, f4, f8, f9), ran bash (f4, f6, f7),
+wrote a todo (f3) or a diagram (f5, f10). No flow was saved. Cause: discoverability, not the flow kind.
+
+## Run 3 (flow_create loads itself when the request names a flow)
+
+**Result: miss (3/10 accepted).** The scripted check passes 8/10 and all 9 saved flows run to DONE with fake tools,
+but the reviewer accepts 3. Commit fc79287d (`Tool.loadsOn`: a user message naming a flow, automation or workflow
+loads `flow_create` for that turn). Run label 3. Date: 2026-12-22.
+
+| case | valid | retries | runs to DONE | accepted | note |
+|---|---|---|---|---|---|
+| art-f1 | yes | 0 | yes | no | Weekday 8:00 timer right, but the calendar read has fixed 2024 dates and it asks always, not only when there are clashes. |
+| art-f2 | yes | 0 | yes | yes | Watch start on the URL; fetch-and-compare, then sum up and say whether a price went up. |
+| art-f3 | yes | 1 | yes | yes | Ask name, draft, ask approval, checklist, end. |
+| art-f4 | yes | 1 | yes | no | Monday 9:00 timer right; the branch reads `${has_overdue.result}`, the exclusive step's own (empty) result, so it never asks. |
+| art-f5 | no | 2+ | - | no | Wrote `${step.check_tests.answer}` (copied "step" from the help), then a flow with two first steps; nothing saved. |
+| art-f6 | yes | 1 | yes | no | Tool args `${folder_path}` and `${structured_data}` name no step, so nothing is filled in. |
+| art-f7 | no | 3 | - | no | Linked from a "start" step that doesn't exist, then two first steps; never made the parallel step. |
+| art-f8 | yes | 1 | yes | yes | Draft, wait 30 min, ask yes/no, end (saved twice). |
+| art-f9 | yes | 2 | yes | no | 18:00 timer, read then write with `${read_source.result}` (filled now), but no retries and the failure branch reads the gateway itself. |
+| art-f10 | yes | 0 | yes | no | Branch reads `${security_check.result}` (the gateway itself), so it always asks; no "looks fine" path. |
+
+Causes, and what went in after (commit after this section): the gateway reading itself (f4, f9, f10), the literal
+`step.` (f5), two first steps / "start" as a step (f5, f7), unfilled lower-case names in tool args (f6) all now get a
+pointed error. f1's fixed dates are model-capacity.
+
+## Run 4 (after the four new flow errors)
+
+**Result: miss (3/10 accepted).** Commit e0763029, run label 4, date 2026-12-22. 7 flows saved, all run to DONE
+with fake tools; the scripted check passes 7/10.
+
+| case | valid | retries | runs to DONE | accepted | note |
+|---|---|---|---|---|---|
+| art-f1 | yes | 1 | yes | yes | Weekday 8:00 timer; branch on `${check_calendar.result} contains "clash"`; asks only then. |
+| art-f2 | yes | 0 | yes | yes | Watch start; compare, sum, say which prices went up. |
+| art-f3 | no | 3 | - | no | Conditions on links from non-exclusive steps, then other errors; over the retry limit. (Passed in runs 1 and 3.) |
+| art-f4 | yes | 0 | yes | no | Monday 9:00 timer, but asks always, not only when something is overdue. |
+| art-f5 | no | 1 | - | no | Got the "exclusive step has no result of its own" error, then stopped without retrying. |
+| art-f6 | yes | 1 | yes | no | `${ask_folder.answer}` now fills the glob path, but write_file's content is placeholder text, not the extracted rows. |
+| art-f7 | yes | 1 | yes | no | Weather and calendar one after the other, not in a parallel step. |
+| art-f8 | yes | 0 | yes | yes | Draft, wait 30 min, ask whether to send, end. |
+| art-f9 | no | 3 | - | no | Same gateway-reads-itself error, fixed one thing and broke another; over the retry limit. |
+| art-f10 | yes | 0 | yes | no | Condition `... contains "issue" or "vulnerability"`: a bare string is always true, so it always asks. |
+
+Runs on the 9B: 2, 0 (tool not found), 3, 3. Each round's errors fixed what they named (no gateway reads itself, no
+literal `step.`, filled tool args), but the model then misses in a new way or stops retrying. Flows need multi-step
+structure the 9B doesn't hold reliably; the reviewer's misses are now mostly model-capacity (Phase B).
+
+## Run 5 (worked example and rules in flow_create; bare text in or/and refused)
+
+**Result: miss (5/10 accepted).** Commit c0032cbc, run label 5, date 2026-12-22. 7 flows saved, all run to DONE.
+
+| case | accepted | note |
+|---|---|---|
+| art-f1 | yes | Weekday 8:00; branch on `${check_calendar.result} contains "clash"`, asks only then. |
+| art-f2 | no | Sums up and checks for an increase, but then always asks "should I notify you" and links the question two ways. |
+| art-f3 | yes | Ask name, draft, show for approval; approve → checklist, else redraft. |
+| art-f4 | no | Monday 9:00, but asks always (no branch on overdue). |
+| art-f5 | no | Nothing saved: onError "tell" with no such step, an invented "flow_step" tool for the loop, `${run_tests.exitCode}`. |
+| art-f6 | yes | Ask folder, agents read and extract, write_file content `${compile_list.result}`, retries 2. |
+| art-f7 | yes | Parallel split to weather and calendar, join, judge (the example's pattern). |
+| art-f8 | yes | Draft, wait 30, ask, send only on yes. |
+| art-f9 | no | Nothing saved: onError named "tell", then "log", then "warn", never added the step. |
+| art-f10 | no | Nothing saved: same onError loop. |
+
+Next (commit after this section): onError naming no step says exactly what step to add; a loop is a link back;
+parser messages say `${<step id>.result}`.
+
+## Run 6 (onError says what step to add; a loop is a link back)
+
+**Result: miss (4/10 accepted).** Commit 6d58b971, run label 6, date 2026-12-22. 9 flows saved, all run to DONE.
+
+| case | accepted | note |
+|---|---|---|
+| art-f1 | no | Nothing saved: an exclusive step with only one link out, three times. |
+| art-f2 | no | The question shows `[SUMMARY OF CHANGES]`: a user question couldn't show a step's result. |
+| art-f3 | yes | Ask name, draft, ask approval, checklist, end. |
+| art-f4 | yes | Monday 9:00; branch on `${check_overdue.result} contains "overdue"` asks only then; saves with retries and onError. |
+| art-f5 | no | Fix, test with retries and onError, branch back to fixing, PR description; but the test step's working directory is `${read_issue.result}` (the issue text). |
+| art-f6 | no | The save step links to both "done" and its onError step, so the failure question always shows. |
+| art-f7 | no | Parallel weather and calendar, then always asks "it's raining, remind you?" whatever the judge said. |
+| art-f8 | yes | Draft, wait 30, ask whether to send. |
+| art-f9 | yes | 18:00 timer, read, write `${read_report.result}` with retries 2 and onError "tell" (the fix worked). |
+| art-f10 | no | Nothing saved: conditions on links from the agent step, three times despite the error. |
+
+Next (commit after this section): from the model, conditions on a non-exclusive step's links get an exclusive step
+put in (one plain link becomes the default); a plain step with two links out is refused; an exclusive step with one
+link out says to add a default link; a user question shows `${<step id>.result}`.
+
+## Run 7 (gateway put in from the model; plain step one link; questions show results)
+
+**Result: miss (5/10 accepted).** Commit dc809a25, run label 7, date 2026-12-22. 6 flows saved, all run to DONE.
+
+| case | accepted | note |
+|---|---|---|
+| art-f1 | yes | Branch on clash, asks only then, saves the answer. |
+| art-f2 | yes | The question now shows `${sum_changes.result}`; saves the summary with retries. |
+| art-f3 | no | Nothing saved: a link from "start", then single quotes, then a gateway reading itself (3 tries). |
+| art-f4 | no | Nothing saved: onError with no step, then two links out of the save step, then a dead end. |
+| art-f5 | no | Nothing saved: onError "warn" with no step twice, then bare texts in `or`. |
+| art-f6 | yes | Ask folder, read, extract, write `${extract_data.result}` with retries. |
+| art-f7 | yes | Parallel weather/calendar, judge; the put-in gateway asks only on "yes". |
+| art-f8 | yes | The put-in gateway sends only on "yes". |
+| art-f9 | no | Nothing saved: `||` in a condition, then two links out of the backup step. |
+| art-f10 | no | Nothing saved: no end step, then a link with no condition, then bare texts in `or`. |
+
+Runs on the 9B: 2, 0, 3, 3, 5, 4, 5. The saved flows are now mostly right (5 of 6 accepted); what is left is the
+model running out of its 2 fix-up tries, fixing one error and making another. Most of those errors have one clear
+meaning and could be repaired instead of refused for what the model writes (bare text in `or` → repeat the left side,
+a link from "start" → drop it, `||`/`&&` → or/and, single → double quotes, onError naming no step → add the "Failed"
+user step). Not done: the owner asked for three rounds.

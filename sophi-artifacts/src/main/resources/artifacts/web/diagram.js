@@ -5,7 +5,7 @@ const LINE = 18;
 const WRAP = 24;
 
 let measureCtx = null;
-function textWidth(s) {
+export function textWidth(s) {
   if (!measureCtx) {
     measureCtx = document.createElement('canvas').getContext('2d');
     measureCtx.font = FONT;
@@ -31,14 +31,14 @@ export function wrap(label) {
   return lines.length ? lines : [''];
 }
 
-function el(name, attrs = {}, parent = null) {
+export function el(name, attrs = {}, parent = null) {
   const e = document.createElementNS(SVG, name);
   for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, String(v));
   if (parent) parent.append(e);
   return e;
 }
 
-function textBlock(parent, lines, x, y, cls) {
+export function textBlock(parent, lines, x, y, cls) {
   const t = el('text', { x, y: y - ((lines.length - 1) * LINE) / 2, class: cls, 'text-anchor': 'middle', 'dominant-baseline': 'central' }, parent);
   lines.forEach((line, i) => {
     const span = el('tspan', { x, dy: i === 0 ? 0 : LINE }, t);

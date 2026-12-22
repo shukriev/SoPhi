@@ -18,7 +18,7 @@ private const val HOSTILE_TITLE = "<img src=x onerror=alert(1)></title><script>a
 /** Loads every fixture into [store]; returns (name, id) pairs. Fails on a fixture that doesn't validate. */
 private fun loadFixtures(store: ArtifactStore): List<Pair<String, String>> {
     fun add(kind: Kind, title: String, raw: String): String {
-        val c = Kinds.check(kind, JsonPrimitive(raw)) { store.get(it)?.kind == Kind.DIAGRAM }
+        val c = Kinds.check(kind, JsonPrimitive(raw), { store.get(it)?.kind == Kind.DIAGRAM })
         c.shouldBeInstanceOf<Checked.Ok>()
         return store.create(kind, title, "fixtures", c.canonical, Author.SOPHI).id
     }

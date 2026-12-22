@@ -110,6 +110,9 @@ internal fun planSearchTemperatures(env: (String) -> String? = System::getenv): 
  */
 private val PLAN_CRITIC_TIMEOUT = 300.seconds
 
+/** How long a flow task may run (several steps, each a turn) before the scheduler gives up on it. */
+internal const val FLOW_TIMEOUT_MS = 1_800_000L
+
 /** This many runs in a row failing with the same [causeKey] pause the task until the user resumes it. */
 internal const val FAILURE_STREAK = 3
 
@@ -233,6 +236,8 @@ class ScheduleEngine(
     private val price: ((model: String, usage: TokenUsage) -> Double)? = null,
     /** Where a task's [ScheduledTask.saveReport] runs keep their report; null = the flag does nothing. */
     private val reports: ReportStore? = null,
+    /** Starts a flow's approved version and runs it until it waits or ends; returns a one-line summary. Null = no flows here. */
+    private val runFlow: (suspend (flowId: String) -> String)? = null,
 ) {
     suspend fun tickOnce(nowMs: Long = System.currentTimeMillis()): List<RunRecord> {
         val due = taskStore.list().filter { it.enabled && it.nextRunAtMs != null && it.nextRunAtMs <= nowMs }
@@ -267,7 +272,9 @@ class ScheduleEngine(
                 ), ""
             )
         } else try {
-            withTimeout(taskTimeoutMs) {
+            // A flow runs several steps; its own 200-step limit and each step's turn bound it, so it gets longer.
+            withTimeout(if (task.mode is TaskMode.Flow) maxOf(taskTimeoutMs, FLOW_TIMEOUT_MS) else taskTimeoutMs) {
+                (task.mode as? TaskMode.Flow)?.let { return@withTimeout fireFlow(task, it, startedAtMs) }
                 task.changePlanId?.let { return@withTimeout replayChangePlan(task, it, startedAtMs) }
                 task.runbook?.let { return@withTimeout prepareFromRunbook(task, it, startedAtMs) }
                 (task.mode as? TaskMode.Watch)?.let { return@withTimeout checkPage(task, it.url, startedAtMs) }
@@ -343,6 +350,7 @@ class ScheduleEngine(
                     }
                     is TaskMode.Watch -> error("watch runs return before a session is created")
                     is TaskMode.Check -> error("check runs return before a session is created")
+                    is TaskMode.Flow -> error("flow runs return before a session is created")
                 } } }
                 } catch (e: CancellationException) {
                     if (limit?.tripped != true) throw e
@@ -613,6 +621,18 @@ class ScheduleEngine(
         val mode = task.mode as? TaskMode.Check ?: return null
         val (reading, stopped) = withTimeout(taskTimeoutMs) { probeCheck(task, mode) }
         return reading?.copy(event = alertEvent(runLog.forTask(task.id), reading.state, mode.confirmRuns)) to stopped
+    }
+
+    private suspend fun fireFlow(task: ScheduledTask, mode: TaskMode.Flow, startedAtMs: Long): RunRecord {
+        fun record(outcome: RunOutcome, summary: String = "") = RunRecord(task.id, startedAtMs, System.currentTimeMillis(), outcome, summary)
+        val run = runFlow ?: return record(RunOutcome.Failed("flow ${mode.flowId} can't run: this scheduler has no flow engine"))
+        if (mode.watchUrl != null) {
+            val page = checkPage(task, mode.watchUrl, startedAtMs)
+            if (page.outcome != RunOutcome.Succeeded || page.summary.startsWith(WATCH_UNCHANGED)) return page
+        }
+        return try { record(RunOutcome.Succeeded, run(mode.flowId)) } catch (e: CancellationException) { throw e } catch (e: Exception) {
+            record(RunOutcome.Failed(e.message ?: "flow ${mode.flowId} failed"))
+        }
     }
 
     private suspend fun replayChangePlan(task: ScheduledTask, planId: String, startedAtMs: Long): RunRecord {

@@ -5,6 +5,9 @@ import dev.sophi.artifacts.ArtifactStore
 import dev.sophi.artifacts.Author
 import dev.sophi.artifacts.Kind
 import dev.sophi.artifacts.SaveResult
+import dev.sophi.artifacts.kinds.CONDITION_HELP
+import dev.sophi.artifacts.kinds.FLOW_EXAMPLE
+import dev.sophi.artifacts.kinds.FLOW_LOOP_RULE
 import dev.sophi.artifacts.kinds.Checked
 import dev.sophi.artifacts.kinds.Kinds
 import dev.sophi.artifacts.kinds.Patches
@@ -28,8 +31,12 @@ fun interface ArtifactListener { suspend fun shown(meta: ArtifactMeta, created: 
 
 const val INVALID_SOURCE = "Error: artifact source invalid"
 
-fun artifactTools(store: ArtifactStore, listener: ArtifactListener): List<Tool> =
-    listOf(CreateArtifactTool(store, listener), UpdateArtifactTool(store, listener), ReadArtifactTool(store))
+/** [toolNames]: the tools there are, so a flow the model writes can only name those; null checks nothing. */
+fun artifactTools(store: ArtifactStore, listener: ArtifactListener, toolNames: (() -> Collection<String>)? = null): List<Tool> {
+    val create = CreateArtifactTool(store, listener, toolNames)
+    val update = UpdateArtifactTool(store, listener, toolNames)
+    return listOf(create, update, ReadArtifactTool(store), FlowTool(store, create, update))
+}
 
 private val Kind.property get() = if (this == Kind.PAGE) "html" else wire
 
@@ -39,9 +46,9 @@ private fun args(argumentsJson: String): JsonObject =
 private fun JsonObject.str(key: String): String? = (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
 
 /** Validates the property that belongs to [kind]: (canonical, null) or (null, error text for the model). */
-private fun source(store: ArtifactStore, kind: Kind, a: JsonObject): Pair<String?, String?> {
+private fun source(store: ArtifactStore, kind: Kind, a: JsonObject, toolNames: (() -> Collection<String>)?): Pair<String?, String?> {
     val raw: JsonElement = a[kind.property] ?: return null to "Error: kind ${kind.wire} needs the \"${kind.property}\" property"
-    return when (val c = Kinds.check(kind, raw) { store.get(it)?.kind == Kind.DIAGRAM }) {
+    return when (val c = Kinds.check(kind, raw, { store.get(it)?.kind == Kind.DIAGRAM }, toolNames)) {
         is Checked.Ok -> c.canonical to null
         is Checked.Invalid -> null to INVALID_SOURCE + ":\n- " + c.problems.joinToString("\n- ")
     }
@@ -62,6 +69,7 @@ private const val KINDS_HELP =
         "\"label\":\"Cloud\",\"nodes\":[\"api\",\"db\"]}]; a node sits in one group. " +
         "mindmap: ideas around one root. deck: slides; set theme (light or dark) as asked; a diagram slide uses the id " +
         "returned by an earlier artifact_create. page: free HTML when neither fits (no network)."
+// Flows are not here: flow_create is deferred, and tool_search's list of tools not loaded yet names it.
 
 // Kept short: every request carries these schemas (ToolPrefixSizeTest). Kinds.check enforces the limits and its
 // errors teach the rest.
@@ -78,6 +86,20 @@ private const val DIAGRAM_SCHEMA = """{"type":"object","properties":{
     "nodes":{"type":"array","items":{"type":"string"},"description":"ids of the nodes inside"}},"required":["id","label","nodes"]}}},
   "required":["type","nodes","edges"]}"""
 
+// Step fields by type: agent goal; tool tool+args; user question+choices; wait waitMinutes or until (HH:mm).
+private const val FLOW_SCHEMA = """{"type":"object","properties":{
+  "name":{"type":"string"},
+  "start":{"type":"object","properties":{"type":{"type":"string","enum":["manual","timer","watch"]},"cron":{"type":"string"},"url":{"type":"string"}},"required":["type"]},
+  "steps":{"type":"array","items":{"type":"object","properties":{
+    "id":{"type":"string"},"type":{"type":"string","enum":["agent","tool","user","exclusive","parallel","wait","end"]},"label":{"type":"string"},
+    "goal":{"type":"string"},"tool":{"type":"string"},"args":{"type":"object"},"question":{"type":"string"},
+    "choices":{"type":"array","items":{"type":"string"}},"waitMinutes":{"type":"integer"},"until":{"type":"string"},
+    "retries":{"type":"integer"},"onError":{"type":"string"}},"required":["id","type","label"]}},
+  "links":{"type":"array","items":{"type":"object","properties":{
+    "from":{"type":"string"},"to":{"type":"string"},"condition":{"type":"string"},
+    "ask":{"type":"string","description":"yes/no question for the model"},"default":{"type":"boolean"}},"required":["from","to"]}}},
+  "required":["name","start","steps","links"]}"""
+
 private const val DECK_SCHEMA = """{"type":"object","properties":{
   "theme":{"type":"string","enum":["light","dark"]},
   "slides":{"type":"array","items":{"type":"object","properties":{
@@ -89,7 +111,11 @@ private const val DECK_SCHEMA = """{"type":"object","properties":{
     "notes":{"type":"string"}},"required":["id","layout"]}}},
   "required":["theme","slides"]}"""
 
-class CreateArtifactTool(private val store: ArtifactStore, private val listener: ArtifactListener) : Tool {
+class CreateArtifactTool(
+    private val store: ArtifactStore,
+    private val listener: ArtifactListener,
+    private val toolNames: (() -> Collection<String>)? = null,
+) : Tool {
     override val name = "artifact_create"
     override val description =
         "Make something the user sees right away when a picture or slides say more than text. $KINDS_HELP " +
@@ -107,8 +133,14 @@ class CreateArtifactTool(private val store: ArtifactStore, private val listener:
     override suspend fun execute(argumentsJson: String): String {
         val a = args(argumentsJson)
         val kind = Kind.parse(a.str("kind")) ?: return "Error: kind must be diagram, deck or page"
+        if (kind == Kind.FLOW) return "Error: make a flow with flow_create (load it with tool_search \"flow\")"
+        return create(kind, a)
+    }
+
+    /** Validates and stores [a]'s source of [kind]; flow_create comes in here too. */
+    internal suspend fun create(kind: Kind, a: JsonObject): String {
         val title = a.str("title")?.trim()?.takeIf { it.isNotEmpty() } ?: return "Error: title is required"
-        val (canonical, error) = source(store, kind, a)
+        val (canonical, error) = source(store, kind, a, toolNames)
         if (canonical == null) return error!!
         val session = currentCoroutineContext()[SessionIdContext]?.sessionId
         val meta = store.create(kind, title, session, canonical, Author.SOPHI)
@@ -118,7 +150,11 @@ class CreateArtifactTool(private val store: ArtifactStore, private val listener:
     }
 }
 
-class UpdateArtifactTool(private val store: ArtifactStore, private val listener: ArtifactListener) : Tool {
+class UpdateArtifactTool(
+    private val store: ArtifactStore,
+    private val listener: ArtifactListener,
+    private val toolNames: (() -> Collection<String>)? = null,
+) : Tool {
     override val name = "artifact_update"
     override val description =
         "Change an artifact: either replace the whole source (same shape as artifact_create) or send a patch. " +
@@ -147,13 +183,13 @@ class UpdateArtifactTool(private val store: ArtifactStore, private val listener:
             if (p is JsonPrimitive && p.isString) runCatching { Json.parseToJsonElement(p.content) }.getOrDefault(p) else p
         }
         val (canonical, error) = when {
-            patch == null -> source(store, meta.kind, a)
+            patch == null -> source(store, meta.kind, a, toolNames)
             a[meta.kind.property] != null ->
                 return "Error: give either \"${meta.kind.property}\" (the whole source) or \"patch\", not both"
             else -> {
                 val current = store.version(id, base) ?: return "Error: $id has no version $base (now ${meta.latest})"
                 val patched = Patches.apply(meta.kind, current.source, patch).getOrElse { return "Error: ${it.message}" }
-                source(store, meta.kind, JsonObject(mapOf(meta.kind.property to Json.parseToJsonElement(patched))))
+                source(store, meta.kind, JsonObject(mapOf(meta.kind.property to Json.parseToJsonElement(patched))), toolNames)
             }
         }
         if (canonical == null) return error!!
@@ -198,5 +234,52 @@ class ReadArtifactTool(private val store: ArtifactStore) : Tool {
         val others = (all - mine.toSet()).take(10)
         if (mine.isEmpty() && others.isEmpty()) return "No artifacts yet."
         return (mine + others).joinToString("\n") { "${it.id}  ${it.kind.wire}  v${it.latest}  ${it.title}" }
+    }
+}
+
+/**
+ * Flows live behind tool_search (deferred): their schema and rules would cost every request ~1.5k chars
+ * (ToolPrefixSizeTest). Creates a flow, or with an id changes one through artifact_update's path.
+ */
+class FlowTool(private val store: ArtifactStore, private val create: CreateArtifactTool, private val update: UpdateArtifactTool) : Tool {
+    override val name = "flow_create"
+    override val description =
+        "Create or change a flow: a process SoPhi runs step by step, an automation or workflow (only when asked for one). " +
+            "New: flow (title defaults to its name). Change: id, base (the version you read or made) and the whole flow or a " +
+            "patch {steps:{upsert,remove},links:{add,remove:[{from,to}]},name,start}. " +
+            "Start: manual; timer with a 5-field cron (\"every Monday at 9:00\" -> {type:timer, cron:\"0 9 * * 1\"}); watch with " +
+            "the url of a real page to check for changes. Steps: agent (goal: SoPhi does it and sees earlier results); tool " +
+            "(tool + args: one call of a tool that exists; ${'$'}{<step id>.result} or ${'$'}{<step id>.answer} in a text arg is filled in " +
+            "from that step); user (question, choices); wait (waitMinutes, or until HH:mm); exclusive (branches); parallel " +
+            "(splits or joins); end (every flow needs one). Only links from an exclusive step take a condition, an ask (a yes/no " +
+            "question for SoPhi) or default; give it exactly one default link. $CONDITION_HELP. " +
+            "Rules: \"if ...\" in the request means an agent step that finds out, then an exclusive step whose condition reads " +
+            "that agent's result (never the exclusive step's own); \"at the same time\" means a parallel step linking to each, " +
+            "and a parallel step they all link to; to save what a step made, put ${'$'}{<that step>.result} in the tool's args, " +
+            "never a description of it; \"retry\" or \"if it fails\" means retries and onError on that step, and onError names a step you add; $FLOW_LOOP_RULE; a user question can show ${'$'}{<step id>.result} (never [placeholders]). Example: " +
+            FLOW_EXAMPLE.replace("\n", "")
+    override val parametersJson = """{"type":"object","properties":{
+      "id":{"type":"string","description":"to change a flow"},
+      "base":{"type":"integer"},
+      "title":{"type":"string"},
+      "flow":$FLOW_SCHEMA,
+      "patch":{"type":"object"}}}"""
+    override val deferred = true
+    // Not mentioned in artifact_create (the prompt has no room), so a request naming a flow loads it (eval run 2: 0/10 found it).
+    override val loadsOn = Regex("""\b(flows?|automat\w*|workflows?)\b""", RegexOption.IGNORE_CASE)
+
+    override fun effects(argumentsJson: String) = setOf(EffectKind.WRITES)
+
+    override suspend fun execute(argumentsJson: String): String {
+        val a = args(argumentsJson)
+        val id = a.str("id") ?: run {
+            val flow = a["flow"]?.let { f -> if (f is JsonPrimitive && f.isString) runCatching { Json.parseToJsonElement(f.content) }.getOrNull() else f }
+            val name = (flow as? JsonObject)?.str("name")
+            val titled = if (a.str("title").isNullOrBlank() && name != null) JsonObject(a + ("title" to JsonPrimitive(name))) else a
+            return create.create(Kind.FLOW, titled)
+        }
+        val meta = store.get(id) ?: return "Error: no artifact $id"
+        if (meta.kind != Kind.FLOW) return "Error: $id is a ${meta.kind.wire}, not a flow; change it with artifact_update"
+        return update.execute(argumentsJson)
     }
 }

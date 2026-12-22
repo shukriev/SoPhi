@@ -104,6 +104,7 @@ class ScheduleDaemonCommand : CliktCommand(
         bootstrapOrchestrator(dev.sophi.schedule.store.TaskStore(Path.of(scheduleDirStr).resolve("tasks.json")))
         while (true) {
             runCatching { engine.tickOnce() }
+            scheduleRuntime.flowTick()
             memoryPlugin?.let { runCatching { it.consolidateIfDue() } }
             delay(intervalSeconds * 1000)
         }

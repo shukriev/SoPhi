@@ -31,6 +31,8 @@ import java.nio.file.StandardOpenOption
 import dev.sophi.artifacts.export.downloadsDir
 import dev.sophi.artifacts.export.fileBase
 import dev.sophi.artifacts.export.freeFile
+import dev.sophi.artifacts.export.Pos
+import dev.sophi.artifacts.export.toBpmn
 import dev.sophi.artifacts.export.toPptx
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
@@ -77,6 +79,13 @@ internal fun askText(kind: Kind, source: String, verb: String, itemId: String): 
             else -> null
         }
     }
+    Kind.FLOW -> Kinds.flow(source).steps.firstOrNull { it.id == itemId }?.label?.let {
+        when (verb) {
+            "explain" -> "Explain the flow step \"$it\""
+            "improve" -> "Improve the flow step \"$it\""
+            else -> null
+        }
+    }
     Kind.PAGE -> null
 }
 
@@ -87,7 +96,13 @@ const val MAX_POST_BYTES = 1024 * 1024
 const val MAX_EXPORT_BYTES = 20 * 1024 * 1024
 
 /** What the page may export, and the content type each comes as. */
-private val EXPORT_TYPES = mapOf("svg" to "image/svg+xml", "png" to "image/png", "pptx" to "application/json")
+private val EXPORT_TYPES = mapOf("svg" to "image/svg+xml", "png" to "image/png", "pptx" to "application/json", "bpmn" to "application/json")
+
+/** The exports each kind takes from the page. */
+private val KIND_EXPORTS = mapOf(Kind.DIAGRAM to setOf("svg", "png"), Kind.DECK to setOf("pptx"), Kind.FLOW to setOf("bpmn"))
+
+/** Where sophi-flows keeps runs (its RunStore.DEFAULT_ROOT); read here as plain JSON for the run overlay. */
+val DEFAULT_RUNS_DIR: Path = Path.of(System.getProperty("user.home"), ".sophi", "flows", "runs")
 
 private val PNG_MAGIC = byteArrayOf(0x89.toByte(), 'P'.code.toByte(), 'N'.code.toByte(), 'G'.code.toByte())
 
@@ -101,6 +116,8 @@ val STATIC_FILES: Map<String, String> = mapOf(
     "export.js" to "text/javascript; charset=utf-8",
     "edit-diagram.js" to "text/javascript; charset=utf-8",
     "edit-deck.js" to "text/javascript; charset=utf-8",
+    "flow.js" to "text/javascript; charset=utf-8",
+    "edit-flow.js" to "text/javascript; charset=utf-8",
     "vendor/dagre.min.js" to "text/javascript; charset=utf-8",
 )
 
@@ -113,14 +130,19 @@ object ArtifactServer {
     private val random = SecureRandom()
 
     /** [exportDir]: where exports from the page are saved; only a server this call starts takes it. */
-    fun ensure(store: ArtifactStore, pid: Long = ProcessHandle.current().pid(), exportDir: Path = downloadsDir()): ServerHandle =
+    fun ensure(
+        store: ArtifactStore,
+        pid: Long = ProcessHandle.current().pid(),
+        exportDir: Path = downloadsDir(),
+        runsDir: Path = DEFAULT_RUNS_DIR,
+    ): ServerHandle =
         store.locked(store.root) {
             val file = store.root.resolve("server.json")
             val info = runCatching { json.decodeFromString(ServerInfo.serializer(), Files.readString(file)) }.getOrNull()
             if (info != null && alive(info.pid) && healthy(info)) {
                 return@locked ServerHandle(info.port, info.token, owned = false)
             }
-            start(store, pid, exportDir)
+            start(store, pid, exportDir, runsDir)
         }
 
     private fun alive(pid: Long) = ProcessHandle.of(pid).map { it.isAlive }.orElse(false)
@@ -137,12 +159,12 @@ object ArtifactServer {
         }
     }.getOrDefault(false)
 
-    private fun start(store: ArtifactStore, pid: Long, exportDir: Path): ServerHandle {
+    private fun start(store: ArtifactStore, pid: Long, exportDir: Path, runsDir: Path): ServerHandle {
         val token = ByteArray(32).also(random::nextBytes).let { Base64.getUrlEncoder().withoutPadding().encodeToString(it) }
         val server = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0)
         server.executor = Executors.newCachedThreadPool { r -> Thread(r, "sophi-artifacts-http").apply { isDaemon = true } }
         val port = server.address.port
-        server.createContext("/") { ex -> ex.use { Routes(store, port, token, exportDir).handle(it) } }
+        server.createContext("/") { ex -> ex.use { Routes(store, port, token, exportDir, runsDir).handle(it) } }
         // HttpServer's dispatcher thread inherits daemon-ness from the thread that starts it: start it from a daemon
         // thread so an open server never keeps the CLI from exiting.
         Thread { server.start() }.apply { isDaemon = true; start(); join() }
@@ -175,11 +197,18 @@ internal fun writeOwnerOnly(file: Path, text: String, posix: Boolean = "posix" i
     Files.writeString(file, text)
 }
 
-private class Routes(private val store: ArtifactStore, private val port: Int, private val token: String, private val exportDir: Path) {
+private class Routes(
+    private val store: ArtifactStore,
+    private val port: Int,
+    private val token: String,
+    private val exportDir: Path,
+    private val runsDir: Path,
+) {
     private val id = "(art-[0-9a-f]{8})"
     private val viewer = Regex("^/a/$id$")
     private val api = Regex("^/api/$id$")
     private val apiVersion = Regex("^/api/$id/v$")
+    private val apiRuns = Regex("^/api/$id/runs$")
     private val page = Regex("^/p/$id$")
     private val postRoute = Regex("^/api/$id(|/undo|/ask|/export)$")
 
@@ -200,7 +229,7 @@ private class Routes(private val store: ArtifactStore, private val port: Int, pr
             return send(ex, 200, bytes, type)
         }
 
-        val known = listOf(viewer, api, apiVersion, page).firstNotNullOfOrNull { it.matchEntire(path) }
+        val known = listOf(viewer, api, apiVersion, apiRuns, page).firstNotNullOfOrNull { it.matchEntire(path) }
         if (path != "/health" && known == null) return send(ex, 404, "not found")
         if (!tokenOk(ex)) return send(ex, 403, "forbidden")
         if (path == "/health") return send(ex, 200, "sophi-artifacts")
@@ -213,6 +242,10 @@ private class Routes(private val store: ArtifactStore, private val port: Int, pr
                 send(ex, 200, resource("viewer.html") ?: return send(ex, 500, "viewer missing"), "text/html; charset=utf-8")
             }
             apiVersion.matches(path) -> send(ex, 200, """{"latest":${meta.latest}}""", "application/json")
+            apiRuns.matches(path) -> {
+                if (meta.kind != Kind.FLOW) return send(ex, 404, "not found")
+                send(ex, 200, latestRun(artifactId).toString(), "application/json")
+            }
             api.matches(path) -> {
                 val v = store.latest(artifactId) ?: return send(ex, 404, "not found")
                 val body = buildJsonObject {
@@ -270,7 +303,7 @@ private class Routes(private val store: ArtifactStore, private val port: Int, pr
                 val source = body["source"] ?: return send(ex, 400, "source is required")
                 // A stale base reloads the page whatever the edit, so say that first.
                 if (base != meta.latest) return send(ex, 409, """{"latest":${meta.latest}}""", "application/json")
-                when (val c = Kinds.check(meta.kind, source) { store.get(it)?.kind == Kind.DIAGRAM }) {
+                when (val c = Kinds.check(meta.kind, source, { store.get(it)?.kind == Kind.DIAGRAM })) {
                     is Checked.Invalid -> send(ex, 422, buildJsonObject {
                         put("problems", JsonArray(c.problems.map { JsonPrimitive(it) }))
                     }.toString(), "application/json")
@@ -297,9 +330,11 @@ private class Routes(private val store: ArtifactStore, private val port: Int, pr
             return send(ex, 413, "too large")
         }
         val meta = store.get(artifactId) ?: return send(ex, 404, "not found")
-        if ((format == "pptx") != (meta.kind == Kind.DECK)) return send(ex, 400, "a ${meta.kind.wire} doesn't export as $format")
+        if (format !in KIND_EXPORTS[meta.kind].orEmpty()) return send(ex, 400, "a ${meta.kind.wire} doesn't export as $format")
         val file = if (format == "pptx") {
             pptx(ex, meta, bytes) ?: return
+        } else if (format == "bpmn") {
+            bpmn(ex, meta, bytes) ?: return
         } else {
             saveExport(meta, format!!) { Files.write(it, bytes, StandardOpenOption.CREATE_NEW) }
         }
@@ -330,6 +365,39 @@ private class Routes(private val store: ArtifactStore, private val port: Int, pr
             } finally {
                 Files.deleteIfExists(tmp)
             }
+        }
+    }
+
+    /** A flow as BPMN, drawn where the page shows its steps: `{"positions": {"<step>": {"x","y","w","h"}}}`, or laid out here. */
+    private fun bpmn(ex: HttpExchange, meta: ArtifactMeta, body: ByteArray): Path? {
+        val flow = Kinds.flow(store.latest(meta.id)?.source ?: return null.also { send(ex, 404, "not found") })
+        val positions = runCatching {
+            Json.parseToJsonElement(body.decodeToString()).jsonObject["positions"]?.jsonObject?.mapValues { (_, v) ->
+                val o = v.jsonObject
+                fun n(k: String) = (o[k] as JsonPrimitive).content.toDouble()
+                Pos(n("x"), n("y"), n("w"), n("h"))
+            }
+        }.getOrElse {
+            send(ex, 422, buildJsonObject { put("problems", JsonArray(listOf(JsonPrimitive("bad positions")))) }.toString(), "application/json")
+            return null
+        }
+        val xml = toBpmn(flow, positions)
+        return saveExport(meta, "bpmn") { Files.writeString(it, xml, StandardOpenOption.CREATE_NEW) }
+    }
+
+    /** The newest run of flow [flowId]: `{"run", "status", "steps": {"<step>": "<state>"}}`, or `{"run": null}`. */
+    private fun latestRun(flowId: String): JsonObject {
+        val runs = if (Files.isDirectory(runsDir)) Files.list(runsDir).use { s -> s.filter { it.fileName.toString().matches(Regex("^run-[0-9a-f]{8}\\.json$")) }.toList() } else emptyList()
+        val latest = runs.mapNotNull { f -> runCatching { Json.parseToJsonElement(Files.readString(f)).jsonObject }.getOrNull() }
+            .filter { (it["flowId"] as? JsonPrimitive)?.content == flowId }
+            .maxByOrNull { (it["startedAtMs"] as? JsonPrimitive)?.content?.toLongOrNull() ?: 0 }
+            ?: return buildJsonObject { put("run", kotlinx.serialization.json.JsonNull) }
+        return buildJsonObject {
+            put("run", latest["id"]!!)
+            put("status", latest["status"]!!)
+            put("steps", buildJsonObject {
+                latest["results"]?.jsonObject?.forEach { (step, o) -> (o.jsonObject["status"] as? JsonPrimitive)?.let { put(step, it) } }
+            })
         }
     }
 

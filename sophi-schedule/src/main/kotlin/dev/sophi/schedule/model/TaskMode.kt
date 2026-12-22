@@ -24,4 +24,7 @@ sealed class TaskMode {
         val explain: Boolean = true,
         val runbook: String? = null,
     ) : TaskMode()
+    /** Starts a run of flow artifact [flowId]'s approved version; with [watchUrl], only when that page changed. */
+    @Serializable
+    data class Flow(val flowId: String, val watchUrl: String? = null) : TaskMode()
 }

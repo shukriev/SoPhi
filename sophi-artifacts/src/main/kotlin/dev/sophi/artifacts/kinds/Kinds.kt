@@ -18,8 +18,11 @@ private const val MAX_PROBLEMS = 10
 object Kinds {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true; explicitNulls = false }
 
-    /** [raw] is an object, or a string holding JSON (diagram, deck) or HTML (page). */
-    fun check(kind: Kind, raw: JsonElement, isDiagram: (String) -> Boolean): Checked = when (kind) {
+    /**
+     * [raw] is an object, or a string holding JSON (diagram, deck) or HTML (page). [toolNames]: the tools there are, given
+     * only for what the model writes, so a flow's tool step must name one; a person editing a flow is not held to it.
+     */
+    fun check(kind: Kind, raw: JsonElement, isDiagram: (String) -> Boolean, toolNames: (() -> Collection<String>)? = null): Checked = when (kind) {
         Kind.PAGE -> page(raw)
         Kind.DIAGRAM -> structured(raw, Diagram.serializer(), "diagram") { raw ->
             val d = raw.lenient()
@@ -28,11 +31,17 @@ object Kinds {
         Kind.DECK -> structured(raw, Deck.serializer(), "deck") { d ->
             d.problems(isDiagram) to { json.encodeToString(Deck.serializer(), d.withDefaults()) }
         }
+        Kind.FLOW -> structured(raw, Flow.serializer(), "flow") { given ->
+            // toolNames is given only for what the model writes: its missing gateways are put in (Flow.withGates).
+            val f = if (toolNames != null) given.withGates() else given
+            f.problems(toolNames) to { json.encodeToString(Flow.serializer(), f) }
+        }
     }
 
     /** Decodes stored canonical text, for renderers and tools that read it back. */
     fun diagram(canonical: String): Diagram = json.decodeFromString(Diagram.serializer(), canonical)
     fun deck(canonical: String): Deck = json.decodeFromString(Deck.serializer(), canonical)
+    fun flow(canonical: String): Flow = json.decodeFromString(Flow.serializer(), canonical)
 
     private fun page(raw: JsonElement): Checked {
         val html = (raw as? JsonPrimitive)?.takeIf { it.isString }?.content
