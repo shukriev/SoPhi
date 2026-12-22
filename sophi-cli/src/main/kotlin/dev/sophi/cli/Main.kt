@@ -18,6 +18,7 @@ fun main(args: Array<String>) {
             PlansCommand(),
             RunCommand(),
             RunbooksCommand(),
+            FlowCommand(),
             SecretCommand().subcommands(SecretSetCommand(), SecretListCommand(), SecretRemoveCommand()),
             MemoryCommand(),
             LessonsCommand().subcommands(LessonsListCommand(), LessonsArchiveCommand(), LessonsForgetCommand()),

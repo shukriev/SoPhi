@@ -23,14 +23,16 @@ object Kinds {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true; explicitNulls = false }
 
     /**
-     * [raw] is an object, or a string holding JSON (diagram, deck, sheet, chart) or HTML (page). [find] gives another
-     * artifact's kind and latest source, for a chart's sheet and a deck's charts.
+     * [raw] is an object, or a string holding JSON (diagram, deck, sheet, chart, flow) or HTML (page). [find] gives another
+     * artifact's kind and latest source, for a chart's sheet and a deck's charts. [toolNames]: the tools there are, given
+     * only for what the model writes, so a flow's tool step must name one; a person editing a flow is not held to it.
      */
     fun check(
         kind: Kind,
         raw: JsonElement,
         find: (String) -> Pair<Kind, String>? = { null },
         byModel: Boolean = false,
+        toolNames: (() -> Collection<String>)? = null,
         isDiagram: (String) -> Boolean,
     ): Checked = when (kind) {
         Kind.PAGE -> page(raw)
@@ -50,6 +52,11 @@ object Kinds {
         Kind.CHART -> structured(raw, Chart.serializer(), "chart") { c ->
             c.problems { id -> find(id)?.takeIf { it.first == Kind.SHEET }?.let { sheet(it.second) } } to
                 { json.encodeToString(Chart.serializer(), c) }
+        }
+        Kind.FLOW -> structured(raw, Flow.serializer(), "flow") { given ->
+            // toolNames is given only for what the model writes: its missing gateways are put in (Flow.withGates).
+            val f = if (toolNames != null) given.withGates() else given
+            f.problems(toolNames) to { json.encodeToString(Flow.serializer(), f) }
         }
     }
 
@@ -74,6 +81,7 @@ object Kinds {
         }
         return JsonObject(e + ("rows" to JsonArray(text)))
     }
+    fun flow(canonical: String): Flow = json.decodeFromString(Flow.serializer(), canonical)
 
     private fun page(raw: JsonElement): Checked {
         val html = (raw as? JsonPrimitive)?.takeIf { it.isString }?.content

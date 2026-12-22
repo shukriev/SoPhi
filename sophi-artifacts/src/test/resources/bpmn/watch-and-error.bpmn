@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:sophi="https://sophiloop.com/schema/bpmn/1" id="Definitions_0w" targetNamespace="http://bpmn.io/schema/bpmn" exporter="Camunda Modeler" exporterVersion="5.31.0">
+  <bpmn:error id="Error_0any" name="Any error" />
+  <bpmn:process id="Process_0watch" name="Price watch" isExecutable="true">
+    <bpmn:startEvent id="StartEvent_1" name="Page changed" sophi:url="https://example.com/price">
+      <bpmn:outgoing>Flow_1</bpmn:outgoing>
+      <bpmn:conditionalEventDefinition id="ConditionalEventDefinition_0">
+        <bpmn:condition xsi:type="bpmn:tFormalExpression" />
+      </bpmn:conditionalEventDefinition>
+    </bpmn:startEvent>
+    <bpmn:serviceTask id="Activity_save" name="Save the page" sophi:tool="write_file" sophi:args="{&quot;path&quot;:&quot;price.txt&quot;}" sophi:retries="2">
+      <bpmn:incoming>Flow_1</bpmn:incoming>
+      <bpmn:outgoing>Flow_2</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:boundaryEvent id="Event_err" attachedToRef="Activity_save">
+      <bpmn:outgoing>Flow_err</bpmn:outgoing>
+      <bpmn:errorEventDefinition id="ErrorEventDefinition_0" errorRef="Error_0any" />
+    </bpmn:boundaryEvent>
+    <bpmn:userTask id="Activity_tell" name="Tell me" sophi:question="Saving failed. Try by hand?">
+      <bpmn:incoming>Flow_err</bpmn:incoming>
+      <bpmn:outgoing>Flow_3</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:endEvent id="Event_end">
+      <bpmn:incoming>Flow_2</bpmn:incoming>
+      <bpmn:incoming>Flow_3</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:sequenceFlow id="Flow_1" sourceRef="StartEvent_1" targetRef="Activity_save" />
+    <bpmn:sequenceFlow id="Flow_2" sourceRef="Activity_save" targetRef="Event_end" />
+    <bpmn:sequenceFlow id="Flow_err" sourceRef="Event_err" targetRef="Activity_tell" />
+    <bpmn:sequenceFlow id="Flow_3" sourceRef="Activity_tell" targetRef="Event_end" />
+  </bpmn:process>
+</bpmn:definitions>

@@ -78,7 +78,7 @@ private const val NO_CHECK_GRANTS = "Error: checks take no tool_grants (the chec
 private const val NO_CHECK_MCP = "Error: checks take no mcp_servers (an explanation runs with no tools)"
 
 private fun modeName(m: TaskMode) = when (m) {
-    TaskMode.Recurring -> "recurring"; is TaskMode.Goal -> "goal"; is TaskMode.Watch -> "watch"; is TaskMode.Check -> "check"
+    TaskMode.Recurring -> "recurring"; is TaskMode.Goal -> "goal"; is TaskMode.Watch -> "watch"; is TaskMode.Check -> "check"; is TaskMode.Flow -> "flow"
 }
 
 private fun impliedGrant(type: String) = if (type == "command") "bash" else CHECK_PROBE

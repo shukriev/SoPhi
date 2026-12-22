@@ -87,7 +87,7 @@ private fun storeAt(root: String?) = ArtifactStore(root?.let { Path.of(it) } ?: 
 
 private val WHEN = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
 
-class ArtifactsCommand : CliktCommand(name = "artifacts", help = "List, open, undo and remove the diagrams, decks, sheets, charts and pages SoPhi made") {
+class ArtifactsCommand : CliktCommand(name = "artifacts", help = "List, open, undo and remove the diagrams, decks, sheets, charts, pages and flows SoPhi made") {
     override fun run() = Unit
 }
 
@@ -158,7 +158,7 @@ internal fun userPath(s: String, home: String = System.getProperty("user.home"))
         .toAbsolutePath().normalize()
 
 /** Starts the chat: `--plan-first every` and the artifact's session as [args], [prompt] as its first turn. */
-private val startChat: (List<String>, String) -> Unit = { args, prompt -> SophiCli(firstMessage = prompt).main(args) }
+internal val startChat: (List<String>, String) -> Unit = { args, prompt -> SophiCli(firstMessage = prompt).main(args) }
 
 class ArtifactsBuildCommand(
     private val chat: (args: List<String>, prompt: String) -> Unit = startChat,
@@ -186,14 +186,14 @@ class ArtifactsBuildCommand(
 
 private val EXPORTS = mapOf(
     Kind.DIAGRAM to listOf("mermaid", "html"), Kind.DECK to listOf("html", "pptx"), Kind.PAGE to listOf("html"),
-    Kind.SHEET to listOf("csv", "xlsx"), Kind.CHART to emptyList(),
+    Kind.SHEET to listOf("csv", "xlsx"), Kind.CHART to emptyList(), Kind.FLOW to listOf("bpmn"),
 )
-private val EXTENSIONS = mapOf("mermaid" to "mmd", "html" to "html", "pptx" to "pptx", "csv" to "csv", "xlsx" to "xlsx")
+private val EXTENSIONS = mapOf("mermaid" to "mmd", "html" to "html", "pptx" to "pptx", "csv" to "csv", "xlsx" to "xlsx", "bpmn" to "bpmn")
 
 class ArtifactsExportCommand : CliktCommand(name = "export", help = "Save an artifact as a file: Mermaid (diagram), a standalone HTML file, PowerPoint (deck), or CSV and Excel (sheet)") {
     private val root by rootOption()
     private val id by argument()
-    private val format by option("--format", help = "mermaid, html, pptx, csv or xlsx").choice("mermaid", "html", "pptx", "csv", "xlsx").required()
+    private val format by option("--format", help = "mermaid, html, pptx, csv, xlsx or bpmn (flow)").choice("mermaid", "html", "pptx", "csv", "xlsx", "bpmn").required()
     private val out by option("--out", help = "The file to write (default: a new file in your Downloads folder)")
     private val force by option("--force", help = "Replace --out if it exists").flag()
 
@@ -210,6 +210,7 @@ class ArtifactsExportCommand : CliktCommand(name = "export", help = "Save an art
         Files.createDirectories(file.parent)
         when (format) {
             "mermaid" -> Files.writeString(file, toMermaid(Kinds.diagram(v.source)))
+            "bpmn" -> Files.writeString(file, dev.sophi.artifacts.export.toBpmn(Kinds.flow(v.source)))
             "html" -> {
                 // A deck's diagrams and charts, and the sheets those charts draw from.
                 val diagrams = if (meta.kind == Kind.DECK) {

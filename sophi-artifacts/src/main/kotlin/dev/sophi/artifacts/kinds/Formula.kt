@@ -60,13 +60,13 @@ fun numText(x: Double): String {
     return if (x < 0) "-$s" else s
 }
 
-private sealed interface Expr {
-    data class Lit(val v: CellValue) : Expr
-    data class Ref(val col: Int, val row: Int) : Expr
-    data class Range(val c1: Int, val r1: Int, val c2: Int, val r2: Int) : Expr
-    data class Neg(val e: Expr) : Expr
-    data class Bin(val op: String, val a: Expr, val b: Expr) : Expr
-    data class Call(val name: String, val args: List<Expr>) : Expr
+private sealed interface FormulaExpr {
+    data class Lit(val v: CellValue) : FormulaExpr
+    data class Ref(val col: Int, val row: Int) : FormulaExpr
+    data class Range(val c1: Int, val r1: Int, val c2: Int, val r2: Int) : FormulaExpr
+    data class Neg(val e: FormulaExpr) : FormulaExpr
+    data class Bin(val op: String, val a: FormulaExpr, val b: FormulaExpr) : FormulaExpr
+    data class Call(val name: String, val args: List<FormulaExpr>) : FormulaExpr
 }
 
 /** [code] is what the cell shows (#NAME for an unknown name, else #VALUE); [message] is for the one who wrote it. */
@@ -76,7 +76,7 @@ private class Parser(private val s: String) {
     private var i = 0
     private var ops = 0
 
-    fun parse(): Expr {
+    fun parse(): FormulaExpr {
         val e = compare()
         skip()
         if (i < s.length) fail("unexpected \"${s[i]}\" at ${i + 2}")
@@ -91,33 +91,33 @@ private class Parser(private val s: String) {
         if (++ops > MAX_OPERATORS) fail("the formula has over $MAX_OPERATORS operators, brackets and functions; split it over more cells")
     }
 
-    private fun compare(): Expr {
+    private fun compare(): FormulaExpr {
         var a = concat()
-        while (true) a = Expr.Bin(op(eat("<>", "<=", ">=", "=", "<", ">")) ?: return a, a, concat())
+        while (true) a = FormulaExpr.Bin(op(eat("<>", "<=", ">=", "=", "<", ">")) ?: return a, a, concat())
     }
-    private fun concat(): Expr {
+    private fun concat(): FormulaExpr {
         var a = add()
-        while (true) a = Expr.Bin(op(eat("&")) ?: return a, a, add())
+        while (true) a = FormulaExpr.Bin(op(eat("&")) ?: return a, a, add())
     }
-    private fun add(): Expr {
+    private fun add(): FormulaExpr {
         var a = mul()
-        while (true) a = Expr.Bin(op(eat("+", "-")) ?: return a, a, mul())
+        while (true) a = FormulaExpr.Bin(op(eat("+", "-")) ?: return a, a, mul())
     }
-    private fun mul(): Expr {
+    private fun mul(): FormulaExpr {
         var a = pow()
-        while (true) a = Expr.Bin(op(eat("*", "/")) ?: return a, a, pow())
+        while (true) a = FormulaExpr.Bin(op(eat("*", "/")) ?: return a, a, pow())
     }
-    private fun pow(): Expr {
+    private fun pow(): FormulaExpr {
         var a = unary()
-        while (true) a = Expr.Bin(op(eat("^")) ?: return a, a, unary())
+        while (true) a = FormulaExpr.Bin(op(eat("^")) ?: return a, a, unary())
     }
-    private fun unary(): Expr = when (op(eat("-", "+"))) {
-        "-" -> Expr.Neg(unary())
+    private fun unary(): FormulaExpr = when (op(eat("-", "+"))) {
+        "-" -> FormulaExpr.Neg(unary())
         "+" -> unary()
         else -> primary()
     }
 
-    private fun primary(): Expr {
+    private fun primary(): FormulaExpr {
         skip()
         if (i >= s.length) fail("the formula ends too early")
         val c = s[i]
@@ -136,7 +136,7 @@ private class Parser(private val s: String) {
                 if (s[i] == '"') {
                     if (i + 1 < s.length && s[i + 1] == '"') { out.append('"'); i += 2; continue }
                     i++
-                    return Expr.Lit(CellValue.Text(out.toString()))
+                    return FormulaExpr.Lit(CellValue.Text(out.toString()))
                 }
                 out.append(s[i++])
             }
@@ -145,7 +145,7 @@ private class Parser(private val s: String) {
             val m = Regex("\\d*\\.?\\d*([eE][+-]?\\d+)?").matchAt(s, i)!!.value
             val v = m.toDoubleOrNull() ?: fail("\"$m\" is not a number")
             i += m.length
-            return Expr.Lit(CellValue.Num(v))
+            return FormulaExpr.Lit(CellValue.Num(v))
         }
         if (c.isLetter() || c == '$') {
             val word = Regex("[\$A-Za-z][\$A-Za-z0-9_.]*").matchAt(s, i)!!.value
@@ -153,25 +153,25 @@ private class Parser(private val s: String) {
             if (op(peek("(")) != null) return call(word.uppercase())
             val at = cellAt(word)
             if (at != null) {
-                if (eat(":") == null) return Expr.Ref(at.first, at.second)
+                if (eat(":") == null) return FormulaExpr.Ref(at.first, at.second)
                 skip()
                 val end = Regex("[\$A-Za-z0-9]+").matchAt(s, i)?.value?.let { w -> cellAt(w)?.also { i += w.length } }
                     ?: fail("a range needs a cell after \":\", like A2:A9")
-                return Expr.Range(minOf(at.first, end.first), minOf(at.second, end.second), maxOf(at.first, end.first), maxOf(at.second, end.second))
+                return FormulaExpr.Range(minOf(at.first, end.first), minOf(at.second, end.second), maxOf(at.first, end.first), maxOf(at.second, end.second))
             }
             return when (word.uppercase()) {
-                "TRUE" -> Expr.Lit(CellValue.Bool(true))
-                "FALSE" -> Expr.Lit(CellValue.Bool(false))
+                "TRUE" -> FormulaExpr.Lit(CellValue.Bool(true))
+                "FALSE" -> FormulaExpr.Lit(CellValue.Bool(false))
                 else -> fail("unknown name \"$word\"; use cells like B2 or ranges like B2:B9", "#NAME")
             }
         }
         fail("unexpected \"$c\" at ${i + 2}")
     }
 
-    private fun call(name: String): Expr {
+    private fun call(name: String): FormulaExpr {
         val arity = FUNCTIONS[name] ?: fail("unknown function $name; use ${FUNCTIONS.keys.joinToString()}", "#NAME")
         eat("(")
-        val args = mutableListOf<Expr>()
+        val args = mutableListOf<FormulaExpr>()
         if (eat(")") == null) {
             do args += compare() while (eat(",") != null)
             if (eat(")") == null) fail("$name( is not closed")
@@ -180,11 +180,11 @@ private class Parser(private val s: String) {
             val want = if (arity.first == arity.last) "${arity.first}" else if (arity.last == 255) "at least ${arity.first}" else "${arity.first} or ${arity.last}"
             fail("$name takes $want values, got ${args.size}")
         }
-        return Expr.Call(name, args)
+        return FormulaExpr.Call(name, args)
     }
 }
 
-private fun parse(formula: String): Expr = Parser(formula.removePrefix("=")).parse()
+private fun parse(formula: String): FormulaExpr = Parser(formula.removePrefix("=")).parse()
 
 /** Excel-style rounding, half away from zero, on the number's shortest decimal form. */
 private fun round(x: Double, n: Int): Double = BigDecimal.valueOf(x).setScale(n, RoundingMode.HALF_UP).toDouble().let { if (it == 0.0) 0.0 else it }
@@ -195,13 +195,13 @@ object Formula {
     /** The cells a formula reads, (column, row) as [cellAt] gives them, ranges by their far corner; empty if it doesn't parse. */
     fun reach(formula: String): List<Pair<Int, Int>> = try { reach(parse(formula)) } catch (_: ParseError) { emptyList() }
 
-    private fun reach(e: Expr): List<Pair<Int, Int>> = when (e) {
-        is Expr.Lit -> emptyList()
-        is Expr.Ref -> listOf(e.col to e.row)
-        is Expr.Range -> listOf(e.c2 to e.r2)
-        is Expr.Neg -> reach(e.e)
-        is Expr.Bin -> reach(e.a) + reach(e.b)
-        is Expr.Call -> e.args.flatMap { reach(it) }
+    private fun reach(e: FormulaExpr): List<Pair<Int, Int>> = when (e) {
+        is FormulaExpr.Lit -> emptyList()
+        is FormulaExpr.Ref -> listOf(e.col to e.row)
+        is FormulaExpr.Range -> listOf(e.c2 to e.r2)
+        is FormulaExpr.Neg -> reach(e.e)
+        is FormulaExpr.Bin -> reach(e.a) + reach(e.b)
+        is FormulaExpr.Call -> e.args.flatMap { reach(it) }
     }
 
     fun problem(formula: String): String? = try { parse(formula); null } catch (e: ParseError) { e.message }
@@ -250,17 +250,17 @@ private class Evaluator(private val sheet: Sheet) {
 
     private fun inSheet(col: Int, row: Int) = col in 0 until width && row in 1..height
 
-    private fun value(e: Expr): CellValue {
+    private fun value(e: FormulaExpr): CellValue {
         if (depth >= MAX_EVAL_DEPTH) return CellValue.Err("#DEPTH")
         depth++
         try {
             return when (e) {
-                is Expr.Lit -> e.v
-                is Expr.Ref -> if (inSheet(e.col, e.row)) cell(e.col, e.row) else CellValue.Err("#REF")
-                is Expr.Range -> CellValue.Err("#VALUE")
-                is Expr.Neg -> when (val v = num(value(e.e))) { is CellValue.Num -> CellValue.Num(-v.v); else -> v }
-                is Expr.Bin -> binary(e)
-                is Expr.Call -> call(e)
+                is FormulaExpr.Lit -> e.v
+                is FormulaExpr.Ref -> if (inSheet(e.col, e.row)) cell(e.col, e.row) else CellValue.Err("#REF")
+                is FormulaExpr.Range -> CellValue.Err("#VALUE")
+                is FormulaExpr.Neg -> when (val v = num(value(e.e))) { is CellValue.Num -> CellValue.Num(-v.v); else -> v }
+                is FormulaExpr.Bin -> binary(e)
+                is FormulaExpr.Call -> call(e)
             }
         } finally {
             depth--
@@ -283,7 +283,7 @@ private class Evaluator(private val sheet: Sheet) {
 
     private fun finite(x: Double): CellValue = if (x.isFinite()) CellValue.Num(x) else CellValue.Err("#NUM")
 
-    private fun binary(e: Expr.Bin): CellValue {
+    private fun binary(e: FormulaExpr.Bin): CellValue {
         val a = value(e.a)
         if (a is CellValue.Err) return a
         val b = value(e.b)
@@ -323,10 +323,10 @@ private class Evaluator(private val sheet: Sheet) {
     }
 
     /** Values a list function reads: cells of a ref or range as they are ([fromCells] true), other args computed. */
-    private fun args(args: List<Expr>): List<Pair<CellValue, Boolean>> = args.flatMap { a ->
+    private fun args(args: List<FormulaExpr>): List<Pair<CellValue, Boolean>> = args.flatMap { a ->
         when (a) {
-            is Expr.Ref -> listOf((if (inSheet(a.col, a.row)) cell(a.col, a.row) else CellValue.Err("#REF")) to true)
-            is Expr.Range -> {
+            is FormulaExpr.Ref -> listOf((if (inSheet(a.col, a.row)) cell(a.col, a.row) else CellValue.Err("#REF")) to true)
+            is FormulaExpr.Range -> {
                 if (!inSheet(a.c1, a.r1) || !inSheet(a.c2, a.r2)) listOf(CellValue.Err("#REF") to true)
                 else (a.r1..a.r2).flatMap { r -> (a.c1..a.c2).map { c -> cell(c, r) to true } }
             }
@@ -345,7 +345,7 @@ private class Evaluator(private val sheet: Sheet) {
         return out to null
     }
 
-    private fun call(e: Expr.Call): CellValue {
+    private fun call(e: FormulaExpr.Call): CellValue {
         when (e.name) {
             "IF" -> {
                 val c = value(e.args[0])

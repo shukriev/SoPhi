@@ -22,6 +22,13 @@ data class DiagramPatch(
 )
 
 @Serializable
+data class FlowPatch(val name: String? = null, val start: Start? = null, val steps: ItemOps<Step>? = null, val links: LinkOps? = null)
+
+/** Links have no id: they are matched by from and to. */
+@Serializable
+data class LinkOps(val add: List<Link> = emptyList(), val remove: List<Link> = emptyList())
+
+@Serializable
 data class DeckPatch(val theme: String? = null, val slides: ItemOps<Slide>? = null, val order: List<String>? = null)
 
 /** Item-level changes to a diagram or deck. The result is raw JSON: the caller still runs [Kinds.check]. */
@@ -34,6 +41,7 @@ object Patches {
             Kind.SHEET, Kind.CHART -> throw IllegalArgumentException("a ${kind.wire} takes a full \"${kind.wire}\" replacement")
             Kind.DIAGRAM -> json.encodeToString(Diagram.serializer(), diagram(Kinds.diagram(canonical), decode(DiagramPatch.serializer(), patch)))
             Kind.DECK -> json.encodeToString(Deck.serializer(), deck(Kinds.deck(canonical), decode(DeckPatch.serializer(), patch)))
+            Kind.FLOW -> json.encodeToString(Flow.serializer(), flow(Kinds.flow(canonical), decode(FlowPatch.serializer(), patch)))
         }
     }
 
@@ -69,6 +77,20 @@ object Patches {
             edges = edges.filter { (it.from to it.to) !in gone && (it.from to it.to) !in added } + ops.add
         }
         return d.copy(type = p.type ?: d.type, direction = p.direction ?: d.direction, nodes = nodes, edges = edges, groups = groups)
+    }
+
+    private fun flow(f: Flow, p: FlowPatch): Flow {
+        var steps = f.steps
+        var links = f.links
+        p.steps?.let { ops ->
+            steps = steps.filter { it.id !in ops.remove }.upsert(ops.upsert) { it.id }
+            links = links.filter { it.from !in ops.remove && it.to !in ops.remove }
+        }
+        p.links?.let { ops ->
+            val gone = (ops.remove + ops.add).map { it.from to it.to }.toSet()
+            links = links.filter { (it.from to it.to) !in gone } + ops.add
+        }
+        return f.copy(name = p.name ?: f.name, start = p.start ?: f.start, steps = steps, links = links)
     }
 
     private fun deck(k: Deck, p: DeckPatch): Deck {

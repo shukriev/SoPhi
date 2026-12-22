@@ -553,6 +553,10 @@ class SophiCli(
             goalController = goalController,
             planFirst = planFirstHost,
             scheduleAlerts = chatAlertNotifiers(settings.saved(), cli.runtime),
+            flowSave = { sessionId, name ->
+                val plans = runCatching { cli.runtime.plans() }.getOrElse { return@SlashHandler "Plan-first is off, so there are no approved plans to save." }
+                saveLastPlanAsFlow(plans, sessionId, dev.sophi.artifacts.ArtifactStore(), name)
+            },
         ) { mordantTerminal.println(it) }
         if (tokenViewKey.length != 1) {
             mordantTerminal.println(paint(Role.F,

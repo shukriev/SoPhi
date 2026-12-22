@@ -1,0 +1,11 @@
+{"name":"Watch a page and sum up the change","start":{"type":"watch","url":"https://example.com/"},
+ "steps":[
+  {"id":"read","type":"agent","label":"Read the page","goal":"Fetch https://example.com/ and say in three short lines what it says now.","retries":1},
+  {"id":"worth","type":"exclusive","label":"Worth telling me?"},
+  {"id":"tell","type":"user","label":"Tell me","question":"The page changed. See the run for SoPhi's summary.","choices":["Seen"]},
+  {"id":"done","type":"end","label":"Done"}],
+ "links":[
+  {"from":"read","to":"worth"},
+  {"from":"worth","to":"tell","ask":"Is this change worth telling the owner about (not just a date or a counter)?"},
+  {"from":"worth","to":"done","default":true},
+  {"from":"tell","to":"done"}]}

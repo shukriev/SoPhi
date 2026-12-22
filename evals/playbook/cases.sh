@@ -609,6 +609,31 @@ turns_art_k9() { echo "Create a six-slide pitch deck for a neighbourhood tool-le
 setup_art_k10() { :; }; check_art_k10() { check_artifact deck; }
 turns_art_k10() { echo "Make a six-slide deck on the basics of personal budgeting: income, fixed costs, savings, debt and a monthly routine."; }
 
+# --- artifacts (A5): "make a flow that ..." in one sentence. The check proves a flow artifact was saved with at most 2
+# invalid-source retries; the reviewer judges it against the prompt and runs it to DONE with fake tools
+# (FLOW_EVAL_DIR=<run>/home/.sophi/artifacts mvn -pl sophi-flows -am test -Dtest=FlowEvalDryRunTest). Pass mark: 8 of 10.
+CASES+=(art-f1 art-f2 art-f3 art-f4 art-f5 art-f6 art-f7 art-f8 art-f9 art-f10)
+setup_art_f1() { :; }; check_art_f1() { check_artifact flow; }
+turns_art_f1() { echo "Make a flow that every weekday at 8:00 checks my calendar for clashes and, if there are any, asks me what to move."; }
+setup_art_f2() { :; }; check_art_f2() { check_artifact flow; }
+turns_art_f2() { echo "Make a flow that watches https://example.com/prices and, when the page changes, sums up what changed and tells me if a price went up."; }
+setup_art_f3() { :; }; check_art_f3() { check_artifact flow; }
+turns_art_f3() { echo "Make a flow for a new hire: ask me their name, draft a welcome email, ask me to approve it, then write a checklist of first-week tasks."; }
+setup_art_f4() { :; }; check_art_f4() { check_artifact flow; }
+turns_art_f4() { echo "Make a flow that every Monday at 9:00 sums up last week's notes in ~/notes and, if anything is overdue, asks me what to do about it."; }
+setup_art_f5() { :; }; check_art_f5() { check_artifact flow; }
+turns_art_f5() { echo "Make a flow that asks me for a GitHub issue link, reads the issue, fixes it, runs the tests and goes back to fixing if they fail, then writes a pull request description."; }
+setup_art_f6() { :; }; check_art_f6() { check_artifact flow; }
+turns_art_f6() { echo "Make a flow that asks me which folder holds my invoices, reads them, lists vendor, date and amount, and saves the list as a spreadsheet."; }
+setup_art_f7() { :; }; check_art_f7() { check_artifact flow; }
+turns_art_f7() { echo "Make a flow that checks the weather and my calendar at the same time, then tells me in one message whether I need an umbrella for my meetings."; }
+setup_art_f8() { :; }; check_art_f8() { check_artifact flow; }
+turns_art_f8() { echo "Make a flow that drafts my weekly status report, waits 30 minutes so I can add notes, then asks me whether to send it."; }
+setup_art_f9() { :; }; check_art_f9() { check_artifact flow; }
+turns_art_f9() { echo "Make a flow that every evening at 18:00 copies ~/Documents/report.txt to ~/Backups/report.txt with the write_file tool, retries twice, and tells me if it still fails."; }
+setup_art_f10() { :; }; check_art_f10() { check_artifact flow; }
+turns_art_f10() { echo "Make a flow that reviews a pull request I name: reads the diff, checks it for security problems and, if it finds any, asks me whether to post a comment; otherwise it just reports that it looks fine."; }
+
 # --- artifacts (A2): SoPhi makes an artifact, `!edit` saves a scripted user edit through the page's POST /api/<id>
 # (as the viewer does), then "What did I change?". The edit writes ../expect.txt, one word or label per line, from the
 # version before it; the check wants each in SoPhi's last reply (any case). Pass mark: 5 of 6 (plan A2 Task 5).
