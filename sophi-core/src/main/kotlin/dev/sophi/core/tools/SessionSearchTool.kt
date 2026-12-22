@@ -34,7 +34,7 @@ fun formatReportHits(hits: List<ReportHit>, home: Path = Path.of(System.getPrope
     val r = h.report
     val date = Instant.ofEpochMilli(r.createdAtMs).atZone(ZoneId.systemDefault()).toLocalDate()
     val path = r.path.toAbsolutePath().normalize().let { if (it.startsWith(home)) "~/" + home.relativize(it) else it.toString() }
-    "$date  report ${r.id}  ${r.title}  (${r.sources.size} sources)${if (r.verified) "" else " unverified"}\n  ${h.snippet}  read it: read_file $path"
+    "$date  report ${r.id}  ${r.title}  (${r.sources.size} source${if (r.sources.size == 1) "" else "s"})${if (r.verified) "" else " unverified"}\n  ${h.snippet}  read it: read_file $path"
 }
 
 /** Full-text search over past sessions (not the one running), newest first. Results are redacted (see [searchSessions]). */

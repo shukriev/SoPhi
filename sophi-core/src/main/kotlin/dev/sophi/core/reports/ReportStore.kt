@@ -1,5 +1,7 @@
 package dev.sophi.core.reports
 
+import dev.sophi.core.audit.redactWindowed
+import dev.sophi.core.dryrun.PLAN_STEP_STUB_PREFIX
 import dev.sophi.core.session.EntryRole
 import dev.sophi.core.session.SessionEntry
 import dev.sophi.core.tools.isToolError
@@ -42,10 +44,15 @@ data class Report(
 
 fun defaultReportsDir(): Path = Path.of(System.getProperty("user.home"), ".sophi", "reports")
 
-/** The body cut at its first `## Sources` line, and everything after it (the store renders that section itself from the structured sources). */
+private val SOURCES_HEADING = Regex("""#{2,3}\s*(sources|references)\s*:?""", RegexOption.IGNORE_CASE)
+
+/**
+ * The body cut at its first sources heading (`##` or `###`, Sources or References, any case, optional colon), and
+ * everything after it: the store renders that section itself from the structured sources.
+ */
 fun withoutSourcesSection(body: String): String {
     val lines = body.lines()
-    val at = lines.indexOfFirst { it.trim() == "## Sources" }
+    val at = lines.indexOfFirst { SOURCES_HEADING.matches(it.trim()) }
     return (if (at < 0) body else lines.take(at).joinToString("\n")).trim()
 }
 
@@ -119,9 +126,12 @@ class ReportStore(val dir: Path, private val zone: ZoneId = ZoneId.systemDefault
         return runCatching { parse(id, file) }.getOrNull()
     }
 
+    /** The report files; none when [dir] is missing, is a file or can't be listed. */
+    private fun files(): List<Path> =
+        if (!Files.isDirectory(dir)) emptyList() else runCatching { dir.listDirectoryEntries("*.md") }.getOrDefault(emptyList())
+
     fun list(): List<Report> {
-        if (!dir.exists()) return emptyList()
-        return dir.listDirectoryEntries("*.md")
+        return files()
             .mapNotNull { f -> runCatching { parse(f.name.removeSuffix(".md"), f) }.getOrNull() }
             .sortedWith(compareByDescending<Report> { it.createdAtMs }.thenByDescending { it.id })
     }
@@ -131,8 +141,7 @@ class ReportStore(val dir: Path, private val zone: ZoneId = ZoneId.systemDefault
      * timestamps) are skipped unparsed, so asking for one run's reports stays cheap as the folder grows.
      */
     fun since(ms: Long): List<Report> {
-        if (!Files.isDirectory(dir)) return emptyList()
-        return dir.listDirectoryEntries("*.md")
+        return files()
             .filter { runCatching { Files.getLastModifiedTime(it).toMillis() >= ms - 2_000 }.getOrDefault(false) }
             .mapNotNull { f -> runCatching { parse(f.name.removeSuffix(".md"), f) }.getOrNull() }
             .filter { it.createdAtMs >= ms }
@@ -148,8 +157,9 @@ class ReportStore(val dir: Path, private val zone: ZoneId = ZoneId.systemDefault
         }.take(limit)
     }
 
+    // Redacted first (as session_search redacts), so a secret in a title never reaches a file name.
     private fun slug(title: String): String =
-        title.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-').take(60).trim('-').ifEmpty { "report" }
+        redactWindowed(title, 20_000).lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-').take(60).trim('-').ifEmpty { "report" }
 
     private fun render(s: ReportSource): String = when {
         s.ref.startsWith("memory:") -> "From memory: ${s.ref.removePrefix("memory:")}"
@@ -207,7 +217,12 @@ class ReportRun(val taskId: String) : AbstractCoroutineContextElement(ReportRun)
 @Serializable
 private class CallRecord(val id: String, val name: String, val argumentsJson: String)
 
-private val CITE = Regex("""\[(\d+(?:\s*,\s*\d+)*)]""")
+private val CITE = Regex("""\[(\d{1,3}(?:\s*,\s*\d{1,3})*)]""")
+// fenced blocks (an unclosed one runs to the end), then inline code: brackets in code are not citations
+private val CODE = Regex("""```[\s\S]*?(?:```|$(?![\s\S]))|`[^`\n]*`""")
+// the id column of a session_search hit line (`<date>  <id>  <title>`), not a report line
+private val SESSION_HIT_ID = Regex("""^\d{4}-\d{2}-\d{2}  (?!report )(\S+)  """, RegexOption.MULTILINE)
+private val WEB_TOOLS = setOf("fetch_url", "web_inspect")
 private val URL = Regex("""https?://[^\s"'<>)\]]+""")
 private val FENCE_OPEN = Regex("""^<tool_data source="[^"]*">\n""")
 private val PAGE_MARK = Regex("""^\[r\d+ page \d+/\d+]\n""")
@@ -216,13 +231,17 @@ private val lenient = Json { ignoreUnknownKeys = true }
 
 private fun normUrl(u: String) = u.trimEnd('.', ',', ';', ':').substringBefore('#').removeSuffix("/")
 
-/** A result that shows the model real content: not an error, a hold, a stop, or an HTTP 4xx/5xx page (fetch_url and web_inspect return those as plain text). */
-private fun goodResult(name: String, content: String): Boolean {
+/**
+ * The text of a result that shows the model real content, unwrapped from its fence and page mark; null for an error,
+ * a hold, a call recorded as a plan step (it never ran), a stop, or an HTTP 4xx/5xx page (fetch_url and web_inspect
+ * return those as plain text).
+ */
+private fun goodResult(name: String, content: String): String? {
     var t = PAGE_MARK.replaceFirst(content, "")
     if (FENCE_OPEN.containsMatchIn(t)) t = FENCE_OPEN.replaceFirst(t, "").removeSuffix("\n</tool_data>")
     t = PAGE_MARK.replaceFirst(t, "")
-    if (isToolError(t) || t.startsWith("[Held:") || t.startsWith("Stopped by")) return false
-    return !(name in setOf("fetch_url", "web_inspect") && HTTP_ERROR.containsMatchIn(t.lineSequence().first()))
+    if (isToolError(t) || t.startsWith("[Held:") || t.startsWith(PLAN_STEP_STUB_PREFIX) || t.startsWith("Stopped by")) return null
+    return t.takeUnless { name in WEB_TOOLS && HTTP_ERROR.containsMatchIn(t.lineSequence().first()) }
 }
 
 private fun arg(argsJson: String, key: String): String? =
@@ -234,13 +253,11 @@ private fun arg(argsJson: String, key: String): String? =
  * Problems come in this order: a source number used twice, `[n]` with no source, a source never cited (once per number), then one per source this session never read.
  */
 fun checkCitations(body: String, sources: List<ReportSource>, evidence: List<SessionEntry>): List<String> {
-    val tokens = CITE.findAll(withoutSourcesSection(body)).flatMap { m -> m.groupValues[1].split(',').map { it.trim() } }.toSet()
-    val cited = tokens.mapNotNull { it.toIntOrNull() }.toSet()
+    val cited = CITE.findAll(CODE.replace(withoutSourcesSection(body), " "))
+        .flatMap { m -> m.groupValues[1].split(',').map { it.trim().toInt() } }.toSet()
     val have = sources.map { it.n }.toSet()
     val problems = mutableListOf<String>()
     sources.groupBy { it.n }.filterValues { it.size > 1 }.keys.forEach { problems += "source number $it is used twice: give each source its own number" }
-    // a number too big for an Int cannot be a source number: it is a citation with no source, shown as written
-    tokens.filter { it.toIntOrNull() == null }.forEach { problems += "[$it] has no source" }
     cited.filter { it !in have }.sorted().forEach { problems += "[$it] has no source" }
     sources.filter { it.n !in cited }.distinctBy { it.n }.forEach { problems += "source ${it.n} is never cited in the body: cite it as [${it.n}], or remove it" }
 
@@ -248,16 +265,18 @@ fun checkCitations(body: String, sources: List<ReportSource>, evidence: List<Ses
     // good (name, argumentsJson, result text) triples: a call with no result yet, or a bad one, is not evidence
     val good = evidence.filter { it.role == EntryRole.ASSISTANT }.flatMap { e ->
         e.metadata["toolCalls"]?.let { runCatching { lenient.decodeFromString<List<CallRecord>>(it) }.getOrNull() }.orEmpty()
-    }.mapNotNull { c -> results[c.id]?.takeIf { goodResult(c.name, it.content) }?.let { Triple(c.name, c.argumentsJson, it.content) } }
+    }.mapNotNull { c -> results[c.id]?.let { goodResult(c.name, it.content) }?.let { Triple(c.name, c.argumentsJson, it) } }
 
-    val urls = good.flatMap { (name, args, text) ->
-        URL.findAll(text).map { it.value }.toList() + listOfNotNull(arg(args, "url").takeIf { name == "fetch_url" || name == "web_inspect" })
+    // Only a fetch_url or web_inspect call fetched a URL: its argument, and the status line's final URL (after a redirect).
+    // A URL in a search hit list, in bash output or linked from inside a page was never fetched.
+    val urls = good.filter { it.first in WEB_TOOLS }.flatMap { (_, args, text) ->
+        URL.findAll(text.lineSequence().first()).map { it.value }.toList() + listOfNotNull(arg(args, "url"))
     }.map(::normUrl).toSet()
     val home = Path.of(System.getProperty("user.home"))
     fun abs(raw: String) = resolveUserPath(Path.of(""), home, raw)
     val reads = good.filter { it.first == "read_file" }.mapNotNull { arg(it.second, "path") }.map(::abs)
     val listings = good.filter { it.first == "grep" || it.first == "glob" }.map { it.third }
-    val sessions = good.filter { it.first == "session_search" }.joinToString("\n") { it.third }
+    val sessions = good.filter { it.first == "session_search" }.flatMap { r -> SESSION_HIT_ID.findAll(r.third).map { it.groupValues[1] } }.toSet()
 
     fun token(t: String, before: String, after: String) = Regex("(?<!$before)${Regex.escape(t)}(?!$after)")
     for (s in sources) {
@@ -267,13 +286,14 @@ fun checkCitations(body: String, sources: List<ReportSource>, evidence: List<Ses
                 problems += "source ${s.n} has no ref: give a URL, a file path, session:<id> or memory:<text>"
             ref.startsWith("memory:") -> Unit
             ref.startsWith("session:") -> ref.removePrefix("session:").trim().let { id ->
-                if (!token(id, "[\\p{L}\\p{N}_-]", "[\\p{L}\\p{N}_-]").containsMatchIn(sessions)) problems += "session $id was not found by session_search in this session: search for it, or remove it"
+                if (id !in sessions) problems += "session $id was not found by session_search in this session: search for it, or remove it"
             }
             ref.startsWith("http://") || ref.startsWith("https://") ->
                 if (normUrl(ref) !in urls) problems += "$ref was never fetched in this session: fetch it with fetch_url, or remove it"
             else -> {
                 val p = abs(ref)
-                // ponytail: suffix match, a same-named file elsewhere also passes; compare against the read call's resolved absolute path if that matters
+                // ponytail: Path.endsWith compares whole names, so two absolute paths must be equal, while a relative ref passes
+                // when a read path ends with it (a same-named file in another folder too); resolve refs against the read root if that matters
                 if (reads.none { it.endsWith(p) || p.endsWith(it) } && listings.none { token(ref, "[^\\s/]", "[^:\\s]").containsMatchIn(it) }) {
                     problems += "$ref was never read in this session: read it with read_file, or remove it"
                 }

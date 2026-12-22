@@ -129,6 +129,12 @@ class SessionSearchTest : FunSpec({
         out shouldNotContain "No past sessions"
     }
 
+    test("a report with one source says (1 source)") {
+        val store = reportStore()
+        store.save("Single", "research", "quince jam [1]", listOf(dev.sophi.core.reports.ReportSource(1, "memory:x")), null, null)
+        runBlocking { SessionSearchTool(manager, null, store).execute("""{"query":"quince"}""") } shouldContain "(1 source)"
+    }
+
     test("no ReportStore: output is exactly today's") {
         saved("sess1", "Chat", 1_000, EntryRole.USER to "sqlite revisit later")
         runBlocking { SessionSearchTool(manager).execute("""{"query":"sqlite revisit"}""") } shouldBe

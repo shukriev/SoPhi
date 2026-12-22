@@ -39,9 +39,24 @@ class CheckCitationsTest : FunSpec({
         checkCitations("a [1]", listOf(ReportSource(1, "https://y.io")), ev) shouldBe
             listOf("https://y.io was never fetched in this session: fetch it with fetch_url, or remove it")
     }
-    test("a URL inside any non-error tool result counts (a web_search hit list)") {
-        val ev = listOf(call("c1", "web_search", """{"query":"q"}"""), result("c1", "web_search", "1. Ktor 3.2 https://ktor.io/changelog/"))
-        checkCitations("a [1]", listOf(ReportSource(1, "https://ktor.io/changelog")), ev) shouldBe emptyList()
+    test("a URL seen only in a web_search hit list, bash output or a link inside a fetched page is not fetched") {
+        val never = listOf("https://ktor.io/changelog was never fetched in this session: fetch it with fetch_url, or remove it")
+        val ref = listOf(ReportSource(1, "https://ktor.io/changelog"))
+        checkCitations("a [1]", ref, listOf(call("c1", "web_search", """{"query":"q"}"""), result("c1", "web_search", "1. Ktor 3.2 https://ktor.io/changelog/"))) shouldBe never
+        checkCitations("a [1]", ref, listOf(call("c1", "bash", """{"command":"curl x"}"""), result("c1", "bash", "see https://ktor.io/changelog"))) shouldBe never
+        checkCitations("a [1]", ref, listOf(call("c1", "fetch_url", """{"url":"https://ktor.io"}"""),
+            result("c1", "fetch_url", fenceAsData("fetch_url", "HTTP 200 https://ktor.io\n\nnews: https://ktor.io/changelog")))) shouldBe never
+    }
+    test("a fetch's final URL after a redirect counts, from its status line") {
+        val ev = listOf(call("c1", "fetch_url", """{"url":"https://x.io/old"}"""),
+            result("c1", "fetch_url", fenceAsData("fetch_url", "HTTP 200 https://x.io/new (redirected from https://x.io/old)\n\nok")))
+        checkCitations("a [1]", listOf(ReportSource(1, "https://x.io/new")), ev) shouldBe emptyList()
+        checkCitations("a [1]", listOf(ReportSource(1, "https://x.io/old")), ev) shouldBe emptyList()
+    }
+    test("a fetch held for a plan is not evidence: neither its stub text nor its url argument") {
+        val ev = listOf(call("c1", "fetch_url", """{"url":"https://x.io"}"""), result("c1", "fetch_url", dev.sophi.core.dryrun.planStepStub(1)))
+        checkCitations("a [1]", listOf(ReportSource(1, "https://x.io")), ev) shouldBe
+            listOf("https://x.io was never fetched in this session: fetch it with fetch_url, or remove it")
     }
     test("a fenced 200 fetch is evidence, and so is a result_read page marker around it") {
         val fenced = fenceAsData("fetch_url", "HTTP 200 https://x.io\n\nok")
@@ -84,8 +99,9 @@ class CheckCitationsTest : FunSpec({
     test("memory: passes with no evidence") {
         checkCitations("a [1]", listOf(ReportSource(1, "memory:no Redis in dev")), emptyList()) shouldBe emptyList()
     }
-    test("citations after a model-written ## Sources heading are ignored") {
-        checkCitations("a [1]\n\n## Sources\n[2] x", listOf(ReportSource(1, "memory:x")), emptyList()) shouldBe emptyList()
+    test("citations after a model-written sources heading are ignored, in the heading variants small models write") {
+        for (h in listOf("## Sources", "## Sources:", "### Sources", "## References", "## sources", "### references:"))
+            checkCitations("a [1]\n\n$h\n[2] x", listOf(ReportSource(1, "memory:x")), emptyList()) shouldBe emptyList()
     }
     test("an uncited source that was never fetched gets both problems") {
         checkCitations("a [1]", listOf(ReportSource(1, "memory:x"), ReportSource(2, "https://z.io")), emptyList()) shouldBe listOf(
@@ -93,11 +109,20 @@ class CheckCitationsTest : FunSpec({
             "https://z.io was never fetched in this session: fetch it with fetch_url, or remove it",
         )
     }
-    test("a citation number too big for an Int has no source, shown as written") {
-        checkCitations("a [99999999999] [1]", listOf(ReportSource(1, "memory:x")), emptyList()) shouldBe listOf("[99999999999] has no source")
+    test("a citation is [n] with 1-3 digits outside code: [2024], inline code and fenced code are not citations") {
+        val body = "In 2024 [2024] the fix [1] changed `args[0]`.\n\n```kotlin\nval x = list[7]\n```\nDone [1, 2]."
+        checkCitations(body, two, emptyList()) shouldBe emptyList()
+        checkCitations("a [1] [0]", listOf(ReportSource(1, "memory:x")), emptyList()) shouldBe listOf("[0] has no source")
     }
-    test("a URL followed by sentence punctuation in a result still matches") {
-        val ev = listOf(call("c1", "web_search", """{"query":"q"}"""), result("c1", "web_search", "see https://x.io/a."))
+    test("a session:<id> ref matches only the id column of a hit line, not a word in a snippet") {
+        val out = "2026-12-02  a71b02c4  Earlier decision  (1 match)\n  we picked SQLite over Redis"
+        val ev = listOf(call("c1", "session_search", """{"query":"sqlite"}"""), result("c1", "session_search", out))
+        checkCitations("a [1]", listOf(ReportSource(1, "session:a71b02c4")), ev) shouldBe emptyList()
+        for (word in listOf("SQLite", "Earlier", "match")) checkCitations("a [1]", listOf(ReportSource(1, "session:$word")), ev) shouldBe
+            listOf("session $word was not found by session_search in this session: search for it, or remove it")
+    }
+    test("a URL followed by sentence punctuation in a fetch's status line still matches") {
+        val ev = listOf(call("c1", "fetch_url", """{"url":"https://x.io/b"}"""), result("c1", "fetch_url", "HTTP 200 https://x.io/a.\n\nok"))
         checkCitations("a [1]", listOf(ReportSource(1, "https://x.io/a")), ev) shouldBe emptyList()
     }
     test("a blank ref, or an empty session: or memory:, is a problem") {

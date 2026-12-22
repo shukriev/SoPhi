@@ -95,6 +95,23 @@ class ReportStoreTest : FunSpec({
         withoutSourcesSection("A [1].\n\n## Sources\n1. x") shouldBe "A [1]."
         withoutSourcesSection("A\n## Sources\n1. x\nB\n## Sources\n2. y") shouldBe "A"
     }
+    test("withoutSourcesSection cuts at ##/### Sources or References, any case, optional colon; not at other headings") {
+        for (h in listOf("## Sources:", "### Sources", "## References", "## sources", "### REFERENCES:"))
+            withoutSourcesSection("A [1].\n\n$h\n1. x") shouldBe "A [1]."
+        for (h in listOf("# Sources", "#### Sources", "## Sources of truth", "**Sources**"))
+            withoutSourcesSection("A\n$h\nB") shouldBe "A\n$h\nB"
+    }
+    test("a secret in the title never reaches the file name") {
+        val r = store().save("Key sk-abcdefghijklmnopqrstuvwxyz0123 rotated", "research", "b", emptyList(), null, null, nowMs = now)
+        r.id.contains("abcdefghijklmnop") shouldBe false
+        r.id shouldContain "rotated"
+    }
+    test("list and search on a reports path that is a file are empty, not thrown") {
+        val file = tempdir().toPath().resolve("afile")
+        Files.writeString(file, "x")
+        ReportStore(file, zone).list() shouldBe emptyList()
+        ReportStore(file, zone).search("x", 5) shouldBe emptyList()
+    }
     test("two titles with the slug 'report' collide to report-2") {
         val s = store()
         val ids = listOf("Один", "Два").map { s.save(it, "research", "b", emptyList(), null, null, nowMs = now).id }
