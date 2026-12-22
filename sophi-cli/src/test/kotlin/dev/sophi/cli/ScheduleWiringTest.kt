@@ -210,6 +210,17 @@ class ScheduleWiringTest : FunSpec({
         warnings.single() shouldContain "too broad"
     }
 
+    test("a scheduler whose reports-dir is / warns that read_file won't read it") {
+        val warnings = mutableListOf<String>()
+        buildScheduleEngine(
+            resolved = ResolvedProvider("claude", null, "m", 100_000, null, emptyList()), apiKeyOption = "test-key",
+            scheduleDir = createTempDirectory("schedule-test"), sessionsDir = createTempDirectory("sessions-test"),
+            agentsDir = createTempDirectory("agents-test"), braveApiKeyOption = null,
+            onWarning = { warnings += it }, reportsDir = java.nio.file.Path.of("/"), workspaceRoot = createTempDirectory("ws-test"),
+        )
+        warnings.single() shouldContain "read_file"
+    }
+
     test("my_day in a scheduled run reads the configured schedule dir, not ~/.sophi/schedule") {
         val scheduleDir = createTempDirectory("schedule-myday")
         TaskStore(scheduleDir.resolve("tasks.json")).add(

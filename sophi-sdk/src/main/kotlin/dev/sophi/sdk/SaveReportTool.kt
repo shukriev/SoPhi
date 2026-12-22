@@ -55,7 +55,8 @@ internal class SaveReportTool(
 
         val run = ctx[ReportRun]
         val r = store.save(
-            title, if (run != null) "schedule" else "research", body, sources, ctx[SessionIdContext]?.sessionId, model(),
+            title, if (run != null) "schedule" else "research", body, sources, // SessionIdContext first: a subagent's save in a scheduled run keeps the engine's session
+            ctx[SessionIdContext]?.sessionId ?: ctx[TurnEvidence]?.sessionId, model(),
             // no sources: only the model's own claims, so never shown as verified
             taskId = run?.taskId, verified = sources.isNotEmpty() && sources.none { it.ref.startsWith("memory:") },
         )

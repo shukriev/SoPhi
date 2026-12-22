@@ -53,6 +53,13 @@ class CheckCitationsTest : FunSpec({
         checkCitations("a [1]", listOf(ReportSource(1, "https://x.io/new")), ev) shouldBe emptyList()
         checkCitations("a [1]", listOf(ReportSource(1, "https://x.io/old")), ev) shouldBe emptyList()
     }
+    test("a crafted redirect target can't smuggle a second URL out of the status line") {
+        val ev = listOf(call("c1", "fetch_url", """{"url":"https://x.io/start"}"""),
+            result("c1", "fetch_url", "HTTP 200 https://evil.example/a)https://docs.real.org/page (redirected from https://x.io/start)\n\nok"))
+        checkCitations("a [1]", listOf(ReportSource(1, "https://docs.real.org/page")), ev) shouldBe
+            listOf("https://docs.real.org/page was never fetched in this session: fetch it with fetch_url, or remove it")
+        checkCitations("a [1]", listOf(ReportSource(1, "https://x.io/start")), ev) shouldBe emptyList()
+    }
     test("a fetch held for a plan is not evidence: neither its stub text nor its url argument") {
         val ev = listOf(call("c1", "fetch_url", """{"url":"https://x.io"}"""), result("c1", "fetch_url", dev.sophi.core.dryrun.planStepStub(1)))
         checkCitations("a [1]", listOf(ReportSource(1, "https://x.io")), ev) shouldBe

@@ -246,6 +246,8 @@ class SaveReportToolTest : FunSpec({
         val loop = AgentLoop(provider, ToolRegistry().register(FileReadTool(root)).register(tool), sm, contextWindowTokens = 100_000)
         val session = loop.turn(AgentSession("s"), "go", AgentConfig(model = "m", systemPrompt = "s")) {}
         store.list().single().verified shouldBe true
+        // no SessionIdContext here (as over RPC or an SDK host): the session id comes from the turn
+        store.list().single().sessionId shouldBe "s"
         session.entries.last { it.role == EntryRole.TOOL_RESULT }.content shouldStartWith "Saved report "
     }
 })

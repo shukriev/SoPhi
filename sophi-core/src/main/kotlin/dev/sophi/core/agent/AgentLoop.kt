@@ -309,7 +309,7 @@ class AgentLoop(
     ): AgentSession {
         val turn = TurnProgress(images)
         return try {
-            withContext(turnScope() + TurnEvidence { session.entries + turn.pendingRounds.toList().mapIndexed(::pendingEntry) }) {
+            withContext(turnScope() + TurnEvidence(session.id) { session.entries + turn.pendingRounds.toList().mapIndexed(::pendingEntry) }) {
                 runTurn(session, userInput, config, onEvent, turn, turnPreamble, inbox)
             }
         } catch (e: CancellationException) {

@@ -44,8 +44,8 @@ class FileReadTool(
         val args = json.decodeFromString<FileReadArgs>(argumentsJson)
         val resolved = resolveUserPath(root, home, args.path).toAbsolutePath().normalize()
 
-        val inRoot = resolved.startsWith(root.toAbsolutePath().normalize())
-        require(inRoot || readRoots.any { resolved.startsWith(it) }) { "Path escapes working directory: ${args.path}" }
+        val inReadRoot = readRoots.any { resolved.startsWith(it) }
+        require(inReadRoot || resolved.startsWith(root.toAbsolutePath().normalize())) { "Path escapes working directory: ${args.path}" }
 
         if (!resolved.isRegularFile()) {
             throw FileNotFoundException("File not found: ${args.path}")
@@ -55,7 +55,8 @@ class FileReadTool(
             "File too large (max $MAX_FILE_BYTES bytes): ${args.path}"
         }
 
-        // a report was written by a model from pages it fetched: outside text, fenced like a fetched page
-        return if (inRoot) resolved.readText() else fenceAsData("read_file", resolved.readText())
+        // a report was written by a model from pages it fetched: outside text, fenced like a fetched page, also when the
+        // workspace holds the read root (sophi started in ~)
+        return if (inReadRoot) fenceAsData("read_file", resolved.readText()) else resolved.readText()
     }
 }

@@ -204,8 +204,11 @@ class ReportStore(val dir: Path, private val zone: ZoneId = ZoneId.systemDefault
     }
 }
 
-/** The tool results and calls of the current turn so far, for `save_report`'s citation check (installed per turn by AgentLoop). */
-class TurnEvidence(val entries: () -> List<SessionEntry>) : AbstractCoroutineContextElement(TurnEvidence) {
+/**
+ * The tool results and calls of the current turn so far, for `save_report`'s citation check, and the turn's
+ * [sessionId] (installed per turn by AgentLoop, so a report saved over RPC or from an SDK host still names its session).
+ */
+class TurnEvidence(val sessionId: String? = null, val entries: () -> List<SessionEntry>) : AbstractCoroutineContextElement(TurnEvidence) {
     companion object Key : CoroutineContext.Key<TurnEvidence>
 }
 
@@ -223,7 +226,8 @@ private val CODE = Regex("""```[\s\S]*?(?:```|$(?![\s\S]))|`[^`\n]*`""")
 // the id column of a session_search hit line (`<date>  <id>  <title>`), not a report line
 private val SESSION_HIT_ID = Regex("""^\d{4}-\d{2}-\d{2}  (?!report )(\S+)  """, RegexOption.MULTILINE)
 private val WEB_TOOLS = setOf("fetch_url", "web_inspect")
-private val URL = Regex("""https?://[^\s"'<>)\]]+""")
+// the tool-written first line of fetch_url and web_inspect, parsed whole so a crafted redirect target can't carry a second URL
+private val STATUS_LINE = Regex("""^HTTP \d{3} (\S+?)(?: \(redirected from (\S+)\))?$""")
 private val FENCE_OPEN = Regex("""^<tool_data source="[^"]*">\n""")
 private val PAGE_MARK = Regex("""^\[r\d+ page \d+/\d+]\n""")
 private val HTTP_ERROR = Regex("""^HTTP [45]\d\d """)
@@ -270,7 +274,7 @@ fun checkCitations(body: String, sources: List<ReportSource>, evidence: List<Ses
     // Only a fetch_url or web_inspect call fetched a URL: its argument, and the status line's final URL (after a redirect).
     // A URL in a search hit list, in bash output or linked from inside a page was never fetched.
     val urls = good.filter { it.first in WEB_TOOLS }.flatMap { (_, args, text) ->
-        URL.findAll(text.lineSequence().first()).map { it.value }.toList() + listOfNotNull(arg(args, "url"))
+        STATUS_LINE.find(text.lineSequence().first())?.groupValues?.drop(1).orEmpty().filter { it.isNotEmpty() } + listOfNotNull(arg(args, "url"))
     }.map(::normUrl).toSet()
     val home = Path.of(System.getProperty("user.home"))
     fun abs(raw: String) = resolveUserPath(Path.of(""), home, raw)

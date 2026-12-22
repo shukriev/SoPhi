@@ -97,7 +97,7 @@ internal fun buildScheduleEngine(
         agentsDir(agentsDir)
         auditLog()
         permissionRules(workspaceRoot)
-        reports(reportsDir, { from, to -> calendarDayEvents(calendar(), from, to) }, scheduleDir = scheduleDir)
+        reports(reportsDir.also { d -> reportsDirWarning(d)?.let(onWarning) }, { from, to -> calendarDayEvents(calendar(), from, to) }, scheduleDir = scheduleDir)
         tool(dev.sophi.schedule.tools.ProposeImprovementTool())
         plugin(dev.sophi.schedule.tools.ProposalPlugin(proposalStore))
         if (mcpConfigPath != null && mcpConfigPath.toFile().exists()) {
