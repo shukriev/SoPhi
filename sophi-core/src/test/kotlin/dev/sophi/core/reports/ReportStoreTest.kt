@@ -106,6 +106,10 @@ class ReportStoreTest : FunSpec({
         r.id.contains("abcdefghijklmnop") shouldBe false
         r.id shouldContain "rotated"
     }
+    test("a token-shaped word no redaction pattern knows stays out of the file name; ordinary words and versions stay") {
+        val r = store().save("Rotate zq81mxk2p4v9tr7w for ktor 3.1.2 in 2026", "research", "b", emptyList(), null, null, nowMs = now)
+        r.id shouldEndWith "-rotate-for-ktor-3-1-2-in-2026"
+    }
     test("list and search on a reports path that is a file are empty, not thrown") {
         val file = tempdir().toPath().resolve("afile")
         Files.writeString(file, "x")

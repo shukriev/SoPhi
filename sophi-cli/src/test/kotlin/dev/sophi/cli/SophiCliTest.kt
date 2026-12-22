@@ -26,7 +26,7 @@ class SophiCliTest : FunSpec({
     }
 
     test("invokeWithoutSubcommand is enabled so the no-subcommand chat path can still run") {
-        SophiCli().invokeWithoutSubcommand shouldBe true
+        SophiCli(kotlin.io.path.createTempDirectory("settings").resolve("settings.json")).invokeWithoutSubcommand shouldBe true
     }
 
     test("providerLabel names local or cloud, the model and the server") {

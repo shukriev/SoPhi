@@ -143,6 +143,9 @@ internal class MyDayTool(
     override val parametersJson = """{"type":"object","properties":{}}"""
     override fun riskLevel(argumentsJson: String) = RiskLevel.SAFE
 
+    // Calendar titles and locations come from a connector: outside text, fenced and read-checked like a fetched page.
+    override val outsideText = true
+
     override suspend fun execute(argumentsJson: String): String {
         val now = System.currentTimeMillis()
         // A calendar that can't be read leaves the day without events, and says so.
