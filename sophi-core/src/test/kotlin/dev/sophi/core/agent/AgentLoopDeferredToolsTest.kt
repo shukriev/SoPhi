@@ -87,6 +87,20 @@ class AgentLoopDeferredToolsTest : FunSpec({
         captured[3].tools.any { it.name == "srv__weather_forecast" } shouldBe false
     }
 
+    test("a deferred tool whose loadsOn matches the user's message is sent on the first round, for that turn only") {
+        val registry = registryWithServer()
+        registry.register(object : Tool by fakeTool("flow_create", "Makes a flow", isDeferred = true) {
+            override val loadsOn = Regex("""\bflows?\b""", RegexOption.IGNORE_CASE)
+        })
+        val captured = mutableListOf<CompletionRequest>()
+        val (provider, sm) = script(captured, listOf(LLMResponse.Text("ok", TokenUsage(1, 1))))
+        val loop = AgentLoop(provider, registry, sm, contextWindowTokens = 100_000)
+        val session = loop.turn(AgentSession(id = "s"), "Make a flow that backs up my notes", config)
+        captured[0].tools.any { it.name == "flow_create" } shouldBe true
+        loop.turn(session, "thanks", config)
+        captured[1].tools.any { it.name == "flow_create" } shouldBe false
+    }
+
     test("a deferred tool called by name without a search still runs") {
         val captured = mutableListOf<CompletionRequest>()
         val (provider, sm) = script(

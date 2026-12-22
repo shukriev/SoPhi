@@ -240,4 +240,16 @@ class ToolRegistryTest : FunSpec({
         }
         writer.join()
     }
+
+    test("a deferred tool with loadsOn is loaded by a user message that matches it, and only then") {
+        val flow = object : Tool by echoTool("flow_create") {
+            override val deferred = true
+            override val loadsOn = Regex("""\bflows?\b""", RegexOption.IGNORE_CASE)
+        }
+        val registry = ToolRegistry().register(flow).register(echoTool("plain"))
+        registry.loadedBy("Make a Flow that checks my calendar") shouldContainExactly setOf("flow_create")
+        registry.loadedBy("go with the overflow") .shouldBeEmpty()
+        registry.loadedBy(null).shouldBeEmpty()
+    }
 })
+

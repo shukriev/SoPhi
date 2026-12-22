@@ -309,7 +309,7 @@ class AgentLoop(
     ): AgentSession {
         val turn = TurnProgress(images)
         return try {
-            withContext(turnScope() + TurnEvidence(session.id) { session.entries + turn.pendingRounds.toList().mapIndexed(::pendingEntry) }) {
+            withContext(turnScope(userInput) + TurnEvidence(session.id) { session.entries + turn.pendingRounds.toList().mapIndexed(::pendingEntry) }) {
                 runTurn(session, userInput, config, onEvent, turn, turnPreamble, inbox)
             }
         } catch (e: CancellationException) {
@@ -365,7 +365,7 @@ class AgentLoop(
         SessionEntry(id = "pending-$index", role = e.role, content = e.content, timestamp = e.timestamp, metadata = e.metadata)
 
     /** The audit sink, rules, hooks and guardian a turn's tool calls answer to; fresh tool_search activations. */
-    private suspend fun turnScope(): CoroutineContext {
+    private suspend fun turnScope(userInput: String? = null): CoroutineContext {
         // Fresh per turn (and per nested AgentLoop): tool_search activations die with the turn.
         // A nested loop built without a sink audits to the outer loop's, and obeys its rules.
         val sink = audit ?: currentCoroutineContext()[AuditScope]?.sink
@@ -374,7 +374,7 @@ class AgentLoop(
         val rules = if (permissions == null || outer == null || outer === permissions) permissions ?: outer else outer.tightened(permissions.active)
         val turnHooks = hooks ?: currentCoroutineContext()[HookScope]?.hooks
         val turnGuardian = guardian ?: currentCoroutineContext()[GuardianScope]?.guardian
-        var scope: CoroutineContext = ActivatedTools()
+        var scope: CoroutineContext = ActivatedTools().also { it.names += registry.loadedBy(userInput) }
         if (sink != null) scope += AuditScope(sink)
         if (rules != null) scope += PermissionScope(rules)
         if (turnHooks != null) scope += HookScope(turnHooks)
