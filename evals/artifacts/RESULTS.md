@@ -290,3 +290,33 @@ for i in 1 2 3 4 5 6 7 8 9 10; do evals/playbook/run.sh art-f$i; done
 # Runs each saved flow with fake tools (user steps get their first choice, waits are skipped) and prints one line per flow:
 FLOW_EVAL_DIR=~/Library/Caches/sophi-playbook mvn -q -pl sophi-flows -am test -Dtest=FlowEvalDryRunTest -Dsurefire.failIfNoSpecifiedTests=false
 ```
+
+## Run 2 (flows on demand, filled tool args, teaching errors)
+
+**Result: miss (0/10).** Commits c9e83979, 0ebd2f19, ced4e464 (flows moved to the deferred `flow_create` tool;
+`artifact_create` no longer mentions flows, to keep the tool prefix at 23,475 chars). Run label 2. Date: 2026-12-22.
+The model never called `tool_search` for flows: it made scheduled tasks (f1, f2, f4, f8, f9), ran bash (f4, f6, f7),
+wrote a todo (f3) or a diagram (f5, f10). No flow was saved. Cause: discoverability, not the flow kind.
+
+## Run 3 (flow_create loads itself when the request names a flow)
+
+**Result: miss (3/10 accepted).** The scripted check passes 8/10 and all 9 saved flows run to DONE with fake tools,
+but the reviewer accepts 3. Commit fc79287d (`Tool.loadsOn`: a user message naming a flow, automation or workflow
+loads `flow_create` for that turn). Run label 3. Date: 2026-12-22.
+
+| case | valid | retries | runs to DONE | accepted | note |
+|---|---|---|---|---|---|
+| art-f1 | yes | 0 | yes | no | Weekday 8:00 timer right, but the calendar read has fixed 2024 dates and it asks always, not only when there are clashes. |
+| art-f2 | yes | 0 | yes | yes | Watch start on the URL; fetch-and-compare, then sum up and say whether a price went up. |
+| art-f3 | yes | 1 | yes | yes | Ask name, draft, ask approval, checklist, end. |
+| art-f4 | yes | 1 | yes | no | Monday 9:00 timer right; the branch reads `${has_overdue.result}`, the exclusive step's own (empty) result, so it never asks. |
+| art-f5 | no | 2+ | - | no | Wrote `${step.check_tests.answer}` (copied "step" from the help), then a flow with two first steps; nothing saved. |
+| art-f6 | yes | 1 | yes | no | Tool args `${folder_path}` and `${structured_data}` name no step, so nothing is filled in. |
+| art-f7 | no | 3 | - | no | Linked from a "start" step that doesn't exist, then two first steps; never made the parallel step. |
+| art-f8 | yes | 1 | yes | yes | Draft, wait 30 min, ask yes/no, end (saved twice). |
+| art-f9 | yes | 2 | yes | no | 18:00 timer, read then write with `${read_source.result}` (filled now), but no retries and the failure branch reads the gateway itself. |
+| art-f10 | yes | 0 | yes | no | Branch reads `${security_check.result}` (the gateway itself), so it always asks; no "looks fine" path. |
+
+Causes, and what went in after (commit after this section): the gateway reading itself (f4, f9, f10), the literal
+`step.` (f5), two first steps / "start" as a step (f5, f7), unfilled lower-case names in tool args (f6) all now get a
+pointed error. f1's fixed dates are model-capacity.
