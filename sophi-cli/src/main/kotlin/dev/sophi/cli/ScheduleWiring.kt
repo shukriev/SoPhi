@@ -69,24 +69,24 @@ internal fun buildScheduleEngine(
     alertFallback: Notifier = CrossPlatformNotifier(),
     /** Where scheduled runs' reports go and `my_day` reads them from (the `reports-dir` setting). */
     reportsDir: Path = savedReportsDir(),
-    /** `my_day`'s calendar; read when asked, and a calendar that can't be read leaves the day without events. */
+    /** `my_day`'s calendar; read when asked, and `my_day` shows the day without events when it can't be read. */
     calendar: () -> CalendarProvider = ::buildCalendarProvider,
-    /** Tests only: stands in for the model server. */
-    providerOverride: LLMProvider? = null,
+    /** The model provider; null = built from [resolved] (or the unavailable placeholder). */
+    provider: LLMProvider? = null,
 ): ScheduleRuntime {
-    val provider = providerOverride ?: unavailable?.let(::UnavailableProvider) ?: buildProvider(resolved, apiKeyOption, llmTimeoutSeconds, llmMaxRetries)
+    val llm = provider ?: unavailable?.let(::UnavailableProvider) ?: buildProvider(resolved, apiKeyOption, llmTimeoutSeconds, llmMaxRetries)
     val model = resolved.model
     val contextWindowTokens = resolved.contextWindowTokens
     val registry = dev.sophi.core.tools.ToolRegistry()
     registry.register(
         TournamentTool(
-            provider = provider, model = model, contextWindowTokens = contextWindowTokens,
+            provider = llm, model = model, contextWindowTokens = contextWindowTokens,
             sessionsDir = sessionsDir, versioningHome = versioningHome, evalsDir = evalsDir
         )
     )
     val proposalStore = dev.sophi.schedule.store.ProposalStore(scheduleDir.resolve("proposals.jsonl"))
     val runtime = Sophi.runtime {
-        this.provider = provider
+        this.provider = llm
         this.model = model
         this.sessionsDir = sessionsDir
         contextWindowTokens(contextWindowTokens)
@@ -97,7 +97,7 @@ internal fun buildScheduleEngine(
         agentsDir(agentsDir)
         auditLog()
         permissionRules(workspaceRoot)
-        reports(reportsDir, { from, to -> runCatching { calendarDayEvents(calendar(), from, to) }.getOrDefault(emptyList()) }, scheduleDir = scheduleDir)
+        reports(reportsDir, { from, to -> calendarDayEvents(calendar(), from, to) }, scheduleDir = scheduleDir)
         tool(dev.sophi.schedule.tools.ProposeImprovementTool())
         plugin(dev.sophi.schedule.tools.ProposalPlugin(proposalStore))
         if (mcpConfigPath != null && mcpConfigPath.toFile().exists()) {

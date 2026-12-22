@@ -92,6 +92,7 @@ class ScheduleWiringTest : FunSpec({
             scheduleDir = scheduleDir, sessionsDir = createTempDirectory("sessions-test"),
             agentsDir = createTempDirectory("agents-test"), braveApiKeyOption = null,
             workspaceRoot = createTempDirectory("work-test"), unavailable = "no server answered",
+            reportsDir = createTempDirectory("reports-test"),
         )
         val task = TaskStore(scheduleDir.resolve("tasks.json")).add(ScheduledTask(name = "t", trigger = Trigger.Manual, mode = TaskMode.Recurring, prompt = "p"))
         val outcome = kotlinx.coroutines.runBlocking { engine.runNow(task.id) }!!.outcome
@@ -161,7 +162,8 @@ class ScheduleWiringTest : FunSpec({
         val (engine, _) = buildScheduleEngine(
             resolved = ResolvedProvider("claude", null, "m", 100_000, null, emptyList()), apiKeyOption = "test-key",
             scheduleDir = scheduleDir, sessionsDir = createTempDirectory("sessions-test"),
-            agentsDir = agentsDir, braveApiKeyOption = null
+            agentsDir = agentsDir, braveApiKeyOption = null,
+            reportsDir = createTempDirectory("reports-test"),
         )
         val taskStore = TaskStore(scheduleDir.resolve("tasks.json"))
         val task = taskStore.add(ScheduledTask(
@@ -191,7 +193,8 @@ class ScheduleWiringTest : FunSpec({
         val runtime = buildScheduleEngine(
             resolved = ResolvedProvider("claude", null, "m", 100_000, null, emptyList()), apiKeyOption = "test-key",
             scheduleDir = createTempDirectory("schedule-test"), sessionsDir = createTempDirectory("sessions-test"),
-            agentsDir = createTempDirectory("agents-test"), braveApiKeyOption = null
+            agentsDir = createTempDirectory("agents-test"), braveApiKeyOption = null,
+            reportsDir = createTempDirectory("reports-test"),
         ).runtime
         (runtime.checkpointStore != null) shouldBe true
     }
@@ -202,7 +205,7 @@ class ScheduleWiringTest : FunSpec({
             resolved = ResolvedProvider("claude", null, "m", 100_000, null, emptyList()), apiKeyOption = "test-key",
             scheduleDir = createTempDirectory("schedule-test"), sessionsDir = createTempDirectory("sessions-test"),
             agentsDir = createTempDirectory("agents-test"), braveApiKeyOption = null,
-            onWarning = { warnings += it }, workspaceRoot = java.nio.file.Path.of(System.getProperty("user.home"))
+            onWarning = { warnings += it }, reportsDir = createTempDirectory("reports-test"), workspaceRoot = java.nio.file.Path.of(System.getProperty("user.home"))
         )
         warnings.single() shouldContain "too broad"
     }
@@ -228,7 +231,7 @@ class ScheduleWiringTest : FunSpec({
             scheduleDir = scheduleDir, sessionsDir = createTempDirectory("sessions-test"),
             agentsDir = createTempDirectory("agents-test"), braveApiKeyOption = null,
             workspaceRoot = createTempDirectory("work-test"),
-            reportsDir = createTempDirectory("reports-test"), calendar = { error("no calendar") }, providerOverride = llm,
+            reportsDir = createTempDirectory("reports-test"), calendar = { error("no calendar") }, provider = llm,
         )
         kotlinx.coroutines.runBlocking { engine.runNow(runner.id) }
         toolResult shouldContain "status-page"

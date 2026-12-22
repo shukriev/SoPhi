@@ -4,6 +4,7 @@ import com.github.ajalt.clikt.core.CliktCommand
 import dev.sophi.ai.api.LLMProvider
 import dev.sophi.calendar.provider.CalendarProvider
 import dev.sophi.calendar.tools.buildCalendarProvider
+import dev.sophi.core.dryrun.ChangePlanStore
 import dev.sophi.core.reports.ReportStore
 import dev.sophi.sdk.DayEvent
 import dev.sophi.sdk.dayWindowEnd
@@ -36,12 +37,14 @@ internal suspend fun runDay(
     model: () -> Pair<LLMProvider, String>,
     calendar: () -> CalendarProvider = ::buildCalendarProvider,
     commitments: () -> List<String> = { emptyList() },
+    plans: ChangePlanStore = ChangePlanStore(),
+    zone: ZoneId = ZoneId.systemDefault(),
 ): String {
     val dir = settings["schedule-dir"]?.let { Path.of(it) } ?: defaultScheduleDir()
-    val events = runCatching { calendarDayEvents(calendar(), nowMs, dayWindowEnd(nowMs)) }
+    val events = runCatching { calendarDayEvents(calendar(), nowMs, dayWindowEnd(nowMs, zone), zone) }
     val m = runCatching(model).getOrNull()
-    val text = myDay(dir, nowMs, events.getOrDefault(emptyList()), commitments(), m?.first, m?.second,
-        reports = ReportStore(reportsDirOf(settings["reports-dir"])))
+    val text = myDay(dir, nowMs, events.getOrDefault(emptyList()), commitments(), m?.first, m?.second, plans = plans,
+        reports = ReportStore(reportsDirOf(settings["reports-dir"])), zone = zone)
     return text + (events.exceptionOrNull()?.let { "\n\n(calendar unavailable: ${it.message})" } ?: "")
 }
 

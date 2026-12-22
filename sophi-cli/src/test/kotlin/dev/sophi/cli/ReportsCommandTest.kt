@@ -37,6 +37,18 @@ class ReportsCommandTest : FunSpec({
         out shouldBe listOf("<Heron census>", "<Zebra migration>")
     }
 
+    test("one source reads (1 source), others (n sources)") {
+        val s = ReportStore(tempdir().toPath())
+        val one = s.save("One", "research", "x [1].", listOf(ReportSource(1, "https://a.example", null)), null, "m")
+        reportLine(one) shouldContain "(1 source)"
+        reportLine(one) shouldNotContain "sources"
+        reportLine(s.save("Two", "research", "x", listOf(ReportSource(1, "https://a.example", null), ReportSource(2, "https://b.example", null)), null, "m")) shouldContain "(2 sources)"
+    }
+
+    test("show without an id prints usage") {
+        run(store(), "show") shouldBe listOf("Usage: sophi reports show <id>")
+    }
+
     test("show prints the file; an unknown id says so") {
         val s = store()
         val text = run(s, "show", "2026-12-16-zebra-migration").joinToString("\n")

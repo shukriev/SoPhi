@@ -20,6 +20,7 @@ import io.kotest.matchers.collections.shouldNotContain
 import io.kotest.matchers.string.shouldNotContain as shouldNotContainText
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldEndWith
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.flow.flowOf
@@ -80,6 +81,15 @@ class ReportsWiringTest : FunSpec({
         val out = runBlocking { rt.toolRegistry.get("my_day")!!.execute("{}") }
         out shouldContain "Calendar (1)"
         out shouldContain "Dentist"
+    }
+
+    test("my_day with a calendar that throws still lists the day and ends with the unavailable line") {
+        val sched = tempdir().toPath()
+        TaskStore(sched.resolve("tasks.json")).add(ScheduledTask(name = "status-page", trigger = Trigger.Interval(600), mode = TaskMode.Watch("https://a.example"), prompt = "watch"))
+        val rt = runtime({ reports(tempdir().toPath(), dayEvents = { _, _ -> error("denied") }, scheduleDir = sched) })
+        val out = runBlocking { rt.toolRegistry.get("my_day")!!.execute("{}") }
+        out shouldContain "status-page"
+        out shouldEndWith "\n\n(calendar unavailable: denied)"
     }
 
     test("scheduleEngine passes the store: a saveReport task leaves a report") {

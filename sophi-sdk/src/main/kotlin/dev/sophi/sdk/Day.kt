@@ -141,6 +141,9 @@ internal class MyDayTool(
 
     override suspend fun execute(argumentsJson: String): String {
         val now = System.currentTimeMillis()
-        return myDay(scheduleDir, now, events(now, dayWindowEnd(now)), commitments(), plans = plans, reports = reports)
+        // A calendar that can't be read leaves the day without events, and says so.
+        val found = try { Result.success(events(now, dayWindowEnd(now))) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { Result.failure(e) }
+        return myDay(scheduleDir, now, found.getOrDefault(emptyList()), commitments(), plans = plans, reports = reports) +
+            (found.exceptionOrNull()?.let { "\n\n(calendar unavailable: ${it.message})" } ?: "")
     }
 }

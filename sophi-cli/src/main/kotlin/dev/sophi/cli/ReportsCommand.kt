@@ -23,13 +23,13 @@ internal fun savedReportsDir(store: CliSettingsStore = CliSettingsStore {}): Pat
 
 /** `2026-12-17  <id>  <title>  (2 sources)`, plus `  unverified` when its citations didn't check out. */
 internal fun reportLine(r: Report): String =
-    "${Instant.ofEpochMilli(r.createdAtMs).atZone(ZoneId.systemDefault()).toLocalDate()}  ${r.id}  ${r.title}  (${r.sources.size} sources)" +
+    "${Instant.ofEpochMilli(r.createdAtMs).atZone(ZoneId.systemDefault()).toLocalDate()}  ${r.id}  ${r.title}  (${r.sources.size} source${if (r.sources.size == 1) "" else "s"})" +
         if (r.verified) "" else "  unverified"
 
 /** `[]` lists the newest 20, `["show", id]` prints that report's file, any other words search (top 20, every word must match). */
 internal fun reportsAction(store: ReportStore, words: List<String>, output: (String) -> Unit, line: (Report) -> String = ::reportLine) {
     if (words.firstOrNull() == "show") {
-        val id = words.getOrNull(1).orEmpty()
+        val id = words.getOrNull(1) ?: return output("Usage: sophi reports show <id>")
         output(store.get(id)?.let { java.nio.file.Files.readString(it.path).trimEnd() } ?: "No report $id")
         return
     }

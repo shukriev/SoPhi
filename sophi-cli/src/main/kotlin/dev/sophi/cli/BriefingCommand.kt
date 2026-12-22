@@ -4,6 +4,7 @@ import com.github.ajalt.clikt.core.CliktCommand
 import dev.sophi.ai.api.LLMProvider
 import dev.sophi.calendar.provider.CalendarProvider
 import dev.sophi.calendar.tools.buildCalendarProvider
+import dev.sophi.core.dryrun.ChangePlanStore
 import dev.sophi.sdk.briefing
 import dev.sophi.sdk.dayWindowEnd
 import dev.sophi.sdk.briefingWindowStart
@@ -18,11 +19,12 @@ import java.nio.file.Path
 internal suspend fun runBriefing(
     settings: Map<String, String>, nowMs: Long, model: () -> Pair<LLMProvider, String>,
     calendar: () -> CalendarProvider = ::buildCalendarProvider,
+    plans: ChangePlanStore = ChangePlanStore(),
 ): String {
     val dir = settings["schedule-dir"]?.let { Path.of(it) } ?: defaultScheduleDir()
     val m = runCatching(model).getOrNull()
     val events = runCatching { calendarDayEvents(calendar(), nowMs, dayWindowEnd(nowMs)) }.getOrDefault(emptyList())
-    return briefing(dir, briefingWindowStart(dir, nowMs), nowMs, m?.first, m?.second, events = events).also { markBriefed(dir, nowMs) }
+    return briefing(dir, briefingWindowStart(dir, nowMs), nowMs, m?.first, m?.second, plans = plans, events = events).also { markBriefed(dir, nowMs) }
 }
 
 /** The session's configured model, local first (as `sophi doctor` resolves it); one try, no retries. */

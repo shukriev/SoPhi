@@ -2,6 +2,7 @@ package dev.sophi.cli
 
 import dev.sophi.calendar.model.CalendarEvent
 import dev.sophi.calendar.provider.CalendarProvider
+import dev.sophi.core.dryrun.ChangePlanStore
 import dev.sophi.sdk.DayEvent
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
@@ -17,6 +18,8 @@ import java.time.ZoneId
 class DayCommandTest : FunSpec({
     val zone = ZoneId.of("Europe/Sofia")
     fun ms(date: String, hour: Int = 0) = LocalDate.parse(date).atTime(hour, 0).atZone(zone).toInstant().toEpochMilli()
+
+    fun plans() = ChangePlanStore(tempdir().toPath())
 
     fun calendarOf(vararg events: CalendarEvent): CalendarProvider = mockk<CalendarProvider>().also {
         every { it.list(null, any(), any()) } returns events.toList()
@@ -48,7 +51,7 @@ class DayCommandTest : FunSpec({
         val dir = tempdir().toPath()
         val text = runBlocking {
             runDay(mapOf("schedule-dir" to dir.toString(), "reports-dir" to tempdir().toPath().toString()), System.currentTimeMillis(),
-                { throw IllegalStateException("no model") }, calendar = { error("denied") })
+                { throw IllegalStateException("no model") }, calendar = { error("denied") }, plans = plans(), zone = zone)
         }
         text shouldContain "(calendar unavailable: denied)"
     }
@@ -59,7 +62,7 @@ class DayCommandTest : FunSpec({
         val cal = calendarOf(CalendarEvent(title = "Dentist", start = ms("2026-12-22", 14), end = ms("2026-12-22", 15)))
         val text = runBlocking {
             runDay(mapOf("schedule-dir" to dir.toString(), "reports-dir" to tempdir().toPath().toString()), now,
-                { error("no model") }, calendar = { cal })
+                { error("no model") }, calendar = { cal }, plans = plans(), zone = zone)
         }
         text shouldContain "Dentist"
         text shouldNotContain "calendar unavailable"
@@ -69,7 +72,7 @@ class DayCommandTest : FunSpec({
         val dir = tempdir().toPath()
         val text = runBlocking {
             runDay(mapOf("schedule-dir" to dir.toString(), "reports-dir" to tempdir().toPath().toString()), ms("2026-12-22", 8),
-                { error("no model") }, calendar = { calendarOf() }, commitments = { listOf("send the invoice") })
+                { error("no model") }, calendar = { calendarOf() }, commitments = { listOf("send the invoice") }, plans = plans(), zone = zone)
         }
         text shouldContain "send the invoice"
     }
@@ -78,7 +81,7 @@ class DayCommandTest : FunSpec({
         val dir = tempdir().toPath()
         runBlocking {
             runDay(mapOf("schedule-dir" to dir.toString(), "reports-dir" to tempdir().toPath().toString()), System.currentTimeMillis(),
-                { error("no model") }, calendar = { calendarOf() })
+                { error("no model") }, calendar = { calendarOf() }, plans = plans(), zone = zone)
         }
         dir.resolve("briefing-last").toFile().exists() shouldBe false
     }
