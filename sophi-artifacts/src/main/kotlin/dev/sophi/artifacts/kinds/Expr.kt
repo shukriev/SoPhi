@@ -139,7 +139,7 @@ object Expr {
             return when (t.kind) {
                 "var" -> {
                     val m = Regex("^\\$\\{([A-Za-z0-9_-]{1,40})\\.(result|answer)}$").matchEntire(t.text)
-                        ?: fail(t, "\"${t.text}\" must be \${step.result} or \${step.answer}")
+                        ?: fail(t, "\"${t.text}\" must be \${<step id>.result} or \${<step id>.answer}")
                     Var(m.groupValues[1], m.groupValues[2])
                 }
                 "str", "num" -> Lit(t.text)
@@ -183,7 +183,7 @@ object Expr {
                     }
                     c in 'a'..'z' || c in 'A'..'Z' -> {
                         val w = Regex("[A-Za-z]+").find(src, i)!!.value
-                        if (w !in setOf("and", "or", "not", "contains", "matches")) fail(col, "unknown word \"$w\" (quote text, use \${step.result} for a value)")
+                        if (w !in setOf("and", "or", "not", "contains", "matches")) fail(col, "unknown word \"$w\" (quote text, use \${<step id>.result} for a value)")
                         out += Tok("word", w, col); i += w.length
                     }
                     else -> fail(col, "unexpected \"$c\"")

@@ -62,6 +62,8 @@ val FLOW_EXAMPLE = """{"name":"Morning","start":{"type":"timer","cron":"0 7 * * 
 {"from":"join","to":"judge"},{"from":"judge","to":"if_rain"},{"from":"if_rain","to":"ask","condition":"${'$'}{judge.result} contains \"yes\""},
 {"from":"if_rain","to":"save","default":true},{"from":"ask","to":"save"},{"from":"save","to":"done"},{"from":"tell","to":"done"}]}"""
 
+const val FLOW_LOOP_RULE = "to go back and do a step again (a loop), link back to that earlier step; there is no loop tool or step"
+
 const val CONDITION_HELP = "A condition uses ${'$'}{<step id>.result} or ${'$'}{<step id>.answer} for a value, puts text in double quotes, and the " +
     "operators == != < <= > >= contains matches and or not, e.g. ${'$'}{check.result} contains \"late\""
 
@@ -151,7 +153,9 @@ internal fun Flow.problems(toolNames: (() -> Collection<String>)? = null): List<
             }
         }
         if (s.retries !in 0..3) add("$at: retries must be 0-3")
-        if (s.onError != null && steps.none { it.id == s.onError }) add("$at: onError \"${s.onError}\" does not exist")
+        if (s.onError != null && steps.none { it.id == s.onError }) add("$at: onError \"${s.onError}\" names no step: add " +
+            "{\"id\":\"${s.onError}\",\"type\":\"user\",\"label\":\"Failed\",\"question\":\"${s.label} failed. Look at it?\",\"choices\":[\"ok\"]} " +
+            "with a link from it to an end step, or drop onError")
     }
     val byId = steps.associateBy { it.id }
     var badCondition = false

@@ -342,3 +342,23 @@ with fake tools; the scripted check passes 7/10.
 Runs on the 9B: 2, 0 (tool not found), 3, 3. Each round's errors fixed what they named (no gateway reads itself, no
 literal `step.`, filled tool args), but the model then misses in a new way or stops retrying. Flows need multi-step
 structure the 9B doesn't hold reliably; the reviewer's misses are now mostly model-capacity (Phase B).
+
+## Run 5 (worked example and rules in flow_create; bare text in or/and refused)
+
+**Result: miss (5/10 accepted).** Commit c0032cbc, run label 5, date 2026-12-22. 7 flows saved, all run to DONE.
+
+| case | accepted | note |
+|---|---|---|
+| art-f1 | yes | Weekday 8:00; branch on `${check_calendar.result} contains "clash"`, asks only then. |
+| art-f2 | no | Sums up and checks for an increase, but then always asks "should I notify you" and links the question two ways. |
+| art-f3 | yes | Ask name, draft, show for approval; approve → checklist, else redraft. |
+| art-f4 | no | Monday 9:00, but asks always (no branch on overdue). |
+| art-f5 | no | Nothing saved: onError "tell" with no such step, an invented "flow_step" tool for the loop, `${run_tests.exitCode}`. |
+| art-f6 | yes | Ask folder, agents read and extract, write_file content `${compile_list.result}`, retries 2. |
+| art-f7 | yes | Parallel split to weather and calendar, join, judge (the example's pattern). |
+| art-f8 | yes | Draft, wait 30, ask, send only on yes. |
+| art-f9 | no | Nothing saved: onError named "tell", then "log", then "warn", never added the step. |
+| art-f10 | no | Nothing saved: same onError loop. |
+
+Next (commit after this section): onError naming no step says exactly what step to add; a loop is a link back;
+parser messages say `${<step id>.result}`.

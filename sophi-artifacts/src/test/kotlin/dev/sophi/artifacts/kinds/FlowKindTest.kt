@@ -101,7 +101,7 @@ class FlowKindTest : FunSpec({
     test("a wait until a bad time") { invalid(flow("""{"id":"a","type":"wait","label":"A","until":"25:00"},$end""", ae), "step \"a\": until") }
     test("retries over 3") { invalid(flow("""{"id":"a","type":"agent","label":"A","goal":"g","retries":4},$end""", ae), "step \"a\": retries") }
     test("onError to an unknown step") {
-        invalid(flow("""{"id":"a","type":"agent","label":"A","goal":"g","onError":"zz"},$end""", ae), "step \"a\": onError \"zz\" does not exist")
+        invalid(flow("""{"id":"a","type":"agent","label":"A","goal":"g","onError":"zz"},$end""", ae), "step \"a\": onError \"zz\" names no step")
     }
     test("a timer start needs a valid cron") { invalid(flow("$agent,$end", ae, """{"type":"timer","cron":"every day"}"""), "start: cron") }
     test("a watch start needs an http url") { invalid(flow("$agent,$end", ae, """{"type":"watch","url":"file:///etc/passwd"}"""), "start: url") }
@@ -205,6 +205,18 @@ class FlowKindTest : FunSpec({
     }
     test("the example flow in flow_create's help is valid") {
         check(FLOW_EXAMPLE).shouldBeInstanceOf<Checked.Ok>()
+    }
+
+    test("onError naming no step says exactly what step to add") {
+        problems(flow("""{"id":"a","type":"agent","label":"A","goal":"g","onError":"tell"},$end""", ae)) shouldContain
+            "step \"a\": onError \"tell\" names no step: add {\"id\":\"tell\",\"type\":\"user\",\"label\":\"Failed\",\"question\":\"A failed. Look at it?\",\"choices\":[\"ok\"]} with a link from it to an end step, or drop onError"
+    }
+    test("parser messages name a step id, not the word step") {
+        problems(gate("${'$'}{run.exitCode} == 0")) shouldContain "must be ${'$'}{<step id>.result} or ${'$'}{<step id>.answer}"
+        problems(gate("${'$'}{a.result} contains security")) shouldContain "use ${'$'}{<step id>.result} for a value"
+    }
+    test("flow_create says a loop is a link back to the earlier step") {
+        FLOW_LOOP_RULE shouldContain "link back to that earlier step"
     }
 
     fun withTools(s: String, names: List<String>) = Kinds.check(Kind.FLOW, Json.parseToJsonElement(s), { false }, toolNames = { names })
