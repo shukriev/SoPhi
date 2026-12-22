@@ -14,6 +14,8 @@ import java.time.LocalDate
 import java.time.ZoneId
 
 class SlashReportsTest : FunSpec({
+    fun dsl(role: Role, text: String) = "\uE000${role.name.lowercase()}\uE001$text\uE002"
+    fun String.unpaint() = replace(Regex("\uE000[a-z]+\uE001|\uE002"), "")
     fun at(day: String) = LocalDate.parse(day).atTime(12, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
     fun store() = ReportStore(tempdir().toPath()).also {
         it.save("Zebra migration", "research", "Zebras migrate [1].", listOf(ReportSource(1, "https://z.example/a", null)), null, "m", nowMs = at("2026-12-16"))
@@ -43,9 +45,9 @@ class SlashReportsTest : FunSpec({
         val out = mutableListOf<String>()
         withDslPalette { run(handler(out, s), "/reports") }
         out.size shouldBe 2
-        out[0] shouldContain ""
+        out[0] shouldContain dsl(Role.F, "2026-12-17")
         val plain = s.list().map(::reportLine)
-        out.map { it.replace(Regex("[a-z]+|"), "") } shouldBe plain
+        out.map { it.unpaint() } shouldBe plain
     }
 
     test("paintReportLine stripped of paint is reportLine, for one source, many and unverified") {
@@ -53,7 +55,7 @@ class SlashReportsTest : FunSpec({
         val one = s.list().last()
         val none = s.list().first()
         withDslPalette {
-            for (r in listOf(one, none)) paintReportLine(r).replace(Regex("[a-z]+|"), "") shouldBe reportLine(r)
+            for (r in listOf(one, none)) paintReportLine(r).unpaint() shouldBe reportLine(r)
         }
         reportLine(one) shouldContain "(1 source)"
         reportLine(none) shouldContain "unverified"
@@ -65,8 +67,8 @@ class SlashReportsTest : FunSpec({
         out.joinToString("\n") shouldBe "Tuesday 22 Dec, 08:12 to midnight\n\nNeeds you (1)\n  - x"
         out.clear()
         withDslPalette { run(handler(out, day = { "Thursday 17 Dec, 08:12 to midnight\n\nNeeds you (1)\n  - x\n\nPromises (1)\n  - y" }), "/day") }
-        out shouldBe listOf("pThursday 17 Dec, 08:12 to midnight", "", "pNeeds you (1)", "ny  - x", "",
-            "pPromises (1)", "t  - y")
+        out shouldBe listOf(dsl(Role.P, "Thursday 17 Dec, 08:12 to midnight"), "", dsl(Role.P, "Needs you (1)"), dsl(Role.NY, "  - x"), "",
+            dsl(Role.P, "Promises (1)"), dsl(Role.T, "  - y"))
         out.clear()
         run(handler(out), "/day")
         out shouldBe listOf("My day isn't available.")

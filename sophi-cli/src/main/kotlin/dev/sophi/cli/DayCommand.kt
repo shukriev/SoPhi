@@ -64,13 +64,22 @@ internal suspend fun runDay(
 private val DAY_HEADER = Regex("""^(Tonight and tomorrow, from \d\d:\d\d|.+ to midnight|Nothing on today after \d\d:\d\d\.)$""")
 private val DAY_SECTION = Regex("""^\S.* \(\d+\)$""")
 
-/** [text] (what [dayText] returns) as console lines: header and section titles `P`, the lines under `Needs you` `NY`, the rest `T`. */
+/**
+ * [text] (what [dayText] returns) as console lines: the header and the section titles `P`, the lines under `Needs you` `NY`,
+ * the rest `T`. Whatever comes before the header is a model's lede and stays `T`.
+ */
 internal fun paintDay(text: String): List<String> {
+    val lines = text.lines()
+    val blockStarts = lines.indices.filter { it == 0 || lines[it - 1].isBlank() }.filter { lines[it].isNotBlank() }
+    // The header is the last header-shaped block start that a section title (or the end) follows: a lede may look like one too.
+    val header = blockStarts.withIndex().lastOrNull { (i, at) ->
+        DAY_HEADER.matches(lines[at]) && blockStarts.getOrNull(i + 1)?.let { DAY_SECTION.matches(lines[it]) } != false
+    }?.value ?: -1
     var needs = false
-    return text.lines().map { line ->
+    return lines.mapIndexed { i, line ->
         when {
-            DAY_HEADER.matches(line) -> { needs = false; paint(Role.P, line) }
-            DAY_SECTION.matches(line) -> { needs = line.startsWith("Needs you"); paint(Role.P, line) }
+            i == header -> paint(Role.P, line)
+            header in 0 until i && i in blockStarts && DAY_SECTION.matches(line) -> { needs = line.startsWith("Needs you ("); paint(Role.P, line) }
             line.isBlank() -> { needs = false; line }
             needs -> paint(Role.NY, line)
             else -> paint(Role.T, line)

@@ -105,4 +105,13 @@ class DayCommandTest : FunSpec({
         text shouldContain "Reports today (1)"
         text shouldContain "Heron census"
     }
+
+    test("paintDay paints a lede T even when it looks like a header or a title, and still paints what follows") {
+        val text = "Busy day ahead (3)\nWatch out until noon to midnight\n\nThursday 17 Dec, 08:12 to midnight\n\nNeeds you (1)\n  - x\n\nPromises (1)\n  - y"
+        withDslPalette {
+            fun d(role: Role, t: String) = paint(role, t)
+            paintDay(text) shouldBe listOf(d(Role.T, "Busy day ahead (3)"), d(Role.T, "Watch out until noon to midnight"), "", d(Role.P, "Thursday 17 Dec, 08:12 to midnight"), "",
+                d(Role.P, "Needs you (1)"), d(Role.NY, "  - x"), "", d(Role.P, "Promises (1)"), d(Role.T, "  - y"))
+        }
+    }
 })

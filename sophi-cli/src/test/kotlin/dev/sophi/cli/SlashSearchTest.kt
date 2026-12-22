@@ -47,4 +47,15 @@ class SlashSearchTest : FunSpec({
         runBlocking { handler.handle("/search herons", AgentSession(id = "s")) }
         out.joinToString("\n") shouldContain "report "
     }
+
+    test("/search with no hits says so, naming reports only when there is a report store") {
+        val out = mutableListOf<String>()
+        val sessions = FileSessionManager(tempdir().toPath())
+        runBlocking {
+            SlashHandler(sessions, null, AgentConfig(model = "m")) { out += it }.handle("/search nothing", AgentSession(id = "s"))
+            SlashHandler(sessions, null, AgentConfig(model = "m"), reports = dev.sophi.core.reports.ReportStore(tempdir().toPath())) { out += it }
+                .handle("/search nothing", AgentSession(id = "s"))
+        }
+        out shouldBe listOf("No sessions mention: nothing", "No past sessions or reports mention: nothing")
+    }
 })

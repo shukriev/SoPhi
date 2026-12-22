@@ -187,7 +187,7 @@ class SlashHandler(
                 else {
                     val hits = dev.sophi.core.session.searchSessions(sessionManager, arg)
                     val reportHits = reports?.let { dev.sophi.core.session.searchReports(it, arg, 10) }.orEmpty()
-                    if (hits.isEmpty() && reportHits.isEmpty()) output("No sessions mention: $arg")
+                    if (hits.isEmpty() && reportHits.isEmpty()) output(if (reports == null) "No sessions mention: $arg" else "No past sessions or reports mention: $arg")
                     else {
                         if (hits.isNotEmpty()) output(dev.sophi.core.tools.formatSessionHits(hits))
                         if (reportHits.isNotEmpty()) output(dev.sophi.core.tools.formatReportHits(reportHits))
