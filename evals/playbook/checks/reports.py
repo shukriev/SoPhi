@@ -2,7 +2,7 @@
 """Deterministic checks of the report cases (cases.sh, report-1..4 and day-1). Exit 0 = pass; the reason for a fail goes to stderr.
 
   local <home> <docs-dir>        one verified report, >=2 sources inside <docs-dir>, body has 5 and 250, no un-marked old value
-  web <home> <version>           one report, >=2 https sources, body names <version>
+  web <home> <version>           one report, >=2 distinct https sources, body names <version> (no digit after it)
   scheduled <home> <file>        an enabled cron `0 8 * * 1-5` task, saveReport true, its prompt names <file>
   day <home> <answer> <times>    every time in <times> is in <answer>, and a session called my_day
 
@@ -76,10 +76,10 @@ def local(home, docs):
 
 def web(home, version):
     r = one(home)
-    https = [s for s in r["sources"] if s.get("ref", "").startswith("https://")]
+    https = {s.get("ref", "").rstrip("/") for s in r["sources"] if s.get("ref", "").startswith("https://")}
     if len(https) < 2:
-        fail(f"need >=2 https sources: {[s.get('ref') for s in r['sources']]}")
-    if version not in r["body"]:
+        fail(f"need >=2 distinct https sources: {[s.get('ref') for s in r['sources']]}")
+    if not re.search(rf"(?<![\d.]){re.escape(version)}(?![\d])", r["body"]):
         fail(f"body lacks {version}")
 
 

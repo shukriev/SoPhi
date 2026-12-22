@@ -34,6 +34,7 @@ import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldStartWith
+import io.kotest.matchers.string.shouldNotContain
 import io.kotest.matchers.string.shouldContain
 import io.mockk.coEvery
 import io.mockk.every
@@ -103,15 +104,25 @@ class ScheduleEngineReportTest : FunSpec({
         rig.notified.single().summary.lines().first() shouldBe "Report saved: sophi reports show ${report.id}"
     }
 
-    test("the run prompt starts with RESEARCH_INSTRUCTIONS") {
+    test("the run prompt starts with the scheduled report recipe, not the web research one") {
         val requests = mutableListOf<CompletionRequest>()
         val provider = mockk<LLMProvider>()
         every { provider.stream(capture(requests)) } returns flowOf(StreamEvent.Content("ok"))
         val rig = Rig(provider)
         rig.run(rig.task())
         val lastUser = requests.first().messages.last { it.role == MessageRole.USER }.content
-        lastUser shouldStartWith RESEARCH_INSTRUCTIONS
-        lastUser shouldBe "$RESEARCH_INSTRUCTIONS\n\nwhat is new in advisories?"
+        lastUser shouldBe "$SCHEDULED_REPORT_INSTRUCTIONS\n\nwhat is new in advisories?"
+        lastUser shouldNotContain RESEARCH_INSTRUCTIONS
+        lastUser shouldNotContain "web_search"
+        SCHEDULED_REPORT_INSTRUCTIONS shouldContain "save_report"
+        SCHEDULED_REPORT_INSTRUCTIONS shouldContain "fetch_url, read_file, session_search"
+        SCHEDULED_REPORT_INSTRUCTIONS shouldContain "my_day"
+    }
+
+    test("the fallback report drops a leading reasoning prefix") {
+        val rig = Rig(replying("Let me think about this.</think>\n\nThree advisories overnight."))
+        rig.run(rig.task())
+        rig.reports.list().single().body shouldBe "Three advisories overnight."
     }
 
     test("a run that called save_report gets no second report, and the line names the model's report") {

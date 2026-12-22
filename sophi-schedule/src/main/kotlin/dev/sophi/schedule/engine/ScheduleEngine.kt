@@ -30,7 +30,6 @@ import dev.sophi.core.agent.plan.PlanRunnerConfig
 import dev.sophi.core.agent.plan.StepCritic
 import dev.sophi.core.agent.plan.TreePlanner
 import dev.sophi.core.audit.AuditSink
-import dev.sophi.core.reports.RESEARCH_INSTRUCTIONS
 import dev.sophi.core.reports.ReportRun
 import dev.sophi.core.reports.ReportStore
 import dev.sophi.core.runbook.RunbookCall
@@ -128,6 +127,17 @@ internal fun causeKey(error: String): String =
 
 /** What a model run replies when it has nothing to tell the owner; [QUIET_INSTRUCTION] tells it so. */
 const val NOTHING_TO_REPORT = "NOTHING_TO_REPORT"
+
+/**
+ * Put before a `saveReport` task's prompt. Not /research's web recipe: a task like "call my_day and plan my day"
+ * has no sources to fetch, so its answer is saved with none (and so unverified).
+ */
+internal const val SCHEDULED_REPORT_INSTRUCTIONS = """This run's answer is kept as a report.
+1. Do the task below.
+2. Cite with [1], [2] only sources you read in this run (fetch_url, read_file, session_search).
+3. An answer that comes from a tool like my_day cites nothing.
+4. End by calling save_report once with title, body and sources: [{"n": 1, "ref": "<url or path>", "title": "<short name>"}], or sources: [] when you cite nothing.
+5. If save_report says "not saved", fix exactly what it lists and call it again."""
 
 /** Appended to every Recurring run's system prompt: without it the model can't know how to stay quiet. */
 internal const val QUIET_INSTRUCTION = "This is a scheduled run: the owner is notified of your final reply. " +
@@ -278,7 +288,7 @@ class ScheduleEngine(
                 // streamTurn, AgentController.configWithContext) — without this, scheduled tasks
                 // (including the self-improvement orchestrator) ran with zero lesson/memory context.
                 val keep = task.saveReport && reports != null
-                val runPrompt = if (keep) "$RESEARCH_INSTRUCTIONS\n\n${task.prompt}" else task.prompt
+                val runPrompt = if (keep) "$SCHEDULED_REPORT_INSTRUCTIONS\n\n${task.prompt}" else task.prompt
                 val reportCtx = if (keep) ReportRun(task.id) else EmptyCoroutineContext
                 val pluginContext = pluginRegistry?.collectContext(session.id, task.prompt) ?: emptyList()
 
@@ -353,7 +363,8 @@ class ScheduleEngine(
                             quietSummary(ranSummary) == null && ranSummary.isNotBlank()) {
                             val day = java.time.Instant.ofEpochMilli(startedAtMs).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
                             val title = "${task.name} \u2014 $day" + if (outcome == RunOutcome.GoalExhausted) " (goal not met)" else ""
-                            runCatching { store.save(title, "schedule", ranSummary, emptyList(), session.id, model, task.id, verified = false) }.getOrNull()
+                            // a stray reasoning prefix is dropped, as quietSummary drops it
+                            runCatching { store.save(title, "schedule", ranSummary.substringAfterLast("</think>").trim(), emptyList(), session.id, model, task.id, verified = false) }.getOrNull()
                         } else null
                 }
                 // A run that kept a report is news even if the model then said NOTHING_TO_REPORT: the first line isn't the quiet token.

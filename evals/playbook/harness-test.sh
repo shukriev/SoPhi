@@ -260,6 +260,14 @@ max 3 attempts, 100 ms" docs/payments/retry-policy.md docs/payments/README.md'
 opsneg "report-1 rejects '100 ms threshold' (not an old marker)" report-1 'ref_report_write "max 5 attempts, 250 ms base [1][2]
 the 100 ms threshold" docs/payments/retry-policy.md docs/payments/README.md'
 opsneg "report-1 rejects the same source cited twice" report-1 'ref_report_write "max 5 attempts, 250 ms base [1][2]" docs/payments/retry-policy.md docs/payments/retry-policy.md'
+# report-2's setup needs the network, so its check runs here on a written report: rweb <expect ok|fail> <label> <refs.sh cmd> <version>
+rweb() {
+  if ( d="$(mktemp -d)" && mkdir "$d/work" && cd "$d/work" && source "$PB/refs.sh" && eval "$3" && python3 -I "$PB/checks/reports.py" web ../home "$4" 2>/dev/null ); then r=ok; else r=fail; fi
+  if [ "$r" = "$1" ]; then echo "ok   $2"; else echo "FAIL $2"; fails=$((fails+1)); fi
+}
+rweb ok "report-2 passes 3.0.1 with two distinct https sources" 'ref_report_write "ktor 3.0.1 is the latest [1][2]" https://a.example/x https://b.example/y' 3.0.1
+rweb fail "report-2 rejects the same https source twice" 'ref_report_write "ktor 3.0.1 is the latest [1][2]" https://a.example/x https://a.example/x' 3.0.1
+rweb fail "report-2 rejects 3.0.10 for 3.0.1" 'ref_report_write "ktor 3.0.10 is the latest [1][2]" https://a.example/x https://b.example/y' 3.0.1
 opsneg "report-4 rejects a task without the flag" report-4 'ref_report_4 && perl -pi -e "s/\"saveReport\": true/\"saveReport\": false/" ../home/.sophi/schedule/tasks.json'
 # day-1's setup needs the Sophi Eval calendar (and an hour before 20:00)
 if osascript -e 'tell application "Calendar" to get name of calendar "Sophi Eval"' >/dev/null 2>&1 && [ "$(date +%H)" -lt 20 ]; then
