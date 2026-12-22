@@ -315,3 +315,16 @@ ref_day_1() {
   cp ../.day-times answer.txt && mkdir -p ../home/.sophi/sessions &&
     printf '%s\n' '{"id":"e","role":"ASSISTANT","content":"","timestamp":0,"metadata":{"toolCalls":"[{\"id\":\"c1\",\"name\":\"my_day\",\"arguments\":\"{}\"}]"}}' >> ../home/.sophi/sessions/ref.jsonl
 }
+# art-*: a stored artifact of each kind the check wants, as ArtifactStore writes artifact.json.
+ref_artifact() {
+  local k n=0
+  for k in "$@"; do
+    n=$((n+1)); mkdir -p "../home/.sophi/artifacts/art-0000000$n"
+    printf '{"id":"art-0000000%s","kind":"%s","title":"Ref","sessionId":null,"createdAtMs":0,"updatedAtMs":0,"latest":1}' "$n" "$k" \
+      > "../home/.sophi/artifacts/art-0000000$n/artifact.json"
+  done
+}
+for _n in 1 2 4 5 6 8 9 10; do eval "ref_art_k$_n() { ref_artifact deck; }"; done
+for _n in 3 7; do eval "ref_art_k$_n() { ref_artifact deck diagram; }"; done
+for _n in 1 2 3 4 5 6 7 8 9 10; do eval "ref_art_d$_n() { ref_artifact diagram; }"; done
+unset _n

@@ -52,6 +52,10 @@
         </dependency>
         <dependency>
             <groupId>com.sophiloop</groupId>
+            <artifactId>sophi-artifacts</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.sophiloop</groupId>
             <artifactId>sophi-skills</artifactId>
         </dependency>
         <dependency>

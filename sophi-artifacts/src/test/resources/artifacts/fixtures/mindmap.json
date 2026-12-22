@@ -1,0 +1,10 @@
+{"type":"mindmap","nodes":[
+ {"id":"trip","label":"Trip to Japan"},
+ {"id":"when","label":"When"},{"id":"spring","label":"Late March for cherry blossoms"},{"id":"len","label":"Two weeks"},
+ {"id":"where","label":"Where"},{"id":"tokyo","label":"Tokyo"},{"id":"kyoto","label":"Kyoto"},{"id":"osaka","label":"Osaka"},
+ {"id":"budget","label":"Budget"},{"id":"rail","label":"Rail pass"},{"id":"stay","label":"Hotels and ryokan"},
+ {"id":"todo","label":"To do"},{"id":"passport","label":"Check passport"},{"id":"yen","label":"Get some yen"}],
+"edges":[{"from":"trip","to":"when"},{"from":"when","to":"spring"},{"from":"when","to":"len"},
+ {"from":"trip","to":"where"},{"from":"where","to":"tokyo"},{"from":"where","to":"kyoto"},{"from":"where","to":"osaka"},
+ {"from":"trip","to":"budget"},{"from":"budget","to":"rail"},{"from":"budget","to":"stay"},
+ {"from":"trip","to":"todo"},{"from":"todo","to":"passport"},{"from":"todo","to":"yen"}]}

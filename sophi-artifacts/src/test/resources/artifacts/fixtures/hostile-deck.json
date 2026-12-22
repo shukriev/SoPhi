@@ -1,0 +1,4 @@
+{"theme":"dark","slides":[
+ {"id":"s1","layout":"title","title":"<img src=x onerror=alert(1)>","subtitle":"</script><script>alert(2)</script>","notes":"<b>notes</b>"},
+ {"id":"s2","layout":"bullets","title":"<svg onload=alert(3)>","bullets":["<a href=javascript:alert(4)>x</a>"]},
+ {"id":"s3","layout":"diagram","diagram":"@HOSTILE@"}]}

@@ -1,0 +1,80 @@
+:root {
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, Ubuntu, Cantarell, "Noto Sans", sans-serif;
+  --bg: #f6f6f4;
+  --fg: #1d1d1f;
+  --muted: #6b6b70;
+  --line: #8a8a90;
+  --node: #ffffff;
+  --node-stroke: #3a3a40;
+  --group: rgba(60, 60, 70, 0.05);
+  --group-stroke: #b9b9bf;
+  --accent: #2f5bd3;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #18181b; --fg: #ececf0; --muted: #a0a0a8; --line: #8c8c94;
+    --node: #26262b; --node-stroke: #c8c8d0; --group: rgba(255, 255, 255, 0.04); --group-stroke: #4a4a52;
+    --accent: #7ea2ff;
+  }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font-family: var(--font); }
+#view { position: fixed; inset: 0; }
+#banner {
+  position: fixed; top: 0; left: 0; right: 0; z-index: 10; padding: 8px 16px;
+  background: #fff4d6; color: #4a3800; border-bottom: 1px solid #e6cf8a; font-size: 14px; text-align: center;
+}
+#banner[hidden] { display: none; }
+
+/* Page */
+.kind-page iframe { width: 100%; height: 100%; border: 0; background: #fff; }
+
+/* Diagram */
+svg.diagram { width: 100%; height: 100%; display: block; cursor: grab; user-select: none; }
+svg.diagram.dragging { cursor: grabbing; }
+svg.diagram text { font: 14px var(--font); fill: var(--fg); }
+svg.diagram .node rect, svg.diagram .node polygon, svg.diagram .node path {
+  fill: var(--node); stroke: var(--node-stroke); stroke-width: 1.5;
+}
+svg.diagram .node path.rim { fill: none; }
+svg.diagram .group rect { fill: var(--group); stroke: var(--group-stroke); stroke-width: 1; }
+svg.diagram .group-label { font-weight: 600; fill: var(--muted); }
+svg.diagram .edge { fill: none; stroke: var(--line); stroke-width: 1.5; }
+svg.diagram .arrowhead { fill: var(--line); }
+svg.diagram .edge-label rect { fill: var(--bg); }
+svg.diagram .edge-label text { font-size: 12px; fill: var(--muted); }
+.diagram-host svg.diagram { cursor: default; }
+
+/* Deck */
+.deck { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; overflow: hidden; }
+.deck.theme-light {
+  --s-bg: #ffffff; --s-fg: #1d1d1f; --s-muted: #5c5c63; --s-accent: #2f5bd3; background: #e9e9ec;
+  --bg: #ffffff; --fg: #1d1d1f; --muted: #6b6b70; --line: #8a8a90; --node: #ffffff; --node-stroke: #3a3a40;
+  --group: rgba(60, 60, 70, 0.05); --group-stroke: #b9b9bf;
+}
+.deck.theme-dark {
+  --s-bg: #1c1c22; --s-fg: #f2f2f5; --s-muted: #a9a9b3; --s-accent: #7ea2ff; background: #0e0e11;
+  --bg: #1c1c22; --fg: #ececf0; --muted: #a0a0a8; --line: #8c8c94; --node: #26262b; --node-stroke: #c8c8d0;
+  --group: rgba(255, 255, 255, 0.04); --group-stroke: #4a4a52;
+}
+.deck .stage { width: 1280px; height: 720px; flex: none; transform-origin: center center; }
+.deck .slide {
+  width: 1280px; height: 720px; padding: 72px 96px; background: var(--s-bg); color: var(--s-fg);
+  box-shadow: 0 8px 40px rgba(0, 0, 0, 0.18); display: flex; flex-direction: column; overflow: hidden;
+}
+.deck h1 { font-size: 72px; line-height: 1.1; margin: auto 0 16px; }
+.deck h2 { font-size: 48px; line-height: 1.15; margin: 0 0 40px; }
+.deck .subtitle { font-size: 32px; color: var(--s-muted); margin: 0 0 auto; }
+.deck ul { font-size: 32px; line-height: 1.4; margin: 0; padding-left: 1.2em; }
+.deck li { margin-bottom: 12px; }
+.deck li::marker { color: var(--s-accent); }
+.deck .columns { display: grid; grid-template-columns: 1fr 1fr; gap: 64px; }
+.deck .layout-quote { justify-content: center; }
+.deck blockquote { font-size: 48px; line-height: 1.3; margin: 0; padding-left: 40px; border-left: 8px solid var(--s-accent); }
+.deck .attribution { font-size: 28px; color: var(--s-muted); margin-top: 32px; padding-left: 48px; }
+.deck .diagram-host { flex: 1; min-height: 0; font-size: 24px; color: var(--s-muted); }
+.deck .notes {
+  position: absolute; left: 0; right: 0; bottom: 0; z-index: 2; max-height: 30%; overflow: auto; padding: 12px 24px; font-size: 16px; line-height: 1.5;
+  background: rgba(0, 0, 0, 0.75); color: #f2f2f5; white-space: pre-wrap;
+}
+.deck .counter { position: absolute; right: 16px; bottom: 12px; font-size: 13px; color: #8a8a92; font-variant-numeric: tabular-nums; }

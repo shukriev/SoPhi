@@ -1,0 +1,13 @@
+{"type":"flowchart","nodes":[
+ {"id":"start","label":"User clicks “Forgot password”","shape":"round"},
+ {"id":"email","label":"Enter email address"},
+ {"id":"known","label":"Is the email registered?","shape":"diamond"},
+ {"id":"send","label":"Send reset link (valid for 30 minutes)"},
+ {"id":"same","label":"Show the same message anyway"},
+ {"id":"click","label":"User opens the link"},
+ {"id":"valid","label":"Link still valid?","shape":"diamond"},
+ {"id":"set","label":"Set a new password"},
+ {"id":"done","label":"Signed in","shape":"round"}],
+"edges":[{"from":"start","to":"email"},{"from":"email","to":"known"},{"from":"known","to":"send","label":"yes"},
+ {"from":"known","to":"same","label":"no"},{"from":"send","to":"click"},{"from":"click","to":"valid"},
+ {"from":"valid","to":"set","label":"yes"},{"from":"valid","to":"email","label":"expired"},{"from":"set","to":"done"}]}

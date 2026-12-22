@@ -1,0 +1,17 @@
+{"type":"architecture","direction":"LR","groups":[
+ {"id":"client","label":"Clients"},
+ {"id":"cloud","label":"Cloud"},
+ {"id":"backend","label":"Backend","parent":"cloud"},
+ {"id":"data","label":"Data","parent":"cloud"}],
+"nodes":[
+ {"id":"web","label":"Web app","group":"client"},
+ {"id":"mobile","label":"Mobile app","group":"client"},
+ {"id":"gw","label":"API gateway","group":"backend"},
+ {"id":"auth","label":"Auth service","group":"backend"},
+ {"id":"pay","label":"Payments service","group":"backend"},
+ {"id":"db","label":"Postgres","group":"data","shape":"cylinder"},
+ {"id":"cache","label":"Redis cache","group":"data","shape":"cylinder"},
+ {"id":"stripe","label":"Card processor"}],
+"edges":[{"from":"web","to":"gw","label":"HTTPS"},{"from":"mobile","to":"gw","label":"HTTPS"},
+ {"from":"gw","to":"auth"},{"from":"gw","to":"pay"},{"from":"auth","to":"db"},{"from":"auth","to":"cache"},
+ {"from":"pay","to":"db"},{"from":"pay","to":"stripe","label":"charges"}]}

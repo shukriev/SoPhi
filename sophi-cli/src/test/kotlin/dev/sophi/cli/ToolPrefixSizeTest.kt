@@ -14,9 +14,10 @@ import kotlinx.serialization.json.Json
  * raise the ceiling on purpose, never by accident.
  */
 class ToolPrefixSizeTest : FunSpec({
-    // 21,105 chars measured with save_runbook and run_runbook added (20,496 before them), plus ~10% headroom.
-    // Counts name + description + schema JSON per tool, `skill` and run_runbook's runbook list excluded.
-    val ceilingChars = 23_200
+    // 21,105 chars on main with save_runbook and run_runbook; raised on purpose for the artifact tools (Artifacts A1,
+    // 2026-12-20, owner-approved ceiling). Counts name + description + schema JSON per tool, `skill` and run_runbook's
+    // runbook list excluded.
+    val ceilingChars = 24_700
 
     test("the tool prefix a session sends stays under its ceiling") {
         val dir = tempdir().toPath()

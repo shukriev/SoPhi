@@ -1,0 +1,161 @@
+package dev.sophi.artifacts.tools
+
+import dev.sophi.artifacts.ArtifactMeta
+import dev.sophi.artifacts.ArtifactStore
+import dev.sophi.artifacts.Author
+import dev.sophi.artifacts.Kind
+import dev.sophi.core.session.SessionIdContext
+import dev.sophi.core.tools.EffectKind
+import dev.sophi.core.tools.RiskLevel
+import dev.sophi.core.tools.Tool
+import io.kotest.core.spec.style.FunSpec
+import io.kotest.engine.spec.tempdir
+import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
+import io.kotest.matchers.string.shouldStartWith
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+
+class ArtifactToolsTest : FunSpec({
+    val flow = """{"type":"flowchart","nodes":[{"id":"a","label":"A"},{"id":"b","label":"B"}],"edges":[{"from":"a","to":"b"}]}"""
+
+    class Rig {
+        val store = ArtifactStore(tempdir().toPath())
+        val shown = mutableListOf<Pair<ArtifactMeta, Boolean>>()
+        val tools = artifactTools(store) { meta, created -> shown += meta to created }
+        fun tool(name: String): Tool = tools.single { it.name == name }
+        fun run(name: String, args: String, session: String = "s1") =
+            runBlocking { withContext(SessionIdContext(session)) { tool(name).execute(args) } }
+    }
+
+    test("create stores the artifact in this session and tells the listener") {
+        val r = Rig()
+        val out = r.run("artifact_create", """{"kind":"diagram","title":"Flow","diagram":$flow}""")
+        val meta = r.store.list().single()
+        out shouldBe "Created diagram ${meta.id} (version 1). The user can see it."
+        meta.sessionId shouldBe "s1"
+        meta.title shouldBe "Flow"
+        r.shown.single() shouldBe (meta to true)
+    }
+
+    test("create accepts the diagram as a JSON string") {
+        val r = Rig()
+        val quoted = Json.encodeToString(kotlinx.serialization.json.JsonPrimitive.serializer(), kotlinx.serialization.json.JsonPrimitive(flow))
+        r.run("artifact_create", """{"kind":"diagram","title":"Flow","diagram":$quoted}""") shouldStartWith "Created diagram"
+    }
+
+    test("create a page and a deck") {
+        val r = Rig()
+        r.run("artifact_create", """{"kind":"page","title":"P","html":"<p>hi</p>"}""") shouldStartWith "Created page"
+        r.run("artifact_create", """{"kind":"deck","title":"D","deck":{"slides":[{"id":"s1","layout":"title","title":"Hi"}]}}""") shouldStartWith "Created deck"
+    }
+
+    test("update on the current base saves; a stale base is a conflict") {
+        val r = Rig()
+        r.run("artifact_create", """{"kind":"diagram","title":"Flow","diagram":$flow}""")
+        val id = r.store.list().single().id
+        r.run("artifact_update", """{"id":"$id","base":1,"title":"Flow 2","diagram":$flow}""") shouldBe "Saved $id version 2."
+        r.shown.last().second shouldBe false
+        r.store.get(id)!!.title shouldBe "Flow 2"
+        r.run("artifact_update", """{"id":"$id","base":1,"diagram":$flow}""") shouldBe
+            "Error: $id changed meanwhile (now version 2). Read it again and re-apply your change."
+    }
+
+    test("the wrong property for the kind is named") {
+        val r = Rig()
+        r.run("artifact_create", """{"kind":"diagram","title":"X","deck":{"slides":[]}}""") shouldBe
+            "Error: kind diagram needs the \"diagram\" property"
+        r.store.list() shouldBe emptyList()
+    }
+
+    test("an unknown kind is an error") {
+        Rig().run("artifact_create", """{"kind":"poster","title":"X"}""") shouldStartWith "Error: kind must be"
+    }
+
+    test("an invalid diagram is not stored") {
+        val r = Rig()
+        val out = r.run("artifact_create", """{"kind":"diagram","title":"X","diagram":{"type":"pie","nodes":[{"id":"a","label":"A"}]}}""")
+        out shouldStartWith INVALID_SOURCE
+        out shouldContain "\n- type \"pie\""
+        r.store.list() shouldBe emptyList()
+        r.shown shouldBe emptyList()
+    }
+
+    test("an update of an unknown id is an error") {
+        Rig().run("artifact_update", """{"id":"art-00000000","base":1,"html":"x"}""") shouldBe "Error: no artifact art-00000000"
+    }
+
+    test("a deck can point at a diagram in the store") {
+        val r = Rig()
+        r.run("artifact_create", """{"kind":"diagram","title":"Flow","diagram":$flow}""")
+        val d = r.store.list().single().id
+        r.run("artifact_create", """{"kind":"deck","title":"D","deck":{"slides":[{"id":"s1","layout":"diagram","diagram":"$d"}]}}""") shouldStartWith "Created deck"
+    }
+
+    test("read with an id returns the source") {
+        val r = Rig()
+        r.run("artifact_create", """{"kind":"diagram","title":"Flow","diagram":$flow}""")
+        val id = r.store.list().single().id
+        val o = Json.parseToJsonElement(r.run("artifact_read", """{"id":"$id"}""")).jsonObject
+        o["id"]!!.jsonPrimitive.content shouldBe id
+        o["kind"]!!.jsonPrimitive.content shouldBe "diagram"
+        o["version"]!!.jsonPrimitive.int shouldBe 1
+        o["source"]!!.jsonObject["type"]!!.jsonPrimitive.content shouldBe "flowchart"
+    }
+
+    test("read without an id lists this session first") {
+        val r = Rig()
+        r.store.create(Kind.PAGE, "Other", "s2", "x", Author.SOPHI)
+        Thread.sleep(5)
+        val mine = r.store.create(Kind.PAGE, "Mine", "s1", "x", Author.SOPHI)
+        Thread.sleep(5)
+        r.store.create(Kind.PAGE, "Newest other", "s3", "x", Author.SOPHI)
+        val lines = r.run("artifact_read", "{}").lines()
+        lines.first() shouldBe "${mine.id}  page  v1  Mine"
+        lines.size shouldBe 3
+    }
+
+    test("read with nothing stored") {
+        Rig().run("artifact_read", "{}") shouldBe "No artifacts yet."
+    }
+
+    test("risk and effects") {
+        val r = Rig()
+        r.tools.forEach { it.riskLevel("{}") shouldBe RiskLevel.SAFE }
+        r.tool("artifact_create").effects("{}") shouldBe setOf(EffectKind.WRITES)
+        r.tool("artifact_update").effects("{}") shouldBe setOf(EffectKind.WRITES)
+        r.tool("artifact_read").effects("{}") shouldBe emptySet()
+    }
+
+    test("create teaches groups, decisions, kinds, theme and diagram slides") {
+        val t = Rig().tool("artifact_create")
+        val text = t.description + t.parametersJson
+        text shouldContain "omit parent for a top-level group"
+        text shouldContain "list its node ids in nodes"
+        text shouldContain "diamond"
+        text shouldContain "yes/no"
+        text shouldContain "architecture"
+        text shouldContain "theme"
+        text shouldContain "id returned by an earlier artifact_create"
+    }
+
+    test("run 3 nudges: deck theme required, the question is the diamond, only named parts") {
+        val t = Rig().tool("artifact_create")
+        val deck = Json.parseToJsonElement(t.parametersJson).jsonObject["properties"]!!.jsonObject["deck"]!!.jsonObject
+        deck["required"].toString() shouldContain "\"theme\""
+        t.description shouldContain "the question itself is the diamond"
+        t.description shouldContain "only the parts the user named"
+    }
+
+    test("schemas are valid JSON and never mention a token or url") {
+        Rig().tools.forEach {
+            Json.parseToJsonElement(it.parametersJson)
+            it.parametersJson shouldNotContain "token"
+        }
+    }
+})

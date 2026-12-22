@@ -1,0 +1,167 @@
+package dev.sophi.artifacts.kinds
+
+import dev.sophi.artifacts.Kind
+import io.kotest.core.spec.style.FunSpec
+import io.kotest.matchers.collections.shouldHaveSize
+import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.types.shouldBeInstanceOf
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonPrimitive
+
+class KindsTest : FunSpec({
+    val none: (String) -> Boolean = { false }
+    fun j(s: String): JsonElement = Json.parseToJsonElement(s)
+    fun diagram(s: String) = Kinds.check(Kind.DIAGRAM, j(s), none)
+    fun problems(c: Checked): List<String> = (c as Checked.Invalid).problems
+    fun invalid(c: Checked, part: String) {
+        c.shouldBeInstanceOf<Checked.Invalid>()
+        c.problems.joinToString("\n") shouldContain part
+    }
+
+    val flow = """{"type":"flowchart","nodes":[{"id":"a","label":"Start"},{"id":"b","label":"Check","shape":"diamond"},
+        {"id":"c","label":"End"}],"edges":[{"from":"a","to":"b"},{"from":"b","to":"c","label":"ok"}]}"""
+
+    test("a valid 3-node flowchart is ok, with the default direction filled in") {
+        val c = diagram(flow)
+        c.shouldBeInstanceOf<Checked.Ok>()
+        c.canonical shouldContain "\"direction\":\"TB\""
+    }
+
+    test("the same diagram as a JSON string gives the same canonical") {
+        Kinds.check(Kind.DIAGRAM, JsonPrimitive(flow), none) shouldBe diagram(flow)
+    }
+
+    test("a mindmap defaults to LR") {
+        val c = diagram("""{"type":"mindmap","nodes":[{"id":"r","label":"Root"},{"id":"k","label":"Kid"}],"edges":[{"from":"r","to":"k"}]}""")
+        (c as Checked.Ok).canonical shouldContain "\"direction\":\"LR\""
+    }
+
+    test("broken JSON text is invalid, not a crash") {
+        invalid(Kinds.check(Kind.DIAGRAM, JsonPrimitive("{nope"), none), "not valid JSON")
+    }
+
+    test("missing nodes is invalid") { invalid(diagram("""{"type":"flowchart"}"""), "nodes") }
+    test("unknown type") { invalid(diagram("""{"type":"pie","nodes":[{"id":"a","label":"A"}]}"""), "type \"pie\"") }
+    test("bad direction") { invalid(diagram("""{"type":"flowchart","direction":"RL","nodes":[{"id":"a","label":"A"}]}"""), "direction \"RL\"") }
+    test("no nodes") { invalid(diagram("""{"type":"flowchart","nodes":[]}"""), "1 to 200 nodes") }
+    test("too many nodes") {
+        val nodes = (1..201).joinToString(",") { """{"id":"n$it","label":"N"}""" }
+        invalid(diagram("""{"type":"flowchart","nodes":[$nodes]}"""), "1 to 200 nodes")
+    }
+    test("bad id") { invalid(diagram("""{"type":"flowchart","nodes":[{"id":"a b","label":"A"}]}"""), "node \"a b\": id") }
+    test("duplicate id across nodes and groups") {
+        invalid(diagram("""{"type":"architecture","nodes":[{"id":"a","label":"A"}],"groups":[{"id":"a","label":"G"}]}"""), "\"a\": id is used twice")
+    }
+    test("empty label") { invalid(diagram("""{"type":"flowchart","nodes":[{"id":"a","label":""}]}"""), "node \"a\": label") }
+    test("long label") { invalid(diagram("""{"type":"flowchart","nodes":[{"id":"a","label":"${"x".repeat(201)}"}]}"""), "node \"a\": label") }
+    test("bad shape") { invalid(diagram("""{"type":"flowchart","nodes":[{"id":"a","label":"A","shape":"star"}]}"""), "node \"a\": shape \"star\"") }
+    test("unknown group") {
+        invalid(diagram("""{"type":"architecture","nodes":[{"id":"db","label":"DB","group":"backend"}]}"""), "node \"db\": group \"backend\" does not exist")
+    }
+    test("unknown parent") {
+        invalid(diagram("""{"type":"architecture","nodes":[{"id":"a","label":"A"}],"groups":[{"id":"g","label":"G","parent":"zz"}]}"""), "group \"g\": parent \"zz\" does not exist")
+    }
+    test("group parent cycle") {
+        invalid(diagram("""{"type":"architecture","nodes":[{"id":"a","label":"A","group":"g1"}],
+            "groups":[{"id":"g1","label":"G1","parent":"g2"},{"id":"g2","label":"G2","parent":"g1"}]}"""), "cycle")
+    }
+    test("unknown edge end") {
+        invalid(diagram("""{"type":"flowchart","nodes":[{"id":"a","label":"A"}],"edges":[{"from":"a","to":"zz"}]}"""), "edge a -> zz: node \"zz\" does not exist")
+    }
+    test("mindmap with two roots") {
+        invalid(diagram("""{"type":"mindmap","nodes":[{"id":"a","label":"A"},{"id":"b","label":"B"}]}"""), "exactly one root")
+    }
+    test("mindmap node with two parents") {
+        invalid(diagram("""{"type":"mindmap","nodes":[{"id":"r","label":"R"},{"id":"a","label":"A"},{"id":"b","label":"B"}],
+            "edges":[{"from":"r","to":"a"},{"from":"r","to":"b"},{"from":"a","to":"b"}]}"""), "node \"b\": a mindmap node has one parent")
+    }
+    test("mindmap with groups") {
+        invalid(diagram("""{"type":"mindmap","nodes":[{"id":"r","label":"R"}],"groups":[{"id":"g","label":"G"}]}"""), "no groups")
+    }
+    test("a blank, none, root or null group parent means a top-level group") {
+        for (p in listOf("\"\"", "\" \"", "\"none\"", "\"None\"", "\"root\"", "null")) {
+            val c = diagram("""{"type":"architecture","nodes":[{"id":"a","label":"A","group":"g"}],"groups":[{"id":"g","label":"G","parent":$p}]}""")
+            c.shouldBeInstanceOf<Checked.Ok>()
+            c.canonical shouldBe diagram("""{"type":"architecture","nodes":[{"id":"a","label":"A","group":"g"}],"groups":[{"id":"g","label":"G"}]}""").let { (it as Checked.Ok).canonical }
+        }
+    }
+    test("an empty group is invalid and says to list its nodes") {
+        invalid(diagram("""{"type":"architecture","nodes":[{"id":"a","label":"A"}],"groups":[{"id":"g","label":"G"}]}"""),
+            "group \"g\" is empty: list its node ids in \"nodes\"")
+    }
+    test("a group may list its nodes instead; the canonical sets group on each node") {
+        val listed = diagram("""{"type":"architecture","nodes":[{"id":"a","label":"A"},{"id":"b","label":"B"}],
+            "edges":[{"from":"a","to":"b"}],"groups":[{"id":"g","label":"G","nodes":["a","b"]}]}""")
+        listed shouldBe diagram("""{"type":"architecture","nodes":[{"id":"a","label":"A","group":"g"},{"id":"b","label":"B","group":"g"}],
+            "edges":[{"from":"a","to":"b"}],"groups":[{"id":"g","label":"G"}]}""")
+        listed.shouldBeInstanceOf<Checked.Ok>()
+    }
+    test("a node listed in an outer and an inner group sits in the inner one") {
+        val c = diagram("""{"type":"architecture","nodes":[{"id":"a","label":"A"}],
+            "groups":[{"id":"outer","label":"O","nodes":["a"]},{"id":"kid","label":"K","parent":"outer","nodes":["a"]}]}""")
+        (c as Checked.Ok).canonical shouldContain "\"group\":\"kid\""
+    }
+    test("a node listed in two unrelated groups is invalid") {
+        invalid(diagram("""{"type":"architecture","nodes":[{"id":"a","label":"A"},{"id":"b","label":"B","group":"h"}],
+            "groups":[{"id":"g","label":"G","nodes":["a"]},{"id":"h","label":"H","nodes":["a"]}]}"""), "node \"a\" is listed in two groups: g, h")
+    }
+    test("a group listing an unknown node is invalid") {
+        invalid(diagram("""{"type":"architecture","nodes":[{"id":"a","label":"A","group":"g"}],"groups":[{"id":"g","label":"G","nodes":["zz"]}]}"""),
+            "group \"g\": node \"zz\" does not exist")
+    }
+    test("several nodes and no edges is invalid") {
+        invalid(diagram("""{"type":"architecture","nodes":[{"id":"a","label":"A"},{"id":"b","label":"B"}]}"""), "no edges: connect the nodes")
+    }
+    test("a group holding only a child group is not empty") {
+        diagram("""{"type":"architecture","nodes":[{"id":"a","label":"A","group":"kid"}],
+            "groups":[{"id":"outer","label":"O"},{"id":"kid","label":"K","parent":"outer"}]}""").shouldBeInstanceOf<Checked.Ok>()
+    }
+    test("a parent naming a real group called root is kept") {
+        val c = diagram("""{"type":"architecture","nodes":[{"id":"a","label":"A","group":"g"}],
+            "groups":[{"id":"root","label":"R"},{"id":"g","label":"G","parent":"root"}]}""")
+        (c as Checked.Ok).canonical shouldContain "\"parent\":\"root\""
+    }
+    test("mindmap nodes must all hang off the root") {
+        invalid(diagram("""{"type":"mindmap","nodes":[{"id":"r","label":"R"},{"id":"a","label":"A"},{"id":"b","label":"B"}],
+            "edges":[{"from":"a","to":"b"},{"from":"b","to":"a"}]}"""), "node \"a\": not reachable from the root \"r\"")
+    }
+    test("30 bad nodes give exactly 10 problems") {
+        val nodes = (1..30).joinToString(",") { """{"id":"n$it","label":""}""" }
+        problems(diagram("""{"type":"flowchart","nodes":[$nodes]}""")) shouldHaveSize 10
+    }
+
+    // Deck
+    fun deck(s: String, isDiagram: (String) -> Boolean = none) = Kinds.check(Kind.DECK, j(s), isDiagram)
+    val goodDeck = """{"slides":[{"id":"s1","layout":"title","title":"Hi"},{"id":"s2","layout":"bullets","title":"T","bullets":["a"]},
+        {"id":"s3","layout":"two-column","title":"T","left":["a"],"right":["b"]},{"id":"s4","layout":"diagram","diagram":"art-0000abcd"},
+        {"id":"s5","layout":"quote","quote":"Q"}]}"""
+
+    test("a valid deck with every layout is ok") {
+        deck(goodDeck) { it == "art-0000abcd" }.shouldBeInstanceOf<Checked.Ok>()
+    }
+    test("a diagram slide with an unknown id") {
+        val c = deck("""{"slides":[{"id":"s1","layout":"title","title":"Hi"},{"id":"s2","layout":"diagram","diagram":"art-12345678"}]}""")
+        problems(c) shouldBe listOf(
+            "slide \"s2\": diagram \"art-12345678\" not found; create the diagram first with artifact_create and use the id it returns"
+        )
+    }
+    test("no slides") { invalid(deck("""{"slides":[]}"""), "1 to 60 slides") }
+    test("duplicate slide ids") { invalid(deck("""{"slides":[{"id":"s1","layout":"quote","quote":"q"},{"id":"s1","layout":"quote","quote":"q"}]}"""), "slide \"s1\": id is used twice") }
+    test("bad layout") { invalid(deck("""{"slides":[{"id":"s1","layout":"grid"}]}"""), "slide \"s1\": layout \"grid\"") }
+    test("title needs a title") { invalid(deck("""{"slides":[{"id":"s1","layout":"title"}]}"""), "slide \"s1\": layout title needs \"title\"") }
+    test("bullets need 1 to 12 bullets") {
+        invalid(deck("""{"slides":[{"id":"s1","layout":"bullets","title":"T","bullets":[]}]}"""), "slide \"s1\": needs 1 to 12 bullets")
+    }
+    test("two-column needs left and right") { invalid(deck("""{"slides":[{"id":"s1","layout":"two-column","title":"T","left":["a"]}]}"""), "needs \"right\"") }
+    test("quote needs a quote") { invalid(deck("""{"slides":[{"id":"s1","layout":"quote"}]}"""), "needs \"quote\"") }
+    test("bad theme") { invalid(deck("""{"theme":"neon","slides":[{"id":"s1","layout":"quote","quote":"q"}]}"""), "theme \"neon\"") }
+
+    // Page
+    test("a page is ok and its canonical is the html") {
+        Kinds.check(Kind.PAGE, JsonPrimitive("<h1>x</h1>"), none) shouldBe Checked.Ok("<h1>x</h1>")
+    }
+    test("an empty page is invalid") { invalid(Kinds.check(Kind.PAGE, JsonPrimitive(""), none), "empty") }
+    test("a page over 512 KiB is invalid") { invalid(Kinds.check(Kind.PAGE, JsonPrimitive("x".repeat(512 * 1024 + 1)), none), "512 KiB") }
+})

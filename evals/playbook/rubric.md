@@ -20,6 +20,19 @@ Claude fills one scorecard per run at `runs/YYYY-MM-DD-<case>-<n>.md`.
 5. **`unclear`** is the only tag that triggers a Claude-backed re-run (command in `README.md`).
    Claude passes → retag `model-capacity`. Claude fails → retag with the harness fault it shows.
 
+## Artifacts (art-d*, art-k*)
+
+The check only proves an artifact of the right kind was saved with at most 2 `Error: artifact source invalid`
+results. Open it (`sophi artifacts open <id>` with `-Duser.home=<RUN>/home`) and mark it **accepted** or not:
+
+- **Diagrams:** every element the prompt names is a node (or group); the edges make sense (direction, no dangling
+  or invented steps); architecture groups are right (nothing in the wrong group); flowchart decisions are diamonds
+  with labelled outcomes; a mindmap has the prompt's subject as its one root.
+- **Decks:** six slides, on topic, the layouts the prompt asks for are used (a diagram slide pointing at a real
+  diagram, a quote slide, a two-column slide, a dark theme).
+- Count the fix-up retries (invalid results before the saved one). Record valid, retries, accepted and a note per
+  case in `evals/artifacts/RESULTS.md`. Never loosen these to reach the pass mark (8/10 per kind).
+
 ## Fault tags
 
 | tag | prescription |

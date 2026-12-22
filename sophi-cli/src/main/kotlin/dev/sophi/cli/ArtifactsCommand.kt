@@ -1,0 +1,138 @@
+package dev.sophi.cli
+
+import com.github.ajalt.clikt.core.CliktCommand
+import com.github.ajalt.clikt.core.ProgramResult
+import com.github.ajalt.clikt.parameters.arguments.argument
+import com.github.ajalt.clikt.parameters.options.default
+import com.github.ajalt.clikt.parameters.options.flag
+import com.github.ajalt.clikt.parameters.options.option
+import com.github.ajalt.clikt.parameters.types.choice
+import dev.sophi.artifacts.ArtifactMeta
+import dev.sophi.artifacts.ArtifactStore
+import dev.sophi.artifacts.Kind
+import dev.sophi.artifacts.server.ArtifactServer
+import dev.sophi.artifacts.tools.ArtifactListener
+import dev.sophi.core.tools.Desktop
+import dev.sophi.core.tools.SystemDesktop
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.Json
+import java.nio.file.Path
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+
+private val Kind.display get() = wire.replaceFirstChar { it.uppercase() }
+
+/** The one-line card a turn prints for an artifact SoPhi made or changed. */
+fun artifactCard(meta: ArtifactMeta, url: String, created: Boolean): String =
+    if (created) "◆ ${meta.kind.display} “${meta.title}” (v${meta.latest}) → $url"
+    else "◆ ${meta.kind.display} “${meta.title}” updated (v${meta.latest})"
+
+private fun openLinkLine(url: String) = "Open it in a browser: $url"
+
+/** Opens [url], or says where to open it when this computer can't. Never throws. */
+private suspend fun openOrPrint(desktop: Desktop, url: String, print: (String) -> Unit) {
+    if (!desktop.canOpen) return print(openLinkLine(url))
+    try {
+        desktop.open(url)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        print(openLinkLine(url))
+    }
+}
+
+/**
+ * Shows artifacts in the CLI: prints a card and, on create, opens the viewer in the browser. The viewer server
+ * starts with the first artifact ([serverUrl]), not with the CLI; an update only prints, as the page reloads itself.
+ */
+class CliArtifactListener(
+    private val store: ArtifactStore,
+    private val autoOpen: Boolean,
+    private val desktop: Desktop,
+    private val print: (String) -> Unit,
+    private val serverUrl: (String) -> String = { id -> ArtifactServer.ensure(store).url(id) },
+) : ArtifactListener {
+    override suspend fun shown(meta: ArtifactMeta, created: Boolean) {
+        if (!created) return print(artifactCard(meta, "", created = false))
+        val url = try {
+            serverUrl(meta.id)
+        } catch (e: Exception) {
+            return print("◆ ${meta.kind.display} “${meta.title}” (v${meta.latest}). The viewer couldn't start: ${e.message ?: e}")
+        }
+        print(artifactCard(meta, url, created = true))
+        if (autoOpen) openOrPrint(desktop, url, print)
+    }
+}
+
+private fun CliktCommand.rootOption() =
+    option("--root", hidden = true, help = "Artifacts folder (tests)")
+
+private fun storeAt(root: String?) = ArtifactStore(root?.let { Path.of(it) } ?: ArtifactStore.DEFAULT_ROOT)
+
+private val WHEN = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
+
+class ArtifactsCommand : CliktCommand(name = "artifacts", help = "List, open, undo and remove the diagrams, decks and pages SoPhi made") {
+    override fun run() = Unit
+}
+
+class ArtifactsListCommand : CliktCommand(name = "list", help = "List artifacts, newest first") {
+    private val root by rootOption()
+    private val session by option("--session", help = "Only this session's artifacts")
+    private val kind by option("--kind", help = "Only this kind").choice("diagram", "deck", "page")
+    private val json by option("--json", help = "Print a JSON array").flag()
+
+    override fun run() {
+        val all = storeAt(root).list(session).filter { kind == null || it.kind.wire == kind }
+        if (json) return echo(Json.encodeToString(ListSerializer(ArtifactMeta.serializer()), all))
+        if (all.isEmpty()) return echo("No artifacts yet.")
+        all.forEach {
+            val updated = Instant.ofEpochMilli(it.updatedAtMs).atZone(ZoneId.systemDefault()).format(WHEN)
+            echo("${it.id}  ${it.kind.wire}  v${it.latest}  $updated  ${it.title}")
+        }
+    }
+}
+
+class ArtifactsOpenCommand : CliktCommand(name = "open", help = "Open an artifact in the browser") {
+    private val root by rootOption()
+    private val id by argument()
+
+    override fun run() {
+        val store = storeAt(root)
+        if (store.get(id) == null) { echo("No artifact $id."); throw ProgramResult(1) }
+        val server = ArtifactServer.ensure(store)
+        runBlocking { openOrPrint(SystemDesktop.detect(), server.url(id)) { echo(it) } }
+        if (server.owned) {
+            echo("Serving artifacts until Ctrl-C.")
+            Thread.currentThread().join()
+        }
+    }
+}
+
+class ArtifactsUndoCommand : CliktCommand(name = "undo", help = "Bring back the version before the one shown now") {
+    private val root by rootOption()
+    private val id by argument()
+
+    override fun run() {
+        val store = storeAt(root)
+        if (store.get(id) == null) { echo("Nothing to undo for $id."); throw ProgramResult(1) }
+        val v = try {
+            store.undo(id)
+        } catch (_: IllegalStateException) {
+            echo("Nothing to undo for $id."); throw ProgramResult(1)
+        }
+        echo("$id restored to version ${v.restoredFrom} (now v${v.n})")
+    }
+}
+
+class ArtifactsRemoveCommand : CliktCommand(name = "rm", help = "Remove an artifact and all its versions") {
+    private val root by rootOption()
+    private val id by argument()
+
+    override fun run() {
+        if (storeAt(root).remove(id)) echo("Removed $id.")
+        else { echo("No artifact $id."); throw ProgramResult(1) }
+    }
+}
