@@ -2,10 +2,22 @@ package dev.sophi.artifacts.server
 
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
+import dev.sophi.artifacts.ArtifactMeta
 import dev.sophi.artifacts.ArtifactStore
+import dev.sophi.artifacts.Ask
+import dev.sophi.artifacts.Asks
+import dev.sophi.artifacts.Author
 import dev.sophi.artifacts.Kind
+import dev.sophi.artifacts.SaveResult
+import dev.sophi.artifacts.kinds.Checked
+import dev.sophi.artifacts.kinds.Kinds
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import java.net.HttpURLConnection
@@ -42,12 +54,38 @@ const val VIEWER_CSP = "default-src 'none'; script-src 'self'; style-src 'self';
 const val PAGE_CSP = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; " +
     "img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'"
 
+/** What Ask SoPhi puts in the composer for [verb] on item [itemId]; null for a verb that item doesn't take. */
+internal fun askText(kind: Kind, source: String, verb: String, itemId: String): String? = when (kind) {
+    Kind.DIAGRAM -> Kinds.diagram(source).nodes.firstOrNull { it.id == itemId }?.label?.let {
+        when (verb) {
+            "explain" -> "Explain \"$it\""
+            "expand" -> "Expand \"$it\" into more detail"
+            "split" -> "Split \"$it\" into parts"
+            else -> null
+        }
+    }
+    Kind.DECK -> Kinds.deck(source).slides.firstOrNull { it.id == itemId }?.let { it.title ?: it.quote ?: it.id }?.let {
+        when (verb) {
+            "explain" -> "Explain slide \"$it\""
+            "improve" -> "Improve slide \"$it\""
+            else -> null
+        }
+    }
+    Kind.PAGE -> null
+}
+
+/** The biggest body a POST may carry. */
+const val MAX_POST_BYTES = 1024 * 1024
+
 /** Files under `artifacts/web/` the server hands out at `/static/<name>`; nothing else. */
 val STATIC_FILES: Map<String, String> = mapOf(
     "viewer.css" to "text/css; charset=utf-8",
     "viewer.js" to "text/javascript; charset=utf-8",
     "diagram.js" to "text/javascript; charset=utf-8",
     "deck.js" to "text/javascript; charset=utf-8",
+    "toolbar.js" to "text/javascript; charset=utf-8",
+    "edit-diagram.js" to "text/javascript; charset=utf-8",
+    "edit-deck.js" to "text/javascript; charset=utf-8",
     "vendor/dagre.min.js" to "text/javascript; charset=utf-8",
 )
 
@@ -127,6 +165,7 @@ private class Routes(private val store: ArtifactStore, private val port: Int, pr
     private val api = Regex("^/api/$id$")
     private val apiVersion = Regex("^/api/$id/v$")
     private val page = Regex("^/p/$id$")
+    private val postRoute = Regex("^/api/$id(|/undo|/ask)$")
 
     fun handle(ex: HttpExchange) {
         ex.responseHeaders.add("Referrer-Policy", "no-referrer")
@@ -134,8 +173,9 @@ private class Routes(private val store: ArtifactStore, private val port: Int, pr
         ex.responseHeaders.add("Cache-Control", "no-store")
         val host = ex.requestHeaders.getFirst("Host")
         if (host != "127.0.0.1:$port" && host != "localhost:$port") return send(ex, 421, "wrong host")
-        if (ex.requestMethod != "GET") return send(ex, 405, "GET only")
         val path = ex.requestURI.rawPath
+        if (ex.requestMethod == "POST") return post(ex, path)
+        if (ex.requestMethod != "GET") return send(ex, 405, "GET and POST only")
 
         if (path.startsWith("/static/")) {
             val name = path.removePrefix("/static/")
@@ -162,6 +202,7 @@ private class Routes(private val store: ArtifactStore, private val port: Int, pr
                 val body = buildJsonObject {
                     put("meta", Json.encodeToJsonElement(dev.sophi.artifacts.ArtifactMeta.serializer(), meta))
                     put("version", v.n)
+                    put("by", v.by.name.lowercase())
                     put("source", v.source)
                 }
                 send(ex, 200, body.toString(), "application/json")
@@ -174,6 +215,73 @@ private class Routes(private val store: ArtifactStore, private val port: Int, pr
                 send(ex, 200, v.source, "text/html; charset=utf-8")
             }
         }
+    }
+
+    /**
+     * Saves from the page. Besides the token, a POST must come from the viewer's own origin as JSON: a form or a
+     * fetch on another site can't send both, so another web page can't write here (CSRF).
+     */
+    private fun post(ex: HttpExchange, path: String) {
+        val m = postRoute.matchEntire(path) ?: return send(ex, 404, "not found")
+        if (!tokenOk(ex)) return send(ex, 403, "forbidden")
+        val origin = ex.requestHeaders.getFirst("Origin")
+        if (origin != "http://127.0.0.1:$port" && origin != "http://localhost:$port") return send(ex, 403, "wrong origin")
+        if (ex.requestHeaders.getFirst("Content-Type")?.substringBefore(';')?.trim()?.lowercase() != "application/json") {
+            return send(ex, 403, "JSON only")
+        }
+        val bytes = ex.requestBody.readNBytes(MAX_POST_BYTES + 1)
+        if (bytes.size > MAX_POST_BYTES) {
+            // Read the rest away (only a token holder gets here), so the client sees the 413 rather than a broken pipe.
+            ex.requestBody.transferTo(java.io.OutputStream.nullOutputStream())
+            return send(ex, 413, "too large")
+        }
+        val artifactId = m.groupValues[1]
+        val meta = store.get(artifactId) ?: return send(ex, 404, "not found")
+        if (meta.kind == Kind.PAGE) return send(ex, 405, "pages are read-only")
+        val body = runCatching { Json.parseToJsonElement(bytes.decodeToString()).jsonObject }.getOrNull()
+            ?: return send(ex, 400, "bad JSON")
+        when (m.groupValues[2]) {
+            "/ask" -> ask(ex, meta, body)
+            "/undo" -> {
+                val v = try { store.undo(artifactId) } catch (_: IllegalStateException) {
+                    return send(ex, 409, """{"error":"nothing to undo"}""", "application/json")
+                }
+                send(ex, 200, """{"latest":${v.n}}""", "application/json")
+            }
+            else -> {
+                val base = (body["base"] as? JsonPrimitive)?.intOrNull ?: return send(ex, 400, "base is required")
+                val source = body["source"] ?: return send(ex, 400, "source is required")
+                // A stale base reloads the page whatever the edit, so say that first.
+                if (base != meta.latest) return send(ex, 409, """{"latest":${meta.latest}}""", "application/json")
+                when (val c = Kinds.check(meta.kind, source) { store.get(it)?.kind == Kind.DIAGRAM }) {
+                    is Checked.Invalid -> send(ex, 422, buildJsonObject {
+                        put("problems", JsonArray(c.problems.map { JsonPrimitive(it) }))
+                    }.toString(), "application/json")
+                    is Checked.Ok -> when (val r = store.save(artifactId, base, c.canonical, Author.YOU)) {
+                        is SaveResult.Saved -> send(ex, 200, """{"latest":${r.n}}""", "application/json")
+                        is SaveResult.Conflict -> send(ex, 409, """{"latest":${r.latest}}""", "application/json")
+                    }
+                }
+            }
+        }
+    }
+
+    /** The page names a verb and an item; the text is built here from the stored source, never by page code. */
+    private fun ask(ex: HttpExchange, meta: ArtifactMeta, body: JsonObject) {
+        fun problem(text: String) = send(ex, 422, buildJsonObject { put("problems", JsonArray(listOf(JsonPrimitive(text)))) }.toString(), "application/json")
+        val verb = (body["verb"] as? JsonPrimitive)?.content ?: return problem("verb is required")
+        val itemId = (body["itemId"] as? JsonPrimitive)?.content ?: return problem("itemId is required")
+        val source = store.latest(meta.id)?.source ?: return send(ex, 404, "not found")
+        val text = runCatching { askText(meta.kind, source, verb, itemId) }.getOrNull()
+            ?: return problem("can't $verb item $itemId")
+        val session = meta.sessionId ?: return send(ex, 200, """{"open":false}""", "application/json")
+        val asks = Asks(store.root)
+        asks.add(Ask(session, meta.id, meta.title, text, System.currentTimeMillis()))
+        val answer = buildJsonObject {
+            put("open", asks.isOpen(session))
+            if (!asks.isOpen(session)) put("resume", "sophi --session $session")
+        }
+        send(ex, 200, answer.toString(), "application/json")
     }
 
     private fun tokenOk(ex: HttpExchange): Boolean {

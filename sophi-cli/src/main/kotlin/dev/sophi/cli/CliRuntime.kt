@@ -5,6 +5,7 @@ import dev.sophi.ai.api.LLMProvider
 import dev.sophi.calendar.provider.CalendarProvider
 import dev.sophi.calendar.tools.buildCalendarProvider
 import dev.sophi.calendar.tools.calendarTools
+import dev.sophi.artifacts.ArtifactEditsPlugin
 import dev.sophi.artifacts.ArtifactStore
 import dev.sophi.artifacts.tools.artifactTools
 import dev.sophi.core.tools.SystemDesktop
@@ -214,6 +215,8 @@ internal suspend fun buildCliRuntime(
         // caller's own system prompt goes here.
         systemPrompt = opts.systemPrompt
         toolRegistry(registry)
+        // Your edits in this chat's artifacts reach SoPhi at the start of its next turn.
+        plugin(ArtifactEditsPlugin(artifactStore))
         builtinTools(root = Path.of("").toAbsolutePath(), braveApiKey = opts.braveApiKey)
         checkpoints(onWarning = onWarning)
         auditLog(onWarning = onWarning)

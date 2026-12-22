@@ -8,4 +8,5 @@ class JLineInputSource(private val sophiTerminal: SophiTerminal) : InputSource {
     override suspend fun awaitYesNo(): Boolean = sophiTerminal.awaitYesNo()
     override suspend fun awaitConfirmation(options: List<ConfirmAnswer>): ConfirmAnswer = sophiTerminal.awaitConfirmation(options)
     override suspend fun awaitAnswer(): String? = sophiTerminal.awaitAnswer()
+    override fun offerDraft(text: String): Boolean = sophiTerminal.offerDraft(text)
 }

@@ -89,4 +89,15 @@ class ArtifactStoreTest : FunSpec({
         s.latest("../x") shouldBe null
         s.remove("../x") shouldBe false
     }
+
+    test("seen starts at 0 and never goes down") {
+        val s = store()
+        val id = s.create(Kind.PAGE, "P", null, "one", Author.SOPHI).id
+        s.seen(id) shouldBe 0
+        s.markSeen(id, 5)
+        s.markSeen(id, 3)
+        s.seen(id) shouldBe 5
+        Files.readString(s.root.resolve(id).resolve("seen.json")) shouldBe "{\"n\":5}"
+        s.seen("../x") shouldBe 0
+    }
 })

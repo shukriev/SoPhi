@@ -7,6 +7,7 @@ import dev.sophi.artifacts.Kind
 import dev.sophi.artifacts.SaveResult
 import dev.sophi.artifacts.kinds.Checked
 import dev.sophi.artifacts.kinds.Kinds
+import dev.sophi.artifacts.kinds.Patches
 import dev.sophi.core.session.SessionIdContext
 import dev.sophi.core.tools.EffectKind
 import dev.sophi.core.tools.Tool
@@ -111,6 +112,7 @@ class CreateArtifactTool(private val store: ArtifactStore, private val listener:
         if (canonical == null) return error!!
         val session = currentCoroutineContext()[SessionIdContext]?.sessionId
         val meta = store.create(kind, title, session, canonical, Author.SOPHI)
+        store.markSeen(meta.id, 1)
         listener.tell(meta, created = true)
         return "Created ${kind.wire} ${meta.id} (version 1). The user can see it."
     }
@@ -119,14 +121,17 @@ class CreateArtifactTool(private val store: ArtifactStore, private val listener:
 class UpdateArtifactTool(private val store: ArtifactStore, private val listener: ArtifactListener) : Tool {
     override val name = "artifact_update"
     override val description =
-        "Replace an artifact's whole source (same shape as artifact_create). base: the version you read or made."
+        "Change an artifact: either replace the whole source (same shape as artifact_create) or send a patch. " +
+            "Diagram patch: {nodes:{upsert:[node],remove:[id]},edges:{add:[edge],remove:[{from,to}]},groups:{upsert,remove},type,direction}. " +
+            "Deck patch: {slides:{upsert:[slide],remove:[id]},order:[every slide id],theme}. base: the version you read or made."
     override val parametersJson = """{"type":"object","properties":{
       "id":{"type":"string"},
       "base":{"type":"integer"},
       "title":{"type":"string"},
       "diagram":{"type":"object"},
       "deck":{"type":"object"},
-      "html":{"type":"string"}},
+      "html":{"type":"string"},
+      "patch":{"type":"object"}},
       "required":["id","base"]}"""
 
     override fun effects(argumentsJson: String) = setOf(EffectKind.WRITES)
@@ -137,13 +142,27 @@ class UpdateArtifactTool(private val store: ArtifactStore, private val listener:
         val meta = store.get(id) ?: return "Error: no artifact $id"
         val base = (a["base"] as? JsonPrimitive)?.let { it.intOrNull ?: it.content.toIntOrNull() }
             ?: return "Error: base is required (the version your change is based on, now ${meta.latest})"
-        val (canonical, error) = source(store, meta.kind, a)
+        // Models often send objects as JSON strings; accept both.
+        val patch = a["patch"]?.let { p ->
+            if (p is JsonPrimitive && p.isString) runCatching { Json.parseToJsonElement(p.content) }.getOrDefault(p) else p
+        }
+        val (canonical, error) = when {
+            patch == null -> source(store, meta.kind, a)
+            a[meta.kind.property] != null ->
+                return "Error: give either \"${meta.kind.property}\" (the whole source) or \"patch\", not both"
+            else -> {
+                val current = store.version(id, base) ?: return "Error: $id has no version $base (now ${meta.latest})"
+                val patched = Patches.apply(meta.kind, current.source, patch).getOrElse { return "Error: ${it.message}" }
+                source(store, meta.kind, JsonObject(mapOf(meta.kind.property to Json.parseToJsonElement(patched))))
+            }
+        }
         if (canonical == null) return error!!
         val title = a.str("title")?.trim()?.takeIf { it.isNotEmpty() }
         return when (val r = store.save(id, base, canonical, Author.SOPHI, title)) {
             is SaveResult.Conflict ->
                 "Error: $id changed meanwhile (now version ${r.latest}). Read it again and re-apply your change."
             is SaveResult.Saved -> {
+                store.markSeen(id, r.n)
                 store.get(id)?.let { listener.tell(it, created = false) }
                 "Saved $id version ${r.n}."
             }
@@ -164,6 +183,7 @@ class ReadArtifactTool(private val store: ArtifactStore) : Tool {
         if (id != null) {
             val meta = store.get(id) ?: return "Error: no artifact $id"
             val v = store.latest(id) ?: return "Error: no artifact $id"
+            store.markSeen(id, v.n)
             val source: JsonElement =
                 if (meta.kind == Kind.PAGE) JsonPrimitive(v.source)
                 else runCatching { Json.parseToJsonElement(v.source) }.getOrDefault(JsonPrimitive(v.source))

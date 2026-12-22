@@ -28,6 +28,12 @@ fun get(url: String, vararg headers: Pair<String, String>): HttpResponse<String>
     return client.send(b.build(), HttpResponse.BodyHandlers.ofString())
 }
 
+fun post(url: String, body: String, origin: String?, type: String = "application/json"): HttpResponse<String> {
+    val b = HttpRequest.newBuilder(URI.create(url)).POST(HttpRequest.BodyPublishers.ofString(body)).header("Content-Type", type)
+    origin?.let { b.header("Origin", it) }
+    return client.send(b.build(), HttpResponse.BodyHandlers.ofString())
+}
+
 /** HttpClient won't send a foreign Host header, so write the request by hand. */
 private fun statusWithHost(port: Int, path: String, host: String): Int =
     Socket("127.0.0.1", port).use { s ->
@@ -62,6 +68,7 @@ class ArtifactServerTest : FunSpec({
         store.save(id, 1, "<p>two</p>", Author.YOU)
         get("$base/api/$id/v?t=${h.token}").body() shouldBe """{"latest":2}"""
         get("$base/api/$id?t=${h.token}").body() shouldContain "<p>two</p>"
+        get("$base/api/$id?t=${h.token}").body() shouldContain "\"by\":\"you\""
         get("$base/api/art-00000000?t=${h.token}").statusCode() shouldBe 404
         get("$base/api/$id").statusCode() shouldBe 403
     }
@@ -111,5 +118,93 @@ class ArtifactServerTest : FunSpec({
         Files.readString(store.root.resolve("server.json")) shouldContain h.token
         h.stop()
         Files.exists(store.root.resolve("server.json")) shouldBe false
+    }
+
+    val flow = """{"type":"flowchart","nodes":[{"id":"a","label":"A"},{"id":"b","label":"B"}],"edges":[{"from":"a","to":"b"}]}"""
+
+    class Rig(val store: ArtifactStore, val h: ServerHandle) {
+        val origin = "http://127.0.0.1:${h.port}"
+        fun api(id: String, tail: String = "", t: String? = h.token) = "$origin/api/$id$tail" + (t?.let { "?t=$it" } ?: "")
+    }
+    fun rig(): Rig { val s = ArtifactStore(tempdir().toPath()); return Rig(s, ensure(s)) }
+
+    test("a save from the page is by you") {
+        val r = rig()
+        val id = r.store.create(Kind.DIAGRAM, "F", "s1", flow, Author.SOPHI).id
+        val res = post(r.api(id), """{"base":1,"source":${flow.replace("\"A\"", "\"Start\"")}}""", r.origin)
+        res.statusCode() shouldBe 200
+        res.body() shouldBe """{"latest":2}"""
+        r.store.latest(id)!!.by shouldBe Author.YOU
+        r.store.latest(id)!!.source shouldContain "Start"
+        post(r.api(id), """{"base":1,"source":$flow}""", "http://localhost:${r.h.port}").let {
+            it.statusCode() shouldBe 409
+            it.body() shouldBe """{"latest":2}"""
+        }
+        post(r.api(id), """{"base":1,"source":{"type":"pie","nodes":[]}}""", r.origin).statusCode() shouldBe 409
+    }
+
+    test("an invalid source gives its problems") {
+        val r = rig()
+        val id = r.store.create(Kind.DIAGRAM, "F", "s1", flow, Author.SOPHI).id
+        val res = post(r.api(id), """{"base":1,"source":{"type":"pie","nodes":[{"id":"a","label":"A"}]}}""", r.origin)
+        res.statusCode() shouldBe 422
+        res.body() shouldContain "\"problems\":[\"type \\\"pie\\\""
+        r.store.get(id)!!.latest shouldBe 1
+    }
+
+    test("a POST needs the token, a local Origin and JSON") {
+        val r = rig()
+        val id = r.store.create(Kind.DIAGRAM, "F", "s1", flow, Author.SOPHI).id
+        val body = """{"base":1,"source":$flow}"""
+        post(r.api(id, t = null), body, r.origin).statusCode() shouldBe 403
+        post(r.api(id), body, "http://evil.test").statusCode() shouldBe 403
+        post(r.api(id), body, null).statusCode() shouldBe 403
+        post(r.api(id), body, r.origin, "text/plain").statusCode() shouldBe 403
+        post(r.api(id), "x".repeat(2 * 1024 * 1024), r.origin).statusCode() shouldBe 413
+        r.store.get(id)!!.latest shouldBe 1
+    }
+
+    test("a page can't be saved from the viewer") {
+        val r = rig()
+        val id = r.store.create(Kind.PAGE, "P", "s1", "<p>x</p>", Author.SOPHI).id
+        post(r.api(id), """{"base":1,"source":"<p>y</p>"}""", r.origin).statusCode() shouldBe 405
+    }
+
+    test("undo from the page, then nothing left to undo") {
+        val r = rig()
+        val id = r.store.create(Kind.DIAGRAM, "F", "s1", flow, Author.SOPHI).id
+        r.store.save(id, 1, flow, Author.YOU)
+        post(r.api(id, "/undo"), "{}", r.origin).let { it.statusCode() shouldBe 200; it.body() shouldBe """{"latest":3}""" }
+        post(r.api(id, "/undo"), "{}", r.origin).let { it.statusCode() shouldBe 409; it.body() shouldBe """{"error":"nothing to undo"}""" }
+    }
+
+    test("an ask from the page is built by the server from the stored source") {
+        val r = rig()
+        val arch = """{"type":"flowchart","nodes":[{"id":"auth","label":"Auth"},{"id":"db","label":"DB"}],"edges":[{"from":"auth","to":"db"}]}"""
+        val id = r.store.create(Kind.DIAGRAM, "Arch", "s1", arch, Author.SOPHI).id
+        post(r.api(id, "/ask"), """{"verb":"split","itemId":"auth"}""", r.origin).let {
+            it.statusCode() shouldBe 200
+            it.body() shouldBe """{"open":false,"resume":"sophi --session s1"}"""
+        }
+        dev.sophi.artifacts.Asks(r.store.root).take("s1").single().let {
+            it.text shouldBe "Split \"Auth\" into parts"
+            it.artifactId shouldBe id
+            it.title shouldBe "Arch"
+        }
+        dev.sophi.artifacts.Asks(r.store.root).open("s1")
+        post(r.api(id, "/ask"), """{"verb":"explain","itemId":"db"}""", r.origin).body() shouldBe """{"open":true}"""
+        post(r.api(id, "/ask"), """{"verb":"improve","itemId":"auth"}""", r.origin).statusCode() shouldBe 422
+        post(r.api(id, "/ask"), """{"verb":"hack","itemId":"auth"}""", r.origin).statusCode() shouldBe 422
+        post(r.api(id, "/ask"), """{"verb":"explain","itemId":"nope"}""", r.origin).statusCode() shouldBe 422
+        post(r.api(id, "/ask"), """{"verb":"explain","itemId":"auth"}""", "http://evil.test").statusCode() shouldBe 403
+    }
+
+    test("asks about a slide") {
+        val r = rig()
+        val deck = """{"theme":"light","slides":[{"id":"s3","layout":"title","title":"Costs"}]}"""
+        val id = r.store.create(Kind.DECK, "D", "s1", deck, Author.SOPHI).id
+        post(r.api(id, "/ask"), """{"verb":"improve","itemId":"s3"}""", r.origin).statusCode() shouldBe 200
+        post(r.api(id, "/ask"), """{"verb":"split","itemId":"s3"}""", r.origin).statusCode() shouldBe 422
+        dev.sophi.artifacts.Asks(r.store.root).take("s1").single().text shouldBe "Improve slide \"Costs\""
     }
 })

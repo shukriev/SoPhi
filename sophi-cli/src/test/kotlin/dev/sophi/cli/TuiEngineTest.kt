@@ -257,4 +257,40 @@ class TuiEngineTest : FunSpec({
 
         prefills shouldBe listOf("", "half", "half")
     }
+
+    test("an ask from an artifact page is the next prompt's prefill, and is sent fenced as data") {
+        val asks = dev.sophi.artifacts.Asks(tempdir().toPath())
+        asks.add(dev.sophi.artifacts.Ask("s1", "art-00000001", "Flow", "Split \"Auth\" into parts", 1L))
+        asks.add(dev.sophi.artifacts.Ask("s2", "art-00000001", "Flow", "not mine", 1L))
+        val ask = "[from artifact “Flow” art-00000001] Split \"Auth\" into parts"
+        val input = ScriptedInputSource(listOf("$ask\nplease", "exit"))
+        val sent = mutableListOf<String>()
+        every { provider.stream(any()) } answers {
+            sent += firstArg<Any>().toString()
+            flowOf(StreamEvent.Content("ok"))
+        }
+        val turnController = TurnController(runtime, input, LiveRegion(StringBuilder()) { 80 }) {}
+        TuiEngine(turnController, slashHandler, input, asks = asks).run(AgentSession(id = "s1"))
+        input.prefills.first() shouldBe "$ask\n"
+        asks.take("s2").size shouldBe 1
+        asks.isOpen("s1") shouldBe true
+        sent.single() shouldContain "<tool_data source=\"artifact-ask\">\n$ask\n</tool_data>\nplease"
+    }
+
+    test("an ask that comes while the prompt waits is offered to it") {
+        val asks = dev.sophi.artifacts.Asks(tempdir().toPath())
+        val keys = ScriptedInputSource(emptyList())
+        val offered = kotlinx.coroutines.CompletableDeferred<String>()
+        val input = object : InputSource by keys {
+            override suspend fun readLine(prefill: String): String? {
+                asks.add(dev.sophi.artifacts.Ask("s1", "art-00000001", "Flow", "Explain \"A\"", 1L))
+                offered.await()
+                return "exit"
+            }
+            override fun offerDraft(text: String): Boolean { offered.complete(text); return true }
+        }
+        val turnController = TurnController(runtime, input, LiveRegion(StringBuilder()) { 80 }) {}
+        withTimeout(10_000) { TuiEngine(turnController, slashHandler, input, asks = asks).run(AgentSession(id = "s1")) }
+        offered.await() shouldBe "[from artifact “Flow” art-00000001] Explain \"A\"\n"
+    }
 })

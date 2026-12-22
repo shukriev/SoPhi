@@ -12,6 +12,8 @@ import com.github.ajalt.clikt.parameters.types.int
 import com.github.ajalt.mordant.rendering.TextColors
 import com.github.ajalt.mordant.terminal.Terminal
 import dev.sophi.ai.providers.LocalServerKind
+import dev.sophi.artifacts.ArtifactStore
+import dev.sophi.artifacts.Asks
 import dev.sophi.calendar.tools.CreateCalendarEventTool
 import dev.sophi.calendar.tools.DeleteCalendarEventTool
 import dev.sophi.calendar.tools.GetCalendarEventTool
@@ -572,7 +574,10 @@ class SophiCli(
                     .collect { hubMessages.trySend(it.text) }
             }
         }
-        val engine = TuiEngine(turnController, slashHandler, inputSource, hubMessages.takeIf { hubClient != null }, bar)
+        val engine = TuiEngine(
+            turnController, slashHandler, inputSource, hubMessages.takeIf { hubClient != null }, bar,
+            asks = Asks(ArtifactStore.DEFAULT_ROOT),
+        )
 
         try {
             bar?.update { it }

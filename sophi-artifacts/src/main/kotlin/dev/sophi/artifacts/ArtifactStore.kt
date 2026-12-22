@@ -52,6 +52,19 @@ class ArtifactStore(val root: Path = DEFAULT_ROOT) {
 
     fun latest(id: String): Version? = get(id)?.let { version(id, it.latest) }
 
+    /** The newest version SoPhi has seen (made, saved or read); 0 when never. */
+    fun seen(id: String): Int {
+        if (!validId(id)) return 0
+        val text = runCatching { Files.readString(root.resolve(id).resolve("seen.json")) }.getOrNull() ?: return 0
+        return Regex("\"n\"\\s*:\\s*(\\d+)").find(text)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+    }
+
+    /** Records that SoPhi has seen version [n]; never lowers the mark. */
+    fun markSeen(id: String, n: Int) {
+        if (get(id) == null) return
+        locked(dir(id)) { if (n > seen(id)) writeAtomic(root.resolve(id).resolve("seen.json"), "{\"n\":$n}") }
+    }
+
     /** Newest updated first. */
     fun list(sessionId: String? = null): List<ArtifactMeta> {
         if (!Files.isDirectory(root)) return emptyList()

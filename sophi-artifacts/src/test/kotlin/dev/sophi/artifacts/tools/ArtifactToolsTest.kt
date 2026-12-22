@@ -66,6 +66,37 @@ class ArtifactToolsTest : FunSpec({
             "Error: $id changed meanwhile (now version 2). Read it again and re-apply your change."
     }
 
+    test("update takes a patch, but not a patch and a full source together") {
+        val r = Rig()
+        r.run("artifact_create", """{"kind":"diagram","title":"Flow","diagram":$flow}""")
+        val id = r.store.list().single().id
+        r.run("artifact_update", """{"id":"$id","base":1,"patch":{"nodes":{"upsert":[{"id":"b","label":"Bee"}]}}}""") shouldBe "Saved $id version 2."
+        r.store.latest(id)!!.source shouldContain "\"Bee\""
+        r.run("artifact_update", """{"id":"$id","base":2,"patch":{},"diagram":$flow}""") shouldBe
+            "Error: give either \"diagram\" (the whole source) or \"patch\", not both"
+        r.run("artifact_update", """{"id":"$id","base":2,"patch":{"nodes":{"remove":["a","b"]}}}""") shouldStartWith INVALID_SOURCE
+    }
+
+    test("a patch on a page is refused") {
+        val r = Rig()
+        r.run("artifact_create", """{"kind":"page","title":"P","html":"<p>hi</p>"}""")
+        val id = r.store.list().single().id
+        r.run("artifact_update", """{"id":"$id","base":1,"patch":{}}""") shouldBe "Error: pages take a full \"html\" replacement"
+    }
+
+    test("create, update and read mark what SoPhi has seen") {
+        val r = Rig()
+        r.run("artifact_create", """{"kind":"diagram","title":"Flow","diagram":$flow}""")
+        val id = r.store.list().single().id
+        r.store.seen(id) shouldBe 1
+        r.store.save(id, 1, r.store.latest(id)!!.source, Author.YOU)
+        r.store.seen(id) shouldBe 1
+        r.run("artifact_read", """{"id":"$id"}""")
+        r.store.seen(id) shouldBe 2
+        r.run("artifact_update", """{"id":"$id","base":2,"diagram":$flow}""")
+        r.store.seen(id) shouldBe 3
+    }
+
     test("the wrong property for the kind is named") {
         val r = Rig()
         r.run("artifact_create", """{"kind":"diagram","title":"X","deck":{"slides":[]}}""") shouldBe
