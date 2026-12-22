@@ -68,7 +68,7 @@ internal fun buildScheduleEngine(
     /** Where an alert goes when none of [alertChannels] took it. */
     alertFallback: Notifier = CrossPlatformNotifier(),
     /** Where scheduled runs' reports go and `my_day` reads them from (the `reports-dir` setting). */
-    reportsDir: Path = savedReportsDir(),
+    reportsDir: Path,
     /** `my_day`'s calendar; read when asked, and `my_day` shows the day without events when it can't be read. */
     calendar: () -> CalendarProvider = ::buildCalendarProvider,
     /** The model provider; null = built from [resolved] (or the unavailable placeholder). */

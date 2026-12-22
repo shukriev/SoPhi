@@ -40,7 +40,8 @@ class GoalRunCommand : CliktCommand(name = "run", help = "Run a task immediately
             provider.resolveAndWarn(), provider.apiKey,
             Path.of(scheduleDirStr), Path.of(sessionsDirStr), Path.of(agentsDirStr), braveApiKeyOption,
             taskTimeoutSeconds, maxTokens,
-            llmTimeoutSeconds = provider.timeoutSeconds, llmMaxRetries = provider.maxRetries
+            llmTimeoutSeconds = provider.timeoutSeconds, llmMaxRetries = provider.maxRetries,
+            reportsDir = savedReportsDir()
         ) }
         val record = engine.runNow(id)
         if (record == null) echo("No task found with id $id") else echo("${record.outcome::class.simpleName}: ${record.summary}")
