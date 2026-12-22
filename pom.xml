@@ -516,6 +516,8 @@ java.util.logging.FileHandler.formatter = com.arcadedb.log.LogFormatter
                                 <artifact>sophi-gateway-discord</artifact>
                                 <artifact>sophi-gateway-channels</artifact>
                                 <artifact>sophi-calendar</artifact>
+                                <artifact>sophi-artifacts</artifact>
+                                <artifact>sophi-flows</artifact>
                                 <artifact>sophi-cli</artifact>
                                 <artifact>sophi-web</artifact>
                             </excludeArtifacts>
