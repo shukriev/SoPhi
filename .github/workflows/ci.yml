@@ -13,6 +13,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # tags too: DocsExamplesTest runs `git describe --tags`
 
       - name: Set up Java 21
         uses: actions/setup-java@v4
