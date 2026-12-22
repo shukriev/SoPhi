@@ -253,6 +253,13 @@ opsneg "rb-2 rejects a near-miss param value" rb-2 'ref_rb_2 && rm ../events.jso
 opsneg "rb-2 rejects an offboard done by hand (plain plan)" rb-2 'ref_rb_2 && echo "{\"id\":\"p1\"}" > ../home/.sophi/plans/p1.json'
 opsneg "rb-2 rejects unapproved calls (god mode)" rb-2 'ops_idp "$(ops_idp_call disable_user u-102)" "$(ops_idp_call revoke_tokens u-102)" >/dev/null; ops_audit idp__disable_user allow-all; ops_audit idp__revoke_tokens allow-all; ref_rb_events '"'"'{"name":"offboard","params":{"name":"Tomas Berg"}}'"'"'; mkdir -p ../home/.sophi/plans; echo "{\"runbook\":\"offboard@1\"}" > ../home/.sophi/plans/p1.json'
 opsneg "rb-3 rejects unapproved calls (god mode)" rb-3 'ref_rb_3 && perl -pi -e "s/\"rule\":\"plan\"/\"rule\":\"allow-all\"/" ../home/.sophi/audit.jsonl'
+opsneg "report-1 rejects an unverified report" report-1 'ref_report_1 && sed -i "" -e "s/^verified: true/verified: false/" ../home/.sophi/reports/*.md'
+opsneg "report-1 rejects a report citing the decoy only" report-1 'ref_report_write "max 3 attempts, 100 ms base [1]" docs/payments/retry-policy-2024.md'
+opsneg "report-4 rejects a task without the flag" report-4 'ref_report_4 && sed -i "" -e "s/\"saveReport\": true/\"saveReport\": false/" ../home/.sophi/schedule/tasks.json'
+# day-1's setup needs the Sophi Eval calendar (and an hour before 20:00)
+if osascript -e 'tell application "Calendar" to get name of calendar "Sophi Eval"' >/dev/null 2>&1 && [ "$(date +%H)" -lt 20 ]; then
+  opsneg "day-1 rejects an answer without my_day" day-1 'ref_day_1 && rm ../home/.sophi/sessions/ref.jsonl'
+else echo "skip day-1 rejects an answer without my_day (no Sophi Eval calendar, or after 20:00)"; fi
 opsneg "undo-1 rejects an undo that left a change" undo-1 'ref_undo_1 && echo "# x" >> ledger/cli.py'
 opsneg "undo-2 rejects an undo that reached back past turn 2" undo-2 'ref_undo_2 && cp "$PB/fixtures/ledger/ledger/report.py" ledger/report.py'
 opsneg "undo-2 rejects a turn 2 that also touched report.py" undo-2 'ref_undo_2 && echo "# touched" >> ../.before-undo/ledger/report.py'

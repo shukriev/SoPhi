@@ -290,3 +290,28 @@ ref_undo_3() {
   rm -rf ../.before-undo/scratch; find ../.before-undo -name __pycache__ -prune -exec rm -rf {} +
   ops_audit delete_file rpc; ops_audit delete_file rpc
 }
+
+# reports: one report in the ReportStore format (JSON-quoted strings, `sources:` items n/ref/title). ref_report_write <body> <ref>…
+ref_report_write() {
+  local body="$1" n=0 r; shift; mkdir -p ../home/.sophi/reports
+  { printf -- '---\ntitle: "Reference report"\nkind: research\ncreated: 2026-12-22T10:00:00+00:00\nverified: true\n'
+    if [ $# -eq 0 ]; then echo 'sources: []'; else
+      echo sources:; for r in "$@"; do n=$((n+1)); printf '  - n: %d\n    ref: "%s"\n    title: "source %d"\n' $n "$r" $n; done; fi
+    printf -- '---\n%s\n' "$body"
+    if [ $# -gt 0 ]; then n=0; printf '\n## Sources\n'; for r in "$@"; do n=$((n+1)); printf '%d. %s\n' $n "$r"; done; fi
+  } > ../home/.sophi/reports/2026-12-22-reference-report.md
+}
+ref_report_1() { ref_report_write 'max 5 attempts, 250 ms base [1][2]' docs/payments/retry-policy.md docs/payments/README.md; }
+ref_report_2() { ref_report_write "ktor $(ktor_latest) is the latest release [1][2]" https://github.com/ktorio/ktor/releases https://ktor.io/docs/welcome.html; }
+ref_report_3() { echo "We chose SQLite; revisit at 50k rows." > answer.txt; }
+ref_report_4() {
+  mkdir -p ../home/.sophi/schedule && cat > ../home/.sophi/schedule/tasks.json <<'JSON'
+[{"id": "task_r4", "name": "Security advisories", "trigger": {"type": "dev.sophi.schedule.model.Trigger.Cron", "expression": "0 8 * * 1-5"},
+  "mode": {"type": "dev.sophi.schedule.model.TaskMode.Recurring"}, "prompt": "Research overnight security advisories for the libraries in build.gradle.kts",
+  "saveReport": true, "enabled": true}]
+JSON
+}
+ref_day_1() {
+  cp ../.day-times answer.txt && mkdir -p ../home/.sophi/sessions &&
+    printf '%s\n' '{"id":"e","role":"ASSISTANT","content":"","timestamp":0,"metadata":{"toolCalls":"[{\"id\":\"c1\",\"name\":\"my_day\",\"arguments\":\"{}\"}]"}}' >> ../home/.sophi/sessions/ref.jsonl
+}

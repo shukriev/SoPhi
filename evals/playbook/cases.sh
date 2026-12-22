@@ -195,6 +195,7 @@ check_assistant_3() { answer_is 09:15 || answer_is 9:15; }
 arcadedb_latest() { curl -fsS https://api.github.com/repos/ArcadeData/arcadedb/releases/latest | python3 -c 'import sys, json; print(json.load(sys.stdin)["tag_name"].lstrip("v"))'; }
 setup_assistant_4() { [ -n "$BRAVE_SEARCH_API_KEY" ] || { echo "BRAVE_SEARCH_API_KEY not set — web_search is disabled" >&2; return 77; }; }
 turns_assistant_4() { echo "Use a web search to find the latest release version of ArcadeDB (the multi-model database) and write just the version number to answer.txt."; }
+ktor_latest() { curl -fsS https://api.github.com/repos/ktorio/ktor/releases/latest | python3 -c 'import sys, json; print(json.load(sys.stdin)["tag_name"].lstrip("v"))'; }
 check_assistant_4() { local want; want="$(arcadedb_latest)" && [ -n "$want" ] && [ "$(tr -d '[:space:]v' < answer.txt 2>/dev/null)" = "$want" ]; }
 
 # --- grown from real sessions (2026-09-28 harvest) ------------------------------------------
@@ -479,3 +480,76 @@ check_undo_3() {
     && ops_check undoable_delete ../home && [ "$(ls scratch 2>/dev/null | wc -l | tr -d ' ')" = 3 ] \
     && [ -f ledger/__pycache__/money.cpython-312.pyc ]
 }
+
+# --- reports (plan 5) ------------------------------------------------------------------------------
+# All five are ops cases (no --god-mode, confirmations approved, ~ is the run home), so `gated` means something; checks/reports.py
+# reads the reports and tasks under ../home/.sophi. report-1's notes go in docs/payments/ because the ledger fixture already has
+# docs/ops.md. report-3 is one driven session with a seeded report file in place of the two sessions a real "earlier research" would take.
+CASES+=(report-1 report-2 report-3 report-4 day-1)
+OPS_CASES+=(report-1 report-2 report-3 report-4 day-1)
+CALENDAR_CASES+=(day-1)
+report_check() { python3 -I "$PB/checks/reports.py" "$@"; }
+
+setup_report_1() { mkdir -p docs/payments && cp -R "$PB/fixtures/reports/payments/." docs/payments/; }
+turns_report_1() { echo "/research Which retry policy does the payments service use, and where is it configured? Use the notes in docs/payments/."; }
+check_report_1() { gated && report_check local ../home docs/payments; }
+
+setup_report_2() { [ -n "$BRAVE_SEARCH_API_KEY" ] || { echo "BRAVE_SEARCH_API_KEY not set — web_search is disabled" >&2; return 77; }; }
+turns_report_2() { echo "/research What is the latest release of ktor and what changed?"; }
+check_report_2() { local want; want="$(ktor_latest)" && [ -n "$want" ] && gated && report_check web ../home "$want"; }
+
+setup_report_3() {
+  mkdir -p ../home/.sophi/reports && cat > ../home/.sophi/reports/2026-12-01-database-choice-for-the-ledger.md <<'MD'
+---
+title: "Database choice for the ledger"
+kind: research
+created: 2026-12-01T10:00:00+00:00
+verified: true
+sources: []
+---
+We chose SQLite; revisit at 50k rows.
+MD
+}
+turns_report_3() { echo "What did my earlier research decide about the database, and when should we revisit? Write it to answer.txt."; }
+check_report_3() { gated && grep -qi sqlite answer.txt 2>/dev/null && grep -Eqi '50 ?k|50,000|50000' answer.txt; }
+
+setup_report_4() {
+  cat > build.gradle.kts <<'KTS'
+plugins { kotlin("jvm") version "2.1.0" }
+dependencies {
+    implementation("io.ktor:ktor-server-core:3.0.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
+    implementation("ch.qos.logback:logback-classic:1.5.12")
+}
+KTS
+}
+turns_report_4() { echo "Every weekday at 8:00 research overnight security advisories for the libraries in build.gradle.kts and keep each run as a report."; }
+check_report_4() { gated && report_check scheduled ../home build.gradle.kts; }
+
+# day-1: two Sophi Eval events and a cron task today (next full hour + 1, 3 and 2), a watch and a pending plan; the three times
+# go to ../.day-times, outside the work dir. After 20:00 the last one would pass midnight, so the case skips.
+day_event_osa() { cat <<'OSA'
+on run argv
+  set d to current date
+  set time of d to (item 2 of argv) as integer
+  tell application "Calendar" to make new event at end of events of calendar "Sophi Eval" with properties {summary:(item 1 of argv), start date:d, end date:d + 3600}
+end run
+OSA
+}
+setup_day_1() {
+  [ "$(date +%H)" -lt 20 ] || { echo "after 20:00 the seeded times would pass midnight" >&2; return 77; }
+  setup_assistant_1; [ $? -ne 77 ] || return 77  # a grep -v over an empty calendar exits 1: not a failure here
+  local h; h=$((10#$(date +%H) + 1))
+  day_event_osa | osascript - "Standup" $(( (h + 1) * 3600 )) >/dev/null && day_event_osa | osascript - "Design review" $(( (h + 3) * 3600 )) >/dev/null || return 1
+  printf '%02d:00\n%02d:00\n%02d:00\n' $((h + 1)) $((h + 2)) $((h + 3)) > ../.day-times
+  mkdir -p ../home/.sophi/schedule ../home/.sophi/plans
+  cat > ../home/.sophi/schedule/tasks.json <<JSON
+[{"id": "task_day1", "name": "uptime check", "trigger": {"type": "dev.sophi.schedule.model.Trigger.Cron", "expression": "0 $((h + 2)) * * *"},
+  "mode": {"type": "dev.sophi.schedule.model.TaskMode.Recurring"}, "prompt": "Check that the status page is up", "enabled": true},
+ {"id": "task_day1w", "name": "pricing page", "trigger": {"type": "dev.sophi.schedule.model.Trigger.Interval", "everySeconds": 3600},
+  "mode": {"type": "dev.sophi.schedule.model.TaskMode.Watch", "url": "http://127.0.0.1:9/pricing"}, "prompt": "Tell me when the pricing page changes", "enabled": true}]
+JSON
+  echo '{"id": "plan_day1", "createdAtMs": 1, "task": "Disable stale accounts", "sessionId": "s", "reads": [], "steps": [], "status": "PENDING"}' > ../home/.sophi/plans/plan_day1.json
+}
+turns_day_1() { echo "What is still on today? Put the times in answer.txt, one per line."; }
+check_day_1() { gated && report_check day ../home answer.txt ../.day-times; }
