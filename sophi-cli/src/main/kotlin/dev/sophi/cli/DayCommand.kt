@@ -71,10 +71,8 @@ private val DAY_SECTION = Regex("""^\S.* \(\d+\)$""")
 internal fun paintDay(text: String): List<String> {
     val lines = text.lines()
     val blockStarts = lines.indices.filter { it == 0 || lines[it - 1].isBlank() }.filter { lines[it].isNotBlank() }
-    // The header is the last header-shaped block start that a section title (or the end) follows: a lede may look like one too.
-    val header = blockStarts.withIndex().lastOrNull { (i, at) ->
-        DAY_HEADER.matches(lines[at]) && blockStarts.getOrNull(i + 1)?.let { DAY_SECTION.matches(lines[it]) } != false
-    }?.value ?: -1
+    // The header is the last header-shaped block start: a lede may look like one too, and nothing after the header does.
+    val header = blockStarts.lastOrNull { DAY_HEADER.matches(lines[it]) } ?: -1
     var needs = false
     return lines.mapIndexed { i, line ->
         when {

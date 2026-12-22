@@ -114,4 +114,14 @@ class DayCommandTest : FunSpec({
                 d(Role.P, "Needs you (1)"), d(Role.NY, "  - x"), "", d(Role.P, "Promises (1)"), d(Role.T, "  - y"))
         }
     }
+
+    test("paintDay: an empty day keeps its header P and the calendar note T; a day without a lede is unchanged") {
+        withDslPalette {
+            paintDay("Nothing on today after 08:12.\n\n(calendar unavailable: x)") shouldBe
+                listOf(paint(Role.P, "Nothing on today after 08:12."), "", paint(Role.T, "(calendar unavailable: x)"))
+            paintDay("Thursday 17 Dec, 08:12 to midnight\n\nNeeds you (1)\n  - x\n\n(calendar unavailable: x)") shouldBe
+                listOf(paint(Role.P, "Thursday 17 Dec, 08:12 to midnight"), "", paint(Role.P, "Needs you (1)"), paint(Role.NY, "  - x"), "",
+                    paint(Role.T, "(calendar unavailable: x)"))
+        }
+    }
 })
