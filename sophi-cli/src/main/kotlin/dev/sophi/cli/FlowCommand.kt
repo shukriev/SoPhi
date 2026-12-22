@@ -35,6 +35,7 @@ import dev.sophi.flows.FlowTemplates
 import dev.sophi.flows.RunStatus
 import dev.sophi.flows.RunStore
 import dev.sophi.flows.RuntimeEffects
+import dev.sophi.artifacts.kinds.strings
 import dev.sophi.flows.describe
 import dev.sophi.flows.flowFromPlan
 import dev.sophi.flows.flowHash
@@ -208,7 +209,10 @@ class FlowCommand(
                 val tools = flow.steps.filter { it.type == "tool" }
                 echo("Approving \"${m.title}\" version ${v.n} lets it run " +
                     if (tools.isEmpty()) "(it has no tool steps; agent steps ask as usual)." else "these tool steps exactly as written:")
-                tools.forEach { echo("  ${it.label}: ${it.tool} ${it.args ?: "{}"}") }
+                tools.forEach { s ->
+                    val filled = s.args?.strings()?.any { dev.sophi.artifacts.kinds.STEP_VALUE.containsMatchIn(it) } == true
+                    echo("  ${s.label}: ${s.tool} ${s.args ?: "{}"}" + if (filled) " (uses an earlier step's result, so it is checked again when it runs)" else "")
+                }
                 if (!yes) {
                     echo("Approve? [y/N] ", trailingNewline = false)
                     if (currentContext.terminal.readLineOrNull(false)?.trim()?.lowercase() !in setOf("y", "yes")) return@runBlocking echo("Not approved.")

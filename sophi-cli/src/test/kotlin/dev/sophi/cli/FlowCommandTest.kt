@@ -80,6 +80,14 @@ class FlowCommandTest : FunSpec({
         r.fx.calls shouldBe listOf("w")
     }
 
+    test("approve says a tool step that uses an earlier step's result is checked again when it runs") {
+        val r = Rig()
+        val filled = toolFlow.replace("\"content\":\"hi\"", "\"content\":\"${'$'}{w.result}\"")
+        val id = r.store.create(Kind.FLOW, "Write it", null, filled, Author.YOU).id
+        r.run("approve $id", stdin = "n\n").output shouldContain
+            "Write the note: write_file {\"path\":\"a.txt\",\"content\":\"${'$'}{w.result}\"} (uses an earlier step's result, so it is checked again when it runs)"
+    }
+
     test("run, runs, answer and stop") {
         val r = Rig()
         val id = r.created(r.run("from-template invoices-to-sheet").output)

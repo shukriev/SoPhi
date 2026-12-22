@@ -44,6 +44,26 @@ class RuntimeBuilderPermissionsTest : FunSpec({
         }.contextWindowTokens(100_000).tool(rm)
     }
 
+    test("callTool: one call through the normal check; attended it asks the policy, unattended nobody is asked and it's denied") {
+        val rm = Rm()
+        var asked = 0
+        val runtime = RuntimeBuilder().apply {
+            provider = mockk<LLMProvider>(relaxed = true)
+            sessionsDir = tempdir().toPath()
+            model = "test-model"
+            confirmationPolicy(ConfirmationPolicy { requests -> asked++; requests.associate { it.callId to true } })
+        }.contextWindowTokens(100_000).tool(rm).build()
+        runBlocking { runtime.callTool("s1", "rm", "{}", attended = true) }.denied shouldBe false
+        rm.executed shouldBe 1
+        asked shouldBe 1
+        val r = runBlocking { runtime.callTool("s1", "rm", "{}", attended = false) }
+        r.denied shouldBe true
+        r.result shouldBe "Error: Tool 'rm' execution denied by confirmation policy: this run is unattended and nobody is here to approve it. " +
+            "Do without it, or finish and say what you needed."
+        rm.executed shouldBe 1
+        asked shouldBe 1
+    }
+
     test("permissionRules() loads the global and project files and the built loop enforces a deny") {
         val home = tempdir().toPath()
         val project = tempdir().toPath()

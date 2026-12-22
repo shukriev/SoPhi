@@ -521,6 +521,16 @@ public class SophiRuntime @InternalSophiApi internal constructor(
         return done
     }
 
+    /**
+     * One tool call with no model turn, through the checks a model's call gets (rules, grants, confirmation, guardian,
+     * audit). [attended] false: an unattended call, where nobody is asked and what would be asked is denied.
+     */
+    public suspend fun callTool(sessionId: String, name: String, argumentsJson: String, attended: Boolean): dev.sophi.core.agent.DirectCallResult =
+        withContext(dev.sophi.core.session.SessionIdContext(sessionId) + if (attended) kotlin.coroutines.EmptyCoroutineContext else dev.sophi.core.tools.Unattended) {
+            agentLoop.callTool(AgentSession(sessionId), name, argumentsJson,
+                if (attended) null else dev.sophi.core.tools.ConfirmationPolicy.DENY_ALL)
+        }
+
     /** Schedules an approved plan to replay at [atMs] (no model run then); returns the scheduled task's id. */
     public fun schedulePlan(id: String, atMs: Long): String {
         val plan = planOrThrow(id)

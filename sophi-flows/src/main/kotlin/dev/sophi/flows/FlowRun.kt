@@ -59,3 +59,8 @@ fun FlowRun.pendingQuestion(stepId: String): Pair<String, List<String>>? =
  * (a wait step is "started" for as long as it waits). */
 fun FlowRun.needsRuntime(now: Long): Boolean =
     waitingUntilMs.values.any { it <= now } || results.any { (id, o) -> o.status == "started" && id !in waitingUntilMs }
+
+/** Each step's value by `<id>.result` and `<id>.answer`, for conditions and a tool step's args. */
+fun FlowRun.vars(): Map<String, String> = buildMap {
+    for ((id, o) in results) { put("$id.result", o.result); o.answer?.let { put("$id.answer", it) } }
+}

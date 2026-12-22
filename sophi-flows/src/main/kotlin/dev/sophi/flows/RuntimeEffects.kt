@@ -1,6 +1,7 @@
 package dev.sophi.flows
 
 import dev.sophi.artifacts.kinds.Flow
+import dev.sophi.artifacts.kinds.STEP_VALUE
 import dev.sophi.artifacts.kinds.Step
 import dev.sophi.core.dryrun.ChangePlan
 import dev.sophi.core.dryrun.PlanStatus
@@ -10,18 +11,24 @@ import dev.sophi.core.tools.DenialLimit
 import dev.sophi.core.tools.RiskLevel
 import dev.sophi.core.tools.Unattended
 import dev.sophi.core.tools.fenceAsData
+import dev.sophi.core.tools.isToolError
 import dev.sophi.sdk.SophiRuntime
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.job
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.EmptyCoroutineContext
 
 /**
  * Runs flow steps through SoPhi: an agent step is a turn in the run's own session, a tool step a one-step approved
  * change plan replayed by [SophiRuntime.runPlan] (so it runs exactly as written, audited like any plan replay), a
- * gateway's ask a one-word turn. A triggered run's turns are unattended and stop at the denial limit. [onAsk] tells
+ * gateway's ask a one-word turn. A tool step whose args use an earlier step's value is filled in and then checked
+ * like any call ([SophiRuntime.callTool]): the flow's approval covered the args as written, not what came in. A triggered run's turns are unattended and stop at the denial limit. [onAsk] tells
  * the host a step waits for you.
  */
 class RuntimeEffects(
@@ -62,6 +69,29 @@ class RuntimeEffects(
     }.rethrowCancellation()
 
     override suspend fun tool(run: FlowRun, step: Step): Result<String> = runCatching {
+        val args = step.args ?: JsonObject(emptyMap())
+        val vars = run.vars()
+        var filled = false
+        // One pass over the args as written: a value that came in is data, never expanded again.
+        fun fill(e: JsonElement): JsonElement = when (e) {
+            is JsonObject -> JsonObject(e.mapValues { fill(it.value) })
+            is JsonArray -> JsonArray(e.map(::fill))
+            is JsonPrimitive -> if (!e.isString || !STEP_VALUE.containsMatchIn(e.content)) e else JsonPrimitive(STEP_VALUE.replace(e.content) { m ->
+                filled = true
+                vars["${m.groupValues[1]}.${m.groupValues[2]}"]
+                    ?: throw IllegalStateException("${step.label} uses ${m.value}, but step ${m.groupValues[1]} has no result in this run")
+            })
+        }
+        val call = fill(args).toString()
+        if (filled) {
+            val r = runtime.callTool(session(run), step.tool!!, call, attended = !run.triggered)
+            val why = r.result.removePrefix("Error: ")
+            if (r.denied) throw IllegalStateException(
+                if (run.triggered) "${step.label} needs your OK because it uses an earlier step's result; run the flow yourself or allow it ($why)"
+                else "${step.label} wasn't allowed (it uses an earlier step's result): $why")
+            if (isToolError(r.result)) throw IllegalStateException(why)
+            return@runCatching r.result
+        }
         val plans = runtime.planFirst?.store ?: throw IllegalStateException("tool steps need plan-first on this runtime")
         val flow = flows(run.flowId, run.version)
         val now = System.currentTimeMillis()

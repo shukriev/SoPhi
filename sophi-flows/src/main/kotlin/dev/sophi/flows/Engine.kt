@@ -137,10 +137,6 @@ class Engine(
 
     private fun load(runId: String) = store.load(runId) ?: throw IllegalArgumentException("No run $runId")
 
-    private fun vars(run: FlowRun): Map<String, String> = buildMap {
-        for ((id, o) in run.results) { put("$id.result", o.result); o.answer?.let { put("$id.answer", it) } }
-    }
-
     /** Moves one token off [from] to every link out of it. */
     private fun move(run: FlowRun, flow: Flow, from: String, to: List<String> = flow.links.filter { it.from == from }.map { it.to }): FlowRun {
         val i = run.tokens.indexOf(from)
@@ -179,7 +175,7 @@ class Engine(
                 }
                 "exclusive" -> {
                     val out = flow.links.filter { it.from == s.id }
-                    val vars = vars(run)
+                    val vars = run.vars()
                     val notes = mutableListOf<String>()
                     val pick = out.firstOrNull { l ->
                         when {
