@@ -21,6 +21,8 @@ The interactive console prints through one palette and a fixed set of screens. E
 | ask_user | Coding (`Commit this?`) | `ask-user.dsl` | `TerminalUserAsker` |
 | schedule check run, test, list | AlertFires | `schedule-check.dsl` | `scheduleRunLines`, `ScheduleList` |
 | create a check (permission) | CheckCreate | `check-create.dsl` | `TerminalConfirmationPolicy` |
+| my day | MyDay | `my-day.dsl` | `paintDay` / `dayText` |
+| reports list | Research | `reports-list.dsl` | `reportsAction` |
 
 The artboards are in a private canvas, "SoPhi CLI console mockup". It is not part of this repository.
 
@@ -48,7 +50,7 @@ Roles are the `Role` enum in `Console.kt`. Colours are tuned for a dark backgrou
 | `key` | `#e8d4f8` bold on `#3b3b8f` | reverse | reverse | in brackets |
 | `keyon` | `#14144a` bold on `#c9a0e8` | reverse bold | reverse bold | in brackets |
 
-Glyphs are single-width and none is an emoji. The set is `✓ ✗ → ← ● ┃ ◇ ◉ ○ ↻ ↑ ↓ ⤷ ↪ ▰ ▱ › ─`, the `·` separator, the `…` that marks every cut, and the braille spinner (the `—` in some messages is punctuation, not a glyph); `ConsoleGoldenTest` fails on any other.
+Glyphs are single-width and none is an emoji. The set is `✓ ✗ → ← ● ┃ ◇ ◉ ○ ↻ ↑ ↓ ⤷ ↪ ▰ ▱ › ─`, the `·` separator, the `…` that marks every cut, and the braille spinner (the `—` and `–` in some messages are punctuation, not glyphs); `ConsoleGoldenTest` fails on any other.
 
 ## Prompt grammar
 

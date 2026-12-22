@@ -62,6 +62,9 @@ val SLASH_HELP: List<Pair<String, String>> = listOf(
     "/feedback [list|delete <id>]" to "inspect and manage explicit feedback records",
     "/lessons [list|archive <id>|forget <id>]" to "inspect and manage learned lessons",
     "/memory [list|show <id>|threads|profile|why]" to "browse Jane's Theory memory (needs --memory)",
+    "/research <question>" to "research and save a report",
+    "/reports [words]" to "list or search saved reports",
+    "/day" to "what is still ahead today",
     "/help" to "show this list",
 )
 
@@ -109,6 +112,10 @@ class SlashHandler(
     private val planFirst: PlanFirstHost? = null,
     /** Alert channels `/schedule run` sends through ([chatAlertNotifiers]); empty = the hub (or desktop) gets every alert. */
     private val scheduleAlerts: Map<String, Notifier> = emptyMap(),
+    /** `/reports` and the report hits of `/search`; null = not available. */
+    private val reports: dev.sophi.core.reports.ReportStore? = null,
+    /** `/day`: the text of what is still ahead today; null = not available. */
+    private val day: (suspend () -> String)? = null,
     private val output: (String) -> Unit
 ) {
     private val startConfig = config
@@ -179,10 +186,28 @@ class SlashHandler(
                 if (arg.isNullOrEmpty()) output("Usage: /search <words>")
                 else {
                     val hits = dev.sophi.core.session.searchSessions(sessionManager, arg)
-                    output(if (hits.isEmpty()) "No sessions mention: $arg" else dev.sophi.core.tools.formatSessionHits(hits))
+                    val reportHits = reports?.let { dev.sophi.core.session.searchReports(it, arg, 10) }.orEmpty()
+                    if (hits.isEmpty() && reportHits.isEmpty()) output("No sessions mention: $arg")
+                    else {
+                        if (hits.isNotEmpty()) output(dev.sophi.core.tools.formatSessionHits(hits))
+                        if (reportHits.isNotEmpty()) output(dev.sophi.core.tools.formatReportHits(reportHits))
+                    }
                 }
                 session
             }
+            "reports" -> {
+                val store = reports
+                if (store == null) output("Reports aren't available.")
+                else reportsAction(store, arg?.split(" ")?.filter { it.isNotBlank() }.orEmpty(), output, ::paintReportLine)
+                session
+            }
+            "day" -> {
+                val text = day?.invoke()
+                if (text == null) output("My day isn't available.") else paintDay(text).forEach(output)
+                session
+            }
+            // `/research <question>` is a turn, run by TuiEngine before it gets here; a bare `/research` lands here.
+            "research" -> { output("Usage: /research <question>"); session }
             "export" -> {
                 // Turns are saved by the runtime, so the file on disk is the current session.
                 val words = arg?.split(" ")?.filter { it.isNotBlank() }.orEmpty()

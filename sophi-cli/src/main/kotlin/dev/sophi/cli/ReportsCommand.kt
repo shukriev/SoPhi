@@ -26,6 +26,13 @@ internal fun reportLine(r: Report): String =
     "${Instant.ofEpochMilli(r.createdAtMs).atZone(ZoneId.systemDefault()).toLocalDate()}  ${r.id}  ${r.title}  (${r.sources.size} source${if (r.sources.size == 1) "" else "s"})" +
         if (r.verified) "" else "  unverified"
 
+/** [reportLine], painted: date `F`, id `CODE`, title `T`, `(n sources)` `M`, `unverified` `WARN`. Reads the same as [reportLine] without the paint. */
+internal fun paintReportLine(r: Report): String =
+    paint(Role.F, Instant.ofEpochMilli(r.createdAtMs).atZone(ZoneId.systemDefault()).toLocalDate().toString()) + "  " +
+        paint(Role.CODE, r.id) + "  " + paint(Role.T, r.title) + "  " +
+        paint(Role.M, "(${r.sources.size} source${if (r.sources.size == 1) "" else "s"})") +
+        if (r.verified) "" else "  " + paint(Role.WARN, "unverified")
+
 /** `[]` lists the newest 20, `["show", id]` prints that report's file, any other words search (top 20, every word must match). */
 internal fun reportsAction(store: ReportStore, words: List<String>, output: (String) -> Unit, line: (Report) -> String = ::reportLine) {
     if (words.firstOrNull() == "show") {

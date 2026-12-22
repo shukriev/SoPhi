@@ -95,4 +95,14 @@ class DayCommandTest : FunSpec({
         }
         dir.resolve("briefing-last").toFile().exists() shouldBe false
     }
+
+    test("dayText uses the given schedule dir and report store, not saved settings") {
+        val dir = tempdir().toPath()
+        val reports = dev.sophi.core.reports.ReportStore(tempdir().toPath(), zone)
+        val now = ms("2026-12-22", 8)
+        reports.save("Heron census", "research", "Herons nest.", emptyList(), null, "m", nowMs = now)
+        val text = runBlocking { dayText(dir, reports, now, { error("no model") }, calendar = { calendarOf() }, plans = plans(), zone = zone) }
+        text shouldContain "Reports today (1)"
+        text shouldContain "Heron census"
+    }
 })

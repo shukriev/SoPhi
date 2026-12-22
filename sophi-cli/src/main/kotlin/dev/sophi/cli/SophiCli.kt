@@ -509,6 +509,12 @@ class SophiCli(
         val slashHandler = SlashHandler(
             cli.runtime.sessionManager, cli.runtime, cli.runtime.config, learningPlugin,
             scheduleDir = Path.of(scheduleDirStr), memoryPlugin = memoryPlugin,
+            reports = cli.runtime.reportStore,
+            day = {
+                dayText(Path.of(scheduleDirStr), cli.runtime.reportStore, System.currentTimeMillis(), { provider to cli.runtime.config.model },
+                    { cli.calendarProvider },
+                    { runCatching { memoryPlugin?.palace()?.openCommitments()?.sortedByDescending { it.createdAt }?.map { it.text }.orEmpty() }.getOrDefault(emptyList()) })
+            },
             skillRegistry = cli.skillRegistry,
             provider = provider, calendarProvider = cli.calendarProvider, confirmationPolicy = cli.confirmationPolicy,
             autoModeToggle = cli.autoModeToggle,

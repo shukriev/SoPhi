@@ -29,9 +29,27 @@ internal fun calendarDayEvents(calendar: CalendarProvider, fromMs: Long, toMs: L
 }
 
 /**
- * `sophi day`'s text for saved [settings]: what is still ahead today. A calendar that can't be read leaves the day
- * without events and says so in one line. Unlike a briefing it marks nothing.
+ * What is still ahead today for the schedule in [scheduleDir] and the [reports] store. A calendar that can't be read
+ * leaves the day without events and says so in one line. Unlike a briefing it marks nothing.
  */
+internal suspend fun dayText(
+    scheduleDir: Path,
+    reports: ReportStore?,
+    nowMs: Long,
+    model: () -> Pair<LLMProvider, String>,
+    calendar: () -> CalendarProvider = ::buildCalendarProvider,
+    commitments: () -> List<String> = { emptyList() },
+    plans: ChangePlanStore = ChangePlanStore(),
+    zone: ZoneId = ZoneId.systemDefault(),
+): String {
+    val events = try { Result.success(calendarDayEvents(calendar(), nowMs, dayWindowEnd(nowMs, zone), zone)) }
+        catch (e: kotlin.coroutines.cancellation.CancellationException) { throw e } catch (e: Exception) { Result.failure(e) }
+    val m = runCatching(model).getOrNull()
+    val text = myDay(scheduleDir, nowMs, events.getOrDefault(emptyList()), commitments(), m?.first, m?.second, plans = plans, reports = reports, zone = zone)
+    return text + (events.exceptionOrNull()?.let { calendarUnavailable(it.message) } ?: "")
+}
+
+/** `sophi day`'s text for saved [settings]: [dayText] with their schedule and reports folders. */
 internal suspend fun runDay(
     settings: Map<String, String>,
     nowMs: Long,
@@ -40,14 +58,24 @@ internal suspend fun runDay(
     commitments: () -> List<String> = { emptyList() },
     plans: ChangePlanStore = ChangePlanStore(),
     zone: ZoneId = ZoneId.systemDefault(),
-): String {
-    val dir = settings["schedule-dir"]?.let { Path.of(it) } ?: defaultScheduleDir()
-    val events = try { Result.success(calendarDayEvents(calendar(), nowMs, dayWindowEnd(nowMs, zone), zone)) }
-        catch (e: kotlin.coroutines.cancellation.CancellationException) { throw e } catch (e: Exception) { Result.failure(e) }
-    val m = runCatching(model).getOrNull()
-    val text = myDay(dir, nowMs, events.getOrDefault(emptyList()), commitments(), m?.first, m?.second, plans = plans,
-        reports = ReportStore(reportsDirOf(settings["reports-dir"])), zone = zone)
-    return text + (events.exceptionOrNull()?.let { calendarUnavailable(it.message) } ?: "")
+): String = dayText(settings["schedule-dir"]?.let { Path.of(it) } ?: defaultScheduleDir(), ReportStore(reportsDirOf(settings["reports-dir"])),
+    nowMs, model, calendar, commitments, plans, zone)
+
+private val DAY_HEADER = Regex("""^(Tonight and tomorrow, from \d\d:\d\d|.+ to midnight|Nothing on today after \d\d:\d\d\.)$""")
+private val DAY_SECTION = Regex("""^\S.* \(\d+\)$""")
+
+/** [text] (what [dayText] returns) as console lines: header and section titles `P`, the lines under `Needs you` `NY`, the rest `T`. */
+internal fun paintDay(text: String): List<String> {
+    var needs = false
+    return text.lines().map { line ->
+        when {
+            DAY_HEADER.matches(line) -> { needs = false; paint(Role.P, line) }
+            DAY_SECTION.matches(line) -> { needs = line.startsWith("Needs you"); paint(Role.P, line) }
+            line.isBlank() -> { needs = false; line }
+            needs -> paint(Role.NY, line)
+            else -> paint(Role.T, line)
+        }
+    }
 }
 
 class DayCommand : CliktCommand(name = "day", help = "What is still ahead today: calendar, scheduled tasks, promises, plans waiting, today's reports") {
