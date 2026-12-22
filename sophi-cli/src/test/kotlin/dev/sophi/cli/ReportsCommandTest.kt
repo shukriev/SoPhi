@@ -93,4 +93,9 @@ class ReportsCommandTest : FunSpec({
         reportLine(store().list().first()) shouldNotContain "\u001b"
         reportLine(store().list().first()) shouldEndWith "unverified"
     }
+    test("a reports-dir that is /, home or above home gets a warning (read_file won't read it); a normal one none") {
+        val home = tempdir().toPath().resolve("me").also { java.nio.file.Files.createDirectories(it) }
+        for (bad in listOf(Path.of("/"), home, home.parent)) reportsDirWarning(bad, home)!! shouldContain "read_file"
+        reportsDirWarning(home.resolve(".sophi/reports"), home) shouldBe null
+    }
 })

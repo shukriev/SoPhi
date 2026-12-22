@@ -219,7 +219,7 @@ internal suspend fun buildCliRuntime(
         confirmationPolicy(confirmationPolicy)
         learning(LearningConfig(home = opts.learningHome, sessionModel = opts.model))
         schedule(Path.of(opts.scheduleDir))
-        reports(reportsDirOf(opts.reportsDir), { from, to -> calendarDayEvents(calendarProvider, from, to) })
+        reports(reportsDirOf(opts.reportsDir).also { d -> reportsDirWarning(d)?.let(onWarning) }, { from, to -> calendarDayEvents(calendarProvider, from, to) })
         // ponytail: SophiRuntime has no public secret mask to join; the secret is only checked for presence here, never shown.
         alertChannels(alertChannelConfigured(listOfNotNull(opts.alertTelegramChat?.let { "alert-telegram-chat" to it }).toMap(), alertCredentialStore()), opts.alertChannels)
         // mcpConfig throws on a missing file; sophi-web guards identically today.

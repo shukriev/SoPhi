@@ -18,6 +18,11 @@ internal fun reportsDirOf(value: String?): Path {
     return if (v == "~" || v.startsWith("~/")) Path.of(System.getProperty("user.home")).resolve(v.removePrefix("~").removePrefix("/")) else Path.of(v)
 }
 
+/** The warning for a `reports-dir` that read_file ignores as a read root (`/`, [home] or above it), else null. */
+internal fun reportsDirWarning(dir: Path, home: Path = Path.of(System.getProperty("user.home"))): String? =
+    if (!home.toAbsolutePath().normalize().startsWith(dir.toAbsolutePath().normalize())) null
+    else "reports-dir $dir is / or your home folder (or above it): reports still save there, but read_file won't read them; pick a folder of its own"
+
 /** The saved `reports-dir`, for scheduled runs (they take no start flags). */
 internal fun savedReportsDir(store: CliSettingsStore = CliSettingsStore {}): Path = reportsDirOf(store.saved()["reports-dir"])
 

@@ -17,12 +17,17 @@ private const val MAX_FILE_BYTES = 1_000_000L
 @Serializable
 private data class FileReadArgs(val path: String)
 
-/** [readRoots] are extra folders it may read (the reports dir); `~/` means [home]. Anything else outside [root] is refused. */
+/**
+ * [readRoots] are extra folders it may read (the reports dir), and what it reads there comes back fenced as data; one
+ * that is `/`, [home] or above it is ignored. `~/` means [home]. Anything else outside [root] is refused.
+ */
 class FileReadTool(
     private val root: Path = Paths.get("").toAbsolutePath(),
-    private val readRoots: List<Path> = emptyList(),
+    readRoots: List<Path> = emptyList(),
     private val home: Path = Paths.get(System.getProperty("user.home")),
 ) : Tool {
+    private val readRoots = readRoots.map { it.toAbsolutePath().normalize() }
+        .filterNot { home.toAbsolutePath().normalize().startsWith(it) }
 
     override val name = "read_file"
     override val description = "Read the contents of a UTF-8 text file within the working directory"
@@ -39,7 +44,8 @@ class FileReadTool(
         val args = json.decodeFromString<FileReadArgs>(argumentsJson)
         val resolved = resolveUserPath(root, home, args.path).toAbsolutePath().normalize()
 
-        require((listOf(root) + readRoots).any { resolved.startsWith(it.toAbsolutePath().normalize()) }) { "Path escapes working directory: ${args.path}" }
+        val inRoot = resolved.startsWith(root.toAbsolutePath().normalize())
+        require(inRoot || readRoots.any { resolved.startsWith(it) }) { "Path escapes working directory: ${args.path}" }
 
         if (!resolved.isRegularFile()) {
             throw FileNotFoundException("File not found: ${args.path}")
@@ -49,6 +55,7 @@ class FileReadTool(
             "File too large (max $MAX_FILE_BYTES bytes): ${args.path}"
         }
 
-        return resolved.readText()
+        // a report was written by a model from pages it fetched: outside text, fenced like a fetched page
+        return if (inRoot) resolved.readText() else fenceAsData("read_file", resolved.readText())
     }
 }
