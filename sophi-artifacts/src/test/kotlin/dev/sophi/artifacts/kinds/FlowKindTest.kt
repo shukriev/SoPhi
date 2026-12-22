@@ -83,8 +83,9 @@ class FlowKindTest : FunSpec({
         invalid(flow("""{"id":"x","type":"exclusive","label":"X"},$end,{"id":"e2","type":"end","label":"E2"}""",
             """{"from":"x","to":"e","default":true},{"from":"x","to":"e2"}"""), "link x -> e2: needs a condition or ask")
     }
-    test("a condition on a link not from an exclusive gateway") {
-        invalid(flow("$agent,$end", """{"from":"a","to":"e","condition":"\"a\" == \"a\""}"""), "link a -> e: only links from an exclusive gateway")
+    test("a condition on a link not from an exclusive gateway says to add one after it") {
+        invalid(flow("$agent,$end", """{"from":"a","to":"e","condition":"\"a\" == \"a\""}"""),
+            "link a -> e: only an exclusive step branches, and \"a\" is an agent step. Add an exclusive step after \"a\"")
     }
     test("a parallel gateway with one in and one out") {
         invalid(flow("""$agent,{"id":"p","type":"parallel","label":"P"},$end""", """{"from":"a","to":"p"},{"from":"p","to":"e"}"""),
@@ -130,5 +131,65 @@ class FlowKindTest : FunSpec({
     }
     test("the canonical form leaves out empty fields") {
         (check(MORNING_CHECK) as Checked.Ok).canonical shouldNotContain "null"
+    }
+
+    // A gateway x -> e (default) | e2 (the condition under test).
+    fun gate(condition: String) = flow("""$agent,{"id":"x","type":"exclusive","label":"X"},$end,{"id":"e2","type":"end","label":"E2"}""",
+        """{"from":"a","to":"x"},{"from":"x","to":"e","default":true},{"from":"x","to":"e2","condition":${Json.encodeToString(kotlinx.serialization.json.JsonPrimitive(condition))}}""")
+    fun problems(s: String) = (check(s) as Checked.Invalid).problems.joinToString("\n")
+
+    test("a condition that doesn't parse lists the operators, quoting and a right example") {
+        for (bad in listOf("${'$'}{a.result} is not null", "${'$'}{a.result} contains item", "${'$'}{a.result} == 'pass'",
+            "${'$'}{a.result} = \"x\"", "${'$'}{a.result} does not contain \"x\"")) {
+            val p = problems(gate(bad))
+            p shouldContain "link x -> e2: condition"
+            p shouldContain "== != < <= > >= contains matches and or not"
+            p shouldContain "double quotes"
+            p shouldContain "${'$'}{step.result} or ${'$'}{step.answer}"
+            p shouldContain "e.g. ${'$'}{check.result} contains \"late\""
+        }
+    }
+    test("the help after a bad condition comes once, however many are bad") {
+        val p = problems(flow("""$agent,{"id":"x","type":"exclusive","label":"X"},$end,{"id":"e2","type":"end","label":"E2"},{"id":"e3","type":"end","label":"E3"}""",
+            """{"from":"a","to":"x"},{"from":"x","to":"e","default":true},{"from":"x","to":"e2","condition":"is null"},{"from":"x","to":"e3","condition":"= 1"}"""))
+        Regex("double quotes").findAll(p).count() shouldBe 1
+    }
+    test("single quotes, is null and does not get a pointed hint") {
+        problems(gate("${'$'}{a.result} == 'pass'")) shouldContain "text goes in double quotes"
+        problems(gate("${'$'}{a.result} is not null")) shouldContain "${'$'}{a.result} != \"\""
+        problems(gate("${'$'}{a.result} does not contain \"x\"")) shouldContain "not (${'$'}{a.result} contains \"x\")"
+    }
+    test("a flow with no end step says to add one") {
+        problems(flow(agent, "")) shouldContain "a flow needs at least one end step: add {\"id\":\"done\",\"type\":\"end\""
+    }
+
+    fun toolFlow(args: String) = flow("""$agent,{"id":"w","type":"tool","label":"Write","tool":"write_file","args":$args},$end""",
+        """{"from":"a","to":"w"},{"from":"w","to":"e"}""")
+    test("tool args may use an earlier step's result or answer") {
+        check(toolFlow("""{"path":"out.txt","content":"${'$'}{a.result}","n":[{"x":"${'$'}{a.answer}"}]}""")).shouldBeInstanceOf<Checked.Ok>()
+    }
+    test("tool args reading a step that doesn't exist are refused, naming the steps") {
+        problems(toolFlow("""{"content":"${'$'}{nope.result}"}""")) shouldContain
+            "step \"w\": args use ${'$'}{nope.result}, but there is no step \"nope\" (steps: a, w, e)"
+    }
+    test("tool args naming a step without .result are refused, saying what to write") {
+        problems(toolFlow("""{"content":["${'$'}{a}"]}""")) shouldContain "step \"w\": write ${'$'}{a.result} (or ${'$'}{a.answer}), not ${'$'}{a}"
+    }
+    test("other dollar braces in tool args (a shell variable) are left alone") {
+        check(toolFlow("""{"command":"echo ${'$'}{HOME}"}""")).shouldBeInstanceOf<Checked.Ok>()
+    }
+
+    fun withTools(s: String, names: List<String>) = Kinds.check(Kind.FLOW, Json.parseToJsonElement(s), { false }, toolNames = { names })
+    test("a tool the model names that doesn't exist is refused, with close matches") {
+        val c = withTools(toolFlow("{}").replace("write_file", "write_files"), listOf("write_file", "read_file", "bash"))
+        (c as Checked.Invalid).problems.joinToString() shouldContain "step \"w\": there is no tool \"write_files\" (close: write_file"
+    }
+    test("a tool with no close match says to use an agent step") {
+        val c = withTools(toolFlow("{}").replace("write_file", "weather_forecast"), listOf("write_file", "bash"))
+        (c as Checked.Invalid).problems.joinToString() shouldContain "there is no tool \"weather_forecast\"; use an agent step (goal) for it"
+    }
+    test("a tool that exists passes; without a tool list nothing is checked (a person editing)") {
+        withTools(toolFlow("{}"), listOf("write_file")).shouldBeInstanceOf<Checked.Ok>()
+        check(toolFlow("{}").replace("write_file", "weather_forecast")).shouldBeInstanceOf<Checked.Ok>()
     }
 })

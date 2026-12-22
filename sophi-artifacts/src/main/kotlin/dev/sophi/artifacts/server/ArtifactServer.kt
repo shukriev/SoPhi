@@ -303,7 +303,7 @@ private class Routes(
                 val source = body["source"] ?: return send(ex, 400, "source is required")
                 // A stale base reloads the page whatever the edit, so say that first.
                 if (base != meta.latest) return send(ex, 409, """{"latest":${meta.latest}}""", "application/json")
-                when (val c = Kinds.check(meta.kind, source) { store.get(it)?.kind == Kind.DIAGRAM }) {
+                when (val c = Kinds.check(meta.kind, source, { store.get(it)?.kind == Kind.DIAGRAM })) {
                     is Checked.Invalid -> send(ex, 422, buildJsonObject {
                         put("problems", JsonArray(c.problems.map { JsonPrimitive(it) }))
                     }.toString(), "application/json")

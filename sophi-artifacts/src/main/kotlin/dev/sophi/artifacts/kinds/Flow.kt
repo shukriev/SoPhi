@@ -2,7 +2,10 @@ package dev.sophi.artifacts.kinds
 
 import dev.sophi.schedule.model.CronSchedules
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 
 /** A process SoPhi runs step by step (Artifacts A5). BPMN is its file format (export/Bpmn.kt); this is its source. */
 @Serializable
@@ -42,14 +45,47 @@ const val MAX_FLOW_STEPS = 100
 private val STEP_ID = Regex("^[A-Za-z0-9_-]{1,40}$")
 private val CLOCK = Regex("^([01][0-9]|2[0-3]):[0-5][0-9]$")
 
+/** An earlier step's value in a tool step's args: `${step.result}` or `${step.answer}`, filled in when the step runs. */
+val STEP_VALUE = Regex("\\$\\{([A-Za-z0-9_-]{1,40})\\.(result|answer)}")
+private val DOLLAR_BRACES = Regex("\\$\\{([^}]*)}")
+
+const val CONDITION_HELP = "A condition uses ${'$'}{step.result} or ${'$'}{step.answer} for a value, puts text in double quotes, and the " +
+    "operators == != < <= > >= contains matches and or not, e.g. ${'$'}{check.result} contains \"late\""
+
+/** Every string inside [e], however deep. */
+fun JsonElement.strings(): Sequence<String> = when (this) {
+    is JsonPrimitive -> if (isString) sequenceOf(content) else emptySequence()
+    is JsonArray -> asSequence().flatMap { it.strings() }
+    is JsonObject -> values.asSequence().flatMap { it.strings() }
+}
+
+/** A pointed hint for the condition mistakes models make, or "". */
+private fun conditionHint(c: String): String {
+    Regex("(\\$\\{[^}]+})\\s+does\\s*n[o']t\\s+contains?\\s+(.+)").find(c)?.let { return " (write not (${it.groupValues[1]} contains ${it.groupValues[2].trim()}))" }
+    Regex("(\\$\\{[^}]+})\\s+is\\s+(not\\s+)?(null|empty|none|blank)").find(c)?.let {
+        return " (write ${it.groupValues[1]} ${if (it.groupValues[2].isEmpty()) "==" else "!="} \"\")"
+    }
+    if ('\'' in c) return " (text goes in double quotes, not single ones)"
+    return ""
+}
+
+/** Up to three tool names that look like [name]: one holds the other, or they share a word. */
+private fun closeTools(name: String, tools: Collection<String>): List<String> {
+    fun words(n: String) = n.lowercase().split('_', '-', '.').filter { it.length >= 3 }.toSet()
+    val mine = words(name)
+    return tools.filter { t -> t.contains(name, true) || name.contains(t, true) || words(t).any { it in mine } }.sorted().take(3)
+}
+
+private fun article(type: String) = if (type.firstOrNull() in setOf('a', 'e', 'i', 'o', 'u')) "an" else "a"
+
 /** The step a run starts at: the one no link points to. Null unless there is exactly one. */
 fun Flow.first(): Step? = roots().singleOrNull()
 
 /** Steps nothing leads to: no link points at them and they handle no step's error. */
 internal fun Flow.roots(): List<Step> = steps.filter { s -> links.none { it.to == s.id } && steps.none { it.onError == s.id } }
 
-/** Every rule a flow breaks, in order; the caller caps the list. */
-internal fun Flow.problems(): List<String> = buildList {
+/** Every rule a flow breaks, in order; the caller caps the list. [toolNames]: when given, a tool step must name one of them. */
+internal fun Flow.problems(toolNames: (() -> Collection<String>)? = null): List<String> = buildList {
     if (name.isBlank() || name.length > 200) add("name must be 1-200 characters")
     when (start.type) {
         "manual" -> {}
@@ -70,7 +106,13 @@ internal fun Flow.problems(): List<String> = buildList {
         if (s.label.length !in 1..200) add("$at: label must be 1-200 characters")
         when (s.type) {
             "agent" -> if (s.goal.isNullOrBlank()) add("$at: an agent step needs a goal")
-            "tool" -> if (s.tool.isNullOrBlank()) add("$at: a tool step needs a tool")
+            "tool" -> if (s.tool.isNullOrBlank()) add("$at: a tool step needs a tool") else toolNames?.invoke()?.let { names ->
+                if (s.tool !in names) {
+                    val close = closeTools(s.tool, names)
+                    add("$at: there is no tool \"${s.tool}\"" + if (close.isEmpty()) "; use an agent step (goal) for it"
+                        else " (close: ${close.joinToString()}); use one of them or an agent step (goal)")
+                }
+            }
             "user" -> if (s.question.isNullOrBlank()) add("$at: a user step needs a question")
             "wait" -> when {
                 (s.waitMinutes == null) == (s.until == null) -> add("$at: a wait needs waitMinutes or until (one of them)")
@@ -80,22 +122,37 @@ internal fun Flow.problems(): List<String> = buildList {
             in STEP_TYPES -> {}
             else -> add("$at: type \"${s.type}\" must be one of ${STEP_TYPES.joinToString()}")
         }
+        if (s.type == "tool") s.args?.strings()?.flatMap { DOLLAR_BRACES.findAll(it) }?.map { it.value to it.groupValues[1] }?.distinct()?.forEach { (whole, inner) ->
+            val id = inner.substringBefore('.')
+            when {
+                STEP_VALUE.matches(whole) -> if (steps.none { it.id == id }) {
+                    add("$at: args use $whole, but there is no step \"$id\" (steps: ${steps.take(20).joinToString { it.id }})")
+                }
+                steps.any { it.id == id } -> add("$at: write ${'$'}{$id.result} (or ${'$'}{$id.answer}), not $whole")
+            }
+        }
         if (s.retries !in 0..3) add("$at: retries must be 0-3")
         if (s.onError != null && steps.none { it.id == s.onError }) add("$at: onError \"${s.onError}\" does not exist")
     }
     val byId = steps.associateBy { it.id }
+    var badCondition = false
     for (l in links) {
         for (end in listOf(l.from, l.to)) if (end !in byId) add("link ${l.from} -> ${l.to}: step \"$end\" does not exist")
         val gated = l.condition != null || l.ask != null || l.default
-        if (gated && byId[l.from]?.type != "exclusive") add("link ${l.from} -> ${l.to}: only links from an exclusive gateway take a condition, ask or default")
+        val from = byId[l.from]
+        if (gated && from != null && from.type != "exclusive") {
+            add("link ${l.from} -> ${l.to}: only an exclusive step branches, and \"${l.from}\" is ${article(from.type)} ${from.type} step. " +
+                "Add an exclusive step after \"${l.from}\" (link ${l.from} -> it) and put the conditions on its links, one of them default")
+        }
         l.condition?.let { c ->
             Expr.parse(c).fold(
                 onSuccess = { n -> Expr.vars(n).filter { it !in byId }.forEach { add("link ${l.from} -> ${l.to}: condition reads step \"$it\", which does not exist") } },
-                onFailure = { add("link ${l.from} -> ${l.to}: condition ${it.message}") },
+                onFailure = { badCondition = true; add("link ${l.from} -> ${l.to}: condition ${it.message}${conditionHint(c)}") },
             )
         }
     }
-    if (steps.none { it.type == "end" }) add("a flow needs at least one end step")
+    if (badCondition) add(CONDITION_HELP)
+    if (steps.none { it.type == "end" }) add("a flow needs at least one end step: add {\"id\":\"done\",\"type\":\"end\",\"label\":\"Done\"} and link the last steps to it")
     val out = links.groupBy { it.from }
     val into = links.groupBy { it.to }
     for (s in steps) {

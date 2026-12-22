@@ -41,7 +41,7 @@ private fun JsonObject.str(key: String): String? = (this[key] as? JsonPrimitive)
 /** Validates the property that belongs to [kind]: (canonical, null) or (null, error text for the model). */
 private fun source(store: ArtifactStore, kind: Kind, a: JsonObject): Pair<String?, String?> {
     val raw: JsonElement = a[kind.property] ?: return null to "Error: kind ${kind.wire} needs the \"${kind.property}\" property"
-    return when (val c = Kinds.check(kind, raw) { store.get(it)?.kind == Kind.DIAGRAM }) {
+    return when (val c = Kinds.check(kind, raw, { store.get(it)?.kind == Kind.DIAGRAM })) {
         is Checked.Ok -> c.canonical to null
         is Checked.Invalid -> null to INVALID_SOURCE + ":\n- " + c.problems.joinToString("\n- ")
     }

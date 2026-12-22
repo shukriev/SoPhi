@@ -18,8 +18,11 @@ private const val MAX_PROBLEMS = 10
 object Kinds {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true; explicitNulls = false }
 
-    /** [raw] is an object, or a string holding JSON (diagram, deck) or HTML (page). */
-    fun check(kind: Kind, raw: JsonElement, isDiagram: (String) -> Boolean): Checked = when (kind) {
+    /**
+     * [raw] is an object, or a string holding JSON (diagram, deck) or HTML (page). [toolNames]: the tools there are, given
+     * only for what the model writes, so a flow's tool step must name one; a person editing a flow is not held to it.
+     */
+    fun check(kind: Kind, raw: JsonElement, isDiagram: (String) -> Boolean, toolNames: (() -> Collection<String>)? = null): Checked = when (kind) {
         Kind.PAGE -> page(raw)
         Kind.DIAGRAM -> structured(raw, Diagram.serializer(), "diagram") { raw ->
             val d = raw.lenient()
@@ -29,7 +32,7 @@ object Kinds {
             d.problems(isDiagram) to { json.encodeToString(Deck.serializer(), d.withDefaults()) }
         }
         Kind.FLOW -> structured(raw, Flow.serializer(), "flow") { f ->
-            f.problems() to { json.encodeToString(Flow.serializer(), f) }
+            f.problems(toolNames) to { json.encodeToString(Flow.serializer(), f) }
         }
     }
 
