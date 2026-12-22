@@ -395,3 +395,29 @@ Runs on the 9B: 5, 5, 5, 6, 10, 5. The checks fixed the failures they target, bu
 each run; 10/10 was a lucky run. Two cheap ideas left (refuse a row that repeats the column names, s9 and s10;
 nothing for the diagonal layout or retry overruns). The honest reading: sheets on Qwen3.5 9B sit near 5–6/10;
 reaching 8 reliably needs a larger model (Phase B) or accepting the score.
+
+### Run 7 (after the repeated-header check)
+
+**Result: misses (7/10 accepted).** The rubric was not loosened.
+
+- Same model, engine, server args and flags; commit e85bd4a8 (jar built from it). Run label 9 (s3: label 10, because
+  label 9 was voided by a backend error mid-run). Date: 2026-12-22.
+- What changed: a row from the model that repeats the column names is refused. It fired once (s9), and the model
+  fixed it on the retry.
+
+| case | valid | retries | accepted | note |
+|---|---|---|---|---|
+| art-s1 | yes | 1 | yes | Total `=SUM(B2:B6)`. |
+| art-s2 | yes | 0 | yes | Numbers in unit-named columns. |
+| art-s3 | yes | 1 | no | Running total adds only the last two months (`=B4+B3`), as in run 2. |
+| art-s4 | yes | 0 | yes | Bar chart reads the sheet. |
+| art-s5 | yes | 1 | yes | Pie chart reads the sheet. |
+| art-s6 | yes | 0 | no | Weekly total right and chart reads the sheet, but no average (asked for). |
+| art-s7 | yes | 1 | no | Five sheets; the cleanest is right, but others subtract the wrong columns and typed notes are wrong ("Renting saves 7,920€", really 6,600). |
+| art-s8 | yes | 2 | yes | Profit formulas; bar chart reads the sheet. |
+| art-s9 | yes | 1 | yes | Header row refused once, then right: line totals and `=SUM(D2:D5)` (the label cell is empty). |
+| art-s10 | yes | 0 | yes | Line chart reads the sheet, no header row. |
+
+Runs on the 9B: 5, 5, 5, 6, 10, 5, 7. The header check did its job (s9, s10 both right). What is left is the model
+setting up arithmetic wrong or leaving out an asked part (s3, s6, s7), which no source check can see. Four checks are
+in, all for the model only. Further gains on this model mean judging content, which is the reviewer's job.
