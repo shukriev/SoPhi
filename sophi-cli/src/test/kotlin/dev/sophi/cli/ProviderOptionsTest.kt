@@ -172,7 +172,7 @@ class ProviderOptionsTest : FunSpec({
 
     test("every provider-using command shares the group") {
         listOf(
-            SophiCli(), EvalsRunCommand(), GoalRunCommand(), ProposalImplementCommand(), ScheduleDaemonCommand(),
+            SophiCli(kotlin.io.path.createTempDirectory("settings").resolve("settings.json")), EvalsRunCommand(), GoalRunCommand(), ProposalImplementCommand(), ScheduleDaemonCommand(),
             ScheduleRunDueCommand(), SkillVerifyCommand(), TournamentRunCommand()
         ).forEach { cmd ->
             shouldThrow<PrintHelpMessage> { cmd.parse(listOf("--help")) }
