@@ -383,3 +383,26 @@ parser messages say `${<step id>.result}`.
 Next (commit after this section): from the model, conditions on a non-exclusive step's links get an exclusive step
 put in (one plain link becomes the default); a plain step with two links out is refused; an exclusive step with one
 link out says to add a default link; a user question shows `${<step id>.result}`.
+
+## Run 7 (gateway put in from the model; plain step one link; questions show results)
+
+**Result: miss (5/10 accepted).** Commit dc809a25, run label 7, date 2026-12-22. 6 flows saved, all run to DONE.
+
+| case | accepted | note |
+|---|---|---|
+| art-f1 | yes | Branch on clash, asks only then, saves the answer. |
+| art-f2 | yes | The question now shows `${sum_changes.result}`; saves the summary with retries. |
+| art-f3 | no | Nothing saved: a link from "start", then single quotes, then a gateway reading itself (3 tries). |
+| art-f4 | no | Nothing saved: onError with no step, then two links out of the save step, then a dead end. |
+| art-f5 | no | Nothing saved: onError "warn" with no step twice, then bare texts in `or`. |
+| art-f6 | yes | Ask folder, read, extract, write `${extract_data.result}` with retries. |
+| art-f7 | yes | Parallel weather/calendar, judge; the put-in gateway asks only on "yes". |
+| art-f8 | yes | The put-in gateway sends only on "yes". |
+| art-f9 | no | Nothing saved: `||` in a condition, then two links out of the backup step. |
+| art-f10 | no | Nothing saved: no end step, then a link with no condition, then bare texts in `or`. |
+
+Runs on the 9B: 2, 0, 3, 3, 5, 4, 5. The saved flows are now mostly right (5 of 6 accepted); what is left is the
+model running out of its 2 fix-up tries, fixing one error and making another. Most of those errors have one clear
+meaning and could be repaired instead of refused for what the model writes (bare text in `or` → repeat the left side,
+a link from "start" → drop it, `||`/`&&` → or/and, single → double quotes, onError naming no step → add the "Failed"
+user step). Not done: the owner asked for three rounds.
