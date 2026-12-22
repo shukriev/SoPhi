@@ -347,3 +347,28 @@ not tried: when the model makes a chart and a sheet with those labels exists, re
 The chart check fixed the charts (s4, s8) but confused the model once (s6). What is left is arithmetic the 9B model
 sets up wrong (s1's range, s7's columns, s9's missing total). Runs: 5, 5, 5, 6. A check that a formula only points
 at cells that exist (s7) would be cheap; the rest needs a larger model.
+
+### Run 5 (after the formula-reach check)
+
+**Result: pass (10/10 accepted).** The rubric was not loosened.
+
+- Same model, engine, server args and flags; commit 64f899db (jar built from it). Run label 7. Date: 2026-12-22.
+- What changed: a formula from the model that reads a column or row the sheet doesn't have is refused, naming the
+  columns and rows that exist. It did not fire in this run.
+
+| case | valid | retries | accepted | note |
+|---|---|---|---|---|
+| art-s1 | yes | 1 | yes | Total `=SUM(B2:B6)`, all five items. |
+| art-s2 | yes | 0 | yes | Numbers in unit-named columns (kg, h). |
+| art-s3 | yes | 2 | yes | Running total `=B2`, `=B2+B3`, … right values. |
+| art-s4 | yes | 1 | yes | Bar chart reads the sheet. |
+| art-s5 | yes | 0 | yes | Pie chart reads the sheet. |
+| art-s6 | yes | 0 | yes | `=SUM` and `=AVERAGE` rows; line chart reads the sheet. |
+| art-s7 | yes | 0 | yes | Rent `=1100*12…`, buy `=(1450+200)*12…`, difference `=B2-C2`, for 1, 5 and 10 years. |
+| art-s8 | yes | 1 | yes | Profit `=B2-C2`; bar chart of revenue and costs reads the sheet. |
+| art-s9 | yes | 0 | yes | Line totals `=B2*C2` …, grand total `=SUM(D2:D5)`. |
+| art-s10 | yes | 0 | yes | Negatives as numbers; line chart reads the sheet. |
+
+Runs so far: 5, 5, 5, 6, 10. The three model-only checks (typed totals, charts copying a sheet, formula reach) each
+fixed the failure they target, but s1 and s9's misses in run 4 were model noise the checks don't cover, and the
+reach check never fired here: one run is not proof. A second run on this commit would show whether 10 holds.
