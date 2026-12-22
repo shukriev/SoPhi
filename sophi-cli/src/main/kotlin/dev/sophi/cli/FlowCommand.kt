@@ -197,7 +197,7 @@ class FlowCommand(
             }
             "new" -> {
                 val what = rest.joinToString(" ").ifBlank { fail("Say what the flow should do: sophi flow new \"<describe>\"") }
-                chat(emptyList(), "Make a flow (artifact_create with kind flow) that does this: $what\n" +
+                chat(emptyList(), "Make a flow (flow_create; tool_search \"flow\" loads it) that does this: $what\n" +
                     "Use agent steps for work you decide as you go, a tool step only for one fixed tool call, a user step to ask me, " +
                     "and an exclusive gateway with one default link for every choice. Then tell me to approve it with: sophi flow approve <id>")
             }

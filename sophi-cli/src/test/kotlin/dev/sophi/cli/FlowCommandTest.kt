@@ -118,7 +118,7 @@ class FlowCommandTest : FunSpec({
         val r = Rig()
         r.run("new \"check my inbox every morning\"")
         r.chats.single() shouldContain "check my inbox every morning"
-        r.chats.single() shouldContain "artifact_create"
+        r.chats.single() shouldContain "flow_create"
     }
 
     test("list shows flows only") {
