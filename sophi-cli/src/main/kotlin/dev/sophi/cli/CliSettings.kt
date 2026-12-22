@@ -6,6 +6,7 @@ import com.github.ajalt.clikt.parameters.options.OptionDelegate
 import com.github.ajalt.clikt.sources.ExperimentalValueSourceApi
 import com.github.ajalt.clikt.sources.MapValueSource
 import dev.sophi.core.tools.BashSandbox
+import dev.sophi.core.tools.HostOs
 import dev.sophi.core.tools.SandboxMode
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
@@ -55,7 +56,7 @@ val CLI_SETTINGS: List<Setting> = listOf(
     next("system", SettingKind.Text, "MODEL"),
     next("goal-escalation-model", SettingKind.Text, "MODEL", "Goal escalation"),
     next("catalog-refresh", SettingKind.Bool, "MODEL"),
-    live("sandbox", SettingKind.Choice(listOf("off", "seatbelt", "docker")), "SAFETY"),
+    live("sandbox", SettingKind.Choice(listOf("off", "native", "seatbelt", "docker")), "SAFETY"),
     live("network", SettingKind.Bool, "SAFETY"),
     live("docker-image", SettingKind.Text, "SAFETY"),
     live("auto", SettingKind.Bool, "SAFETY"),
@@ -66,6 +67,8 @@ val CLI_SETTINGS: List<Setting> = listOf(
     next("plan-first", SettingKind.Choice(listOf("outside", "every", "off")), "SAFETY"),
     next("trust-read-only-hints", SettingKind.Bool, "SAFETY"),
     next("other-agent-skills", SettingKind.Bool, "TOOLS"),
+    next("other-agent-hooks", SettingKind.Bool, "TOOLS"),
+    next("other-agent-user-hooks", SettingKind.Bool, "TOOLS"),
     next("subagent-worktrees", SettingKind.Bool, "TOOLS"),
     next("code-mode", SettingKind.Bool, "TOOLS"),
     next("result-page-chars", SettingKind.Int, "TOOLS", "Result page size"),
@@ -92,9 +95,10 @@ val CLI_SETTINGS: List<Setting> = listOf(
 
 /**
  * Per-run (`session`), secret (API keys stay in env vars or flags, never in a plain file), or too
- * dangerous to switch on for every later run by one key press (`god-mode`), or how this one run talks to its caller (`mode`).
+ * dangerous to switch on for every later run by one key press (`god-mode`), or how this one run talks to its caller (`mode`),
+ * or picked per run (`profile`: it already holds its own settings).
  */
-val EXCLUDED_FROM_SETTINGS = setOf("session", "api-key", "brave-api-key", "god-mode", "mode", "kb")
+val EXCLUDED_FROM_SETTINGS = setOf("session", "api-key", "brave-api-key", "god-mode", "mode", "kb", "profile")
 
 /** `~/.sophi/settings.json`: a flat object from setting key to string value. Keys it doesn't know are kept. */
 class CliSettingsStore(val file: Path = DEFAULT_SETTINGS_FILE, private val onWarning: (String) -> Unit) {
@@ -201,6 +205,18 @@ fun sandboxStatus(sb: BashSandbox): String {
     return when (sb.mode) {
         SandboxMode.OFF -> "Sandbox: off — bash runs unsandboxed"
         SandboxMode.SEATBELT -> "Sandbox: seatbelt, $net — bash can write only to the workspace, temp folders and tool caches"
+        SandboxMode.NATIVE -> nativeSandboxStatus(HostOs.current, sb.network)
         SandboxMode.DOCKER -> "Sandbox: docker (${sb.image}), $net — bash runs in a container; only the workspace is shared"
+    }
+}
+
+/** The native sandbox's status line: what [os]'s own sandbox really lets bash write, and whether the network can go off. */
+fun nativeSandboxStatus(os: HostOs, network: Boolean): String {
+    val net = if (network) "network on" else "network off"
+    return when (os) {
+        HostOs.MAC, HostOs.LINUX -> "Sandbox: native, $net — bash can write only to the workspace, temp folders and tool caches"
+        HostOs.WINDOWS -> "Sandbox: native, $net — bash can write only to the workspace and its own temp folder; " +
+            "tool caches under %LOCALAPPDATA% aren't writable, and the network can't be turned off on Windows yet"
+        HostOs.OTHER -> "Sandbox: native — isn't available on this computer yet; use the Docker sandbox"
     }
 }

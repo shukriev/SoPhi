@@ -284,7 +284,10 @@ class AgentLoop(
         val texts = inbox?.drainSteers().orEmpty()
         if (texts.isEmpty()) return
         // One message for the request, the way replay merges them: strict templates (Gemma) reject adjacent user turns.
-        messages.add(Message(MessageRole.USER, texts.joinToString("\n\n")))
+        val text = texts.joinToString("\n\n")
+        val last = messages.lastOrNull()
+        if (last?.role == MessageRole.USER) messages[messages.lastIndex] = last.copy(content = last.content + "\n\n" + text)
+        else messages.add(Message(MessageRole.USER, text))
         texts.forEach { pendingRounds.add(PendingEntry(EntryRole.USER, it, mapOf("steer" to "true"))) }
         onEvent(TurnEvent.SteerApplied(texts))
     }
@@ -796,11 +799,14 @@ class AgentLoop(
                     messages.add(Message(MessageRole.USER, ACT_NUDGE))
                     continue
                 }
+                // The prompt actually sent (hooks may have added to it), checked against the whole reply. Warn only.
+                val leak = request.systemPrompt?.let { promptLeak(it, contentBuf.toString()) }
                 turn.persisted = true
                 session.append(EntryRole.USER, userInput, dev.sophi.core.session.imagesMetadata(turn.images))
                 pendingRounds.forEach { session.append(it.role, it.content, it.metadata) }
-                session.append(EntryRole.ASSISTANT, contentBuf.toString())
+                session.append(EntryRole.ASSISTANT, contentBuf.toString(), leak?.let { mapOf("promptLeak" to "$it") }.orEmpty())
                 sessionManager.save(session)
+                leak?.let { onEvent(TurnEvent.PromptLeak(it)) }
 
                 return if (compactor != null && compactor.needsCompaction(session, config, window)) {
                     hooks?.compaction(session.id, after = false)
@@ -845,7 +851,8 @@ class AgentLoop(
                 DirectCallResult(raw, outcome.denied)
             }
             val callScope = ToolCallScope(registry, callRaw) { name, args -> inner(name, args, onEvent).message.content }
-            val toolOutcomes = withContext(callScope) {
+            val toolImages = dev.sophi.core.tools.ToolImages(supportsImages())
+            val toolOutcomes = withContext(callScope + toolImages) {
                 executeCalls(session, userInput, calls, vetoes, onEvent, window, takeCheckpoint = true) { undo ->
                     pendingRounds[roundIndex] = pendingRounds[roundIndex].let { it.copy(metadata = it.metadata + undo) }
                 }
@@ -867,6 +874,10 @@ class AgentLoop(
                 ))
             }
             toolRound++
+            // Request-only, like the round itself: images from a tool are never saved on the session.
+            toolImages.all().takeIf { it.isNotEmpty() }?.let { imgs ->
+                messages.add(Message(MessageRole.USER, "[The ${imgs.size} image(s) the tool results above refer to]", images = imgs))
+            }
             applySteers(inbox, messages, pendingRounds, onEvent)
 
             val guardReason = loopGuardState.afterRound(toolOutcomes, toolRound)

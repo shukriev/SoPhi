@@ -87,19 +87,24 @@ internal fun buildScheduleEngine(
     /** The model provider; null = built from [resolved] (or the unavailable placeholder). */
     provider: LLMProvider? = null,
 ): ScheduleRuntime {
-    val llm = provider ?: unavailable?.let(::UnavailableProvider) ?: buildProvider(resolved, apiKeyOption, llmTimeoutSeconds, llmMaxRetries)
     val model = resolved.model
+    // One meter for every model call here, run_tournament's included, so `sophi usage` counts them all.
+    val modelCatalog = loadModelCatalog(onWarning)
+    val metered = dev.sophi.sdk.MeteredProvider.wrap(
+        provider ?: unavailable?.let(::UnavailableProvider) ?: buildProvider(resolved, apiKeyOption, llmTimeoutSeconds, llmMaxRetries), model, modelCatalog, resolved.cloud, resolved.catalogProvider
+    )
     val contextWindowTokens = resolved.contextWindowTokens
     val registry = dev.sophi.core.tools.ToolRegistry()
     registry.register(
         TournamentTool(
-            provider = llm, model = model, contextWindowTokens = contextWindowTokens,
+            provider = metered, model = model, contextWindowTokens = contextWindowTokens,
             sessionsDir = sessionsDir, versioningHome = versioningHome, evalsDir = evalsDir
         )
     )
     val proposalStore = dev.sophi.schedule.store.ProposalStore(scheduleDir.resolve("proposals.jsonl"))
     val runtime = Sophi.runtime {
-        this.provider = llm
+        this.provider = metered
+        this.metered = metered
         this.model = model
         this.sessionsDir = sessionsDir
         contextWindowTokens(contextWindowTokens)
@@ -109,6 +114,11 @@ internal fun buildScheduleEngine(
         checkpoints(onWarning = onWarning)
         agentsDir(agentsDir)
         auditLog()
+        // Priced like an interactive session, so `sophi usage` shows what scheduled runs cost.
+        priced = resolved.cloud
+        catalogProvider = resolved.catalogProvider
+        this.modelCatalog = modelCatalog
+        usageLedger(dev.sophi.sdk.UsageLedger(onWarning = onWarning))
         permissionRules(workspaceRoot)
         reports(reportsDir.also { d -> reportsDirWarning(d)?.let(onWarning) }, { from, to -> calendarDayEvents(calendar(), from, to) }, scheduleDir = scheduleDir)
         tool(dev.sophi.schedule.tools.ProposeImprovementTool())
@@ -145,6 +155,7 @@ internal fun buildScheduleEngine(
         taskTimeoutMs = taskTimeoutSeconds * 1000,
         maxTokens = maxTokens,
         runFlow = flows::fireScheduled,
+        providerName = resolved.type,
     )
     return ScheduleRuntime(engine, runtime.memoryPlugin, runtime, flows, flowEngine)
 }

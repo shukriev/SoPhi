@@ -6,10 +6,20 @@ class ToolRegistry {
     // Replaced whole on each write, never mutated: an MCP server's list change registers from another thread
     // while a turn reads, and each read sees one consistent, ordered snapshot.
     @Volatile private var tools: Map<String, Tool> = emptyMap()
+    private var allowed: (String) -> Boolean = { true }
 
     @Synchronized
     fun register(tool: Tool): ToolRegistry {
-        tools = tools + (tool.name to tool)
+        if (allowed(tool.name)) tools = tools + (tool.name to tool)
+        return this
+    }
+
+    /** From now on only tools whose name passes [keep] are held (an agent profile's tool list); others already here go. */
+    @Synchronized
+    fun restrictTo(keep: (String) -> Boolean): ToolRegistry {
+        val before = allowed
+        allowed = { before(it) && keep(it) }
+        tools = tools.filterKeys(allowed)
         return this
     }
 

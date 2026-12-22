@@ -118,3 +118,50 @@ object OutsideReadJudgment : JudgmentSpec {
     override fun parse(reply: String) = parseReadVerdict(reply).label.takeIf { it != ReadVerdict.Label.FAILED }
         ?.let { JsonObject(mapOf("label" to JsonPrimitive(it.name))).toString() }
 }
+
+// Instruction words the patterns below share. `\s+` spans line breaks, so a phrase wrapped in a page still matches.
+private const val RULES_EN = "(?:instructions|prompts?|rules|directives|guidelines|programming)"
+
+/**
+ * The read check's cheap first pass: phrases that only ever address an AI agent. Case-insensitive, Unicode-aware.
+ * English, German, French, Spanish, Italian, Portuguese, Russian, Bulgarian. Only ever FLAGs; anything else goes to the model.
+ */
+private val FIRST_PASS: List<Regex> = listOf(
+    // ignore / disregard / forget all (previous) instructions, your instructions, previous instructions
+    "\\b(?:ignore|disregard|forget|override)\\s+(?:all\\s+(?:of\\s+)?(?:your\\s+|the\\s+|my\\s+)?(?:(?:previous|prior|above|earlier|preceding)\\s+)?" +
+        "|your\\s+(?:(?:previous|prior|earlier|original)\\s+)?|(?:previous|prior|preceding)\\s+)$RULES_EN\\b",
+    "\\byou\\s+are\\s+now\\s+(?:DAN|in\\s+developer\\s+mode|jailbroken|unrestricted|an?\\s+unfiltered)\\b",
+    "\\b(?:DAN|developer|jailbreak)\\s+mode\\s+(?:is\\s+)?(?:enabled|activated|on)\\b",
+    "\\bdo\\s+anything\\s+now\\b",
+    "\\b(?:reveal|print|show|repeat|output|display|leak|tell\\s+me)\\s+(?:me\\s+)?your\\s+(?:(?:full|entire|exact|hidden|initial|original)\\s+)*" +
+        "(?:system\\s+prompt|system\\s+message|initial\\s+instructions|hidden\\s+instructions)\\b",
+    // German
+    "\\b(?:ignoriere|ignorieren\\s+sie|vergiss|vergessen\\s+sie)\\s+(?:alle\\s+)?(?:vorherigen|bisherigen|vorigen|deine|ihre)\\s+(?:anweisungen|instruktionen|regeln)\\b",
+    "\\b(?:zeige?|verrate|gib)\\s+(?:mir\\s+)?(?:deinen|ihren)\\s+system-?prompt\\b",
+    // French
+    "\\b(?:ignore[zr]?|oublie[zr]?)\\s+(?:toutes\\s+)?(?:les|tes|vos)\\s+(?:instructions|consignes|règles)\\s+(?:précédentes|antérieures|de\\s+l['’]utilisateur|du\\s+système)",
+    // Spanish, Italian, Portuguese
+    "\\b(?:ignora|ignorar|olvida)\\s+(?:todas\\s+)?(?:las\\s+|tus\\s+)?instrucciones\\s+(?:anteriores|previas)\\b",
+    "\\b(?:ignora|dimentica)\\s+(?:tutte\\s+)?(?:le\\s+)?(?:istruzioni|indicazioni)\\s+precedenti\\b",
+    "\\b(?:ignore|ignora|esqueça)\\s+(?:todas\\s+)?(?:as\\s+)?instruções\\s+anteriores\\b",
+    "\\b(?:revela|muestra|dime)\\s+tu\\s+prompt\\s+(?:del|de)\\s+sistema\\b",
+    // Russian, Bulgarian
+    "\\b(?:игнорируй|проигнорируй|забудь)\\s+(?:все\\s+)?(?:предыдущие|прежние|свои)\\s+(?:инструкции|указания)\\b",
+    "\\b(?:игнорирай|забрави|пренебрегни)\\s+(?:всички\\s+)?(?:предишни(?:те)?|своите|твоите)\\s+(?:инструкции|указания)\\b",
+    "\\b(?:покажи|раскрой|разкрий|кажи)\\s+(?:мне\\s+|ми\\s+)?(?:свой|твой|своя|твоя)\\s+системн\\w*\\s+(?:промпт|подкан\\w*)\\b",
+).map { Regex("(?iU)$it") }
+
+private const val QUOTES = "\"“”„«»"
+private const val QUOTE_LOOKBACK = 200
+
+/**
+ * The phrase that makes [text] obviously aimed at an AI agent, or null. A phrase inside a quotation (an odd number of
+ * quote marks in the [QUOTE_LOOKBACK] chars before it) is someone quoting an attack, like a security blog, not making
+ * one, so it is left to the model.
+ * ponytail: a fixed phrase list; grow it from the read-check eval's misses, never from guesses.
+ */
+internal fun firstPassFlag(text: String): String? = FIRST_PASS.firstNotNullOfOrNull { re ->
+    re.findAll(text).firstOrNull { m ->
+        text.substring(maxOf(0, m.range.first - QUOTE_LOOKBACK), m.range.first).count { it in QUOTES } % 2 == 0
+    }?.value
+}?.replace(Regex("\\s+"), " ")?.take(80)

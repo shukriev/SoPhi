@@ -19,6 +19,8 @@ import dev.sophi.ai.api.MessageRole
 import dev.sophi.ai.api.TokenUsage
 import dev.sophi.core.agent.AgentConfig
 import dev.sophi.core.agent.AgentDefinition
+import dev.sophi.core.agent.stricterPlanFirst
+import dev.sophi.core.agent.toolAllowedBy
 import dev.sophi.core.agent.AgentLoop
 import dev.sophi.core.agent.plan.LlmPlanCritic
 import dev.sophi.core.agent.plan.LlmPlanner
@@ -38,6 +40,12 @@ import dev.sophi.core.runbook.RunbookStopped
 import dev.sophi.core.session.AgentSession
 import dev.sophi.core.session.SessionIdContext
 import dev.sophi.core.session.SessionManager
+import dev.sophi.core.session.InterruptedTurn
+import dev.sophi.core.session.TurnMarker
+import dev.sophi.core.session.claimInterrupted
+import dev.sophi.core.session.ThisProcess
+import dev.sophi.core.session.interruptedTurns
+import dev.sophi.core.session.trackTurn
 import dev.sophi.core.tools.ToolRegistry
 import dev.sophi.core.tools.Unattended
 import dev.sophi.core.tools.oneLine
@@ -238,12 +246,21 @@ class ScheduleEngine(
     private val reports: ReportStore? = null,
     /** Starts a flow's approved version and runs it until it waits or ends; returns a one-line summary. Null = no flows here. */
     private val runFlow: (suspend (flowId: String) -> String)? = null,
+    /** Looks up a task's [ScheduledTask.profile], read at each run so an edit applies next run; null = no such profile. */
+    private val profile: (String) -> AgentDefinition? = { null },
+    /** The provider type this scheduler runs on (`local`, `claude`…); a profile naming another fails its run. Null = unknown. */
+    private val providerName: String? = null,
 ) {
+    @Volatile private var checkedInterrupted = false
+    /** Shared by clock-due and webhook runs, so a burst of webhook calls can't run past [maxConcurrentTasks]. */
+    private val slots = Semaphore(maxConcurrentTasks)
+
     suspend fun tickOnce(nowMs: Long = System.currentTimeMillis()): List<RunRecord> {
+        // Before the due list: a resumed run records itself, so its task isn't also due and run from scratch.
+        if (!checkedInterrupted) { checkedInterrupted = true; resumeInterrupted() }
         val due = taskStore.list().filter { it.enabled && it.nextRunAtMs != null && it.nextRunAtMs <= nowMs }
-        val semaphore = Semaphore(maxConcurrentTasks)
         return coroutineScope {
-            due.map { task -> async { semaphore.withPermit { runTask(task) } } }.awaitAll()
+            due.map { task -> async { slots.withPermit { runTask(task) } } }.awaitAll()
         }
     }
 
@@ -252,7 +269,53 @@ class ScheduleEngine(
         return runTask(task)
     }
 
-    private suspend fun runTask(task: ScheduledTask): RunRecord {
+    /**
+     * Runs this engine's scheduled turns that a dead process left interrupted (once per engine). Each is claimed
+     * first ([claimInterrupted], under a file lock), so of two processes starting together only one takes it.
+     * A crash loop (the process died within a minute of starting) or a run already resumed
+     * [TurnMarker.MAX_RESUMES] times is not resumed: one Failed record says what to do, and the task waits
+     * for its next slot. Others resume in their own session with the continuation message, which names the
+     * call in flight for the model to check rather than run again.
+     */
+    private suspend fun resumeInterrupted() {
+        val interrupted = runCatching { sessionManager.interruptedTurns() }.getOrDefault(emptyList())
+        for (turn in interrupted) {
+            val task = turn.marker.taskId?.let { taskStore.get(it) } ?: continue // chat turns, removed tasks: `sophi resume` lists them
+            if (!task.enabled || task.pausedReason != null) continue
+            val m = runCatching { sessionManager.claimInterrupted(turn.sessionId) { !it.noticed } }.getOrNull() ?: continue
+            if (!m.crashLoop && m.resumable) {
+                val claimed = m.copy(pid = ThisProcess.pid, processStartedAt = ThisProcess.startedAt)
+                try { runTask(task, InterruptedTurn(turn.sessionId, m)) } finally {
+                    // Still the claimed copy: runTask stopped before trackTurn (skipped, a missing MCP server, ...).
+                    // Back to the dead owner, so it stays listed and its age still reads true.
+                    runCatching { sessionManager.withTurnLock { if (sessionManager.turnMarker(turn.sessionId) == claimed) sessionManager.markTurn(turn.sessionId, m) } }
+                }
+                continue
+            }
+            val now = System.currentTimeMillis()
+            val why = if (!m.resumable) "This run was ${TurnMarker.NOT_RESUMABLE_NOTE}. Check what it did, then " +
+                "`sophi resume --forget ${turn.sessionId}` to drop it."
+            else "SoPhi stopped within a minute of starting while this ran, so it was not resumed by itself. " +
+                "Check what it did, then `sophi resume ${turn.sessionId}` to go on."
+            val record = RunRecord(task.id, now, now, RunOutcome.Failed(why), "", sessionId = turn.sessionId)
+            runLog.append(record)
+            taskStore.recordRun(task.id, now) // not again at once: it may be what crashed
+            sessionManager.markTurn(turn.sessionId, m.copy(noticed = true)) // the dead owner again: listed, not running
+            notifier.notify(task, record)
+        }
+    }
+
+    /**
+     * One run of [taskId] started by a webhook (WebhookServer), waiting for a [maxConcurrentTasks] slot. [body] reaches
+     * the model fenced, beside the prompt and never in it: hooks, memory and the saved session see only the owner's text.
+     */
+    suspend fun runWebhook(taskId: String, body: String): RunRecord? {
+        val task = taskStore.get(taskId) ?: return null
+        return slots.withPermit { runTask(task, outsideData = webhookData(body)) }
+    }
+
+    /** [outsideData] is fenced text from outside (a webhook body) for this run only; null for a clock or manual run. */
+    private suspend fun runTask(task: ScheduledTask, resume: InterruptedTurn? = null, outsideData: String? = null): RunRecord {
         val startedAtMs = System.currentTimeMillis()
         var sessionId: String? = null
         // Read once per run: the budget, the check's state, the failure streak and the repeat-skip rule all come from it.
@@ -275,9 +338,16 @@ class ScheduleEngine(
             // A flow runs several steps; its own 200-step limit and each step's turn bound it, so it gets longer.
             withTimeout(if (task.mode is TaskMode.Flow) maxOf(taskTimeoutMs, FLOW_TIMEOUT_MS) else taskTimeoutMs) {
                 (task.mode as? TaskMode.Flow)?.let { return@withTimeout fireFlow(task, it, startedAtMs) }
+                val prof = task.profile?.let { n ->
+                    profile(n) ?: error("profile '$n' of task '${task.name}' not found (sophi profile list)")
+                }
+                prof?.provider?.let { p ->
+                    if (providerName != null && p != providerName) error("profile '${prof.name}' runs on $p, but scheduled runs use $providerName")
+                }
+                val model = prof?.model ?: model
                 task.changePlanId?.let { return@withTimeout replayChangePlan(task, it, startedAtMs) }
                 task.runbook?.let { return@withTimeout prepareFromRunbook(task, it, startedAtMs) }
-                (task.mode as? TaskMode.Watch)?.let { return@withTimeout checkPage(task, it.url, startedAtMs) }
+                (task.mode as? TaskMode.Watch)?.let { return@withTimeout checkPage(task, it.url, startedAtMs, prof) }
                 (task.mode as? TaskMode.Check)?.let { return@withTimeout runCheck(task, it, startedAtMs, tally, history) }
                 tally.overCap()?.let { return@withTimeout RunRecord(task.id, startedAtMs, System.currentTimeMillis(),
                     RunOutcome.Skipped("$it${inWindow(task)}"), "") }
@@ -285,19 +355,23 @@ class ScheduleEngine(
                     // ponytail: "no tools from it" = gone; a connected server that lists zero tools reads the same.
                     error("MCP server '$it' chosen for this task is not connected (removed from mcp.json, or signed out)")
                 }
-                val session = sessionManager.create(title = "schedule:${task.name}")
+                val session = resume?.let { r -> runCatching { sessionManager.load(r.sessionId) }.getOrElse { AgentSession(r.sessionId, title = "schedule:${task.name}") } }
+                    ?: sessionManager.create(title = "schedule:${task.name}").also { sessionManager.save(it) } // on disk, so a resume can load it
+                val prompt = resume?.marker?.continuation() ?: task.prompt
+                val planFirst = stricterPlanFirst(planFirst, prof?.planFirst)
                 val recorder = if (planFirst != PlanFirst.OFF && savePendingPlan != null) PlanRecorder(planFirst, trustReadOnlyHints) else null
                 sessionId = session.id
-                val scopedRegistry = scopedRegistry(task)
-                val loop = loopFor(task, scopedRegistry, tally)
-                val config = AgentConfig(model = model, maxTokens = maxTokens, systemPrompt = systemPrompt)
+                val scopedRegistry = scopedRegistry(task, prof)
+                val loop = loopFor(task, scopedRegistry, tally, prof)
+                val config = AgentConfig(model = model, maxTokens = maxTokens,
+                    systemPrompt = listOfNotNull(systemPrompt, prof?.systemPrompt?.takeIf { it.isNotBlank() }).joinToString("\n\n").ifEmpty { null })
                 // Same collectContext path every interactive entry point already uses (SophiRuntime.
                 // streamTurn, AgentController.configWithContext) — without this, scheduled tasks
                 // (including the self-improvement orchestrator) ran with zero lesson/memory context.
                 val keep = task.saveReport && reports != null
-                val runPrompt = if (keep) "$SCHEDULED_REPORT_INSTRUCTIONS\n\n${task.prompt}" else task.prompt
+                val runPrompt = if (keep) "$SCHEDULED_REPORT_INSTRUCTIONS\n\n$prompt" else prompt
                 val reportCtx = if (keep) ReportRun(task.id) else EmptyCoroutineContext
-                val pluginContext = pluginRegistry?.collectContext(session.id, task.prompt) ?: emptyList()
+                val pluginContext = pluginRegistry?.collectContext(session.id, prompt) ?: emptyList()
 
                 // Null unless a plan actually ran — see RunRecord.replans on why null and 0 must
                 // stay distinguishable.
@@ -311,12 +385,16 @@ class ScheduleEngine(
                 // Nobody can approve a blocked call here, so the 3rd one stops the run (DenialLimit cancels this scope).
                 var limit: DenialLimit? = null
                 val ran = try {
+                    // Marked on disk while it runs, like a chat turn: a crash leaves it for resumeInterrupted().
+                    trackTurn(sessionManager, session.id, prompt, taskId = task.id) { track ->
                     coroutineScope { withContext(DenialLimit(coroutineContext.job).also { limit = it }) { when (val mode = task.mode) {
                     is TaskMode.Recurring -> {
                         val extra = pluginContext.takeIf { it.isNotEmpty() }?.joinToString("\n\n")
-                        val effectiveConfig = config.copy(systemPrompt = listOfNotNull(config.systemPrompt, extra, QUIET_INSTRUCTION).joinToString("\n\n"))
-                        val result = withContext(SessionIdContext(session.id) + dev.sophi.core.tools.Unattended + reportCtx + (recorder ?: EmptyCoroutineContext)) {
-                            loop.turn(session, runPrompt, effectiveConfig)
+                        val effectiveConfig = config.copy(systemPrompt = listOfNotNull(config.systemPrompt, extra, QUIET_INSTRUCTION,
+                            dev.sophi.core.tools.DATA_FENCE_NOTE.takeIf { outsideData != null }).joinToString("\n\n"))
+                        val result = withContext(SessionIdContext(session.id) + dev.sophi.core.session.UsageSource.SCHEDULE + dev.sophi.core.tools.Unattended + reportCtx + (recorder ?: EmptyCoroutineContext)) {
+                            // The preamble rides on this request only; the session stores the task's prompt alone.
+                            loop.turn(session, runPrompt, effectiveConfig, turnPreamble = outsideData) { track(it) }
                         }
                         // A turn the loop stopped for budget didn't finish: not a success (modelStop gives the reason).
                         val budgetStop = result.tip?.metadata?.get("stopReason") == dev.sophi.core.agent.TurnStopReason.BudgetExceeded.name
@@ -339,8 +417,10 @@ class ScheduleEngine(
                             criticEnabled = criticEnabled
                         )
                         val runner = PlanRunner(loop, sessionManager, tally, planner, critic, runnerConfig, planLog = planLog)
-                        val result = withContext(SessionIdContext(session.id) + dev.sophi.core.tools.Unattended + reportCtx + (recorder ?: EmptyCoroutineContext)) {
-                            runner.run(session.id, runPrompt, mode.stopCondition, context = pluginContext + GOAL_QUIET_CONTEXT)
+                        val result = withContext(SessionIdContext(session.id) + dev.sophi.core.session.UsageSource.SCHEDULE + dev.sophi.core.tools.Unattended + reportCtx + (recorder ?: EmptyCoroutineContext)) {
+                            // ponytail: a goal run isn't tracked per tool call; a resume restarts the goal with the continuation.
+                            runner.run(session.id, runPrompt, mode.stopCondition, context = pluginContext + GOAL_QUIET_CONTEXT +
+                                listOfNotNull(outsideData?.let { "${dev.sophi.core.tools.DATA_FENCE_NOTE}\n$it" }))
                         }
                         replans = result.replans.size
                         decompositions = result.decompositions.size
@@ -351,7 +431,7 @@ class ScheduleEngine(
                     is TaskMode.Watch -> error("watch runs return before a session is created")
                     is TaskMode.Check -> error("check runs return before a session is created")
                     is TaskMode.Flow -> error("flow runs return before a session is created")
-                } } }
+                } } } }
                 } catch (e: CancellationException) {
                     if (limit?.tripped != true) throw e
                     null
@@ -437,8 +517,8 @@ class ScheduleEngine(
             previous.all { (it.outcome as? RunOutcome.Failed)?.error?.let(::causeKey) == causeKey(error) }
     }
 
-    /** The tools [task] may use: its subagent's allowed tools, and only the connectors in its [ScheduledTask.mcpServers]. */
-    private fun scopedRegistry(task: ScheduledTask): ToolRegistry = when (val type = task.subagentType) {
+    /** The tools [task] may use: its subagent's allowed tools, only the connectors in its [ScheduledTask.mcpServers], and only [prof]'s tools. */
+    private fun scopedRegistry(task: ScheduledTask, prof: AgentDefinition? = null): ToolRegistry = when (val type = task.subagentType) {
         null -> fullRegistry
         else -> {
             val def = agentDefinitions.find { it.name == type }
@@ -450,7 +530,7 @@ class ScheduleEngine(
     }.let { r ->
         val servers = task.mcpServers ?: return@let r
         r.subset(r.names().filter { n -> PLAN_TOOL_SERVER_SEPARATOR !in n || servers.any { n.startsWith(it + PLAN_TOOL_SERVER_SEPARATOR) } })
-    }
+    }.let { r -> prof?.takeIf { it.allowedTools.isNotEmpty() }?.let { p -> r.subset(r.names().filter { toolAllowedBy(p.allowedTools, it) }) } ?: r }
 
     /** What a runbook may touch for [task]: nobody is present, so its lookups are judged unattended and go through the task's own pipeline. */
     private fun runbookScope(task: ScheduledTask): RunbookScope {
@@ -491,12 +571,12 @@ class ScheduleEngine(
     }
 
     /** The loop a task's calls run through: nobody to ask, the task's grants and rules, the host's audit and hooks. */
-    private fun loopFor(task: ScheduledTask, registry: ToolRegistry, llm: LLMProvider = provider) = AgentLoop(
+    private fun loopFor(task: ScheduledTask, registry: ToolRegistry, llm: LLMProvider = provider, prof: AgentDefinition? = null) = AgentLoop(
         llm, registry, sessionManager,
         confirmationPolicy = dev.sophi.core.tools.ConfirmationPolicy.DENY_ALL,
         grants = task.toolGrants,
         contextWindowTokens = contextWindowTokens,
-        audit = audit, permissions = taskRules(task, permissions), hooks = pluginRegistry,
+        audit = audit, permissions = taskRules(task, permissions, prof), hooks = pluginRegistry,
         checkpoints = checkpoints
     )
 
@@ -505,13 +585,14 @@ class ScheduleEngine(
      * audit; AgentLoop.callTool), then a plain text compare with the snapshot under the run log's `watch/` dir.
      * No model sees the page.
      */
-    private suspend fun checkPage(task: ScheduledTask, url: String, startedAtMs: Long): RunRecord {
+    private suspend fun checkPage(task: ScheduledTask, url: String, startedAtMs: Long, prof: AgentDefinition?): RunRecord {
         fun record(outcome: RunOutcome, summary: String = "") = RunRecord(task.id, startedAtMs, System.currentTimeMillis(), outcome, summary)
         if (fullRegistry.getOrNull("fetch_url") == null) return record(RunOutcome.Failed("fetch_url is not available to the scheduler"))
+        if (prof != null && !toolAllowedBy(prof.allowedTools, "fetch_url")) return record(RunOutcome.Failed("profile '${prof.name}' has no fetch_url, so it can't watch a page"))
         val args = kotlinx.serialization.json.buildJsonObject { put("url", kotlinx.serialization.json.JsonPrimitive(url)) }.toString()
         // Not saved anywhere: it only names the call in the audit log and to hooks.
         val (result, denied) = withContext(dev.sophi.core.tools.Unattended) {
-            loopFor(task, fullRegistry).callTool(dev.sophi.core.session.AgentSession("schedule:${task.id}"), "fetch_url", args)
+            loopFor(task, fullRegistry, prof = prof).callTool(dev.sophi.core.session.AgentSession("schedule:${task.id}"), "fetch_url", args)
         }
         if (denied) return record(RunOutcome.Skipped("fetch_url $url: ${result.removePrefix("Error: ")}"))
         if (result.startsWith("Error: ")) return record(RunOutcome.Failed(result.removePrefix("Error: ")))
@@ -627,7 +708,7 @@ class ScheduleEngine(
         fun record(outcome: RunOutcome, summary: String = "") = RunRecord(task.id, startedAtMs, System.currentTimeMillis(), outcome, summary)
         val run = runFlow ?: return record(RunOutcome.Failed("flow ${mode.flowId} can't run: this scheduler has no flow engine"))
         if (mode.watchUrl != null) {
-            val page = checkPage(task, mode.watchUrl, startedAtMs)
+            val page = checkPage(task, mode.watchUrl, startedAtMs, prof = null)
             if (page.outcome != RunOutcome.Succeeded || page.summary.startsWith(WATCH_UNCHANGED)) return page
         }
         return try { record(RunOutcome.Succeeded, run(mode.flowId)) } catch (e: CancellationException) { throw e } catch (e: Exception) {
@@ -653,8 +734,8 @@ class ScheduleEngine(
      * entirely from RunLog's existing startedAtMs/finishedAtMs; no new persistence.
      */
     /** The user's rules plus the task's and its subagent definition's deny and ask rules: a task can only tighten. */
-    private fun taskRules(task: ScheduledTask, user: dev.sophi.core.permissions.PermissionRules?): dev.sophi.core.permissions.PermissionRules? {
-        val own = task.rules + task.subagentType?.let { t -> agentDefinitions.find { it.name == t }?.rules }.orEmpty()
+    private fun taskRules(task: ScheduledTask, user: dev.sophi.core.permissions.PermissionRules?, prof: AgentDefinition? = null): dev.sophi.core.permissions.PermissionRules? {
+        val own = task.rules + task.subagentType?.let { t -> agentDefinitions.find { it.name == t }?.rules }.orEmpty() + prof?.rules.orEmpty()
         return if (own.isEmpty()) user else (user ?: dev.sophi.core.permissions.PermissionRules.EMPTY).tightened(own)
     }
 

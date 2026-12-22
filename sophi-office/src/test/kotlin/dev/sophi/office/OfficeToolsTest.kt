@@ -22,8 +22,8 @@ class OfficeToolsTest : FunSpec({
     val write = tools.getValue("office_write")
     val edit = tools.getValue("office_edit")
 
-    test("three tools; writes are DESTRUCTIVE file writes like write_file, reads are SAFE") {
-        tools.keys shouldBe setOf("office_read", "office_write", "office_edit")
+    test("four tools; writes are DESTRUCTIVE file writes like write_file, reads are SAFE") {
+        tools.keys shouldBe setOf("office_read", "office_write", "office_edit", "document_look")
         // Behind tool_search: the schemas stay out of every prompt until a turn needs them (ToolPrefixSizeTest).
         tools.values.all { it.deferred } shouldBe true
         read.riskLevel("""{"path":"a.docx"}""") shouldBe RiskLevel.SAFE

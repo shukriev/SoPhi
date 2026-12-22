@@ -23,7 +23,8 @@ class BashJobs(home: Path, private val maxRunning: Int = 8) : AutoCloseable {
     data class JobStart(val id: String, val initialOutput: String)
     data class JobInfo(val id: String, val sessionId: String, val command: String, val status: String, val startedAtMs: Long)
 
-    private class Job(val id: String, val sessionId: String, val command: String, val process: Process, val log: Path, val startedAtMs: Long) {
+    private class Job(val id: String, val sessionId: String, val command: String, val process: Process, val log: Path, val startedAtMs: Long,
+                      val interactive: Boolean) {
         @Volatile var killed = false
         var offset = 0L
         val status: String get() = when {
@@ -63,8 +64,13 @@ class BashJobs(home: Path, private val maxRunning: Int = 8) : AutoCloseable {
         }
     }
 
-    /** Starts [builder] (already sandbox-wrapped) as a job; [release] runs when it ends. Throws when [maxRunning] jobs run. */
-    suspend fun start(sessionId: String, command: String, builder: ProcessBuilder, release: () -> Unit = {}): JobStart {
+    /**
+     * Starts [builder] (already sandbox-wrapped) as a job; [release] runs when it ends. Throws when [maxRunning] jobs run.
+     * [interactive] keeps its stdin open for [send] (a terminal session); otherwise stdin is closed at once.
+     * [launch] starts it another way (Windows ConPTY), writing all its output to the given log file.
+     */
+    suspend fun start(sessionId: String, command: String, builder: ProcessBuilder, interactive: Boolean = false,
+                      launch: ((ProcessBuilder, java.io.File) -> Process)? = null, release: () -> Unit = {}): JobStart {
         val job = synchronized(this) {
             check(!closed) { "background jobs are closed" }
             val running = jobs.values.filter { it.process.isAlive && !it.killed }
@@ -74,11 +80,12 @@ class BashJobs(home: Path, private val maxRunning: Int = 8) : AutoCloseable {
             }
             val id = "j${ids.incrementAndGet()}"
             val log = dir.resolve(sessionId).createDirectories().resolve("$id.log")
-            val process = builder.redirectErrorStream(true).redirectOutput(log.toFile()).start()
-            process.outputStream.close() // nothing is ever fed to a job; an open stdin would hang a command that reads it
+            val process = launch?.invoke(builder, log.toFile()) ?: builder.redirectErrorStream(true).redirectOutput(log.toFile()).start()
+            // nothing is fed to a plain job; an open stdin would hang a command that reads it
+            if (!interactive) process.outputStream.close()
             process.onExit().thenRun(release)
-            process.toHandle().info().startInstant().ifPresent { log.resolveSibling("$id.pid").toFile().writeText("${process.pid()} ${it.toEpochMilli()}") }
-            Job(id, sessionId, command, process, log, System.currentTimeMillis()).also { jobs[id] = it }
+            ProcessHandle.of(process.pid()).flatMap { it.info().startInstant() }.ifPresent { log.resolveSibling("$id.pid").toFile().writeText("${process.pid()} ${it.toEpochMilli()}") }
+            Job(id, sessionId, command, process, log, System.currentTimeMillis(), interactive).also { jobs[id] = it }
         }
         val deadline = System.currentTimeMillis() + 2_000
         while (job.process.isAlive && System.currentTimeMillis() < deadline) delay(100)
@@ -126,13 +133,30 @@ class BashJobs(home: Path, private val maxRunning: Int = 8) : AutoCloseable {
      * Status line (`running` / `exited <code>` / `killed`), then the output written since the last call, cut to a tail.
      * With [waitSeconds], returns as soon as the job exits or writes something new.
      */
-    suspend fun output(sessionId: String, id: String, waitSeconds: Int = 0, maxLines: Int = 200, maxChars: Int = 16_000): String {
+    suspend fun output(sessionId: String, id: String, waitSeconds: Int = 0, maxLines: Int = 200, maxChars: Int = 16_000,
+                       quietMs: Long = 0): String {
         val job = find(sessionId, id) ?: return "Error: no such job $id"
         val deadline = System.currentTimeMillis() + waitSeconds.coerceIn(0, 120) * 1000L
-        while (job.process.isAlive && !job.killed && System.currentTimeMillis() < deadline &&
-            Files.size(job.log) <= job.offset) delay(100)
+        fun waiting() = job.process.isAlive && !job.killed && System.currentTimeMillis() < deadline
+        while (waiting() && Files.size(job.log) <= job.offset) delay(100)
+        // [quietMs]: once something came, keep waiting while it still writes (a REPL echoes, then answers)
+        if (quietMs > 0) {
+            var last = Files.size(job.log)
+            while (waiting()) { delay(quietMs); val now = Files.size(job.log); if (now == last) break; last = now }
+        }
         if (!job.process.isAlive) job.process.waitFor() // let the log settle before the last read
         return job.status + "\n" + tail(job, read(job, maxChars), maxLines, maxChars)
+    }
+
+    /** Writes [text] to an interactive job's stdin; null when sent, else why not. */
+    fun send(sessionId: String, id: String, text: String): String? {
+        val job = find(sessionId, id) ?: return "no such job $id"
+        if (!job.interactive) return "$id doesn't take input: it was started as a background job, not a terminal"
+        if (!job.process.isAlive || job.killed) return "$id has ${job.status.substringBefore(' ')}"
+        return try {
+            job.process.outputStream.run { write(text.toByteArray()); flush() }
+            null
+        } catch (e: java.io.IOException) { "$id stopped reading input (${e.message})" }
     }
 
     /** Kills [id]'s process tree; a null [sessionId] is the host (e.g. `/jobs kill`), which may stop any session's job. */

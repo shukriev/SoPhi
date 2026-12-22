@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- The phone gateway is channel-neutral: `ChatGateway`, `ChatPort`, `ChatState`, `ChatStatus` and `ChatEvent` live in the new `sophi-gateway-chat` module (`dev.sophi.gateway.chat`), and Discord is one `ChatPort` adapter (`DiscordClient`) like Telegram, Slack and Signal. A port names its `service` (the prefix of the gateway ids it hands the host, e.g. `telegram:42`) and reads its own attachments (`fetch`). `DiscordGateway`, `DiscordPort`, `DiscordState`, `DiscordStatus`, `Pairing`, `TokenStore`, `OutgoingMessage` and the message constants stay in `dev.sophi.gateway.discord` as deprecated aliases; `DiscordStatus.Connected`/`Offline`/`Connecting` must be written `ChatStatus.*` (Kotlin can't reach nested classes through a typealias).
+
 ### Added
 - Reports: `/research <question>` (and RPC `/research`) researches with the tools it already has and keeps the answer with `save_report`, which refuses a source that was never read or fetched in that session and lists what to fix. Reports are Markdown files in `~/.sophi/reports` (`reports-dir` in `/settings`, `--reports-dir`), listed with `sophi reports` and `/reports`, opened with `sophi reports show <id>`, searched with `sophi reports <words>`, and found by `session_search` and `/search`. A report saved without checked sources is marked `unverified`.
 - My day: `sophi day`, `/day` and the `my_day` tool show what is still on today (calendar from now to midnight, scheduled runs, checks and watches, promises, what needs you and today's reports). The morning briefing gains a Today section.

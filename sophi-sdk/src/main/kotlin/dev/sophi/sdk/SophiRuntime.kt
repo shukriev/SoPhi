@@ -27,6 +27,7 @@ import dev.sophi.core.dryrun.replayReport
 import dev.sophi.core.dryrun.stepsHash
 import dev.sophi.core.tools.RiskLevel
 import dev.sophi.core.session.AgentSession
+import dev.sophi.core.session.interruptedTurns
 import dev.sophi.core.session.EntryRole
 import dev.sophi.core.session.SessionEntry
 import dev.sophi.core.session.SessionManager
@@ -153,6 +154,7 @@ public class SophiRuntime @InternalSophiApi internal constructor(
         contextEngine?.close()
         knowledgeBase?.close()
         jobs?.close()
+        (toolRegistry.getOrNull("lsp") as? AutoCloseable)?.close()
         bashSandbox?.close()
     }
 
@@ -263,6 +265,28 @@ public class SophiRuntime @InternalSophiApi internal constructor(
         return current
     }
 
+    /**
+     * A turn as agent definition [agent], as the scheduler runs one: its prompt, only its tools, its rules tightening
+     * the user's, and no one to approve a call (DENY_ALL). Audit, hooks and checkpoints are the runtime's.
+     * ponytail: no plugin context (memory, lessons) or plan-first here yet; add when agent turns need them.
+     */
+    internal suspend fun agentTurn(session: AgentSession, agent: AgentDefinition, input: String, onEvent: suspend (TurnEvent) -> Unit): AgentSession {
+        val p = requireNotNull(provider) { "provider was not set on this SophiRuntime — build it via RuntimeBuilder" }
+        val rules = if (agent.rules.isEmpty()) permissionRules
+            else (permissionRules ?: dev.sophi.core.permissions.PermissionRules.EMPTY).tightened(agent.rules)
+        val loop = AgentLoop(
+            p, toolRegistry.subset(agent.allowedTools), sessionManager,
+            confirmationPolicy = dev.sophi.core.tools.ConfirmationPolicy.DENY_ALL,
+            contextWindowTokens = contextWindowTokens,
+            audit = auditSink, permissions = rules, hooks = pluginRegistry, checkpoints = checkpointStore,
+        )
+        val agentConfig = config.copy(
+            model = agent.model ?: config.model,
+            systemPrompt = listOf(agent.systemPrompt, DefaultPrompt.UNATTENDED, dev.sophi.core.tools.DATA_FENCE_NOTE).joinToString("\n\n"),
+        )
+        return loop.streamTurn(session, input, agentConfig, onEvent = onEvent)
+    }
+
     private val FENCE_END = Regex("</\\s*background_subagents\\s*>", RegexOption.IGNORE_CASE)
 
     /** Background subagents of [sessionId] that ended since the last turn, fenced as data; each is announced once. */
@@ -335,13 +359,15 @@ public class SophiRuntime @InternalSophiApi internal constructor(
         // report what the assistant managed to say, or AFTER_TURN fires with a null
         // assistantReply and the hooks that encode the exchange drop the turn.
         val partial = StringBuilder()
-        return try {
+        // On disk while the turn runs, with the tool calls in flight: a crash leaves it for interruptedTurns().
+        return dev.sophi.core.session.trackTurn(sessionManager, session.id, input) { track -> try {
             onLoopStart()
             val (updated, plan, hinted) = planFirstScopeWithReads(session.id, input) {
                 // A fresh place in the fallback chain per turn: the next turn tries the session's model again.
                 // The session id goes on the context here too, so every caller's tools know their session (rpc set none).
                 withContext(FallbackTurn { onEvent(it) } + dev.sophi.core.session.SessionIdContext(session.id)) {
                     agentLoop.streamTurn(session, input, turnConfig, preamble, inbox, images) { event ->
+                        track(event)
                         if (event is TurnEvent.Token) partial.append(event.text)
                         onEvent(event)
                     }
@@ -364,7 +390,32 @@ public class SophiRuntime @InternalSophiApi internal constructor(
             subagents?.putBack(announced) // the model may not have read them; once more is harmless
             putBackReleased(session.id, released)
             throw e
-        }
+        } }
+    }
+
+    /**
+     * Turns a process left running when it died (crash, kill, power loss), oldest first. A turn running now
+     * in another SoPhi process is not one. [dev.sophi.core.session.TurnMarker.crashLoop] marks one whose process
+     * died within a minute of starting: list it, never resume it by itself.
+     */
+    @ExperimentalSophiApi
+    public fun interruptedTurns(): List<dev.sophi.core.session.InterruptedTurn> = sessionManager.interruptedTurns()
+
+    /**
+     * What to send as the next turn of [sessionId] to resume its interrupted turn, or null when it has none.
+     * It repeats the request and names the tool calls that were in flight, for the model to check rather than
+     * repeat; send it with [streamTurn] like a user message, so it is logged. That turn replaces the marker.
+     * Null too once the turn was resumed [dev.sophi.core.session.TurnMarker.MAX_RESUMES] times
+     * ([dev.sophi.core.session.TurnMarker.resumable] is false): it stays listed until [forgetInterrupted].
+     */
+    @ExperimentalSophiApi
+    public fun resumeMessage(sessionId: String): String? =
+        interruptedTurns().firstOrNull { it.sessionId == sessionId }?.marker?.takeIf { it.resumable }?.continuation()
+
+    /** Drops [sessionId]'s interrupted turn without resuming it. */
+    @ExperimentalSophiApi
+    public fun forgetInterrupted(sessionId: String) {
+        if (interruptedTurns().any { it.sessionId == sessionId }) sessionManager.markTurn(sessionId, null)
     }
 
     /**
@@ -666,6 +717,10 @@ public class SophiRuntime @InternalSophiApi internal constructor(
         onAlertError: ((String) -> Unit)? = null,
         /** Starts a flow task's flow (sophi-flows' FlowScheduler.fire) and returns a one-line summary; null = flow tasks fail, saying so. */
         runFlow: (suspend (flowId: String) -> String)? = null,
+        /** Where tasks' agent profiles are read from, at each run. */
+        profilesDir: Path = dev.sophi.core.agent.AgentProfiles.DEFAULT_DIR,
+        /** This runtime's provider type (`local`, `openai-compat`, `claude`); a task profile naming another fails its run. */
+        providerName: String? = null,
     ): ScheduleEngine {
         val p = requireNotNull(provider) {
             "provider was not set on this SophiRuntime — build it via RuntimeBuilder"
@@ -721,6 +776,8 @@ public class SophiRuntime @InternalSophiApi internal constructor(
             price = { m, u -> costMeter.costOf(metered?.billedAs(m) ?: m, u) },
             reports = reportStore,
             runFlow = runFlow,
+            profile = dev.sophi.core.agent.AgentProfiles(profilesDir).let { profiles -> { name -> profiles.find(name) } },
+            providerName = providerName,
         )
     }
 }

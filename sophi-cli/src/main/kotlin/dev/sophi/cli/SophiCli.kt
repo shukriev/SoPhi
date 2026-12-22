@@ -234,6 +234,17 @@ class SophiCli(
         help = "Also offer skills written for other agents (<name>/SKILL.md in ~/.claude/skills, ~/.agents/skills " +
             "and this project's .claude/skills and .agents/skills), read only; a SoPhi skill with the same name wins (default on)."
     ).flag("--no-other-agent-skills", default = true)
+    private val otherAgentHooks: Boolean by option(
+        "--other-agent-hooks",
+        help = "Also run this project's command hooks written for Claude Code (.claude/settings*.json) and Codex " +
+            "(.codex/hooks.json), once trusted (sophi hooks trust); your own ~/.claude and ~/.codex hooks need --other-agent-user-hooks. " +
+            "sophi hooks list shows what loads (default on)."
+    ).flag("--no-other-agent-hooks", default = true)
+    private val otherAgentUserHooks: Boolean by option(
+        "--other-agent-user-hooks",
+        help = "Also run your own Claude Code and Codex hooks (~/.claude/settings.json, ~/.codex/hooks.json) in SoPhi; " +
+            "needs --other-agent-hooks (default off)."
+    ).flag("--no-other-agent-user-hooks", default = false)
     private val subagentWorktrees: Boolean by option(
         "--subagent-worktrees",
         help = "Let the model run a subagent in its own git worktree off HEAD; its changes come back as a branch to review " +
@@ -251,10 +262,11 @@ class SophiCli(
     ).int().default(dev.sophi.core.tools.DEFAULT_RESULT_PAGE_CHARS)
     private val sandboxMode: String by option(
         "--sandbox",
-        help = "Where bash runs: off (default), seatbelt (macOS sandbox: writes only to the workspace, temp " +
-            "and tool caches) or docker (a locked-down container sharing only the workspace). Change it " +
+        help = "Where bash runs: off (default), native (this computer's own sandbox: seatbelt on macOS, " +
+            "bubblewrap on Linux, a low-integrity token on Windows; writes only to the workspace, temp and tool caches), " +
+            "seatbelt (the macOS one by name) or docker (a locked-down container sharing only the workspace). Change it " +
             "mid-session with /settings."
-    ).choice("off", "seatbelt", "docker").default("off")
+    ).choice("off", "native", "seatbelt", "docker").default("off")
     private val network: Boolean by option(
         "--network",
         help = "Let sandboxed bash use the network (default on; --no-network blocks it). No effect with --sandbox off."
@@ -293,6 +305,18 @@ class SophiCli(
         "--kb",
         help = "Search this knowledge store in the chat (search_knowledge cites file and page); repeatable. Add files with `sophi kb add`."
     ).multiple()
+    private val profileName: String? by option(
+        "--profile",
+        help = "Start with an agent profile (sophi profile list): its model, prompt, tools, skills and rules. " +
+            "It can only narrow what your own settings allow, never widen it."
+    )
+    /** Loaded in run(); read by the mode and plan-first below. */
+    private var profile: dev.sophi.core.agent.AgentDefinition? = null
+    private val permissionMode get() = dev.sophi.core.agent.narrowMode(userMode(autoMode, godMode), profile?.permissionMode)
+    private val effectiveGod get() = permissionMode == dev.sophi.core.agent.PermissionMode.GOD
+    private val effectiveAuto get() = autoMode && permissionMode >= dev.sophi.core.agent.PermissionMode.AUTO
+    private val effectivePlanFirst get() = dev.sophi.core.agent.stricterPlanFirst(
+        dev.sophi.core.dryrun.PlanFirst.valueOf(planFirstMode.uppercase()), profile?.planFirst)
 
     private val mode: String by option(
         "--mode",
@@ -300,13 +324,16 @@ class SophiCli(
             "acp: the Agent Client Protocol on stdin/stdout, for editors such as Zed; see docs"
     ).choice("interactive", "rpc", "acp").default("interactive")
 
+    private var resumeId: String? = null
+    private var resumeSessionsDir: String? = null
+
     private fun cliOptions(model: String, contextWindowTokens: Int, embedding: EmbeddingChoice, resolved: ResolvedProvider) =
         CliOptions(
             model = model,
             maxTokens = maxTokens,
             contextWindowTokens = contextWindowTokens,
             systemPrompt = systemPrompt,
-            sessionsDir = sessionsDirStr,
+            sessionsDir = resumeSessionsDir ?: sessionsDirStr,
             agentsDir = agentsDirStr,
             scheduleDir = scheduleDirStr,
             reportsDir = reportsDirStr,
@@ -315,15 +342,17 @@ class SophiCli(
             alertChannels = alertDefaults(alertChannels),
             // The saved value, not this run's flag: run-due reads settings.json, so a chat-only id would accept telegram and never send there.
             alertTelegramChat = settings.saved()["alert-telegram-chat"]?.trim()?.takeIf { it.isNotEmpty() },
-            planFirst = dev.sophi.core.dryrun.PlanFirst.valueOf(planFirstMode.uppercase()),
+            usageLedger = dev.sophi.sdk.UsageLedger().path,
+            planFirst = effectivePlanFirst,
             trustReadOnlyHints = trustReadOnlyHints,
             otherAgentSkills = otherAgentSkills,
+            hookDirs = if (otherAgentHooks) HookDirs.default(otherAgentUserHooks) else null,
             subagentWorktrees = subagentWorktrees,
             codeMode = codeMode,
             resultPageChars = resultPageChars,
             braveApiKey = braveApiKeyOption,
-            autoMode = autoMode,
-            godMode = godMode,
+            autoMode = effectiveAuto,
+            godMode = effectiveGod,
             memoryEnabled = memoryEnabled,
             embeddingModel = embedding.model,
             embeddingBaseUrl = embedding.baseUrl,
@@ -334,16 +363,26 @@ class SophiCli(
             hubPort = hubPort,
             noRemote = noRemote,
             openArtifacts = openArtifacts,
-            sessionIdToResume = sessionId,
+            sessionIdToResume = resumeId ?: sessionId,
             maxCostUsd = maxCostUsd,
             guardian = guardian,
             guardianModel = guardianModel?.takeIf { it.isNotBlank() },
             kbStores = kbStores,
             readCheck = readCheck?.let { if (it == "hold") dev.sophi.core.tools.GateMode.ENFORCE else dev.sophi.core.tools.GateMode.valueOf(it.uppercase()) },
+            profile = profile,
         )
 
-    override fun run() = runBlocking {
-        if (currentContext.invokedSubcommand != null) return@runBlocking
+    override fun run() {
+        val serve = currentContext.invokedSubcommand as? ServeCommand
+        if (currentContext.invokedSubcommand != null && serve == null) return
+        if (serve != null && !serve.openai) return System.err.println("Say what to serve: sophi serve --openai")
+        startInteractive(null, null, serve)
+    }
+
+    /** Starts a session: a new one, --session's, or [resume] (`sophi resume <id>`), whose first turn is its resume message; or [serve]s. */
+    internal fun startInteractive(resume: String?, sessionsDir: String?, serve: ServeCommand? = null) = runBlocking {
+        resumeId = resume
+        resumeSessionsDir = sessionsDir
         // In rpc and acp mode stdout is the protocol, so everything that prints (here and in the runtime) goes to stderr.
         // UTF-8 whatever the locale: the protocol is JSON, and tokens are often not ASCII.
         val protocolOut = java.io.PrintStream(java.io.FileOutputStream(java.io.FileDescriptor.out), true, Charsets.UTF_8)
@@ -353,7 +392,20 @@ class SophiCli(
         if (catalogRefresh) kotlin.concurrent.thread(isDaemon = true, name = "sophi-catalog-refresh") {
             dev.sophi.sdk.ModelCatalog.refreshIfStale(DEFAULT_MODELS_CACHE)
         }
-        val resolved = providerOptions.resolveAndWarn(catalog)
+        profile = profileName?.let { name ->
+            val found = try { dev.sophi.core.agent.AgentProfiles().find(name) } catch (e: Exception) {
+                throw com.github.ajalt.clikt.core.UsageError("profile $name can't be read: ${e.message}")
+            }
+            found ?: throw com.github.ajalt.clikt.core.UsageError("No profile named $name — see sophi profile list")
+        }
+        profileNotes(profile, userMode(autoMode, godMode)).forEach { System.err.println(it) }
+        val resolved = profile?.let { p ->
+            val argv = currentContext.originalArgv
+            val flagged = listOf("provider", "model", "base-url").filter { origin(it, argv, settings) == "flag" }.toSet() +
+                setOfNotNull("model".takeIf { "-m" in argv })
+            val (type, url, model) = profileProvider(providerOptions.type, providerOptions.baseUrl, providerOptions.model, p, flagged)
+            resolveProvider(type, url, model, providerOptions.contextWindowTokens, catalog).also { r -> r.warnings.forEach { System.err.println(it) } }
+        } ?: providerOptions.resolveAndWarn(catalog)
         if (resolved.info?.tools == false) System.err.println(
             "${resolved.model}: the model catalog says it has no tool calling, so SoPhi's tools may not work with it"
         )
@@ -377,6 +429,13 @@ class SophiCli(
         // Picking it silently can move an existing palace to another model (a full re-embed): say which.
         if (embeddingModel == null && embedding.model != null)
             System.err.println("Memory uses ${embedding.model} (${embedding.dimensions} dims) from the local server.")
+        if (serve != null) return@runBlocking serveOpenAi(exitOnBadPermissionRules { buildCliRuntime(
+            // Nobody sits at a terminal for API calls: a call that needs a yes is refused, and stdin is never read.
+            opts = cliOptions(model, contextWindowTokens, embedding, resolved).copy(noRemote = true),
+            provider = provider, metered = metered, fallbacks = fallbacks,
+            terminal = Terminal(), input = NoOpInputSource, onWarning = { System.err.println(it) },
+            manualConfirmation = dev.sophi.core.tools.ConfirmationPolicy.DENY_ALL,
+        ) }, serve)
         if (mode != "interactive") return@runBlocking runRpc(
             build = { manual, onWarning, input ->
                 exitOnBadPermissionRules { buildCliRuntime(
@@ -399,8 +458,8 @@ class SophiCli(
         var cliRef: CliRuntime? = null
         val bar = if (sophiTerminal.isInteractive) StatusBar(
             sophiTerminal.jlineTerminal, statusBar,
-            { if (godMode) "God mode" else if (cliRef?.autoModeToggle?.autoModeEnabled == true) "Auto · low-risk runs" else "Ask before writes" },
-            planFirstMode,
+            { if (effectiveGod) "God mode" else if (cliRef?.autoModeToggle?.autoModeEnabled == true) "Auto · low-risk runs" else "Ask before writes" },
+            effectivePlanFirst.name.lowercase(),
         ) else null
         val cli = exitOnBadPermissionRules { buildCliRuntime(
             opts = cliOptions(model, contextWindowTokens, embedding, resolved),
@@ -456,6 +515,14 @@ class SophiCli(
             sophiVersion(), providerLabel(resolved), session.title?.let { "Session · $it" } ?: "New session · $cwd",
             counts, mordantTerminal.info.width,
         ))
+        @OptIn(dev.sophi.sdk.ExperimentalSophiApi::class)
+        val resumeMessage = resume?.let { cli.runtime.resumeMessage(it) }
+        @OptIn(dev.sophi.sdk.ExperimentalSophiApi::class)
+        if (resume == null) interruptedStartLine(runCatching { cli.runtime.interruptedTurns().size }.getOrDefault(0))
+            ?.let { mordantTerminal.println(paint(Role.M, it)) }
+        else mordantTerminal.println(paint(Role.M,
+            if (resumeMessage != null) "Resuming the turn that was cut off; SoPhi first checks what it already did."
+            else "Session $resume has no interrupted turn any more; it opens as it is."))
         // A background subagent can end at any time relative to the prompt line: printAbove, as for warnings.
         cli.runtime.subagents?.onChange = { info ->
             if (info.status != dev.sophi.core.agent.BackgroundSubagents.Status.RUNNING) {
@@ -477,14 +544,14 @@ class SophiCli(
             }
             if (sb.mode != SandboxMode.OFF) mordantTerminal.println(paint(Role.F, sandboxStatus(sb)))
         }
-        if (godMode) {
-            if (autoMode) {
+        if (effectiveGod) {
+            if (effectiveAuto) {
                 mordantTerminal.println(paint(Role.M, "--auto ignored: --god-mode is more permissive and already active"))
             }
             mordantTerminal.println(paint(Role.DEL,
                 "God mode is on — only rule-flagged HIGH_RISK calls will prompt. " +
                     "Everything else runs unattended. Deny rules in permissions.json still apply."))
-        } else if (autoMode) {
+        } else if (effectiveAuto) {
             mordantTerminal.println(paint(Role.F, "Auto mode is on — low-risk tool calls run without asking. Toggle with /auto."))
         }
         cli.runtime.permissionRules?.untrusted?.size?.takeIf { it > 0 }?.let { n ->
@@ -534,6 +601,7 @@ class SophiCli(
             skillRegistry = cli.skillRegistry,
             provider = provider, calendarProvider = cli.calendarProvider, confirmationPolicy = cli.confirmationPolicy,
             autoModeToggle = cli.autoModeToggle,
+            askProfile = profile?.takeIf { it.permissionMode == dev.sophi.core.agent.PermissionMode.ASK }?.name,
             toolRegistry = cli.registry,
             planLog = cli.planLog,
             fileRestorer = cli.runtime.fileRestorer,
@@ -594,7 +662,7 @@ class SophiCli(
 
         try {
             bar?.update { it }
-            engine.run(session, firstMessage)
+            engine.run(session, resumeMessage ?: firstMessage)
         } finally {
             // TuiEngine.run returns on both exit paths (exit/quit and EOF); record the outcome once.
             endSession(cli) { mordantTerminal.println(it) }

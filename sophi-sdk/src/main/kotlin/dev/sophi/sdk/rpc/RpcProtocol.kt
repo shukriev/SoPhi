@@ -52,6 +52,8 @@ public sealed class RpcEvent {
     @Serializable @SerialName("steer_applied") public data class SteerApplied(val texts: List<String>) : RpcEvent()
     @Serializable @SerialName("follow_up_started") public data class FollowUpStarted(val text: String) : RpcEvent()
     @Serializable @SerialName("model_fallback") public data class ModelFallback(val from: String, val to: String, val reason: String) : RpcEvent()
+    /** The reply repeated [words] words of the system prompt verbatim. */
+    @Serializable @SerialName("prompt_leak") public data class PromptLeak(val words: Int) : RpcEvent()
     @Serializable @SerialName("usage") public data class Usage(val inputTokens: Int, val outputTokens: Int, val generationMillis: Long) : RpcEvent()
     /** [changes] is one line per held change (`<n>. <tool> <args>`), for a host that shows the plan before approving it. */
     @Serializable @SerialName("plan_ready") public data class PlanReady(val planId: String, val steps: Int, val changes: List<String> = emptyList()) : RpcEvent()
@@ -91,5 +93,6 @@ internal fun TurnEvent.toRpcEvent(mask: (String) -> String): RpcEvent? = when (t
     is TurnEvent.PlanReady -> RpcEvent.PlanReady(plan.id, plan.steps.size, plan.steps.map { "${it.n}. ${it.tool} ${mask(it.args)}" })
     is TurnEvent.RoundUsage -> RpcEvent.Usage(usage.inputTokens, usage.outputTokens, generationMillis)
     is TurnEvent.ModelFallback -> RpcEvent.ModelFallback(from, to, reason)
+    is TurnEvent.PromptLeak -> RpcEvent.PromptLeak(words)
     is TurnEvent.ConfirmationStarted, TurnEvent.ConfirmationFinished, is TurnEvent.HintedReads -> null
 }

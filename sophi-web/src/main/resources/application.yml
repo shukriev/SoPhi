@@ -1,8 +1,14 @@
 spring:
   application:
     name: sophi-web
+  mvc:
+    async:
+      # Streamed /v1/chat/completions replies (StreamingResponseBody) run as long as the agent turn, often past
+      # Tomcat's 30 s default. -1 = no timeout. SseEmitters set their own timeout, so this doesn't change them.
+      request-timeout: -1
 server:
   port: 8080
+  address: 127.0.0.1            # loopback only; set 0.0.0.0 to reach it from other machines
 sophi:
   provider:
     type: claude                # or "openai-compat" for Ollama/vLLM
@@ -13,3 +19,6 @@ sophi:
     context-window-tokens: 200000
     # base-url: http://localhost:11434/v1   # required when type=openai-compat
     # api-key:                               # optional; blank/omitted = no-auth mode for local servers
+  # OpenAI-compatible /v1 API: the Bearer token lives here, made on first start.
+  # openai:
+  #   token-file: ~/.sophi/openai-token

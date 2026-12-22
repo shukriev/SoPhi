@@ -14,6 +14,8 @@ data class ScheduledTask(
     /** Deny and ask rules this task's runs add to the user's; allow rules here are ignored, grants are [toolGrants]. */
     val rules: List<dev.sophi.core.permissions.PermissionRule> = emptyList(),
     val subagentType: String? = null,
+    /** The agent profile (`~/.sophi/profiles/<name>.md`) runs are narrowed by; a missing profile fails the run. */
+    val profile: String? = null,
     /**
      * The MCP servers (mcp.json names, so the accounts: `github-work` vs `github-personal`) chosen when the task was
      * made. A run sees only these servers' tools and fails, naming the server, if one is gone. Null = every server.
@@ -50,3 +52,12 @@ data class ScheduledTask(
     val iterationCount: Int = 0,
     val createdAtMs: Long = System.currentTimeMillis()
 )
+
+/** Why this task can't run on a webhook, or null: a watch and a plan replay run no model, so the request body would be dropped. */
+fun ScheduledTask.webhookConflict(): String? = when {
+    trigger !is Trigger.Webhook -> null
+    mode is TaskMode.Watch -> "a watch task can't have trigger_type=webhook: a watch only fetches its page and would drop the " +
+        "request body. Use a recurring or goal task to act on the body"
+    changePlanId != null -> "a scheduled plan replay can't have trigger_type=webhook: a replay runs no model and would drop the request body"
+    else -> null
+}

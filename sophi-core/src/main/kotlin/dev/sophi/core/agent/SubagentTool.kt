@@ -8,6 +8,7 @@ import dev.sophi.core.dryrun.PlanRecorder
 import dev.sophi.core.permissions.PermissionScope
 import dev.sophi.core.session.AgentSession
 import dev.sophi.core.session.SessionIdContext
+import dev.sophi.core.session.UsageSource
 import dev.sophi.core.session.SessionManager
 import dev.sophi.core.tools.ConfirmationPolicy
 import dev.sophi.core.tools.GuardianScope
@@ -200,12 +201,12 @@ class SubagentTool(
                 ).joinToString("\n\n")
             )
             val footer = "\n\n(subagent session ${subSession.id}; pass resume=\"${subSession.id}\" to continue it)"
-            if (!inBackground) return runNested(nestedLoop, subSession, args.prompt, config, worktree, definition.name) + footer
+            if (!inBackground) return withContext(UsageSource.SUBAGENT) { runNested(nestedLoop, subSession, args.prompt, config, worktree, definition.name) } + footer
 
             val info = try {
                 bg!!.start(
                     parentSessionId, definition.name, args.description ?: args.prompt.take(40), subSession.id,
-                    inheritedByBackground(coroutineContext) + Unattended + RoundChanges(),
+                    inheritedByBackground(coroutineContext) + Unattended + RoundChanges() + UsageSource.SUBAGENT,
                 ) {
                     try { runNested(nestedLoop, subSession, args.prompt, config, worktree, definition.name) + footer }
                     finally { claimed?.let { background!!.release(it) } }

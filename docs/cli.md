@@ -33,6 +33,7 @@ sophi --session <id>          # resume an existing session
 sophi --model <name>          # model (local: defaults to a model the server has loaded; required otherwise)
 sophi --sessions-dir <path>   # where session JSONL files live (default: ~/.sophi/sessions)
 sophi --agents-dir <path>     # directory of subagent definitions (default: ~/.sophi/agents)
+sophi --profile <name>        # start with an agent profile (see Profiles below)
 sophi --system "<prompt>"     # system prompt for every turn
 sophi --provider <name>       # 'local' (default: finds llama.cpp, LM Studio or Ollama), 'openai-compat', or 'claude'
 sophi --base-url <url>        # local: skip discovery and use this server; required for openai-compat
@@ -209,6 +210,21 @@ concisely. You cannot modify any files.
 The frontmatter's `name` and `description` are what the main agent sees when
 choosing which subagent to delegate to; the Markdown body becomes that
 subagent's system prompt. Delegation nests up to 3 levels deep by default.
+
+**Profiles:** a profile is a named setup in the same file format, kept in
+`~/.sophi/profiles/<name>.md`: a model and provider, text added to the system
+prompt, the tools it may use (`*` as wildcard; none listed = every tool), a
+permission mode (`ask`, `auto`, `god`), plan-first, skills and knowledge store
+names. `sophi profile list|show|create|edit|remove` manages them, e.g.
+`sophi profile create research --tools "web_search,fetch_url,read_file" --mode ask --prompt "Cite sources."`;
+deny and ask `rules` are edited in the file. `sophi --profile research` starts
+with it: a flag you type beats its model or provider, and it beats your saved
+settings. A profile only narrows: the mode is the lower of yours and its, plan-first
+the stricter, its rules add to yours, and tools it doesn't list are never loaded,
+MCP ones included. A task created in a profiled chat carries the profile and
+runs narrowed by it; updating an existing task from such a chat leaves its profile as it was.
+`sophi schedule profile <task-id> <name>` (or `--none`) sets it, and a task whose profile is gone fails instead of running without it. Knowledge
+stores are kept by name only until they ship. Works the same on macOS, Linux and Windows.
 
 **Remote monitoring:** if `sophi-companion` is running, every `sophi-cli` session registers
 with its embedded hub automatically — the companion's Sessions tab shows it live, and you can

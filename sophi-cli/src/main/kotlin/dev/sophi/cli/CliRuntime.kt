@@ -56,6 +56,8 @@ data class CliOptions(
     val contextRoot: Path = ContextEngine.defaultRoot(),
     /** Overridable so tests don't write background-job logs to the real ~/.sophi/jobs. */
     val jobsHome: Path = Path.of(System.getProperty("user.home"), ".sophi", "jobs"),
+    /** Where each model call is recorded for `sophi usage`; null = nowhere. Null by default so tests never write the real ledger. */
+    val usageLedger: Path? = null,
     /** Tests turn this off: no index host (ArcadeDB keeps a JVM shutdown hook per server) and no indexing of the repo they run in. */
     val startContext: Boolean = true,
     /** `--kb`: knowledge stores this session may search with search_knowledge (none = no tool). */
@@ -79,6 +81,8 @@ data class CliOptions(
     val trustReadOnlyHints: Boolean = true,
     /** Also read Claude Code's and `.agents` `<name>/SKILL.md` skills (read only). */
     val otherAgentSkills: Boolean = true,
+    /** Run Claude Code and Codex command hooks from these places (`--other-agent-hooks`); null = off. */
+    val hookDirs: HookDirs? = null,
     /** Review destructive calls nobody approved with [guardianModel] (null = the session's model). */
     val guardian: Boolean = false,
     val guardianModel: String? = null,
@@ -96,6 +100,8 @@ data class CliOptions(
     val alertTelegramChat: String? = null,
     /** Open a new artifact in the browser (`--no-open-artifacts` only prints its link). Interactive terminals only. */
     val openArtifacts: Boolean = true,
+    /** `--profile`: narrows tools, prompt, rules, plan-first and skills; mode and model are already applied to the fields above. */
+    val profile: dev.sophi.core.agent.AgentDefinition? = null,
 )
 
 /**
@@ -236,6 +242,7 @@ internal suspend fun buildCliRuntime(
         builtinTools(root = Path.of("").toAbsolutePath(), braveApiKey = opts.braveApiKey)
         checkpoints(onWarning = onWarning)
         auditLog(onWarning = onWarning)
+        opts.usageLedger?.let { usageLedger(dev.sophi.sdk.UsageLedger(it, onWarning)) }
         permissions(permissionRules)
         context(contextEngine) { _ -> contextEngine.projectContaining(cwd)?.id }
         kbConfig?.let { (kb, stores) -> knowledge(kb) { _ -> stores } }
@@ -259,6 +266,12 @@ internal suspend fun buildCliRuntime(
         onMcpSignInNeeded { server -> onWarning(dev.sophi.mcp.auth.signInNotice(server)) }
         if (mcpConfigPath.exists()) mcpConfig(mcpConfigPath)
         planFirst(opts.planFirst, opts.trustReadOnlyHints)
+        opts.hookDirs?.let { dirs ->
+            val loaded = loadForeignHooks(dirs)
+            loaded.notice?.let(onWarning)
+            if (loaded.hooks.isNotEmpty()) plugin(dev.sophi.extensions.hooks.ForeignHooksPlugin(loaded.hooks, dirs.cwd, onWarning))
+        }
+        opts.profile?.let { profile(it) }
         if (opts.guardian) guardian(opts.guardianModel, opts.llmTimeoutSeconds.seconds)
         opts.readCheck?.let { readCheck(it, opts.guardianModel, opts.llmTimeoutSeconds.seconds) }
         // Memory (Jane's Theory, experimental): resolve --memory's dependent flags here, but

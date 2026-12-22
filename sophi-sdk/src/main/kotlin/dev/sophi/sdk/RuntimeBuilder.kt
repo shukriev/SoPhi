@@ -92,6 +92,10 @@ public class RuntimeBuilder {
     public var metered: MeteredProvider? = null
     /** Stops the session's work once it has cost [maxUsd] dollars: the turn ends with TurnStopReason.BudgetExceeded. */
     public fun budget(maxUsd: Double): RuntimeBuilder = apply { this.maxUsd = maxUsd }
+    private var usageLedger: UsageLedger? = null
+    /** Writes one line per model request (tokens, cost when priced, time, session, chat/schedule/subagent) to [ledger]. Off by default. */
+    @ExperimentalSophiApi
+    public fun usageLedger(ledger: UsageLedger = UsageLedger()): RuntimeBuilder = apply { usageLedger = ledger }
     private var fallbacks: List<FallbackModel> = emptyList()
     /**
      * Models to try, in order, when the session's model is unavailable (server down, model not loaded, 5xx):
@@ -99,6 +103,15 @@ public class RuntimeBuilder {
      * None by default. Only what is listed here is ever tried, so a cloud model is used only if you list one.
      */
     public fun fallback(vararg models: FallbackModel): RuntimeBuilder = apply { fallbacks = models.toList() }
+
+    private var maskForCloud: ((String) -> Boolean)? = null
+    /**
+     * Opt-in: before a request goes to a model [isCloud] says is in the cloud, personal data (email, phone, IBAN,
+     * card, national IDs) is replaced by placeholders (`[EMAIL_1]`), and replies and tool calls come back with the real
+     * values. A model [isCloud] says is local is never masked; `isLocalBaseUrl` helps decide. Covers the session's
+     * provider and each fallback's own; with [metered] set the host wraps its own provider in `MaskingProvider` instead.
+     */
+    public fun maskPersonalData(isCloud: (model: String) -> Boolean): RuntimeBuilder = apply { maskForCloud = isCloud }
     public var maxTokens: Int = 4096
     public var temperature: Double = 0.7
     public var systemPrompt: String? = null
@@ -226,6 +239,17 @@ public class RuntimeBuilder {
      * the next turn, the same way MCP tools connected at runtime are.
      */
     public fun toolRegistry(registry: ToolRegistry): RuntimeBuilder = apply { providedRegistry = registry }
+
+    private var profile: dev.sophi.core.agent.AgentDefinition? = null
+
+    /**
+     * Narrows this runtime to an agent profile ([dev.sophi.core.agent.AgentProfiles]): only its tools (also MCP tools
+     * that connect later), its prompt added to [systemPrompt], its deny/ask rules on top of [permissions], plan-first
+     * at least as strict as its, only its skills; tasks scheduled from here carry its name. It never widens anything.
+     * Its model, provider and permission mode are the host's to apply: the host builds the provider and the
+     * confirmation policy ([dev.sophi.core.agent.narrowMode]).
+     */
+    public fun profile(p: dev.sophi.core.agent.AgentDefinition): RuntimeBuilder = apply { profile = p }
 
     public fun loopGuard(policy: LoopGuardPolicy): RuntimeBuilder = apply { loopGuardPolicy = policy }
     public fun learning(config: LearningConfig, embeddingProvider: EmbeddingProvider? = null): RuntimeBuilder =
@@ -454,8 +478,10 @@ public class RuntimeBuilder {
     public fun build(): SophiRuntime {
         val model = requireNotNull(model) { "model must be set before calling build()" }
         // Innermost of the wrappers, so a judgment System 1 serves locally is never billed or refused.
-        val given = requireNotNull(provider) { "provider must be set before calling build()" }
         val hostMeter = metered
+        val vault = dev.sophi.core.privacy.PersonalDataVault()
+        fun masked(p: LLMProvider) = maskForCloud?.takeIf { hostMeter == null }?.let { dev.sophi.core.privacy.MaskingProvider(p, it, vault) } ?: p
+        val given = masked(requireNotNull(provider) { "provider must be set before calling build()" })
         // A budget nothing is priced against would never trip: say so now, not after the bill.
         if (maxUsd != null && hostMeter == null) {
             check(priced || fallbacks.any { it.price?.priced == true }) { "budget(maxUsd) needs priced = true: a provider that isn't priced costs nothing, so the budget never trips" }
@@ -463,7 +489,8 @@ public class RuntimeBuilder {
         }
         val metered = hostMeter ?: MeteredProvider.wrap(given, model, modelCatalog, priced, catalogProvider)
         maxUsd?.let { metered.meter.maxUsd = it }
-        if (fallbacks.isNotEmpty()) metered.fallbacks = fallbacks
+        usageLedger?.let { metered.ledger = it }
+        if (fallbacks.isNotEmpty()) metered.fallbacks = fallbacks.map { f -> f.copy(provider = f.provider?.let(::masked)) }
         val inner: LLMProvider = if (hostMeter != null) given else metered
         val p = inner.let { s2 -> system1Config?.let { (home, warn) -> system1FromHome(s2, home, warn) } ?: s2 }
         val window = requireNotNull(contextWindowTokens) {
@@ -474,6 +501,12 @@ public class RuntimeBuilder {
             AgentDefinitionLoader().loadOrWarn(cfg.dir, cfg.onWarning)
         } ?: emptyList()
         val registry = (providedRegistry ?: ToolRegistry()).also { r -> tools.forEach { r.register(it) } }
+        profile?.allowedTools?.takeIf { it.isNotEmpty() }?.let { allowed -> registry.restrictTo { dev.sophi.core.agent.toolAllowedBy(allowed, it) } }
+        profile?.rules?.takeIf { it.isNotEmpty() }?.let { permissionRules = (permissionRules ?: dev.sophi.core.permissions.PermissionRules.EMPTY).tightened(it) }
+        profile?.planFirst?.let { want ->
+            val now = planFirstSettings
+            if (now == null) planFirst(want) else planFirstSettings = PlanFirstSettings(dev.sophi.core.agent.stricterPlanFirst(now.mode, want), now.trustReadOnlyHints, now.store)
+        }
         val harnessConfig: HarnessConfig? = configVersionRef?.let { (id, store) ->
             store.get(id)?.let { v -> Json.decodeFromString<HarnessConfig>(v.content) }
         }
@@ -484,7 +517,7 @@ public class RuntimeBuilder {
         val schedulesDir = scheduleDir ?: Path.of(System.getProperty("user.home"), ".sophi", "schedule")
         val jobs = builtinToolsConfig?.let { dev.sophi.core.tools.BashJobs(jobsHome) }
         val bashSandbox = builtinToolsConfig?.let { cfg ->
-            dev.sophi.core.tools.BashSandbox(cfg.root).apply { if (cfg.sandboxed) set(dev.sophi.core.tools.SandboxMode.SEATBELT) }
+            dev.sophi.core.tools.BashSandbox(cfg.root).apply { if (cfg.sandboxed) set(dev.sophi.core.tools.SandboxMode.NATIVE) }
                 .also { s -> buildBuiltinTools(cfg.root, cfg.braveApiKey, sandbox = s, jobs = jobs, readRoots = readRoots).forEach { registry.register(it) } }
         }
         contextConfig?.let { (engine, project, _) ->
@@ -500,7 +533,8 @@ public class RuntimeBuilder {
         if (codeModeEnabled) registry.register(dev.sophi.core.tools.CodeModeTool())
         desktop?.let { d -> dev.sophi.core.tools.desktopTools(d, builtinToolsConfig?.root ?: Path.of("").toAbsolutePath()).forEach { registry.register(it) } }
         if (skillToolsEnabled) {
-            val loadSkills = skillRegistryLoader(skillsDir, Path.of(".sophi", "skills"), foreignSkillDirs, includeAutoSkills)
+            val loadSkills = skillRegistryLoader(skillsDir, Path.of(".sophi", "skills"), foreignSkillDirs,
+                only = profile?.skills?.takeIf { it.isNotEmpty() }?.toSet(), includeAutoSkills = includeAutoSkills)
             registry.register(SkillTool(loadSkills, topK = harnessConfig?.topKSkills))
             registry.register(InstallSkillTool())
             registry.register(WriteSkillTool())
@@ -515,6 +549,7 @@ public class RuntimeBuilder {
                 alertChannelConfigured, defaultAlertVia,
                 modelPriced = { metered.meter.priced(metered.activeModel) },
                 workingDir = builtinToolsConfig?.root ?: Path.of("").toAbsolutePath(),
+                profile = profile?.name,
             ))
         }
         val mcp = mcpConfigPath?.let { McpConfigLoader().load(it) }
@@ -544,7 +579,8 @@ public class RuntimeBuilder {
             model = model,
             maxTokens = harnessConfig?.maxTokens ?: maxTokens,
             temperature = harnessConfig?.temperature ?: temperature,
-            systemPrompt = harnessConfig?.systemPrompt ?: systemPrompt
+            systemPrompt = listOfNotNull(harnessConfig?.systemPrompt ?: systemPrompt, profile?.systemPrompt?.takeIf { it.isNotBlank() })
+                .joinToString("\n\n").ifEmpty { null }
         )
         val effectiveLearningConfig = harnessConfig?.let { hc -> learningConfig?.copy(maxRecalledLessons = hc.maxRecalledLessons) } ?: learningConfig
         val compactionMode = when (knob("SOPHI_COMPACTION", "structured", "elide", "generic")) {
@@ -750,6 +786,8 @@ internal fun skillRegistryLoader(
     globalDir: Path,
     projectDir: Path,
     foreignDirs: List<Path> = emptyList(),
+    /** An agent profile's skills: the only ones loaded; null = every skill. */
+    only: Set<String>? = null,
     includeAutoSkills: () -> Boolean
 ): () -> SkillRegistry {
     val lock = Any()
@@ -761,6 +799,7 @@ internal fun skillRegistryLoader(
         synchronized(lock) {
             cached?.takeIf { key == now } ?: SkillRegistry.load(globalDir, projectDir, foreignDirs = foreignDirs)
                 .let { r -> if (include) r else r.filter { !isAutoSkillId(it) } }
+                .let { r -> if (only == null) r else r.filter { it in only } }
                 .also { cached = it; key = now }
         }
     }

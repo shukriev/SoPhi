@@ -51,6 +51,11 @@ class StreamingTurnPresenterTest : FunSpec({
         line shouldBe StreamingTurnPresenter.Rendered.ToolLine("↪ switched to b: a is unavailable (the server isn't answering)")
     }
 
+    test("a prompt leak prints one warning line") {
+        StreamingTurnPresenter().feed(TurnEvent.PromptLeak(42)) shouldBe
+            StreamingTurnPresenter.Rendered.ToolLine("⚠ this reply repeats 42 words of SoPhi's instructions word for word")
+    }
+
     test("ask_user pauses the live region like a confirmation until it finishes") {
         val p = StreamingTurnPresenter()
         p.feed(TurnEvent.ToolCallStarted("ask_user", "{}"))

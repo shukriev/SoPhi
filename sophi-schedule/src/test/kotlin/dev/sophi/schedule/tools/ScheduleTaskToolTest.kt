@@ -32,6 +32,58 @@ class ScheduleTaskToolTest : FunSpec({
         ScheduleTaskTool(store(), runLog()).effects("""{"action":"create"}""") shouldBe setOf(dev.sophi.core.tools.EffectKind.WRITES)
     }
 
+    test("create with trigger_type=webhook makes a webhook task, needs approval, and points at the CLI, not the secret") {
+        val s = store()
+        val tool = ScheduleTaskTool(s, runLog())
+        val args = """{"action":"create","name":"gh","prompt":"triage","trigger_type":"webhook","mode":"recurring"}"""
+        tool.riskLevel(args) shouldBe dev.sophi.core.tools.RiskLevel.DESTRUCTIVE
+        tool.ruleVerdict(args) shouldBe dev.sophi.core.tools.RuleVerdict.HIGH_RISK
+        val result = runBlocking { tool.execute(args) }
+        val task = s.list().single()
+        (task.trigger is Trigger.Webhook) shouldBe true
+        result shouldContain "sophi schedule webhook-url ${task.id}"
+        runBlocking { tool.execute("""{"action":"list"}""") } shouldContain "webhook"
+        val token = (task.trigger as Trigger.Webhook).pathToken
+        tool.riskLevel("""{"action":"update","task_id":"${task.id}","trigger_type":"webhook"}""") shouldBe dev.sophi.core.tools.RiskLevel.DESTRUCTIVE
+        runBlocking { tool.execute("""{"action":"update","task_id":"${task.id}","trigger_type":"webhook","name":"gh2"}""") }
+        s.get(task.id)!!.trigger shouldBe Trigger.Webhook(token)
+    }
+
+    test("switching an existing task to a webhook trigger through update needs approval; other updates don't") {
+        val s = store()
+        val tool = ScheduleTaskTool(s, runLog())
+        val task = s.add(ScheduledTask(name = "c", trigger = Trigger.Cron("0 9 * * *"), mode = TaskMode.Recurring, prompt = "p"))
+        val toWebhook = """{"action":"update","task_id":"${task.id}","trigger_type":"webhook"}"""
+        tool.riskLevel(toWebhook) shouldBe dev.sophi.core.tools.RiskLevel.DESTRUCTIVE
+        tool.ruleVerdict(toWebhook) shouldBe dev.sophi.core.tools.RuleVerdict.HIGH_RISK
+        val rename = """{"action":"update","task_id":"${task.id}","name":"c2"}"""
+        tool.riskLevel(rename) shouldBe dev.sophi.core.tools.RiskLevel.SAFE
+        tool.ruleVerdict(rename) shouldBe dev.sophi.core.tools.RuleVerdict.LOW_RISK
+        runBlocking { tool.execute(toWebhook) }
+        (s.get(task.id)!!.trigger is Trigger.Webhook) shouldBe true
+    }
+
+    test("a webhook watch is refused with a reason, on create and on update: a watch would drop the body") {
+        val s = store()
+        val tool = ScheduleTaskTool(s, runLog())
+        runBlocking { tool.execute("""{"action":"create","name":"w","trigger_type":"webhook","mode":"watch","url":"https://example.com"}""") } shouldContain
+            "Error: a watch task can't have trigger_type=webhook"
+        s.list() shouldBe emptyList()
+        runBlocking { tool.execute("""{"action":"create","name":"w","trigger_type":"manual","mode":"watch","url":"https://example.com"}""") }
+        val watch = s.list().single()
+        runBlocking { tool.execute("""{"action":"update","task_id":"${watch.id}","trigger_type":"webhook"}""") } shouldContain
+            "Error: a watch task can't have trigger_type=webhook"
+        s.get(watch.id)!!.trigger shouldBe Trigger.Manual
+    }
+
+    test("a scheduled plan replay can't be switched to a webhook trigger") {
+        val s = store()
+        val task = s.add(ScheduledTask(name = "plan", trigger = Trigger.Once(1L), mode = TaskMode.Recurring, prompt = "p", changePlanId = "plan_1"))
+        runBlocking { ScheduleTaskTool(s, runLog()).execute("""{"action":"update","task_id":"${task.id}","trigger_type":"webhook"}""") } shouldContain
+            "Error: a scheduled plan replay can't have trigger_type=webhook"
+        s.get(task.id)!!.trigger shouldBe Trigger.Once(1L)
+    }
+
     test("create with trigger_type=interval and mode=recurring persists a task") {
         val s = store()
         val tool = ScheduleTaskTool(s, runLog())
