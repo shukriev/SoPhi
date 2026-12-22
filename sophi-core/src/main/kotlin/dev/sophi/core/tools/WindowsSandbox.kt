@@ -16,23 +16,6 @@ const val SANDBOX_TEMP_ENV = "SOPHI_SANDBOX_TEMP"
 /** Where the helper keeps its compiled DLL; absent = compile in memory every command. */
 const val SANDBOX_HELPER_ENV = "SOPHI_SANDBOX_HELPER"
 
-/** [argv] as one Windows command line, quoted so CommandLineToArgvW (and the C runtime) split it back the same. */
-fun windowsCommandLine(argv: List<String>): String = argv.joinToString(" ") { arg ->
-    if (arg.isNotEmpty() && arg.none { it == ' ' || it == '\t' || it == '"' }) return@joinToString arg
-    buildString {
-        append('"')
-        var slashes = 0
-        for (c in arg) {
-            when (c) {
-                '\\' -> slashes++
-                '"' -> { append("\\".repeat(slashes * 2 + 1)).append('"'); slashes = 0 }
-                else -> { append("\\".repeat(slashes)).append(c); slashes = 0 }
-            }
-        }
-        append("\\".repeat(slashes * 2)).append('"')
-    }
-}
-
 /**
  * Starts the command line with this process's token restricted (no privileges) and lowered to Low
  * integrity, in a Job object that kills the whole tree when this helper exits (a timeout kill).
