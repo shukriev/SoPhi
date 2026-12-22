@@ -262,10 +262,11 @@ class SophiCli(
     ).int().default(dev.sophi.core.tools.DEFAULT_RESULT_PAGE_CHARS)
     private val sandboxMode: String by option(
         "--sandbox",
-        help = "Where bash runs: off (default), seatbelt (macOS sandbox: writes only to the workspace, temp " +
-            "and tool caches) or docker (a locked-down container sharing only the workspace). Change it " +
+        help = "Where bash runs: off (default), native (this computer's own sandbox: seatbelt on macOS, " +
+            "bubblewrap on Linux, a low-integrity token on Windows; writes only to the workspace, temp and tool caches), " +
+            "seatbelt (the macOS one by name) or docker (a locked-down container sharing only the workspace). Change it " +
             "mid-session with /settings."
-    ).choice("off", "seatbelt", "docker").default("off")
+    ).choice("off", "native", "seatbelt", "docker").default("off")
     private val network: Boolean by option(
         "--network",
         help = "Let sandboxed bash use the network (default on; --no-network blocks it). No effect with --sandbox off."

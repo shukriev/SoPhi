@@ -141,7 +141,7 @@ class BashToolTest : FunSpec({
                 "echo `whoami` > f.txt", "echo \$HOME > f.txt", "echo x > \$OUT", "echo x > ../outside.txt",
                 "echo x > /etc/passwd", "cat > /etc/hosts <<'EOF'\nx\nEOF", "cat > f <<EOF\n\$(rm -rf x)\nEOF",
                 "cat > f <<EOF\nhome is \$HOME\nEOF", "cat > f <<'EOF'\nx\nEOF\nrm y", "echo x > ~/f.txt",
-                "echo x > f.txt 2>&1", "rm f.txt", "echo x>f.txt", "echo \"a\nb\" > f.txt > g.txt",
+                "echo x > f.txt 2>&1", "rm f.txt", "echo x > C:/Users/me/.bashrc", "echo x > c:/f", "echo x>f.txt", "echo \"a\nb\" > f.txt > g.txt",
             ).forEach { target(it) shouldBe null }
         }
 

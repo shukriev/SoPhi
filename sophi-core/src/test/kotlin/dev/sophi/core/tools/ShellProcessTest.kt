@@ -22,3 +22,20 @@ class ShellProcessTest : FunSpec({
             "12.50\nde_DE.UTF-8 unset"
     }
 })
+
+class ShellArgvTest : FunSpec({
+    test("os names map to the right host") {
+        HostOs.of("Mac OS X") shouldBe HostOs.MAC
+        HostOs.of("Linux") shouldBe HostOs.LINUX
+        HostOs.of("Windows 11") shouldBe HostOs.WINDOWS
+        HostOs.of("FreeBSD") shouldBe HostOs.OTHER
+    }
+    test("macOS runs sh -c") { shellArgv(HostOs.MAC, "ls", hasSh = true) shouldBe listOf("sh", "-c", "ls") }
+    test("Linux runs sh -c") { shellArgv(HostOs.LINUX, "ls", hasSh = true) shouldBe listOf("sh", "-c", "ls") }
+    test("Windows with sh on PATH (Git for Windows) runs sh -c") { shellArgv(HostOs.WINDOWS, "ls", hasSh = true) shouldBe listOf("sh", "-c", "ls") }
+    test("Windows without sh runs PowerShell") {
+        shellArgv(HostOs.WINDOWS, "dir", hasSh = false) shouldBe
+            listOf("powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "dir")
+    }
+    test("other systems still run sh -c") { shellArgv(HostOs.OTHER, "ls", hasSh = false) shouldBe listOf("sh", "-c", "ls") }
+})
