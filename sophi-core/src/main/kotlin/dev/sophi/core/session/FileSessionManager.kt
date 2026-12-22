@@ -41,6 +41,9 @@ class FileSessionManager(private val sessionsDir: Path) : SessionManager {
         // the process's lock on it, so nothing may open the file while a save holds the lock.
         val APPEND_LOCK = Any()
         const val CACHED_SESSIONS = 16
+        const val TURN_SUFFIX = ".turn.json"
+        /** JVM-wide for the same reason as [APPEND_LOCK]; the file lock covers other processes. */
+        val TURN_LOCK = Any()
     }
 
     /** What each session's file held when this manager last read or wrote it: its size, and the latest version per entry id. */
@@ -208,6 +211,40 @@ class FileSessionManager(private val sessionsDir: Path) : SessionManager {
         synchronized(APPEND_LOCK) { onDisk.remove(sessionId) }
         Files.deleteIfExists(sessionsDir.resolve("$sessionId.jsonl"))
         Files.deleteIfExists(sessionsDir.resolve("$sessionId.meta.json"))
+        Files.deleteIfExists(sessionsDir.resolve("$sessionId$TURN_SUFFIX"))
         sessionsDir.resolve("$sessionId.results").toFile().deleteRecursively() // ResultStore's kept results
+    }
+
+    override fun markTurn(sessionId: String, marker: TurnMarker?) {
+        validateId(sessionId)
+        val file = sessionsDir.resolve("$sessionId$TURN_SUFFIX")
+        if (marker == null) Files.deleteIfExists(file) else atomicWrite(file, json.encodeToString(marker))
+    }
+
+    override fun turnMarker(sessionId: String): TurnMarker? {
+        validateId(sessionId)
+        val file = sessionsDir.resolve("$sessionId$TURN_SUFFIX")
+        return runCatching { json.decodeFromString<TurnMarker>(file.readText()) }.getOrNull()
+    }
+
+    /**
+     * Holds `resume.lock` in the sessions directory (under the SoPhi home) for [block]. A FileChannel lock is
+     * an OS lock on macOS, Linux and Windows alike, and the OS drops it when the process dies, so a crash
+     * never leaves it held. The file stays: deleting it would race the next locker.
+     */
+    override fun <T> withTurnLock(block: () -> T): T = synchronized(TURN_LOCK) {
+        sessionsDir.createDirectories()
+        FileChannel.open(sessionsDir.resolve("resume.lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE).use { ch ->
+            ch.lock().use { block() }
+        }
+    }
+
+    override fun turnMarkers(): Map<String, TurnMarker> {
+        if (!sessionsDir.exists()) return emptyMap()
+        return sessionsDir.listDirectoryEntries("*$TURN_SUFFIX").mapNotNull { file ->
+            val id = file.fileName.toString().removeSuffix(TURN_SUFFIX)
+            // A file deleted between the listing and the read is a turn that just ended.
+            runCatching { id to json.decodeFromString<TurnMarker>(file.readText()) }.getOrNull()
+        }.toMap()
     }
 }

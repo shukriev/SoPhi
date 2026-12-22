@@ -34,6 +34,7 @@ private val HIGH_RISK_BASH_SUBSTRINGS = listOf(
     "> /dev/", ":(){ :|:& };:", "curl | sh", "curl | bash", "wget | sh", "wget | bash"
 )
 private val SCRATCH_PATH_PREFIXES = listOf("/tmp/", "/private/tmp/", "./scratch/", "scratch/")
+private val WINDOWS_ABSOLUTE = Regex("""^[A-Za-z]:/""")
 private val SINGLE_FILE_RM = Regex("""^rm\s+(\S+)$""")
 
 // A shell word with nothing the shell expands: plain text, '...' (literal), or "..." without $ ` \ !.
@@ -69,7 +70,8 @@ class BashTool(
 ) : Tool {
 
     override val name = "bash"
-    override val description = "Run a shell command in the working directory. To delete, move or rename files use delete_file / move_file instead: those can be undone. Every command starts at the workspace root; a cd does not persist between calls, so use paths relative to the root."
+    override val description = "Run a shell command in the working directory. To delete, move or rename files use delete_file / move_file instead: those can be undone. Every command starts at the workspace root; a cd does not persist between calls, so use paths relative to the root." +
+        if (shellIsPowerShell) " On this computer the shell is Windows PowerShell: write PowerShell, not bash." else ""
     override fun riskLevel(argumentsJson: String): RiskLevel {
         val command = runCatching { json.decodeFromString<BashArgs>(argumentsJson).command }
             .getOrNull() ?: return RiskLevel.DESTRUCTIVE
@@ -119,8 +121,8 @@ class BashTool(
     fun fileWriteSubject(argumentsJson: String): PermissionSubject? {
         val command = runCatching { json.decodeFromString<BashArgs>(argumentsJson).command }.getOrNull() ?: return null
         val target = shellFileWriteTarget(command) ?: return null
-        // outside the workspace (`..`, an absolute path, a symlink out) pathSubject spells it absolute
-        return pathSubject(root, root.resolve(target).normalize())?.takeUnless { it.text.startsWith("/") }
+        // outside the workspace (`..`, an absolute path, a symlink out) pathSubject spells it absolute: /x, or C:/x on Windows
+        return pathSubject(root, root.resolve(target).normalize())?.takeUnless { it.text.startsWith("/") || WINDOWS_ABSOLUTE.containsMatchIn(it.text) }
     }
     override val parametersJson = """
         {"type":"object","properties":{"command":{"type":"string","description":"Shell command to run"},"timeoutSeconds":{"type":"integer","description":"Max seconds to allow (default 120, capped at 300)"},"background":{"type":"boolean","description":"Start a long-running command (dev server, watcher, long build) and return at once with a job id; read it with bash_output, stop it with bash_kill"}},"required":["command"]}
@@ -136,7 +138,7 @@ class BashTool(
         // held until the command ends, so a sandbox switch mid-command doesn't pull its container away
         val lease = sandbox?.lease(builder.command())
         try {
-            run(builder.apply { lease?.let { command(it.command) } }, timeoutSeconds)
+            run(builder.apply { lease?.let { command(it.command); environment().putAll(it.environment) } }, timeoutSeconds)
         } finally {
             lease?.release()
         }
@@ -148,7 +150,7 @@ class BashTool(
             "wouldn't stop it inside the container. Switch /settings sandbox to seatbelt or off, or run it in the foreground."
         val builder = shellProcess(command).directory(root.toFile())
         val lease = sandbox?.lease(builder.command())
-        lease?.let { builder.command(it.command) }
+        lease?.let { builder.command(it.command); builder.environment().putAll(it.environment) }
         val session = kotlin.coroutines.coroutineContext[dev.sophi.core.session.SessionIdContext]?.sessionId ?: "default"
         val started = try {
             jobs.start(session, command, builder) { lease?.release() }

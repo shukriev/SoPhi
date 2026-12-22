@@ -52,3 +52,12 @@ data class ScheduledTask(
     val iterationCount: Int = 0,
     val createdAtMs: Long = System.currentTimeMillis()
 )
+
+/** Why this task can't run on a webhook, or null: a watch and a plan replay run no model, so the request body would be dropped. */
+fun ScheduledTask.webhookConflict(): String? = when {
+    trigger !is Trigger.Webhook -> null
+    mode is TaskMode.Watch -> "a watch task can't have trigger_type=webhook: a watch only fetches its page and would drop the " +
+        "request body. Use a recurring or goal task to act on the body"
+    changePlanId != null -> "a scheduled plan replay can't have trigger_type=webhook: a replay runs no model and would drop the request body"
+    else -> null
+}

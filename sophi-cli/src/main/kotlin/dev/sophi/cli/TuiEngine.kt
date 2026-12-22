@@ -38,11 +38,11 @@ class TuiEngine(
     private companion object {
         val EXIT_COMMANDS = setOf("exit", "quit")
         /** Slash commands that run the model or tools, so the bar says Running rather than Idle. */
-        val WORKING_SLASH = setOf("/plan", "/goal", "/day")
+        val WORKING_SLASH = setOf("/plan", "/goal", "/day", "/side")
         const val ASK_CHECK_MS = 2_000L
     }
 
-    /** [first]: a message to send before the first prompt, as is (a build from an artifact; already fenced). */
+    /** [first]: a message to send before the first prompt, as is (a build from an artifact, already fenced; or a resume message). */
     suspend fun run(session: AgentSession, first: String? = null) {
         var current = session
         if (first != null) {
@@ -56,9 +56,14 @@ class TuiEngine(
             if (trimmed.isEmpty()) continue
             if (trimmed.lowercase() in EXIT_COMMANDS) break
             val research = researchPrompt(trimmed)
-            if (research != null || !trimmed.startsWith("/") || trimmed.substringBefore(" ").lowercase() in WORKING_SLASH) statusBar?.update { it.copy(activity = Activity.Running(null)) }
+            val word = trimmed.substringBefore(" ").lowercase()
+            if (research != null || !trimmed.startsWith("/") || word in WORKING_SLASH) statusBar?.update { it.copy(activity = Activity.Running(null)) }
             current = if (research != null) {
                 turnController.runTurn(current, research)
+            } else if (word == "/side") {
+                val question = trimmed.substringAfter(" ", "").trim()
+                if (question.isEmpty()) current.also { slashHandler.say("Usage: /side <question>") }
+                else turnController.runSide(current, question)
             } else if (trimmed.startsWith("/")) {
                 slashHandler.handle(trimmed, current)
             } else {

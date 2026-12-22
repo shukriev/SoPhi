@@ -40,6 +40,12 @@ import dev.sophi.core.runbook.RunbookStopped
 import dev.sophi.core.session.AgentSession
 import dev.sophi.core.session.SessionIdContext
 import dev.sophi.core.session.SessionManager
+import dev.sophi.core.session.InterruptedTurn
+import dev.sophi.core.session.TurnMarker
+import dev.sophi.core.session.claimInterrupted
+import dev.sophi.core.session.ThisProcess
+import dev.sophi.core.session.interruptedTurns
+import dev.sophi.core.session.trackTurn
 import dev.sophi.core.tools.ToolRegistry
 import dev.sophi.core.tools.Unattended
 import dev.sophi.core.tools.oneLine
@@ -245,11 +251,16 @@ class ScheduleEngine(
     /** The provider type this scheduler runs on (`local`, `claude`…); a profile naming another fails its run. Null = unknown. */
     private val providerName: String? = null,
 ) {
+    @Volatile private var checkedInterrupted = false
+    /** Shared by clock-due and webhook runs, so a burst of webhook calls can't run past [maxConcurrentTasks]. */
+    private val slots = Semaphore(maxConcurrentTasks)
+
     suspend fun tickOnce(nowMs: Long = System.currentTimeMillis()): List<RunRecord> {
+        // Before the due list: a resumed run records itself, so its task isn't also due and run from scratch.
+        if (!checkedInterrupted) { checkedInterrupted = true; resumeInterrupted() }
         val due = taskStore.list().filter { it.enabled && it.nextRunAtMs != null && it.nextRunAtMs <= nowMs }
-        val semaphore = Semaphore(maxConcurrentTasks)
         return coroutineScope {
-            due.map { task -> async { semaphore.withPermit { runTask(task) } } }.awaitAll()
+            due.map { task -> async { slots.withPermit { runTask(task) } } }.awaitAll()
         }
     }
 
@@ -258,7 +269,53 @@ class ScheduleEngine(
         return runTask(task)
     }
 
-    private suspend fun runTask(task: ScheduledTask): RunRecord {
+    /**
+     * Runs this engine's scheduled turns that a dead process left interrupted (once per engine). Each is claimed
+     * first ([claimInterrupted], under a file lock), so of two processes starting together only one takes it.
+     * A crash loop (the process died within a minute of starting) or a run already resumed
+     * [TurnMarker.MAX_RESUMES] times is not resumed: one Failed record says what to do, and the task waits
+     * for its next slot. Others resume in their own session with the continuation message, which names the
+     * call in flight for the model to check rather than run again.
+     */
+    private suspend fun resumeInterrupted() {
+        val interrupted = runCatching { sessionManager.interruptedTurns() }.getOrDefault(emptyList())
+        for (turn in interrupted) {
+            val task = turn.marker.taskId?.let { taskStore.get(it) } ?: continue // chat turns, removed tasks: `sophi resume` lists them
+            if (!task.enabled || task.pausedReason != null) continue
+            val m = runCatching { sessionManager.claimInterrupted(turn.sessionId) { !it.noticed } }.getOrNull() ?: continue
+            if (!m.crashLoop && m.resumable) {
+                val claimed = m.copy(pid = ThisProcess.pid, processStartedAt = ThisProcess.startedAt)
+                try { runTask(task, InterruptedTurn(turn.sessionId, m)) } finally {
+                    // Still the claimed copy: runTask stopped before trackTurn (skipped, a missing MCP server, ...).
+                    // Back to the dead owner, so it stays listed and its age still reads true.
+                    runCatching { sessionManager.withTurnLock { if (sessionManager.turnMarker(turn.sessionId) == claimed) sessionManager.markTurn(turn.sessionId, m) } }
+                }
+                continue
+            }
+            val now = System.currentTimeMillis()
+            val why = if (!m.resumable) "This run was ${TurnMarker.NOT_RESUMABLE_NOTE}. Check what it did, then " +
+                "`sophi resume --forget ${turn.sessionId}` to drop it."
+            else "SoPhi stopped within a minute of starting while this ran, so it was not resumed by itself. " +
+                "Check what it did, then `sophi resume ${turn.sessionId}` to go on."
+            val record = RunRecord(task.id, now, now, RunOutcome.Failed(why), "", sessionId = turn.sessionId)
+            runLog.append(record)
+            taskStore.recordRun(task.id, now) // not again at once: it may be what crashed
+            sessionManager.markTurn(turn.sessionId, m.copy(noticed = true)) // the dead owner again: listed, not running
+            notifier.notify(task, record)
+        }
+    }
+
+    /**
+     * One run of [taskId] started by a webhook (WebhookServer), waiting for a [maxConcurrentTasks] slot. [body] reaches
+     * the model fenced, beside the prompt and never in it: hooks, memory and the saved session see only the owner's text.
+     */
+    suspend fun runWebhook(taskId: String, body: String): RunRecord? {
+        val task = taskStore.get(taskId) ?: return null
+        return slots.withPermit { runTask(task, outsideData = webhookData(body)) }
+    }
+
+    /** [outsideData] is fenced text from outside (a webhook body) for this run only; null for a clock or manual run. */
+    private suspend fun runTask(task: ScheduledTask, resume: InterruptedTurn? = null, outsideData: String? = null): RunRecord {
         val startedAtMs = System.currentTimeMillis()
         var sessionId: String? = null
         // Read once per run: the budget, the check's state, the failure streak and the repeat-skip rule all come from it.
@@ -298,7 +355,9 @@ class ScheduleEngine(
                     // ponytail: "no tools from it" = gone; a connected server that lists zero tools reads the same.
                     error("MCP server '$it' chosen for this task is not connected (removed from mcp.json, or signed out)")
                 }
-                val session = sessionManager.create(title = "schedule:${task.name}")
+                val session = resume?.let { r -> runCatching { sessionManager.load(r.sessionId) }.getOrElse { AgentSession(r.sessionId, title = "schedule:${task.name}") } }
+                    ?: sessionManager.create(title = "schedule:${task.name}").also { sessionManager.save(it) } // on disk, so a resume can load it
+                val prompt = resume?.marker?.continuation() ?: task.prompt
                 val planFirst = stricterPlanFirst(planFirst, prof?.planFirst)
                 val recorder = if (planFirst != PlanFirst.OFF && savePendingPlan != null) PlanRecorder(planFirst, trustReadOnlyHints) else null
                 sessionId = session.id
@@ -310,9 +369,9 @@ class ScheduleEngine(
                 // streamTurn, AgentController.configWithContext) — without this, scheduled tasks
                 // (including the self-improvement orchestrator) ran with zero lesson/memory context.
                 val keep = task.saveReport && reports != null
-                val runPrompt = if (keep) "$SCHEDULED_REPORT_INSTRUCTIONS\n\n${task.prompt}" else task.prompt
+                val runPrompt = if (keep) "$SCHEDULED_REPORT_INSTRUCTIONS\n\n$prompt" else prompt
                 val reportCtx = if (keep) ReportRun(task.id) else EmptyCoroutineContext
-                val pluginContext = pluginRegistry?.collectContext(session.id, task.prompt) ?: emptyList()
+                val pluginContext = pluginRegistry?.collectContext(session.id, prompt) ?: emptyList()
 
                 // Null unless a plan actually ran — see RunRecord.replans on why null and 0 must
                 // stay distinguishable.
@@ -326,12 +385,16 @@ class ScheduleEngine(
                 // Nobody can approve a blocked call here, so the 3rd one stops the run (DenialLimit cancels this scope).
                 var limit: DenialLimit? = null
                 val ran = try {
+                    // Marked on disk while it runs, like a chat turn: a crash leaves it for resumeInterrupted().
+                    trackTurn(sessionManager, session.id, prompt, taskId = task.id) { track ->
                     coroutineScope { withContext(DenialLimit(coroutineContext.job).also { limit = it }) { when (val mode = task.mode) {
                     is TaskMode.Recurring -> {
                         val extra = pluginContext.takeIf { it.isNotEmpty() }?.joinToString("\n\n")
-                        val effectiveConfig = config.copy(systemPrompt = listOfNotNull(config.systemPrompt, extra, QUIET_INSTRUCTION).joinToString("\n\n"))
+                        val effectiveConfig = config.copy(systemPrompt = listOfNotNull(config.systemPrompt, extra, QUIET_INSTRUCTION,
+                            dev.sophi.core.tools.DATA_FENCE_NOTE.takeIf { outsideData != null }).joinToString("\n\n"))
                         val result = withContext(SessionIdContext(session.id) + dev.sophi.core.session.UsageSource.SCHEDULE + dev.sophi.core.tools.Unattended + reportCtx + (recorder ?: EmptyCoroutineContext)) {
-                            loop.turn(session, runPrompt, effectiveConfig)
+                            // The preamble rides on this request only; the session stores the task's prompt alone.
+                            loop.turn(session, runPrompt, effectiveConfig, turnPreamble = outsideData) { track(it) }
                         }
                         // A turn the loop stopped for budget didn't finish: not a success (modelStop gives the reason).
                         val budgetStop = result.tip?.metadata?.get("stopReason") == dev.sophi.core.agent.TurnStopReason.BudgetExceeded.name
@@ -355,7 +418,9 @@ class ScheduleEngine(
                         )
                         val runner = PlanRunner(loop, sessionManager, tally, planner, critic, runnerConfig, planLog = planLog)
                         val result = withContext(SessionIdContext(session.id) + dev.sophi.core.session.UsageSource.SCHEDULE + dev.sophi.core.tools.Unattended + reportCtx + (recorder ?: EmptyCoroutineContext)) {
-                            runner.run(session.id, runPrompt, mode.stopCondition, context = pluginContext + GOAL_QUIET_CONTEXT)
+                            // ponytail: a goal run isn't tracked per tool call; a resume restarts the goal with the continuation.
+                            runner.run(session.id, runPrompt, mode.stopCondition, context = pluginContext + GOAL_QUIET_CONTEXT +
+                                listOfNotNull(outsideData?.let { "${dev.sophi.core.tools.DATA_FENCE_NOTE}\n$it" }))
                         }
                         replans = result.replans.size
                         decompositions = result.decompositions.size
@@ -366,7 +431,7 @@ class ScheduleEngine(
                     is TaskMode.Watch -> error("watch runs return before a session is created")
                     is TaskMode.Check -> error("check runs return before a session is created")
                     is TaskMode.Flow -> error("flow runs return before a session is created")
-                } } }
+                } } } }
                 } catch (e: CancellationException) {
                     if (limit?.tripped != true) throw e
                     null

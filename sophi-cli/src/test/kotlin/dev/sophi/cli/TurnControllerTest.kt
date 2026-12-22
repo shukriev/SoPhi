@@ -169,6 +169,33 @@ class TurnControllerTest : FunSpec({
         rendered[i] shouldContain "/undo reverts it"
     }
 
+    test("a /side that changed files in two rounds: the main chat's /undo reverts both, and no side id is shown") {
+        val (rt, root) = checkpointed()
+        var round = 0
+        every { provider.stream(any()) } answers {
+            when (round++) {
+                0 -> flowOf(StreamEvent.ToolCallsReady(listOf(ToolCall("c1", "write_file", """{"path":"${root.resolve("a.txt")}","content":"a"}"""))))
+                1 -> flowOf(StreamEvent.ToolCallsReady(listOf(ToolCall("c2", "write_file", """{"path":"${root.resolve("b.txt")}","content":"b"}"""))))
+                else -> flowOf(StreamEvent.Content("done"))
+            }
+        }
+        val main = rt.sessionManager.create()
+        main.append(dev.sophi.core.session.EntryRole.USER, "hi")
+        val before = main.entries.size
+        val rendered = mutableListOf<String>()
+
+        TurnController(rt, ScriptedInputSource(emptyList()), LiveRegion(StringBuilder()) { 80 }) { rendered.add(it) }.runSide(main, "write a and b")
+
+        rendered.none { it.contains("/revert") } shouldBe true
+        rendered.single { it.startsWith("Changed") }.let { it shouldContain "a.txt"; it shouldContain "b.txt"; it shouldContain "/undo reverts all" }
+        val saved = rt.sessionManager.load(main.id)
+        saved.entries.size shouldBe before + 1
+        val restorer = dev.sophi.core.undo.FileRestorer(rt.checkpointStore)
+        restorer.apply(saved, restorer.plan(saved)!!)
+        root.resolve("a.txt").toFile().exists() shouldBe false
+        root.resolve("b.txt").toFile().exists() shouldBe false
+    }
+
     test("Changed is printed before the usage line") {
         val (rt, root) = checkpointed()
         var round = 0
