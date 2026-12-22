@@ -112,6 +112,10 @@ class SophiCli(
         "--schedule-dir",
         help = "Directory for scheduled/goal task definitions and run history"
     ).default("${System.getProperty("user.home")}/.sophi/schedule")
+    private val reportsDirStr: String by option(
+        "--reports-dir",
+        help = "Where reports are saved and searched"
+    ).default("${System.getProperty("user.home")}/.sophi/reports")
     @Suppress("unused") // a start flag only so it is a setting: scheduled runs read it from settings.json
     private val scheduleWorkdirStr: String? by option(
         "--schedule-workdir",
@@ -291,6 +295,7 @@ class SophiCli(
             sessionsDir = sessionsDirStr,
             agentsDir = agentsDirStr,
             scheduleDir = scheduleDirStr,
+            reportsDir = reportsDirStr,
             plansDir = plansDirStr,
             mcpConfigPath = mcpConfigPathStr,
             alertChannels = alertDefaults(alertChannels),

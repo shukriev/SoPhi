@@ -1,0 +1,85 @@
+package dev.sophi.cli
+
+import dev.sophi.calendar.model.CalendarEvent
+import dev.sophi.calendar.provider.CalendarProvider
+import dev.sophi.sdk.DayEvent
+import io.kotest.core.spec.style.FunSpec
+import io.kotest.engine.spec.tempdir
+import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.runBlocking
+import java.time.LocalDate
+import java.time.ZoneId
+
+class DayCommandTest : FunSpec({
+    val zone = ZoneId.of("Europe/Sofia")
+    fun ms(date: String, hour: Int = 0) = LocalDate.parse(date).atTime(hour, 0).atZone(zone).toInstant().toEpochMilli()
+
+    fun calendarOf(vararg events: CalendarEvent): CalendarProvider = mockk<CalendarProvider>().also {
+        every { it.list(null, any(), any()) } returns events.toList()
+    }
+
+    test("timed events map straight across, with their location") {
+        val cal = calendarOf(CalendarEvent(title = "Dentist", start = ms("2026-12-22", 14), end = ms("2026-12-22", 15), location = "Clinic"))
+        calendarDayEvents(cal, ms("2026-12-22"), ms("2026-12-23"), zone) shouldBe
+            listOf(DayEvent("Dentist", ms("2026-12-22", 14), ms("2026-12-22", 15), allDay = false, location = "Clinic"))
+    }
+
+    test("all-day events with startDate start at local midnight of that date") {
+        val cal = calendarOf(CalendarEvent(title = "Holiday", allDay = true, startDate = "2026-12-24", endDate = "2026-12-25"))
+        calendarDayEvents(cal, 0, 1, zone) shouldBe listOf(DayEvent("Holiday", ms("2026-12-24"), ms("2026-12-25"), allDay = true))
+    }
+
+    test("all-day events the Mac provider returns (no dates, only start/end/allDay) map too") {
+        val cal = calendarOf(
+            CalendarEvent(title = "Conference", allDay = true, start = ms("2026-12-22"), end = ms("2026-12-23"), startDate = null),
+            CalendarEvent(title = "Birthday", allDay = true, start = ms("2026-12-22"), end = 0, startDate = null),
+        )
+        calendarDayEvents(cal, 0, 1, zone) shouldBe listOf(
+            DayEvent("Conference", ms("2026-12-22"), ms("2026-12-23"), allDay = true),
+            DayEvent("Birthday", ms("2026-12-22"), ms("2026-12-22") + 86_400_000, allDay = true),
+        )
+    }
+
+    test("a failing calendar gives the day without events plus one 'calendar unavailable' line") {
+        val dir = tempdir().toPath()
+        val text = runBlocking {
+            runDay(mapOf("schedule-dir" to dir.toString(), "reports-dir" to tempdir().toPath().toString()), System.currentTimeMillis(),
+                { throw IllegalStateException("no model") }, calendar = { error("denied") })
+        }
+        text shouldContain "(calendar unavailable: denied)"
+    }
+
+    test("events from the calendar show up in the day") {
+        val dir = tempdir().toPath()
+        val now = ms("2026-12-22", 8)
+        val cal = calendarOf(CalendarEvent(title = "Dentist", start = ms("2026-12-22", 14), end = ms("2026-12-22", 15)))
+        val text = runBlocking {
+            runDay(mapOf("schedule-dir" to dir.toString(), "reports-dir" to tempdir().toPath().toString()), now,
+                { error("no model") }, calendar = { cal })
+        }
+        text shouldContain "Dentist"
+        text shouldNotContain "calendar unavailable"
+    }
+
+    test("commitments come from the supplier") {
+        val dir = tempdir().toPath()
+        val text = runBlocking {
+            runDay(mapOf("schedule-dir" to dir.toString(), "reports-dir" to tempdir().toPath().toString()), ms("2026-12-22", 8),
+                { error("no model") }, calendar = { calendarOf() }, commitments = { listOf("send the invoice") })
+        }
+        text shouldContain "send the invoice"
+    }
+
+    test("sophi day does not touch the briefing stamp") {
+        val dir = tempdir().toPath()
+        runBlocking {
+            runDay(mapOf("schedule-dir" to dir.toString(), "reports-dir" to tempdir().toPath().toString()), System.currentTimeMillis(),
+                { error("no model") }, calendar = { calendarOf() })
+        }
+        dir.resolve("briefing-last").toFile().exists() shouldBe false
+    }
+})

@@ -43,6 +43,8 @@ data class CliOptions(
     val scheduleDir: String,
     val plansDir: String,
     val mcpConfigPath: String,
+    /** Where reports are saved and searched. */
+    val reportsDir: String = "${System.getProperty("user.home")}/.sophi/reports",
     /** Overridable so tests don't write to the real ~/.sophi/learning. */
     val learningHome: Path = Path.of(System.getProperty("user.home"), ".sophi", "learning"),
     /** Overridable so tests don't open the real ~/.sophi/db. */
@@ -217,6 +219,7 @@ internal suspend fun buildCliRuntime(
         confirmationPolicy(confirmationPolicy)
         learning(LearningConfig(home = opts.learningHome, sessionModel = opts.model))
         schedule(Path.of(opts.scheduleDir))
+        reports(reportsDirOf(opts.reportsDir), { from, to -> calendarDayEvents(calendarProvider, from, to) })
         // ponytail: SophiRuntime has no public secret mask to join; the secret is only checked for presence here, never shown.
         alertChannels(alertChannelConfigured(listOfNotNull(opts.alertTelegramChat?.let { "alert-telegram-chat" to it }).toMap(), alertCredentialStore()), opts.alertChannels)
         // mcpConfig throws on a missing file; sophi-web guards identically today.

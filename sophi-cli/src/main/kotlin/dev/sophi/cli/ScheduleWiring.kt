@@ -4,6 +4,9 @@ import com.github.ajalt.clikt.core.UsageError
 import dev.sophi.ai.api.UnavailableProvider
 import dev.sophi.ai.providers.LocalServer
 import dev.sophi.ai.providers.discoverLocalServer
+import dev.sophi.ai.api.LLMProvider
+import dev.sophi.calendar.provider.CalendarProvider
+import dev.sophi.calendar.tools.buildCalendarProvider
 import dev.sophi.core.credentials.CredentialStore
 import dev.sophi.core.credentials.KeychainCredentialStore
 import dev.sophi.core.credentials.SecretMask
@@ -64,8 +67,14 @@ internal fun buildScheduleEngine(
     alertChannels: Map<String, Notifier> = emptyMap(),
     /** Where an alert goes when none of [alertChannels] took it. */
     alertFallback: Notifier = CrossPlatformNotifier(),
+    /** Where scheduled runs' reports go and `my_day` reads them from (the `reports-dir` setting). */
+    reportsDir: Path = savedReportsDir(),
+    /** `my_day`'s calendar; read when asked, and a calendar that can't be read leaves the day without events. */
+    calendar: () -> CalendarProvider = ::buildCalendarProvider,
+    /** Tests only: stands in for the model server. */
+    providerOverride: LLMProvider? = null,
 ): ScheduleRuntime {
-    val provider = unavailable?.let(::UnavailableProvider) ?: buildProvider(resolved, apiKeyOption, llmTimeoutSeconds, llmMaxRetries)
+    val provider = providerOverride ?: unavailable?.let(::UnavailableProvider) ?: buildProvider(resolved, apiKeyOption, llmTimeoutSeconds, llmMaxRetries)
     val model = resolved.model
     val contextWindowTokens = resolved.contextWindowTokens
     val registry = dev.sophi.core.tools.ToolRegistry()
@@ -88,6 +97,7 @@ internal fun buildScheduleEngine(
         agentsDir(agentsDir)
         auditLog()
         permissionRules(workspaceRoot)
+        reports(reportsDir, { from, to -> runCatching { calendarDayEvents(calendar(), from, to) }.getOrDefault(emptyList()) }, scheduleDir = scheduleDir)
         tool(dev.sophi.schedule.tools.ProposeImprovementTool())
         plugin(dev.sophi.schedule.tools.ProposalPlugin(proposalStore))
         if (mcpConfigPath != null && mcpConfigPath.toFile().exists()) {

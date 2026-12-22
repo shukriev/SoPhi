@@ -46,7 +46,9 @@ fun main(args: Array<String>) {
             ConfigCommand().subcommands(ConfigActivateCommand(), ConfigSeedCommand()),
             SetupCommand().subcommands(SetupLocalCommand()),
             DoctorCommand(),
-            BriefingCommand()
+            BriefingCommand(),
+            ReportsCommand(),
+            DayCommand()
         )
         .main(args)
     exitProcess(0)

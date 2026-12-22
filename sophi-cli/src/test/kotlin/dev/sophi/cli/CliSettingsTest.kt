@@ -215,7 +215,7 @@ class CliSettingsTest : FunSpec({
             CLI_SETTINGS.single { it.key == k }.let { it.kind shouldBe SettingKind.Text; it.group shouldBe "TOOLS"; it.live shouldBe false }
         }
         val order = CLI_SETTINGS.map { it.key }
-        order.subList(order.indexOf("schedule-dir") + 1, order.indexOf("schedule-dir") + 4) shouldBe keys
+        order.subList(order.indexOf("reports-dir") + 1, order.indexOf("reports-dir") + 4) shouldBe keys
     }
 
     test("result-page-chars is a number setting, read at the next start") {
@@ -232,5 +232,10 @@ class CliSettingsTest : FunSpec({
         val s = CLI_SETTINGS.single { it.key == "read-check" }
         s.kind shouldBe SettingKind.Choice(listOf("off", "shadow", "hold"))
         s.live shouldBe false
+    }
+
+    test("reports-dir is a Text setting right after schedule-dir") {
+        CLI_SETTINGS.map { it.key }.let { it.indexOf("reports-dir") shouldBe it.indexOf("schedule-dir") + 1 }
+        CLI_SETTINGS.single { it.key == "reports-dir" }.let { it.kind shouldBe SettingKind.Text; it.group shouldBe "TOOLS" }
     }
 })
