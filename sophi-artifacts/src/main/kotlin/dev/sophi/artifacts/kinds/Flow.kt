@@ -49,7 +49,7 @@ private val CLOCK = Regex("^([01][0-9]|2[0-3]):[0-5][0-9]$")
 val STEP_VALUE = Regex("\\$\\{([A-Za-z0-9_-]{1,40})\\.(result|answer)}")
 private val DOLLAR_BRACES = Regex("\\$\\{([^}]*)}")
 
-const val CONDITION_HELP = "A condition uses ${'$'}{step.result} or ${'$'}{step.answer} for a value, puts text in double quotes, and the " +
+const val CONDITION_HELP = "A condition uses ${'$'}{<step id>.result} or ${'$'}{<step id>.answer} for a value, puts text in double quotes, and the " +
     "operators == != < <= > >= contains matches and or not, e.g. ${'$'}{check.result} contains \"late\""
 
 /** Every string inside [e], however deep. */
@@ -64,6 +64,9 @@ private fun conditionHint(c: String): String {
     Regex("(\\$\\{[^}]+})\\s+does\\s*n[o']t\\s+contains?\\s+(.+)").find(c)?.let { return " (write not (${it.groupValues[1]} contains ${it.groupValues[2].trim()}))" }
     Regex("(\\$\\{[^}]+})\\s+is\\s+(not\\s+)?(null|empty|none|blank)").find(c)?.let {
         return " (write ${it.groupValues[1]} ${if (it.groupValues[2].isEmpty()) "==" else "!="} \"\")"
+    }
+    Regex("\\$\\{step\\.([A-Za-z0-9_-]+)\\.(result|answer)}").find(c)?.let {
+        return " (write ${'$'}{${it.groupValues[1]}.${it.groupValues[2]}}: the step's own id, without \"step.\")"
     }
     if ('\'' in c) return " (text goes in double quotes, not single ones)"
     return ""
@@ -129,6 +132,9 @@ internal fun Flow.problems(toolNames: (() -> Collection<String>)? = null): List<
                     add("$at: args use $whole, but there is no step \"$id\" (steps: ${steps.take(20).joinToString { it.id }})")
                 }
                 steps.any { it.id == id } -> add("$at: write ${'$'}{$id.result} (or ${'$'}{$id.answer}), not $whole")
+                // Upper case is a shell variable (${'$'}{HOME}); a lower-case name is a value the model expected filled in.
+                inner.any { it.isLowerCase() } -> add("$at: args use $whole, which nothing fills in; use an earlier step's " +
+                    "${'$'}{<step id>.result} or ${'$'}{<step id>.answer} (steps: ${steps.take(20).joinToString { it.id }})")
             }
         }
         if (s.retries !in 0..3) add("$at: retries must be 0-3")
@@ -137,7 +143,8 @@ internal fun Flow.problems(toolNames: (() -> Collection<String>)? = null): List<
     val byId = steps.associateBy { it.id }
     var badCondition = false
     for (l in links) {
-        for (end in listOf(l.from, l.to)) if (end !in byId) add("link ${l.from} -> ${l.to}: step \"$end\" does not exist")
+        for (end in listOf(l.from, l.to)) if (end !in byId) add("link ${l.from} -> ${l.to}: step \"$end\" does not exist" +
+            if (end == "start") ". \"start\" is the flow's start, not a step: the first step is the one no link leads to" else "")
         val gated = l.condition != null || l.ask != null || l.default
         val from = byId[l.from]
         if (gated && from != null && from.type != "exclusive") {
@@ -146,7 +153,14 @@ internal fun Flow.problems(toolNames: (() -> Collection<String>)? = null): List<
         }
         l.condition?.let { c ->
             Expr.parse(c).fold(
-                onSuccess = { n -> Expr.vars(n).filter { it !in byId }.forEach { add("link ${l.from} -> ${l.to}: condition reads step \"$it\", which does not exist") } },
+                onSuccess = { n ->
+                    Expr.vars(n).filter { it !in byId }.forEach { add("link ${l.from} -> ${l.to}: condition reads step \"$it\", which does not exist") }
+                    if (from?.type == "exclusive" && l.from in Expr.vars(n)) {
+                        val before = links.firstOrNull { it.to == l.from }?.from ?: "<the step before it>"
+                        add("link ${l.from} -> ${l.to}: an exclusive step has no result of its own; read the step before it, e.g. ${'$'}{$before.result}" +
+                            " (to act when a step fails, give that step retries and onError instead)")
+                    }
+                },
                 onFailure = { badCondition = true; add("link ${l.from} -> ${l.to}: condition ${it.message}${conditionHint(c)}") },
             )
         }
@@ -171,7 +185,8 @@ internal fun Flow.problems(toolNames: (() -> Collection<String>)? = null): List<
     val roots = roots()
     if (steps.isNotEmpty() && roots.size != 1) {
         add("a flow needs exactly one first step (one nothing leads to), found ${roots.size}" +
-            if (roots.isEmpty()) " (a loop back to the start needs a step before it)" else ": " + roots.take(5).joinToString { "\"${it.id}\"" })
+            if (roots.isEmpty()) " (a loop back to the start needs a step before it)" else ": " + roots.take(5).joinToString { "\"${it.id}\"" } +
+                ". To start steps at the same time, make the first step {\"id\":\"both\",\"type\":\"parallel\"} with a link to each")
     }
     val first = roots.singleOrNull()
     if (first != null) {

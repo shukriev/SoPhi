@@ -247,7 +247,7 @@ class FlowTool(private val store: ArtifactStore, private val create: CreateArtif
             "patch {steps:{upsert,remove},links:{add,remove:[{from,to}]},name,start}. " +
             "Start: manual; timer with a 5-field cron (\"every Monday at 9:00\" -> {type:timer, cron:\"0 9 * * 1\"}); watch with " +
             "the url of a real page to check for changes. Steps: agent (goal: SoPhi does it and sees earlier results); tool " +
-            "(tool + args: one call of a tool that exists; ${'$'}{step.result} or ${'$'}{step.answer} in a text arg is filled in " +
+            "(tool + args: one call of a tool that exists; ${'$'}{<step id>.result} or ${'$'}{<step id>.answer} in a text arg is filled in " +
             "from that step); user (question, choices); wait (waitMinutes, or until HH:mm); exclusive (branches); parallel " +
             "(splits or joins); end (every flow needs one). Only links from an exclusive step take a condition, an ask (a yes/no " +
             "question for SoPhi) or default; give it exactly one default link. $CONDITION_HELP."

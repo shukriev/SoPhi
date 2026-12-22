@@ -145,7 +145,7 @@ class FlowKindTest : FunSpec({
             p shouldContain "link x -> e2: condition"
             p shouldContain "== != < <= > >= contains matches and or not"
             p shouldContain "double quotes"
-            p shouldContain "${'$'}{step.result} or ${'$'}{step.answer}"
+            p shouldContain "${'$'}{<step id>.result} or ${'$'}{<step id>.answer}"
             p shouldContain "e.g. ${'$'}{check.result} contains \"late\""
         }
     }
@@ -177,6 +177,25 @@ class FlowKindTest : FunSpec({
     }
     test("other dollar braces in tool args (a shell variable) are left alone") {
         check(toolFlow("""{"command":"echo ${'$'}{HOME}"}""")).shouldBeInstanceOf<Checked.Ok>()
+    }
+
+    test("a condition written as step.<id> is told to use the step's own id") {
+        problems(gate("${'$'}{step.a.answer} == \"yes\"")) shouldContain "(write ${'$'}{a.answer}: the step's own id, without \"step.\")"
+    }
+    test("a condition reading the exclusive step itself is refused, naming the step before it") {
+        problems(gate("${'$'}{x.result} == \"yes\"")) shouldContain
+            "link x -> e2: an exclusive step has no result of its own; read the step before it, e.g. ${'$'}{a.result}"
+    }
+    test("two first steps get the parallel hint; a link from a start that isn't a step says so") {
+        val two = flow("""$agent,{"id":"b","type":"agent","label":"B","goal":"g"},$end""", """$ae,{"from":"b","to":"e"}""")
+        problems(two) shouldContain "To start steps at the same time, make the first step {\"id\":\"both\",\"type\":\"parallel\"} with a link to each"
+        problems(flow("$agent,$end", """{"from":"start","to":"a"},$ae""")) shouldContain
+            "\"start\" is the flow's start, not a step: the first step is the one no link leads to"
+    }
+    test("tool args with a name no step fills are refused; upper-case shell variables are left alone") {
+        problems(toolFlow("""{"path":"${'$'}{folder_path}"}""")) shouldContain
+            "step \"w\": args use ${'$'}{folder_path}, which nothing fills in; use an earlier step's ${'$'}{<step id>.result} or ${'$'}{<step id>.answer} (steps: a, w, e)"
+        check(toolFlow("""{"command":"echo ${'$'}{HOME} ${'$'}{MY_VAR}"}""")).shouldBeInstanceOf<Checked.Ok>()
     }
 
     fun withTools(s: String, names: List<String>) = Kinds.check(Kind.FLOW, Json.parseToJsonElement(s), { false }, toolNames = { names })
