@@ -6,6 +6,7 @@ import com.github.ajalt.clikt.parameters.options.OptionDelegate
 import com.github.ajalt.clikt.sources.ExperimentalValueSourceApi
 import com.github.ajalt.clikt.sources.MapValueSource
 import dev.sophi.core.tools.BashSandbox
+import dev.sophi.core.tools.HostOs
 import dev.sophi.core.tools.SandboxMode
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
@@ -55,7 +56,7 @@ val CLI_SETTINGS: List<Setting> = listOf(
     next("system", SettingKind.Text, "MODEL"),
     next("goal-escalation-model", SettingKind.Text, "MODEL", "Goal escalation"),
     next("catalog-refresh", SettingKind.Bool, "MODEL"),
-    live("sandbox", SettingKind.Choice(listOf("off", "seatbelt", "docker")), "SAFETY"),
+    live("sandbox", SettingKind.Choice(listOf("off", "native", "seatbelt", "docker")), "SAFETY"),
     live("network", SettingKind.Bool, "SAFETY"),
     live("docker-image", SettingKind.Text, "SAFETY"),
     live("auto", SettingKind.Bool, "SAFETY"),
@@ -204,6 +205,18 @@ fun sandboxStatus(sb: BashSandbox): String {
     return when (sb.mode) {
         SandboxMode.OFF -> "Sandbox: off — bash runs unsandboxed"
         SandboxMode.SEATBELT -> "Sandbox: seatbelt, $net — bash can write only to the workspace, temp folders and tool caches"
+        SandboxMode.NATIVE -> nativeSandboxStatus(HostOs.current, sb.network)
         SandboxMode.DOCKER -> "Sandbox: docker (${sb.image}), $net — bash runs in a container; only the workspace is shared"
+    }
+}
+
+/** The native sandbox's status line: what [os]'s own sandbox really lets bash write, and whether the network can go off. */
+fun nativeSandboxStatus(os: HostOs, network: Boolean): String {
+    val net = if (network) "network on" else "network off"
+    return when (os) {
+        HostOs.MAC, HostOs.LINUX -> "Sandbox: native, $net — bash can write only to the workspace, temp folders and tool caches"
+        HostOs.WINDOWS -> "Sandbox: native, $net — bash can write only to the workspace and its own temp folder; " +
+            "tool caches under %LOCALAPPDATA% aren't writable, and the network can't be turned off on Windows yet"
+        HostOs.OTHER -> "Sandbox: native — isn't available on this computer yet; use the Docker sandbox"
     }
 }

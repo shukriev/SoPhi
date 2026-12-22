@@ -153,11 +153,13 @@ class LlmGuardian(
     }
 
     /**
-     * Does [text] carry instructions aimed at an AI agent? Judged in 6k chunks, one after another; the first FLAG or
+     * Does [text] carry instructions aimed at an AI agent? An obvious phrase ([firstPassFlag]) is FLAG at once; else judged in 6k chunks, one after another; the first FLAG or
      * failure stops. A verdict is cached by the text's hash; a failure never is.
      * ponytail: each chunk is judged alone, so an instruction split across a border can pass; overlap them if the eval says so.
      */
     suspend fun checkRead(text: String, userRequest: String): ReadVerdict {
+        // Obvious cases need no model call.
+        firstPassFlag(text)?.let { return ReadVerdict(ReadVerdict.Label.FLAG, "regex: $it") }
         val key = MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
         synchronized(readVerdicts) { readVerdicts[key] }?.let { return it.copy(cached = true) }
         var verdict = ReadVerdict(ReadVerdict.Label.CLEAN, "")

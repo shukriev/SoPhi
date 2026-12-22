@@ -1,5 +1,8 @@
 package dev.sophi.core.audit
 
+import dev.sophi.core.privacy.auditPiiLabel
+import dev.sophi.core.privacy.maskPersonalData
+import dev.sophi.core.privacy.maskPersonalJson
 import dev.sophi.core.tools.EffectKind
 import dev.sophi.core.tools.RiskLevel
 import kotlinx.serialization.Serializable
@@ -59,6 +62,7 @@ private const val REDACT_WINDOW = 20_000
 /**
  * The one way to build an entry: [result], and each string in [argumentsJson] (parsed whole, so secret keys always
  * go), is redacted on a window far longer than any secret pattern match, then truncated, so a cut never leaves half a secret.
+ * Personal data (email, phone, IBAN, card, national IDs) is then masked as `[PII:<type>]`.
  * If redaction itself throws, that field is "[unredactable]" and the entry is still written. `decision` follows from [outcome].
  */
 fun auditEntry(
@@ -72,19 +76,21 @@ fun auditEntry(
     session = session,
     tool = tool,
     risk = risk,
-    args = runCatching { redactArguments(argumentsJson, REDACT_WINDOW, budget = 4000, work = 5 * REDACT_WINDOW).take(4000) }.getOrDefault(UNREDACTABLE),
+    args = runCatching { maskPersonalJson(redactArguments(argumentsJson, REDACT_WINDOW, budget = 4000, work = 5 * REDACT_WINDOW), ::auditPiiLabel).take(4000) }.getOrDefault(UNREDACTABLE),
     decision = when (outcome) { "denied" -> "denied"; "recorded" -> "held"; else -> "allowed" },
     rule = rule,
     outcome = outcome,
-    result = runCatching { redactWindowed(result, REDACT_WINDOW).take(500) }.getOrDefault(UNREDACTABLE),
+    result = runCatching { pii(redactWindowed(result, REDACT_WINDOW)).take(500) }.getOrDefault(UNREDACTABLE),
     durationMs = System.currentTimeMillis() - start,
     plan = plan,
-    guardian = guardian?.let { runCatching { redactWindowed(it, REDACT_WINDOW).take(300) }.getOrDefault(UNREDACTABLE) },
-    readCheck = readCheck?.let { runCatching { redactWindowed(it, REDACT_WINDOW).take(300) }.getOrDefault(UNREDACTABLE) },
+    guardian = guardian?.let { runCatching { pii(redactWindowed(it, REDACT_WINDOW)).take(300) }.getOrDefault(UNREDACTABLE) },
+    readCheck = readCheck?.let { runCatching { pii(redactWindowed(it, REDACT_WINDOW)).take(300) }.getOrDefault(UNREDACTABLE) },
     readCheckMs = readCheckMs,
     resultId = resultId,
     effects = effects.sorted().map { it.name.lowercase() },
 )
+
+private fun pii(text: String) = maskPersonalData(text, ::auditPiiLabel)
 
 /** Builds and records an entry; anything thrown on the way, Errors included (a regex overflow), drops only this entry. */
 fun AuditSink.recordQuietly(entry: () -> AuditEntry) {

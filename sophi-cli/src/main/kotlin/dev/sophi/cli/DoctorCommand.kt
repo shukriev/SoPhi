@@ -79,7 +79,7 @@ class DoctorCommand : CliktCommand(name = "doctor", help = "Check that SoPhi can
                     addAll(checkScheduler(defaultScheduleDir(), home.resolve("Library/LaunchAgents/dev.sophi.schedule.plist")))
                     addAll(checkSkillPins(home.resolve(".sophi/skills"), Path.of(".sophi", "skills")))
                     if (settings["sandbox"] == "docker") add(checkCommand("docker", listOf("docker", "info"), 10.seconds, required = true,
-                        hint = "start Docker Desktop or /settings sandbox seatbelt"))
+                        hint = "start Docker Desktop or /settings sandbox native"))
                     add(checkCommand("claude", listOf("claude", "--version"), 10.seconds, required = false,
                         hint = "invoke_claude_code needs the claude CLI"))
                 }

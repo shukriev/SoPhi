@@ -8,12 +8,14 @@ import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.int
 import com.github.ajalt.clikt.parameters.types.long
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import java.nio.file.Path
 
 class ScheduleDaemonCommand : CliktCommand(
     name = "daemon",
-    help = "Run sophi schedule run-due on a loop inside this process (convenience alternative to launchd/cron)."
+    help = "Run sophi schedule run-due on a loop inside this process (convenience alternative to launchd/cron), " +
+        "and serve webhook tasks on a local port."
 ) {
     private val provider by ProviderOptions()
     private val scheduleDirStr: String by option("--schedule-dir")
@@ -23,6 +25,12 @@ class ScheduleDaemonCommand : CliktCommand(
     private val agentsDirStr: String by option("--agents-dir")
         .default("${System.getProperty("user.home")}/.sophi/agents")
     private val braveApiKeyOption: String? by option("--brave-api-key")
+    private val webhooks: Boolean by option("--webhooks", help = "Serve webhook tasks (sophi schedule webhook-url)")
+        .flag("--no-webhooks", default = true)
+    private val webhookHost: String by option("--webhook-host", help = "Address to listen on; anything but 127.0.0.1 opens it to the network")
+        .default("127.0.0.1")
+    private val webhookPort: Int by option("--webhook-port").int().default(dev.sophi.schedule.engine.DEFAULT_WEBHOOK_PORT)
+    private val webhookMaxPerHour: Int by option("--webhook-max-per-hour", help = "Accepted calls per task per hour").int().default(30)
     private val intervalSeconds: Long by option("--interval-seconds").long().default(60)
     private val taskTimeoutSeconds: Long by option(
         "--task-timeout-seconds",
@@ -101,6 +109,16 @@ class ScheduleDaemonCommand : CliktCommand(
         val memoryPlugin = scheduleRuntime.memoryPlugin
         // close() drains in-flight encodes (bounded) before cancelling, so a SIGTERM shortly after a tick keeps that write.
         Runtime.getRuntime().addShutdownHook(Thread { memoryPlugin?.close() })
+        if (webhooks) {
+            val logFile = Path.of(scheduleDirStr).resolve("webhooks.log")
+            startWebhookListener(Path.of(scheduleDirStr), webhookHost, webhookPort, webhookMaxPerHour, log = { line ->
+                echo(line)
+                runCatching { java.nio.file.Files.writeString(logFile, "${java.time.Instant.now()} $line\n",
+                    java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND) }
+            }) { taskId, body ->
+                launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { engine.runWebhook(taskId, body) } }
+            }?.let { echo("Webhooks: listening on $webhookHost:${it.port}") }
+        }
         bootstrapOrchestrator(dev.sophi.schedule.store.TaskStore(Path.of(scheduleDirStr).resolve("tasks.json")))
         while (true) {
             runCatching { engine.tickOnce() }

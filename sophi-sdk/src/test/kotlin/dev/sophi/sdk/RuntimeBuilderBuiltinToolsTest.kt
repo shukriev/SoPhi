@@ -65,6 +65,17 @@ class RuntimeBuilderBuiltinToolsTest : FunSpec({
         runtime.bashSandbox!!.mode shouldBe dev.sophi.core.tools.SandboxMode.OFF
     }
 
+    test("sandboxed asks for this computer's own sandbox, or stays off where there is none") {
+        val runtime = RuntimeBuilder().apply {
+            provider = mockk<LLMProvider>()
+            sessionsDir = tempdir().toPath()
+        }.contextWindowTokens(TEST_CONTEXT_WINDOW).apply { model = "test-model" }.builtinTools(tempdir().toPath(), sandboxed = true).build()
+
+        val os = dev.sophi.core.tools.HostOs.current
+        runtime.bashSandbox!!.mode shouldBe if (dev.sophi.core.tools.nativeSandboxProblem(os, network = true) == null)
+            dev.sophi.core.tools.SandboxMode.NATIVE else dev.sophi.core.tools.SandboxMode.OFF
+    }
+
     test("builtinTools() only registers web_search when a Brave API key is given") {
         val root = tempdir().toPath()
         val withoutKey = RuntimeBuilder().apply {

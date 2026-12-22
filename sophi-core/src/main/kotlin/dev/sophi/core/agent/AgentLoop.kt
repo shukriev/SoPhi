@@ -799,11 +799,14 @@ class AgentLoop(
                     messages.add(Message(MessageRole.USER, ACT_NUDGE))
                     continue
                 }
+                // The prompt actually sent (hooks may have added to it), checked against the whole reply. Warn only.
+                val leak = request.systemPrompt?.let { promptLeak(it, contentBuf.toString()) }
                 turn.persisted = true
                 session.append(EntryRole.USER, userInput, dev.sophi.core.session.imagesMetadata(turn.images))
                 pendingRounds.forEach { session.append(it.role, it.content, it.metadata) }
-                session.append(EntryRole.ASSISTANT, contentBuf.toString())
+                session.append(EntryRole.ASSISTANT, contentBuf.toString(), leak?.let { mapOf("promptLeak" to "$it") }.orEmpty())
                 sessionManager.save(session)
+                leak?.let { onEvent(TurnEvent.PromptLeak(it)) }
 
                 return if (compactor != null && compactor.needsCompaction(session, config, window)) {
                     hooks?.compaction(session.id, after = false)

@@ -3,6 +3,7 @@ package dev.sophi.schedule.store
 import dev.sophi.schedule.model.CronSchedules
 import dev.sophi.schedule.model.ScheduledTask
 import dev.sophi.schedule.model.Trigger
+import dev.sophi.schedule.model.webhookConflict
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -17,7 +18,9 @@ class TaskStore(private val path: Path) {
 
     fun get(id: String): ScheduledTask? = list().find { it.id == id }
 
+    /** @throws IllegalArgumentException for a task that can't work, see [webhookConflict]. */
     fun add(task: ScheduledTask): ScheduledTask = synchronized(lock) {
+        task.webhookConflict()?.let { throw IllegalArgumentException(it) }
         val withSchedule = task.copy(nextRunAtMs = initialNextRunAt(task.trigger))
         writeAll(readAll() + withSchedule)
         withSchedule
@@ -48,6 +51,7 @@ class TaskStore(private val path: Path) {
         if (idx < 0) return false
         val original = all[idx]
         var updated = transform(original)
+        updated.webhookConflict()?.let { throw IllegalArgumentException(it) }
         if (updated.trigger != original.trigger) {
             updated = updated.copy(nextRunAtMs = initialNextRunAt(updated.trigger))
         }
@@ -81,14 +85,14 @@ class TaskStore(private val path: Path) {
         is Trigger.Interval -> System.currentTimeMillis() + trigger.everySeconds * 1000
         is Trigger.Once -> trigger.atMs
         is Trigger.Cron -> CronSchedules.nextFireTimeAfter(trigger.expression, System.currentTimeMillis())
-        is Trigger.Manual -> null
+        is Trigger.Manual, is Trigger.Webhook -> null
     }
 
     private fun rescheduleNextRunAt(trigger: Trigger, finishedAtMs: Long): Long? = when (trigger) {
         is Trigger.Interval -> finishedAtMs + trigger.everySeconds * 1000
         is Trigger.Once -> null
         is Trigger.Cron -> CronSchedules.nextFireTimeAfter(trigger.expression, finishedAtMs)
-        is Trigger.Manual -> null
+        is Trigger.Manual, is Trigger.Webhook -> null
     }
 
     private fun readAll(): List<ScheduledTask> {
