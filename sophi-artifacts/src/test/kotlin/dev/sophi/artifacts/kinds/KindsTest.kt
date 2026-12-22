@@ -225,6 +225,16 @@ class KindsTest : FunSpec({
         sheet("""{"columns":[{"name":"Team"},{"name":"Score"}],"rows":[["Totals United","3"],["Sumo club","1"]]}""")
             .shouldBeInstanceOf<Checked.Ok>()
     }
+    test("a formula pointing past the sheet's columns or rows is refused for the model, naming what exists") {
+        fun sheet(s: String) = Kinds.check(Kind.SHEET, j(s), isDiagram = none, byModel = true)
+        val cols = """{"name":"Year"},{"name":"Rent"},{"name":"Buy"},{"name":"Diff"}"""
+        invalid(sheet("""{"columns":[$cols],"rows":[["1","5","7","=E2-D2"]]}"""), "D2: =E2-D2 points at E2, but the sheet has columns A to D and rows 2 to 2")
+        invalid(sheet("""{"columns":[$cols],"rows":[["1","5","7","=SUM(B2:B9)"]]}"""), "D2: =SUM(B2:B9) points at B9")
+        sheet("""{"columns":[$cols],"rows":[["1","5","7","=C2-B2"],["2","6","8","=SUM(B2:C3)"]]}""").shouldBeInstanceOf<Checked.Ok>()
+        // A person in the browser is not refused: the cell shows its value as usual.
+        Kinds.check(Kind.SHEET, j("""{"columns":[$cols],"rows":[["1","5","7","=E2-D2"]]}"""), isDiagram = none)
+            .shouldBeInstanceOf<Checked.Ok>()
+    }
     test("a cycle is valid: it shows as #CYCLE, not as a refusal") {
         sheet("""{"columns":[{"name":"A"},{"name":"B"}],"rows":[["=B2","=A2"]]}""").shouldBeInstanceOf<Checked.Ok>()
     }

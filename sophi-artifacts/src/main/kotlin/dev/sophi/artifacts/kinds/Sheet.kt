@@ -99,9 +99,13 @@ internal fun Sheet.problems(): List<String> = buildList {
 /** Only for what the model writes: a person may type a total by hand in the browser. */
 internal fun Sheet.typedTotals(): List<String> = rows.flatMapIndexed { r, row ->
     row.mapIndexedNotNull { c, text ->
-        if (!typedWorkedOut(r, c, text)) null
-        else "${columnLetters(c)}${r + 2}: \"$text\" is worked out from other cells, so write it as a formula " +
-            "(e.g. =SUM(B2:B5) or =B2-C2), not a typed number"
+        val at = "${columnLetters(c)}${r + 2}"
+        if (typedWorkedOut(r, c, text)) return@mapIndexedNotNull "$at: \"$text\" is worked out from other cells, so write it " +
+            "as a formula (e.g. =SUM(B2:B5) or =B2-C2), not a typed number"
+        if (!text.startsWith("=")) return@mapIndexedNotNull null
+        val past = Formula.reach(text).firstOrNull { (col, row) -> col >= columns.size || row > rows.size + 1 } ?: return@mapIndexedNotNull null
+        "$at: $text points at ${columnLetters(past.first)}${past.second}, but the sheet has columns A to " +
+            "${columnLetters(columns.size - 1)} and rows 2 to ${rows.size + 1}; point only at cells that hold the values"
     }
 }
 

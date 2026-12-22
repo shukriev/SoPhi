@@ -192,6 +192,18 @@ private fun round(x: Double, n: Int): Double = BigDecimal.valueOf(x).setScale(n,
 /** The formula language. One engine here (validation, export, read-back) and one in formula.js (the page). */
 object Formula {
     /** What's wrong with [formula] (text starting with "="), or null when it parses. */
+    /** The cells a formula reads, (column, row) as [cellAt] gives them, ranges by their far corner; empty if it doesn't parse. */
+    fun reach(formula: String): List<Pair<Int, Int>> = try { reach(parse(formula)) } catch (_: ParseError) { emptyList() }
+
+    private fun reach(e: Expr): List<Pair<Int, Int>> = when (e) {
+        is Expr.Lit -> emptyList()
+        is Expr.Ref -> listOf(e.col to e.row)
+        is Expr.Range -> listOf(e.c2 to e.r2)
+        is Expr.Neg -> reach(e.e)
+        is Expr.Bin -> reach(e.a) + reach(e.b)
+        is Expr.Call -> e.args.flatMap { reach(it) }
+    }
+
     fun problem(formula: String): String? = try { parse(formula); null } catch (e: ParseError) { e.message }
 
     /** Every data row's computed values (sheet rows 2, 3, …). */
