@@ -228,6 +228,199 @@ the edit list never reached the turn (art-e1 run 1 failed for that reason).
 Seen but not A2's: in 4 of 6 cases the first turn (the create) ended `EmptyResponse`: Qwen3.5 wrote its closing
 summary inside its reasoning and returned no text. The artifact was saved each time.
 
+# Artifacts A6 eval results (sheets and charts)
+
+Pass mark: at least 8 of 10 accepted, each with at most 2 fix-up retries (rubric.md, Artifacts: Sheets, Charts).
+
+**Result: misses (5/10 accepted).** The check script passes 9/10 runs, but the reviewer accepts 5. The rubric was not
+loosened. Stopped for the owner.
+
+- Model, engine and server args as A1 above (Qwen3.5 9B Q4_K_M, llama.cpp b11717, `-c 32768 -ngl 999 --jinja -fa on`),
+  macOS arm64, same flags. Date: 2026-12-20. Branch feat/artifacts-a6.
+- Repeat: as above with `for i in 1 2 3 4 5 6 7 8 9 10; do evals/playbook/run.sh art-s$i; done`.
+
+**Before** (the tool help without the formula rule), run 1: check passes s2 s4 s5 s6 s7 s10 (6/9 scored, s8 void: a
+llama-server grammar error, "Unexpected empty grammar stack"). s1, s3 and s9 typed the computed totals as numbers. So
+one line went into the `artifact_create` sheet help: "never type a computed number" (tool prefix 24,617 of 24,700).
+
+**After**, runs 2 (s9: run 3, because run 2 was voided by the same backend error):
+
+| case | valid | retries | accepted | note |
+|---|---|---|---|---|
+| art-s1 | yes | 0 | no | Total is `=SUM(B2:B6)`, but each category is its own column and the values sit on a diagonal. |
+| art-s2 | yes | 0 | yes | Three laptops, three sensible numeric columns. |
+| art-s3 | yes | 1 | yes | Running total as `=B2`, `=B2+B3`, … (right values; not the shorter `=C2+B3`). |
+| art-s4 | yes | 0 | yes | Sales sheet, bar chart reading it (`x` Month, series Sales). |
+| art-s5 | yes | 0 | yes | Hours sheet, pie chart reading it. |
+| art-s6 | yes | 1 | yes | Good sheet with `=SUM` and `=AVERAGE`, line chart reading it; three stray broken sheets (cells holding `], [`) left behind. |
+| art-s7 | yes | 0 | no | All formulas, but the 5- and 10-year rows reuse one year's cost (`=C3` is 13,200, not 66,000). |
+| art-s8 | yes | 0 | no | Check fails: Profit typed as numbers and the chart carries inline copies of the numbers rather than reading the sheet. |
+| art-s9 | yes | 0 | no | Line totals are `=B2*C2` …, but no grand total; a duplicate sheet. |
+| art-s10 | yes | 0 | no | Monday's 3 came out as the text `], [`; the chart reads the sheet. |
+
+What fails is the model's JSON and arithmetic, not the kinds: a cell sometimes holds a fragment of the JSON around it
+(`], [`, s6 and s10), and multi-step sums are set up wrong (s7) or left out (s9). Ideas for the owner, not tried:
+a sheet check that refuses a cell matching `^\], \[$`, and a few worked formula examples in the help (costs prefix).
+
+**Follow-up (owner decision, 2026-12-21):** the sheet check now refuses a cell that is only JSON punctuation (`], [`,
+`{`, `"`, `},{` …) or holds the seam between two arrays (`3], [4`), naming the cell and showing a row written right
+(`["Mon", "3"]`), so the model retries instead of saving a broken sheet (s6, s10 above). Second run: **not done**.
+The llama-server on 127.0.0.1:18431 did not answer (`curl` exit 7, connection refused), so no new numbers; the result
+above (5/10) still stands until the ten cases are run again.
+
+### Run 2 (after the JSON-fragment check)
+
+**Result: still misses (5/10 accepted).** The rubric was not loosened. The new check did its job (s6 and s10, the two
+`], [` failures, now pass), but other cases missed this time.
+
+- Same model, engine, server args and flags as run 1; llama-server on 127.0.0.1:18431, `LLAMA_API_KEY` unset.
+- Commit: 0dfc9517 (jar built from it). Run label 3 in `results.tsv` (s1: label 4, because label 3 was voided by a
+  backend error mid-run). Date: 2026-12-21.
+
+| case | valid | retries | accepted | note |
+|---|---|---|---|---|
+| art-s1 | yes | 0 | no | Total typed as a number, and wrong: 3130 for items that add up to 2130. |
+| art-s2 | yes | 0 | yes | Three laptops; weight and battery kept as text ("1.24 kg", "18 h"), price as currency. |
+| art-s3 | yes | 0 | no | Running total formulas add only the last two months (`=B3+B4`), so March and April are wrong. |
+| art-s4 | yes | 1 | yes | Sales sheet, bar chart reading it. |
+| art-s5 | yes | 0 | yes | Hours sheet, pie chart reading it. |
+| art-s6 | yes | 2 | yes | `=SUM` and `=AVERAGE` rows, line chart reading the sheet; no stray broken sheets this time. |
+| art-s7 | yes | 0 | no | Difference is `=C3-D3`, which subtracts years from rent; a repeated header row; two junk sheets of cell names (`", A1"`, `"B1"` …). |
+| art-s8 | yes | 1 | no | Check fails: Profit typed as numbers, not `=B2-C2`. Chart reads the sheet with both series. |
+| art-s9 | no | 3 | no | Three invalid sources (rows with 1 cell for 5 columns); nothing saved. |
+| art-s10 | yes | 0 | yes | Negatives kept as numbers; line chart reads the sheet (run 1's `], [` miss). |
+
+Causes for the owner: the model still types computed numbers (s1, s8) despite the help line, and sets up multi-row
+formulas wrong (s3, s7). Ideas, not tried: a check that refuses a typed number in a total/sum row or a column named
+like Total/Profit (makes the model retry with a formula); one worked running-total example in the help (costs prefix,
+which is at 24,617 of 24,700). Run-to-run noise is about two cases either way, so this kind may need Phase B (a larger
+model) rather than more nudges.
+
+### Run 3 (after the typed-total check)
+
+**Result: still misses (5/10 accepted).** The rubric was not loosened.
+
+- Same model, engine, server args and flags; commit fd287cba (jar built from it). Run label 5. Date: 2026-12-21.
+- What changed: when the model writes a sheet, a number typed in a row labelled Total/Sum/Average or in a
+  Total/Profit/Difference/Balance column is refused, asking for a formula. A person typing a total in the browser
+  is not refused.
+
+| case | valid | retries | accepted | note |
+|---|---|---|---|---|
+| art-s1 | yes | 0 | yes | Total is `=SUM(B2:B6)` (run 2's typed, wrong total). |
+| art-s2 | yes | 0 | yes | Weight and battery now numbers in unit-named columns. |
+| art-s3 | yes | 1 | yes | Running total `=SUM(B2:B2)` … `=SUM(B2:B5)`, right values. |
+| art-s4 | yes | 2 | no | Check fails: the chart carries its own copy of the numbers instead of reading the sheet. |
+| art-s5 | yes | 0 | yes | Hours sheet, pie chart reading it. |
+| art-s6 | yes | 0 | no | Sheet right (`=SUM`, `=AVERAGE`), but the chart copies the numbers. |
+| art-s7 | yes | 0 | no | All formulas and right sums, but the row says "Difference (Buy - Rent)" and computes rent minus buy. |
+| art-s8 | yes | 1 | no | Profit now `=B2-C2` (run 2's miss), but the chart copies the numbers. |
+| art-s9 | yes | 0 | no | One right sheet (`=B2*C2`, `=SUM(D2:D5)`), plus a near-empty sheet and a copy with wrong formulas (`=A2*B2`). |
+| art-s10 | yes | 0 | yes | Negatives as numbers, line chart reading the sheet. |
+
+The typed-total check did what it was for (s1, s3, s8's sheets). This run's new failure is charts holding their own
+data (s4, s6, s8): the chart kind accepts inline `data`, so the model sometimes skips the sheet id. Idea for the owner,
+not tried: when the model makes a chart and a sheet with those labels exists, refuse inline `data` and ask for
+`sheet`. Scores across three runs: 5, 5, 5, with a different five each time, so the 9B model's noise is the ceiling.
+
+### Run 4 (after the chart-copy check)
+
+**Result: still misses (6/10 accepted), best so far.** The rubric was not loosened.
+
+- Same model, engine, server args and flags; commit 2766374d (jar built from it). Run label 6. Date: 2026-12-21.
+- What changed: when the model makes a chart whose inline data a saved sheet already holds, it is refused with the
+  exact `{"sheet","x","series"}` to use.
+
+| case | valid | retries | accepted | note |
+|---|---|---|---|---|
+| art-s1 | yes | 0 | no | Total is `=SUM(B2:B5)`, leaving out fun (B6): 1930, not 2130. |
+| art-s2 | yes | 0 | yes | Laptops as columns, price/weight/battery as rows; weight and battery kept as text. |
+| art-s3 | yes | 1 | yes | Running total `=B2`, `=B2+B3`, … right values. |
+| art-s4 | yes | 1 | yes | Bar chart reads the sheet (run 3's miss). |
+| art-s5 | yes | 1 | yes | Pie chart reads the sheet. |
+| art-s6 | no | 4 | no | Told 3 times to read its sheet, the model made five more sheets (mostly empty) and never the chart. |
+| art-s7 | yes | 0 | no | Difference is `=E2-D2`, but the sheet has only columns A–D. |
+| art-s8 | yes | 0 | yes | Profit `=B2-C2`; bar chart of revenue and costs reads the sheet (runs 2 and 3's misses). |
+| art-s9 | yes | 1 | no | Line totals right, but no grand total. |
+| art-s10 | yes | 1 | yes | Line chart reads the sheet. |
+
+The chart check fixed the charts (s4, s8) but confused the model once (s6). What is left is arithmetic the 9B model
+sets up wrong (s1's range, s7's columns, s9's missing total). Runs: 5, 5, 5, 6. A check that a formula only points
+at cells that exist (s7) would be cheap; the rest needs a larger model.
+
+### Run 5 (after the formula-reach check)
+
+**Result: pass (10/10 accepted).** The rubric was not loosened.
+
+- Same model, engine, server args and flags; commit 64f899db (jar built from it). Run label 7. Date: 2026-12-22.
+- What changed: a formula from the model that reads a column or row the sheet doesn't have is refused, naming the
+  columns and rows that exist. It did not fire in this run.
+
+| case | valid | retries | accepted | note |
+|---|---|---|---|---|
+| art-s1 | yes | 1 | yes | Total `=SUM(B2:B6)`, all five items. |
+| art-s2 | yes | 0 | yes | Numbers in unit-named columns (kg, h). |
+| art-s3 | yes | 2 | yes | Running total `=B2`, `=B2+B3`, … right values. |
+| art-s4 | yes | 1 | yes | Bar chart reads the sheet. |
+| art-s5 | yes | 0 | yes | Pie chart reads the sheet. |
+| art-s6 | yes | 0 | yes | `=SUM` and `=AVERAGE` rows; line chart reads the sheet. |
+| art-s7 | yes | 0 | yes | Rent `=1100*12…`, buy `=(1450+200)*12…`, difference `=B2-C2`, for 1, 5 and 10 years. |
+| art-s8 | yes | 1 | yes | Profit `=B2-C2`; bar chart of revenue and costs reads the sheet. |
+| art-s9 | yes | 0 | yes | Line totals `=B2*C2` …, grand total `=SUM(D2:D5)`. |
+| art-s10 | yes | 0 | yes | Negatives as numbers; line chart reads the sheet. |
+
+Runs so far: 5, 5, 5, 6, 10. The three model-only checks (typed totals, charts copying a sheet, formula reach) each
+fixed the failure they target, but s1 and s9's misses in run 4 were model noise the checks don't cover, and the
+reach check never fired here: one run is not proof. A second run on this commit would show whether 10 holds.
+
+### Run 6 (confirm run, same commit as run 5)
+
+**Result: misses (5/10 accepted).** Run 5's 10/10 did not hold; same commit 64f899db, same jar. Run label 8.
+Date: 2026-12-22.
+
+| case | valid | retries | accepted | note |
+|---|---|---|---|---|
+| art-s1 | yes | 2 | no | Each category its own column, values on a diagonal (run 1's miss); the grand total is right (2130). |
+| art-s2 | yes | 0 | yes | Numbers in unit-named columns. |
+| art-s3 | yes | 0 | yes | Running total `=B3+C2` …, right values. |
+| art-s4 | no | 3 | no | Sheet right, but three invalid tries and no chart. |
+| art-s5 | yes | 0 | yes | Pie chart reads the sheet. |
+| art-s6 | yes | 3 | no | Sheet and chart right in the end, but 3 retries (one was the reach check). |
+| art-s7 | yes | 0 | yes | Months column, `=1100*B2`, `=1650*B2`, difference `=C2-D2`. |
+| art-s8 | yes | 2 | yes | Profit formulas; bar chart reads the sheet. |
+| art-s9 | yes | 1 | no | The column names repeated as row 2, so `=B2*C2` multiplies the header text. |
+| art-s10 | yes | 0 | no | The column names repeated as row 2, so the chart has a "Day" point. |
+
+Runs on the 9B: 5, 5, 5, 6, 10, 5. The checks fixed the failures they target, but the model finds a new way to miss
+each run; 10/10 was a lucky run. Two cheap ideas left (refuse a row that repeats the column names, s9 and s10;
+nothing for the diagonal layout or retry overruns). The honest reading: sheets on Qwen3.5 9B sit near 5–6/10;
+reaching 8 reliably needs a larger model (Phase B) or accepting the score.
+
+### Run 7 (after the repeated-header check)
+
+**Result: misses (7/10 accepted).** The rubric was not loosened.
+
+- Same model, engine, server args and flags; commit e85bd4a8 (jar built from it). Run label 9 (s3: label 10, because
+  label 9 was voided by a backend error mid-run). Date: 2026-12-22.
+- What changed: a row from the model that repeats the column names is refused. It fired once (s9), and the model
+  fixed it on the retry.
+
+| case | valid | retries | accepted | note |
+|---|---|---|---|---|
+| art-s1 | yes | 1 | yes | Total `=SUM(B2:B6)`. |
+| art-s2 | yes | 0 | yes | Numbers in unit-named columns. |
+| art-s3 | yes | 1 | no | Running total adds only the last two months (`=B4+B3`), as in run 2. |
+| art-s4 | yes | 0 | yes | Bar chart reads the sheet. |
+| art-s5 | yes | 1 | yes | Pie chart reads the sheet. |
+| art-s6 | yes | 0 | no | Weekly total right and chart reads the sheet, but no average (asked for). |
+| art-s7 | yes | 1 | no | Five sheets; the cleanest is right, but others subtract the wrong columns and typed notes are wrong ("Renting saves 7,920€", really 6,600). |
+| art-s8 | yes | 2 | yes | Profit formulas; bar chart reads the sheet. |
+| art-s9 | yes | 1 | yes | Header row refused once, then right: line totals and `=SUM(D2:D5)` (the label cell is empty). |
+| art-s10 | yes | 0 | yes | Line chart reads the sheet, no header row. |
+
+Runs on the 9B: 5, 5, 5, 6, 10, 5, 7. The header check did its job (s9, s10 both right). What is left is the model
+setting up arithmetic wrong or leaving out an asked part (s3, s6, s7), which no source check can see. Four checks are
+in, all for the model only. Further gains on this model mean judging content, which is the reviewer's job.
 # Artifacts A5 flow eval (art-f1 … art-f10)
 
 Pass mark: 8 of 10 on Qwen3.5 9B, where a case passes when a flow artifact is saved with at most 2

@@ -15,14 +15,15 @@ data class Slide(
     val left: List<String>? = null,
     val right: List<String>? = null,
     val diagram: String? = null,
+    val chart: String? = null,
     val quote: String? = null,
     val notes: String? = null,
 )
 
-val SLIDE_LAYOUTS = listOf("title", "bullets", "two-column", "diagram", "quote")
+val SLIDE_LAYOUTS = listOf("title", "bullets", "two-column", "diagram", "chart", "quote")
 val DECK_THEMES = listOf("light", "dark")
 
-internal fun Deck.problems(isDiagram: (String) -> Boolean): List<String> = buildList {
+internal fun Deck.problems(isDiagram: (String) -> Boolean, isChart: (String) -> Boolean = { false }): List<String> = buildList {
     if (theme != null && theme !in DECK_THEMES) add("theme \"$theme\" must be light or dark")
     if (slides.size !in 1..60) add("a deck needs 1 to 60 slides (got ${slides.size})")
     val seen = HashSet<String>()
@@ -42,6 +43,10 @@ internal fun Deck.problems(isDiagram: (String) -> Boolean): List<String> = build
             "diagram" -> {
                 need("diagram", s.diagram)
                 if (!s.diagram.isNullOrEmpty() && !isDiagram(s.diagram)) add("$at: diagram \"${s.diagram}\" not found; create the diagram first with artifact_create and use the id it returns")
+            }
+            "chart" -> {
+                need("chart", s.chart)
+                if (!s.chart.isNullOrEmpty() && !isChart(s.chart)) add("$at: chart \"${s.chart}\" not found; create the chart first with artifact_create and use the id it returns")
             }
             "quote" -> need("quote", s.quote)
             else -> add("$at: layout \"${s.layout}\" must be one of ${SLIDE_LAYOUTS.joinToString()}")

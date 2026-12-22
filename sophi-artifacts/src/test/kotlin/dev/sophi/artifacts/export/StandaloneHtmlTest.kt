@@ -5,6 +5,10 @@ import dev.sophi.artifacts.Author
 import dev.sophi.artifacts.Kind
 import dev.sophi.artifacts.Version
 import io.kotest.core.spec.style.FunSpec
+import io.kotest.core.test.Enabled
+import io.kotest.engine.spec.tempdir
+import java.nio.file.Files
+import java.util.concurrent.TimeUnit
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
@@ -43,5 +47,32 @@ class StandaloneHtmlTest : FunSpec({
         html.startsWith("<!DOCTYPE html><meta http-equiv=\"Content-Security-Policy\"") shouldBe true
         html shouldContain "connect-src 'none'"
         html shouldContain "<p>hi</p>"
+    }
+
+    val chartDeck = """{"theme":"light","slides":[{"id":"s1","layout":"chart","chart":"art-0000c0de"}]}"""
+    val chart = """{"type":"bar","sheet":"art-00005eed","x":"M","series":["V"]}"""
+    val sheet = """{"columns":[{"name":"M"},{"name":"V"}],"rows":[["Jan","=1+1"]]}"""
+
+    test("a deck carries its charts and their sheets, with the chart and formula code") {
+        val html = standaloneHtml(meta.copy(kind = Kind.DECK), Version(1, Author.SOPHI, 0, chartDeck), mapOf("art-0000c0de" to chart, "art-00005eed" to sheet))
+        html shouldContain "renderChart"
+        html shouldContain "function evaluate"
+        html shouldContain "art-00005eed"
+    }
+
+    val node = runCatching {
+        ProcessBuilder("node", "--version").redirectErrorStream(true).start().let { it.waitFor(20, TimeUnit.SECONDS) && it.exitValue() == 0 }
+    }.getOrDefault(false)
+    test("the inlined module parses").config(
+        enabledOrReasonIf = { if (node) Enabled.enabled else Enabled.disabled("node is not on PATH, so the inlined script was not parsed") },
+    ) {
+        val html = standaloneHtml(meta.copy(kind = Kind.DECK), Version(1, Author.SOPHI, 0, chartDeck), mapOf("art-0000c0de" to chart, "art-00005eed" to sheet))
+        val js = Regex("<script type=\"module\">(.*?)</script>", RegexOption.DOT_MATCHES_ALL).find(html)!!.groupValues[1]
+        val f = tempdir().toPath().resolve("boot.mjs")
+        Files.writeString(f, js)
+        val p = ProcessBuilder("node", "--check", f.toString()).redirectErrorStream(true).start()
+        val out = p.inputStream.readBytes().decodeToString()
+        p.waitFor(30, TimeUnit.SECONDS)
+        if (p.exitValue() != 0) throw AssertionError(out)
     }
 })

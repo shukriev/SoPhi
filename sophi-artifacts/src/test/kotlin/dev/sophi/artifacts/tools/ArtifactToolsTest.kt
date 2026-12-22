@@ -256,4 +256,55 @@ class ArtifactToolsTest : FunSpec({
             it.parametersJson shouldNotContain "token"
         }
     }
+
+    test("a sheet is created, and read gives its computed values and which cells are in a cycle") {
+        val r = Rig()
+        r.run("artifact_create", """{"kind":"sheet","title":"Budget","sheet":{"columns":[{"name":"Item"},{"name":"Cost","type":"currency"}],
+            "rows":[["Rent","1.200,50"],["Total","=SUM(B2:B2)"],["Loop","=B4"]]}}""") shouldStartWith "Created sheet"
+        val id = r.store.list().single().id
+        val o = Json.parseToJsonElement(r.run("artifact_read", """{"id":"$id"}""")).jsonObject
+        o["kind"]!!.jsonPrimitive.content shouldBe "sheet"
+        o["source"]!!.jsonObject["rows"].toString() shouldContain "1200.50"
+        o["values"].toString() shouldBe """[["Rent",1200.5],["Total",1200.5],["Loop","#CYCLE"]]"""
+        o["errors"].toString() shouldBe """{"B4":"#CYCLE"}"""
+        o["note"]!!.jsonPrimitive.content shouldContain "B4"
+    }
+
+    test("a sheet with a broken formula is refused with the cell named") {
+        val r = Rig()
+        r.run("artifact_create", """{"kind":"sheet","title":"S","sheet":{"columns":[{"name":"A"}],"rows":[["=SUM(1"]]}}""") shouldContain "A2: SUM( is not closed"
+    }
+
+    test("create teaches sheets") {
+        val t = Rig().tool("artifact_create")
+        (t.description + t.parametersJson) shouldContain "=SUM(B2:B9)"
+    }
+
+    test("a chart from a sheet; when its column goes, read says the data moved") {
+        val r = Rig()
+        r.run("artifact_create", """{"kind":"sheet","title":"Sales","sheet":{"columns":[{"name":"Month"},{"name":"Revenue"}],"rows":[["Jan","5"]]}}""")
+        val sheet = r.store.list().single().id
+        r.run("artifact_create", """{"kind":"chart","title":"Revenue","chart":{"type":"bar","sheet":"$sheet","x":"Month","series":["Revenue"]}}""") shouldStartWith "Created chart"
+        val chart = r.store.list().first { it.kind == Kind.CHART }.id
+        r.run("artifact_update", """{"id":"$sheet","base":1,"sheet":{"columns":[{"name":"Month"}],"rows":[["Jan"]]}}""") shouldStartWith "Saved"
+        val o = Json.parseToJsonElement(r.run("artifact_read", """{"id":"$chart"}""")).jsonObject
+        o["problem"]!!.jsonPrimitive.content shouldBe "This chart's data moved: column \"Revenue\" no longer exists"
+    }
+
+    test("a chart that copies a sheet's numbers inline is refused, naming the sheet to read instead") {
+        val r = Rig()
+        r.run("artifact_create", """{"kind":"sheet","title":"Sales","sheet":{"columns":[{"name":"Month"},{"name":"Sales"}],"rows":[["Jan","5"],["Feb","7"]]}}""")
+        val sheet = r.store.list().single().id
+        val out = r.run("artifact_create", """{"kind":"chart","title":"Sales","chart":{"type":"bar",
+            "data":{"labels":["Jan","Feb"],"series":[{"name":"Sales","values":[5,7]}]}}}""")
+        out shouldStartWith INVALID_SOURCE
+        out shouldContain "\"sheet\":\"$sheet\",\"x\":\"Month\",\"series\":[\"Sales\"]"
+        r.store.list().size shouldBe 1
+    }
+    test("inline chart data with no matching sheet is still fine") {
+        val r = Rig()
+        r.run("artifact_create", """{"kind":"sheet","title":"Sales","sheet":{"columns":[{"name":"Month"},{"name":"Sales"}],"rows":[["Jan","5"]]}}""")
+        r.run("artifact_create", """{"kind":"chart","title":"Visits","chart":{"type":"bar",
+            "data":{"labels":["Jan"],"series":[{"name":"Visits","values":[9]}]}}}""") shouldStartWith "Created chart"
+    }
 })

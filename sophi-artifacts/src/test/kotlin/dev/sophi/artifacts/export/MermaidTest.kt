@@ -12,7 +12,7 @@ private fun res(path: String) = MermaidTest::class.java.getResourceAsStream("/ar
 
 /** A fixture as stored: checked and filled in, the way export reads it. */
 private fun stored(name: String): Diagram {
-    val c = Kinds.check(dev.sophi.artifacts.Kind.DIAGRAM, kotlinx.serialization.json.JsonPrimitive(res("fixtures/$name")), { false })
+    val c = Kinds.check(dev.sophi.artifacts.Kind.DIAGRAM, kotlinx.serialization.json.JsonPrimitive(res("fixtures/$name")), isDiagram = { false })
     return Kinds.diagram((c as dev.sophi.artifacts.kinds.Checked.Ok).canonical)
 }
 

@@ -1,0 +1,2 @@
+{"columns":[{"name":"<img src=x onerror=alert(1)>"},{"name":"B"}],
+ "rows":[["<script>alert(2)</script>","=\"<b onclick=alert(3)>x</b>\"&A2"]]}

@@ -1,5 +1,5 @@
 // The artifact viewer: loads the artifact, draws it with the renderer for its kind, and follows new versions.
-// Diagrams and decks can be edited: each edit saves the whole source after a quiet moment, on the version shown.
+// Diagrams, decks and sheets can be edited: each edit saves the whole source after a quiet moment, on the version shown.
 import { createToolbar } from './toolbar.js';
 
 const token = new URLSearchParams(location.search).get('t') || '';
@@ -83,6 +83,17 @@ async function render(data) {
     } else {
       const { renderDeck } = await import('./deck.js');
       cleanup = renderDeck(view, source, { loadDiagram: loadSource });
+    }
+  } else if (data.meta.kind === 'chart') {
+    const { renderChart } = await import('./chart.js');
+    cleanup = renderChart(view, source, { load: loadSource });
+  } else if (data.meta.kind === 'sheet') {
+    if (editing) {
+      const { editSheet } = await import('./edit-sheet.js');
+      cleanup = editSheet(view, source, hooks);
+    } else {
+      const { renderSheet } = await import('./sheet.js');
+      cleanup = renderSheet(view, source).destroy;
     }
   }
 }
@@ -172,6 +183,17 @@ function exportsFor(kind) {
     if (kind === 'deck') await ex.printDeck(shown(), loadSource); else ex.printDiagram();
   }];
   if (kind === 'deck') return [pdf, ['PowerPoint', () => saveDeckPptx(shown())]];
+  if (kind === 'sheet') return [['CSV', () => saveExport('csv', 'application/json', '{}')], ['Excel', () => saveExport('xlsx', 'application/json', '{}')]];
+  if (kind === 'chart') {
+    // A chart whose data moved has nothing to draw: say so rather than save nothing.
+    const drawn = (make) => async () => {
+      try { await make(await import('./export.js')); } catch (e) { toolbar.note(`Not saved: ${e.message}`, 0); }
+    };
+    return [
+      ['SVG', drawn(async (ex) => saveExport('svg', 'image/svg+xml', (await ex.chartSvg(shown(), loadSource)).text))],
+      ['PNG', drawn(async (ex) => saveExport('png', 'image/png', await ex.chartPng(shown(), loadSource)))],
+    ];
+  }
   // Positions from the drawing on screen; while editing, the server lays it out.
   if (kind === 'flow') return [['BPMN (Camunda Modeler, bpmn.io)', () => saveExport('bpmn', 'application/json', JSON.stringify({ positions: flowView?.positions() }))], pdf];
   return [
@@ -181,12 +203,15 @@ function exportsFor(kind) {
   ];
 }
 
-/** Draws each diagram the deck shows as PNG here, then the server writes the PowerPoint file with them. */
+/** Draws each diagram and chart the deck shows as PNG here, then the server writes the PowerPoint file with them. */
 async function saveDeckPptx(deck) {
   const ex = await import('./export.js');
   const pngs = {};
   for (const did of new Set((deck.slides || []).map((s) => s.diagram).filter(Boolean))) {
     try { pngs[did] = base64(await ex.diagramPng(await loadSource(did))); } catch (e) { /* that slide lists its boxes */ }
+  }
+  for (const cid of new Set((deck.slides || []).map((s) => s.chart).filter(Boolean))) {
+    try { pngs[cid] = base64(await ex.chartPng(await loadSource(cid), loadSource)); } catch (e) { /* that slide says it isn't available */ }
   }
   await saveExport('pptx', 'application/json', JSON.stringify({ pngs }));
 }

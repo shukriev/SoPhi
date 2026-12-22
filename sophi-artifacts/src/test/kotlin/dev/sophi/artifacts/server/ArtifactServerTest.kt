@@ -302,4 +302,18 @@ class ArtifactServerTest : FunSpec({
         val d = store.create(Kind.DIAGRAM, "D", null, flow, Author.SOPHI).id
         post("${r.origin}/api/$d/export?format=bpmn&t=${h.token}", "{}", r.origin).statusCode() shouldBe 400
     }
+
+    test("a sheet exports as CSV and Excel from the page, made here from the saved sheet") {
+        val store = ArtifactStore(tempdir().toPath())
+        val out = tempdir().toPath()
+        val h = ArtifactServer.ensure(store, exportDir = out).also { handles += it }
+        val r = Rig(store, h)
+        val id = store.create(Kind.SHEET, "Budget", "s1", """{"columns":[{"name":"A"}],"rows":[["=1+1"]]}""", Author.SOPHI).id
+        post("${r.origin}/api/$id/export?format=csv&t=${h.token}", "{}", r.origin).statusCode() shouldBe 200
+        Files.readString(out.resolve("Budget.csv")) shouldBe "\uFEFFA\r\n2\r\n"
+        post("${r.origin}/api/$id/export?format=xlsx&t=${h.token}", "{}", r.origin).statusCode() shouldBe 200
+        Files.exists(out.resolve("Budget.xlsx")) shouldBe true
+        postBytes("${r.origin}/api/$id/export?format=svg&t=${h.token}", "<svg/>".toByteArray(), r.origin, "image/svg+xml").statusCode() shouldBe 400
+        post("${r.origin}/api/$id/export?format=csv&t=${h.token}", "{}", r.origin, "text/plain").statusCode() shouldBe 403
+    }
 })

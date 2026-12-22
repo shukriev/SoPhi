@@ -2,9 +2,11 @@
 // print dialog ("Save as PDF"). Nothing here writes markup from text.
 import { renderDiagram } from './diagram.js';
 import { drawSlide } from './deck.js';
+import { renderChart } from './chart.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
-const STYLE = ['fill', 'stroke', 'stroke-width', 'stroke-dasharray', 'opacity', 'font-family', 'font-size', 'font-weight', 'font-style'];
+const STYLE = ['fill', 'fill-opacity', 'stroke', 'stroke-width', 'stroke-dasharray', 'stroke-linejoin', 'stroke-linecap', 'opacity',
+  'font-family', 'font-size', 'font-weight', 'font-style'];
 const MAX_CANVAS = 16000; // browsers refuse bigger canvases
 
 /** Draws [source] off screen at its fitted size and calls [use] with the SVG while it's in the page. */
@@ -20,28 +22,55 @@ function offscreen(source, use) {
   }
 }
 
-/** The diagram as a standalone SVG file: the page's styles are copied onto each element. */
-export function diagramSvg(source) {
-  return offscreen(source, (svg) => {
-    const copy = svg.cloneNode(true);
-    const from = [svg, ...svg.querySelectorAll('*')];
-    const to = [copy, ...copy.querySelectorAll('*')];
-    from.forEach((e, i) => {
-      const cs = getComputedStyle(e);
-      to[i].setAttribute('style', STYLE.map((p) => `${p}:${cs.getPropertyValue(p)}`).join(';'));
-    });
-    const [, , w, h] = copy.getAttribute('viewBox').split(/\s+/).map(Number);
-    copy.setAttribute('xmlns', SVG_NS);
-    copy.setAttribute('width', String(Math.ceil(w)));
-    copy.setAttribute('height', String(Math.ceil(h)));
-    copy.style.backgroundColor = getComputedStyle(document.body).backgroundColor;
-    return { text: new XMLSerializer().serializeToString(copy), w, h };
+/** [svg] as a standalone SVG file: the page's styles are copied onto each element; hover layers are left out. */
+function standalone(svg) {
+  const copy = svg.cloneNode(true);
+  const from = [svg, ...svg.querySelectorAll('*')];
+  const to = [copy, ...copy.querySelectorAll('*')];
+  from.forEach((e, i) => {
+    const cs = getComputedStyle(e);
+    to[i].setAttribute('style', STYLE.map((p) => `${p}:${cs.getPropertyValue(p)}`).join(';'));
   });
+  const [, , w, h] = copy.getAttribute('viewBox').split(/\s+/).map(Number);
+  copy.setAttribute('xmlns', SVG_NS);
+  copy.setAttribute('width', String(Math.ceil(w)));
+  copy.setAttribute('height', String(Math.ceil(h)));
+  copy.style.backgroundColor = getComputedStyle(document.body).backgroundColor;
+  copy.querySelectorAll('.hit, .crosshair').forEach((e) => e.remove());
+  return { text: new XMLSerializer().serializeToString(copy), w, h };
+}
+
+/** The diagram as a standalone SVG file. */
+export function diagramSvg(source) {
+  return offscreen(source, standalone);
+}
+
+/** The chart as a standalone SVG file, once its sheet is loaded and it's drawn; "data moved" fails here. */
+export async function chartSvg(source, load) {
+  const host = document.createElement('div');
+  host.style.cssText = 'position:fixed;left:-20000px;top:0;width:800px;height:450px;';
+  document.body.append(host);
+  try {
+    await renderChart(host, source, { load, interactive: false }).ready;
+    const svg = host.querySelector('svg');
+    if (!svg) throw new Error(host.textContent || 'no chart');
+    return standalone(svg);
+  } finally {
+    host.remove();
+  }
+}
+
+/** The chart as PNG bytes, drawn at 2x. */
+export async function chartPng(source, load) {
+  return png(await chartSvg(source, load));
 }
 
 /** The diagram as PNG bytes, drawn at 2x (less for a very big diagram). */
 export async function diagramPng(source) {
-  const { text, w, h } = diagramSvg(source);
+  return png(diagramSvg(source));
+}
+
+async function png({ text, w, h }) {
   const img = new Image();
   img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(text)}`;
   await img.decode();

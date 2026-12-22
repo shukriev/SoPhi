@@ -21,7 +21,7 @@ const val MORNING_CHECK = """{"name":"Morning check","start":{"type":"timer","cr
     {"from":"tell","to":"done"}]}"""
 
 class FlowKindTest : FunSpec({
-    fun check(s: String) = Kinds.check(Kind.FLOW, Json.parseToJsonElement(s), { false })
+    fun check(s: String) = Kinds.check(Kind.FLOW, Json.parseToJsonElement(s), isDiagram = { false })
     fun invalid(s: String, part: String) {
         val c = check(s)
         c.shouldBeInstanceOf<Checked.Invalid>()
@@ -222,7 +222,7 @@ class FlowKindTest : FunSpec({
     test("from the model, conditions on an agent step's links get an exclusive step put in; from a person, refused") {
         val e2 = """{"id":"e2","type":"end","label":"E2"}"""
         val src = flow("$agent,$end,$e2", """{"from":"a","to":"e2","condition":"${'$'}{a.result} contains \"x\""},$ae""")
-        val fixed = Kinds.check(Kind.FLOW, Json.parseToJsonElement(src), { false }, toolNames = { emptyList() })
+        val fixed = Kinds.check(Kind.FLOW, Json.parseToJsonElement(src), isDiagram = { false }, toolNames = { emptyList() })
         fixed.shouldBeInstanceOf<Checked.Ok>()
         val f = Kinds.flow(fixed.canonical)
         f.steps.single { it.id == "a_if" }.type shouldBe "exclusive"
@@ -241,7 +241,7 @@ class FlowKindTest : FunSpec({
             "add a default link to where it goes otherwise, e.g. {\"from\":\"x\",\"to\":\"e\",\"default\":true}"
     }
 
-    fun withTools(s: String, names: List<String>) = Kinds.check(Kind.FLOW, Json.parseToJsonElement(s), { false }, toolNames = { names })
+    fun withTools(s: String, names: List<String>) = Kinds.check(Kind.FLOW, Json.parseToJsonElement(s), isDiagram = { false }, toolNames = { names })
     test("a tool the model names that doesn't exist is refused, with close matches") {
         val c = withTools(toolFlow("{}").replace("write_file", "write_files"), listOf("write_file", "read_file", "bash"))
         (c as Checked.Invalid).problems.joinToString() shouldContain "step \"w\": there is no tool \"write_files\" (close: write_file"

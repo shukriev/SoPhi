@@ -13,7 +13,7 @@ import kotlinx.serialization.json.JsonPrimitive
 class KindsTest : FunSpec({
     val none: (String) -> Boolean = { false }
     fun j(s: String): JsonElement = Json.parseToJsonElement(s)
-    fun diagram(s: String) = Kinds.check(Kind.DIAGRAM, j(s), none)
+    fun diagram(s: String) = Kinds.check(Kind.DIAGRAM, j(s), isDiagram = none)
     fun problems(c: Checked): List<String> = (c as Checked.Invalid).problems
     fun invalid(c: Checked, part: String) {
         c.shouldBeInstanceOf<Checked.Invalid>()
@@ -30,7 +30,7 @@ class KindsTest : FunSpec({
     }
 
     test("the same diagram as a JSON string gives the same canonical") {
-        Kinds.check(Kind.DIAGRAM, JsonPrimitive(flow), none) shouldBe diagram(flow)
+        Kinds.check(Kind.DIAGRAM, JsonPrimitive(flow), isDiagram = none) shouldBe diagram(flow)
     }
 
     test("a mindmap defaults to LR") {
@@ -39,7 +39,7 @@ class KindsTest : FunSpec({
     }
 
     test("broken JSON text is invalid, not a crash") {
-        invalid(Kinds.check(Kind.DIAGRAM, JsonPrimitive("{nope"), none), "not valid JSON")
+        invalid(Kinds.check(Kind.DIAGRAM, JsonPrimitive("{nope"), isDiagram = none), "not valid JSON")
     }
 
     test("missing nodes is invalid") { invalid(diagram("""{"type":"flowchart"}"""), "nodes") }
@@ -133,7 +133,7 @@ class KindsTest : FunSpec({
     }
 
     // Deck
-    fun deck(s: String, isDiagram: (String) -> Boolean = none) = Kinds.check(Kind.DECK, j(s), isDiagram)
+    fun deck(s: String, isDiagram: (String) -> Boolean = none) = Kinds.check(Kind.DECK, j(s), isDiagram = isDiagram)
     val goodDeck = """{"slides":[{"id":"s1","layout":"title","title":"Hi"},{"id":"s2","layout":"bullets","title":"T","bullets":["a"]},
         {"id":"s3","layout":"two-column","title":"T","left":["a"],"right":["b"]},{"id":"s4","layout":"diagram","diagram":"art-0000abcd"},
         {"id":"s5","layout":"quote","quote":"Q"}]}"""
@@ -158,10 +158,110 @@ class KindsTest : FunSpec({
     test("quote needs a quote") { invalid(deck("""{"slides":[{"id":"s1","layout":"quote"}]}"""), "needs \"quote\"") }
     test("bad theme") { invalid(deck("""{"theme":"neon","slides":[{"id":"s1","layout":"quote","quote":"q"}]}"""), "theme \"neon\"") }
 
+    // Sheet
+    fun sheet(s: String) = Kinds.check(Kind.SHEET, j(s), isDiagram = none)
+    test("a valid sheet is ok; numbers in local formats become canonical in number, currency and auto columns") {
+        val c = sheet("""{"columns":[{"name":"Item","type":"text"},{"name":"Cost","type":"currency"},{"name":"Qty"},{"name":"Total","type":"number"}],
+            "rows":[["1,5","€1.234,50","1 234","=B2*C2"]]}""")
+        c.shouldBeInstanceOf<Checked.Ok>()
+        Kinds.sheet(c.canonical) shouldBe Sheet(
+            listOf(Column("Item", "text"), Column("Cost", "currency"), Column("Qty", "auto"), Column("Total", "number")),
+            listOf(listOf("1,5", "1234.50", "1234", "=B2*C2")),
+        )
+    }
+    test("numbers, true/false and null in rows are read as cell text") {
+        val c = sheet("""{"columns":[{"name":"A"},{"name":"B"},{"name":"C"}],"rows":[[12.5,null,true]]}""")
+        Kinds.sheet((c as Checked.Ok).canonical).rows shouldBe listOf(listOf("12.5", "", "TRUE"))
+    }
+    test("column names are unique and not empty") {
+        val p = problems(sheet("""{"columns":[{"name":"Cost"},{"name":"cost"},{"name":" "}],"rows":[]}"""))
+        p.joinToString("\n") shouldContain "column B: the name \"cost\" is used twice"
+        p.joinToString("\n") shouldContain "column C needs a name"
+    }
+    test("a bad column type") { invalid(sheet("""{"columns":[{"name":"A","type":"money"}],"rows":[]}"""), "type \"money\"") }
+    test("every row has one cell per column") {
+        invalid(sheet("""{"columns":[{"name":"A"},{"name":"B"}],"rows":[["1"]]}"""), "row 2 has 1 cells; it needs 2")
+    }
+    test("a formula that doesn't parse names its cell") {
+        invalid(sheet("""{"columns":[{"name":"A"},{"name":"B"}],"rows":[["1","=SUM(A2"]]}"""), "B2: SUM( is not closed")
+        invalid(sheet("""{"columns":[{"name":"A"}],"rows":[["=MEDIAN(1)"]]}"""), "A2: unknown function MEDIAN")
+    }
+    test("a cell holding a piece of the JSON is refused, naming the cell and how to write the row") {
+        for (bad in listOf("], [", "{", "]", "\"", "\",", "},{", "3], [4")) {
+            val row = listOf("Mon", bad).joinToString(",") { Json.encodeToString(JsonPrimitive(it)) }
+            val p = problems(sheet("""{"columns":[{"name":"Day"},{"name":"Hours"}],"rows":[[$row]]}""")).joinToString("\n")
+            p shouldContain "B2: "
+            p shouldContain "looks like a piece of the JSON"
+            p shouldContain "[\"Mon\", \"3\"]"
+        }
+    }
+    test("ordinary text with brackets, quotes or dashes is not a JSON piece") {
+        val ok = listOf("[draft]", "{tbd}", "\"quoted\"", "-", "a, b", "", "Q1 [est.]", "=SUM(B2:B3)")
+        val row = ok.joinToString(",") { Json.encodeToString(JsonPrimitive(it)) }
+        val cols = ok.indices.joinToString(",") { """{"name":"c$it"}""" }
+        sheet("""{"columns":[$cols],"rows":[[$row]]}""").shouldBeInstanceOf<Checked.Ok>()
+    }
+    test("a typed number in a total row or a computed column is refused for the model, asking for a formula") {
+        fun sheet(s: String) = Kinds.check(Kind.SHEET, j(s), isDiagram = none, byModel = true)
+        // A person typing a total in the browser is not refused.
+        Kinds.check(Kind.SHEET, j("""{"columns":[{"name":"Item"},{"name":"Amount"}],"rows":[["Total","1400"]]}"""), isDiagram = none)
+            .shouldBeInstanceOf<Checked.Ok>()
+        val budget = sheet("""{"columns":[{"name":"Item"},{"name":"Amount","type":"number"}],
+            "rows":[["Rent","1200"],["Fun","200"],["Total","1400"]]}""")
+        invalid(budget, "B4: \"1400\" is worked out from other cells, so write it as a formula")
+        val profit = sheet("""{"columns":[{"name":"Quarter"},{"name":"Revenue"},{"name":"Costs"},{"name":"Profit"}],
+            "rows":[["Q1","50000","40000","10000"]]}""")
+        invalid(profit, "D2: \"10000\" is worked out from other cells")
+        for (label in listOf("Grand total", "AVERAGE", "Weekly Total", "Sum")) {
+            val row = sheet("""{"columns":[{"name":"Day"},{"name":"km"}],"rows":[["Mon","5"],["$label","5"]]}""")
+            invalid(row, "B3: ")
+        }
+    }
+    test("formulas, given numbers and text in total rows and computed columns are fine") {
+        fun sheet(s: String) = Kinds.check(Kind.SHEET, j(s), isDiagram = none, byModel = true)
+        sheet("""{"columns":[{"name":"Item"},{"name":"Amount"},{"name":"Line total"}],
+            "rows":[["Eggs","6","=B2*0.3"],["Total","=SUM(B2)","=SUM(C2)"],["Total cost","","n/a"]]}""")
+            .shouldBeInstanceOf<Checked.Ok>()
+        sheet("""{"columns":[{"name":"Team"},{"name":"Score"}],"rows":[["Totals United","3"],["Sumo club","1"]]}""")
+            .shouldBeInstanceOf<Checked.Ok>()
+    }
+    test("a formula pointing past the sheet's columns or rows is refused for the model, naming what exists") {
+        fun sheet(s: String) = Kinds.check(Kind.SHEET, j(s), isDiagram = none, byModel = true)
+        val cols = """{"name":"Year"},{"name":"Rent"},{"name":"Buy"},{"name":"Diff"}"""
+        invalid(sheet("""{"columns":[$cols],"rows":[["1","5","7","=E2-D2"]]}"""), "D2: =E2-D2 points at E2, but the sheet has columns A to D and rows 2 to 2")
+        invalid(sheet("""{"columns":[$cols],"rows":[["1","5","7","=SUM(B2:B9)"]]}"""), "D2: =SUM(B2:B9) points at B9")
+        sheet("""{"columns":[$cols],"rows":[["1","5","7","=C2-B2"],["2","6","8","=SUM(B2:C3)"]]}""").shouldBeInstanceOf<Checked.Ok>()
+        // A person in the browser is not refused: the cell shows its value as usual.
+        Kinds.check(Kind.SHEET, j("""{"columns":[$cols],"rows":[["1","5","7","=E2-D2"]]}"""), isDiagram = none)
+            .shouldBeInstanceOf<Checked.Ok>()
+    }
+    test("a row that repeats the column names is refused for the model") {
+        fun sheet(s: String) = Kinds.check(Kind.SHEET, j(s), isDiagram = none, byModel = true)
+        val cols = """{"name":"Day"},{"name":"Temperature (°C)"}"""
+        invalid(sheet("""{"columns":[$cols],"rows":[["day"," Temperature (°C) "],["Mon","3"]]}"""),
+            "row 2 repeats the column names; row 1 is already the names, so start rows with the values")
+        sheet("""{"columns":[$cols],"rows":[["Mon","3"],["Day",""]]}""").shouldBeInstanceOf<Checked.Ok>()
+        Kinds.check(Kind.SHEET, j("""{"columns":[$cols],"rows":[["Day","Temperature (°C)"]]}"""), isDiagram = none)
+            .shouldBeInstanceOf<Checked.Ok>()
+    }
+    test("a cycle is valid: it shows as #CYCLE, not as a refusal") {
+        sheet("""{"columns":[{"name":"A"},{"name":"B"}],"rows":[["=B2","=A2"]]}""").shouldBeInstanceOf<Checked.Ok>()
+    }
+    test("at most 50 columns and 2,000 rows") {
+        val cols = (1..51).joinToString(",") { """{"name":"c$it"}""" }
+        invalid(sheet("""{"columns":[$cols],"rows":[]}"""), "1 to 50 columns")
+        val rows = (1..2001).joinToString(",") { "[\"1\"]" }
+        invalid(sheet("""{"columns":[{"name":"A"}],"rows":[$rows]}"""), "at most 2000 rows")
+    }
+    test("at most 100 KB of source") {
+        val rows = (1..1500).joinToString(",") { "[\"${"x".repeat(80)}\"]" }
+        invalid(sheet("""{"columns":[{"name":"A"}],"rows":[$rows]}"""), "100 KB")
+    }
+
     // Page
     test("a page is ok and its canonical is the html") {
-        Kinds.check(Kind.PAGE, JsonPrimitive("<h1>x</h1>"), none) shouldBe Checked.Ok("<h1>x</h1>")
+        Kinds.check(Kind.PAGE, JsonPrimitive("<h1>x</h1>"), isDiagram = none) shouldBe Checked.Ok("<h1>x</h1>")
     }
-    test("an empty page is invalid") { invalid(Kinds.check(Kind.PAGE, JsonPrimitive(""), none), "empty") }
-    test("a page over 512 KiB is invalid") { invalid(Kinds.check(Kind.PAGE, JsonPrimitive("x".repeat(512 * 1024 + 1)), none), "512 KiB") }
+    test("an empty page is invalid") { invalid(Kinds.check(Kind.PAGE, JsonPrimitive(""), isDiagram = none), "empty") }
+    test("a page over 512 KiB is invalid") { invalid(Kinds.check(Kind.PAGE, JsonPrimitive("x".repeat(512 * 1024 + 1)), isDiagram = none), "512 KiB") }
 })

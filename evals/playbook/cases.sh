@@ -698,3 +698,40 @@ edit_art_e6() {
   printf 'dark\n' > ../expect.txt; expect_from deck '.slides[-1] | .title // .quote'
   user_edit deck '.theme = "dark" | .slides = [.slides[-1]] + .slides[:-1]'
 }
+
+# --- artifacts (A6): sheets with formulas, and charts drawn from a sheet. The check proves the kinds were saved with at
+# most 2 invalid-source retries, that a sheet holds a formula where the prompt needs one, and that a chart reads a sheet
+# rather than copying its numbers. Whether it is right is the reviewer's (rubric.md, Artifacts). Pass mark: 8 of 10.
+CASES+=(art-s1 art-s2 art-s3 art-s4 art-s5 art-s6 art-s7 art-s8 art-s9 art-s10)
+# Whether the latest version of some artifact of kind $1 holds the fixed text $2.
+art_has() {
+  local d f; for d in ../home/.sophi/artifacts/art-*; do
+    grep -qs "\"kind\":\"$1\"" "$d/artifact.json" || continue
+    f="$(ls "$d"/v*.json 2>/dev/null | tail -1)"
+    [ -n "$f" ] && grep -qF -- "$2" "$f" && return 0
+  done
+  return 1
+}
+has_formula() { art_has sheet '\"='; }
+chart_on_sheet() { art_has chart '\"sheet\":\"art-'; }
+
+setup_art_s1() { :; }; check_art_s1() { check_artifact sheet && has_formula; }
+turns_art_s1() { echo "Make a monthly budget sheet with rent 1200, groceries 400, transport 150, utilities 180 and fun 200, and a total row that adds them up."; }
+setup_art_s2() { :; }; check_art_s2() { check_artifact sheet; }
+turns_art_s2() { echo "Make a sheet comparing three laptops on price, weight and battery: MacBook Air 1199, 1.24 kg, 18 h; ThinkPad X1 1599, 1.12 kg, 15 h; Dell XPS 13 1299, 1.19 kg, 12 h."; }
+setup_art_s3() { :; }; check_art_s3() { check_artifact sheet && has_formula; }
+turns_art_s3() { echo "Make a sheet of my savings: 500 in January, 650 in February, 400 in March and 800 in April, with a running total column."; }
+setup_art_s4() { :; }; check_art_s4() { check_artifact sheet chart && chart_on_sheet; }
+turns_art_s4() { echo "Make a sheet of monthly sales (Jan 12000, Feb 15000, Mar 11000, Apr 17000) and a bar chart of it."; }
+setup_art_s5() { :; }; check_art_s5() { check_artifact sheet chart && chart_on_sheet; }
+turns_art_s5() { echo "Make a sheet of our team's hours per project (Website 40, App 65, Support 25, Research 10) and a pie chart of the share per project."; }
+setup_art_s6() { :; }; check_art_s6() { check_artifact sheet chart && has_formula && chart_on_sheet; }
+turns_art_s6() { echo "Track my runs in a sheet: Monday 5 km, Wednesday 7.5 km, Friday 6 km, Sunday 12 km, with the weekly total and average, then make a line chart of the distances."; }
+setup_art_s7() { :; }; check_art_s7() { check_artifact sheet && has_formula; }
+turns_art_s7() { echo "Compare renting at 1100 euros a month with buying at a 1450 euro mortgage plus 200 euros of costs a month, over 1, 5 and 10 years, in a sheet with formulas."; }
+setup_art_s8() { :; }; check_art_s8() { check_artifact sheet chart && has_formula && chart_on_sheet; }
+turns_art_s8() { echo "Make a sheet of 2026 quarterly revenue and costs (Q1 50000/40000, Q2 62000/45000, Q3 58000/47000, Q4 71000/50000) with a profit column, and a bar chart of revenue and costs side by side."; }
+setup_art_s9() { :; }; check_art_s9() { check_artifact sheet && has_formula; }
+turns_art_s9() { echo "Make a shopping list sheet with item, quantity and unit price: 6 eggs at 0.30, 2 kg flour at 1.20, 1 litre of milk at 1.10 and 1 butter at 2.50, with line totals and a grand total."; }
+setup_art_s10() { :; }; check_art_s10() { check_artifact sheet chart && chart_on_sheet; }
+turns_art_s10() { echo "Make a sheet of this week's daily temperatures (Mon 3, Tue -1, Wed -4, Thu 0, Fri 2, Sat 5, Sun 7 degrees C) and a line chart of it."; }

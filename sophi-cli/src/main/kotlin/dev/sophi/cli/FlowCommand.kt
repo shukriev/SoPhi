@@ -77,7 +77,7 @@ private object NoEffects : FlowEffects {
 private val flowJson = Json { encodeDefaults = true; explicitNulls = false }
 
 /** [flow] checked: its canonical source, or the problems. */
-internal fun canonicalFlow(flow: Flow): Checked = Kinds.check(Kind.FLOW, flowJson.encodeToJsonElement(Flow.serializer(), flow), { false })
+internal fun canonicalFlow(flow: Flow): Checked = Kinds.check(Kind.FLOW, flowJson.encodeToJsonElement(Flow.serializer(), flow), isDiagram = { false })
 
 private fun startText(s: Start) = when (s.type) {
     "timer" -> "starts on a timer (${s.cron})"
@@ -283,7 +283,7 @@ class FlowCommand(
             "from-template" -> {
                 val name = arg(0, "template")
                 val text = FlowTemplates.get(name) ?: fail("No template $name. These are: ${FlowTemplates.names().joinToString()}")
-                val c = Kinds.check(Kind.FLOW, Json.parseToJsonElement(text), { false }) as Checked.Ok
+                val c = Kinds.check(Kind.FLOW, Json.parseToJsonElement(text), isDiagram = { false }) as Checked.Ok
                 val flow = Kinds.flow(c.canonical)
                 val meta = home.artifacts.create(Kind.FLOW, flow.name, null, c.canonical, Author.YOU)
                 echo("Created flow ${meta.id} “${flow.name}”. See it with: sophi flow show ${meta.id}; approve it with: sophi flow approve ${meta.id}")

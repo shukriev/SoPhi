@@ -16,7 +16,7 @@ import kotlinx.serialization.json.Json
 class BpmnTest : FunSpec({
     fun fixture(name: String) = BpmnTest::class.java.getResource("/bpmn/$name")!!.readText()
     fun ok(xml: String): Flow = fromBpmn(xml).let { it.shouldBeInstanceOf<Imported.Ok>(); it.flow }
-    val morning = Kinds.flow((Kinds.check(Kind.FLOW, Json.parseToJsonElement(MORNING_CHECK), { false }) as Checked.Ok).canonical)
+    val morning = Kinds.flow((Kinds.check(Kind.FLOW, Json.parseToJsonElement(MORNING_CHECK), isDiagram = { false }) as Checked.Ok).canonical)
     val supported = listOf("tasks-and-choice.bpmn", "timers-and-parallel.bpmn", "watch-and-error.bpmn")
 
     test("the morning check survives a round trip") { ok(toBpmn(morning)) shouldBe morning }
@@ -26,7 +26,7 @@ class BpmnTest : FunSpec({
             val f = ok(fixture(name))
             val again = ok(toBpmn(f))
             again shouldBe f
-            val checked = Kinds.check(Kind.FLOW, Json.encodeToJsonElement(Flow.serializer(), f), { false })
+            val checked = Kinds.check(Kind.FLOW, Json.encodeToJsonElement(Flow.serializer(), f), isDiagram = { false })
             // A plain Camunda service task names no SoPhi tool: it imports, and validation says what to fill in.
             if (name == "tasks-and-choice.bpmn") checked shouldBe Checked.Invalid(listOf("step \"Activity_0file\": a tool step needs a tool"))
             else checked.shouldBeInstanceOf<Checked.Ok>()

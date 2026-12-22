@@ -64,4 +64,26 @@ class EditListTest : FunSpec({
         EditList.describe(Kind.PAGE, "<p>a</p>", "<p>b</p>") shouldBe listOf("changed the page")
         EditList.describe(Kind.DIAGRAM, "{", "{}") shouldBe listOf("changed the diagram")
     }
+
+    val sheet = """{"columns":[{"name":"Item"},{"name":"Q1"},{"name":"Notes"}],"rows":[["Rent","12","x"],["Food","5","y"]]}"""
+
+    test("sheet wording") {
+        val after = """{"columns":[{"name":"Item"},{"name":"Jan–Mar"}],"rows":[["Rent","12"],["Food","15"],["Fun","3"]]}"""
+        EditList.describe(Kind.SHEET, sheet, after) shouldBe listOf(
+            "renamed column \"Q1\" to \"Jan–Mar\"",
+            "removed column \"Notes\"",
+            "added row 4",
+            "changed B3 from \"5\" to \"15\"",
+        )
+    }
+
+    test("a removed row and an added column") {
+        val after = """{"columns":[{"name":"Item"},{"name":"Q1"},{"name":"Notes"},{"name":"Q2","type":"currency"}],"rows":[["Food","5","y",""]]}"""
+        EditList.describe(Kind.SHEET, sheet, after) shouldBe listOf("added column \"Q2\"", "removed row 2")
+    }
+
+    test("a new column type and a formula") {
+        val after = """{"columns":[{"name":"Item"},{"name":"Q1","type":"currency"},{"name":"Notes"}],"rows":[["Rent","12","x"],["Food","=B2/2","y"]]}"""
+        EditList.describe(Kind.SHEET, sheet, after) shouldBe listOf("changed column \"Q1\" to currency", "changed B3 from \"5\" to \"=B2/2\"")
+    }
 })

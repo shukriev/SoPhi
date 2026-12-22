@@ -1,5 +1,6 @@
 // Presents a deck source one slide at a time, 16:9, scaled to the window. Text goes in through textContent only.
 import { renderDiagram } from './diagram.js';
+import { renderChart } from './chart.js';
 
 const W = 1280;
 const H = 720;
@@ -51,6 +52,15 @@ export function drawSlide(parent, s, loadDiagram) {
       );
       break;
     }
+    case 'chart': {
+      if (s.title) h('h2', null, s.title, slide);
+      const host = h('div', 'chart-host', null, slide);
+      loadDiagram(s.chart).then(
+        (c) => { if (host.isConnected) renderChart(host, c, { load: loadDiagram, interactive: false }); },
+        () => { host.textContent = `Chart ${s.chart} isn't available.`; },
+      );
+      break;
+    }
     case 'quote':
       h('blockquote', null, s.quote, slide);
       if (s.subtitle) h('p', 'attribution', s.subtitle, slide);
@@ -61,7 +71,7 @@ export function drawSlide(parent, s, loadDiagram) {
   return slide;
 }
 
-/** Draws [deck] into [container]; loadDiagram(id) resolves a diagram source. Returns a cleanup function. */
+/** Draws [deck] into [container]; loadDiagram(id) resolves a diagram, chart or sheet source. Returns a cleanup function. */
 export function renderDeck(container, deck, { loadDiagram }) {
   const slides = deck.slides || [];
   const root = h('div', `deck theme-${deck.theme === 'dark' ? 'dark' : 'light'}`, null, container);

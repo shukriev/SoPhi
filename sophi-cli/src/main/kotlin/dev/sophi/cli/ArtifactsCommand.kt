@@ -17,7 +17,9 @@ import dev.sophi.artifacts.export.fileBase
 import dev.sophi.artifacts.export.freeFile
 import dev.sophi.artifacts.export.standaloneHtml
 import dev.sophi.artifacts.export.toMermaid
+import dev.sophi.artifacts.export.toCsv
 import dev.sophi.artifacts.export.toPptx
+import dev.sophi.artifacts.export.toXlsx
 import dev.sophi.artifacts.kinds.Kinds
 import com.github.ajalt.clikt.parameters.options.required
 import java.nio.file.Files
@@ -85,14 +87,14 @@ private fun storeAt(root: String?) = ArtifactStore(root?.let { Path.of(it) } ?: 
 
 private val WHEN = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
 
-class ArtifactsCommand : CliktCommand(name = "artifacts", help = "List, open, undo and remove the diagrams, decks, pages and flows SoPhi made") {
+class ArtifactsCommand : CliktCommand(name = "artifacts", help = "List, open, undo and remove the diagrams, decks, sheets, charts, pages and flows SoPhi made") {
     override fun run() = Unit
 }
 
 class ArtifactsListCommand : CliktCommand(name = "list", help = "List artifacts, newest first") {
     private val root by rootOption()
     private val session by option("--session", help = "Only this session's artifacts")
-    private val kind by option("--kind", help = "Only this kind").choice("diagram", "deck", "page", "flow")
+    private val kind by option("--kind", help = "Only this kind").choice(*Kind.entries.map { it.wire }.toTypedArray())
     private val json by option("--json", help = "Print a JSON array").flag()
 
     override fun run() {
@@ -160,10 +162,10 @@ internal val startChat: (List<String>, String) -> Unit = { args, prompt -> Sophi
 
 class ArtifactsBuildCommand(
     private val chat: (args: List<String>, prompt: String) -> Unit = startChat,
-) : CliktCommand(name = "build", help = "Build from an artifact: a diagram can build, spec, tasks, deck; a deck can pptx, notes. Every change waits for your OK.") {
+) : CliktCommand(name = "build", help = "Build from an artifact: a diagram can build, spec, tasks, deck; a deck can pptx, notes; a sheet can chart, xlsx. Every change waits for your OK.") {
     private val root by rootOption()
     private val id by argument()
-    private val action by argument(help = "build, spec, tasks, deck (diagram); pptx, notes (deck)")
+    private val action by argument(help = "build, spec, tasks, deck (diagram); pptx, notes (deck); chart, xlsx (sheet)")
     private val into by option("--into", help = "The folder to build in (build, spec); nothing is written outside it")
 
     override fun run() {
@@ -183,14 +185,15 @@ class ArtifactsBuildCommand(
 }
 
 private val EXPORTS = mapOf(
-    Kind.DIAGRAM to listOf("mermaid", "html"), Kind.DECK to listOf("html", "pptx"), Kind.PAGE to listOf("html"), Kind.FLOW to listOf("bpmn"),
+    Kind.DIAGRAM to listOf("mermaid", "html"), Kind.DECK to listOf("html", "pptx"), Kind.PAGE to listOf("html"),
+    Kind.SHEET to listOf("csv", "xlsx"), Kind.CHART to emptyList(), Kind.FLOW to listOf("bpmn"),
 )
-private val EXTENSIONS = mapOf("mermaid" to "mmd", "html" to "html", "pptx" to "pptx", "bpmn" to "bpmn")
+private val EXTENSIONS = mapOf("mermaid" to "mmd", "html" to "html", "pptx" to "pptx", "csv" to "csv", "xlsx" to "xlsx", "bpmn" to "bpmn")
 
-class ArtifactsExportCommand : CliktCommand(name = "export", help = "Save an artifact as a file: Mermaid (diagram), a standalone HTML file, or PowerPoint (deck)") {
+class ArtifactsExportCommand : CliktCommand(name = "export", help = "Save an artifact as a file: Mermaid (diagram), a standalone HTML file, PowerPoint (deck), or CSV and Excel (sheet)") {
     private val root by rootOption()
     private val id by argument()
-    private val format by option("--format", help = "mermaid, html, pptx or bpmn (flow)").choice("mermaid", "html", "pptx", "bpmn").required()
+    private val format by option("--format", help = "mermaid, html, pptx, csv, xlsx or bpmn (flow)").choice("mermaid", "html", "pptx", "csv", "xlsx", "bpmn").required()
     private val out by option("--out", help = "The file to write (default: a new file in your Downloads folder)")
     private val force by option("--force", help = "Replace --out if it exists").flag()
 
@@ -198,6 +201,7 @@ class ArtifactsExportCommand : CliktCommand(name = "export", help = "Save an art
         val store = storeAt(root)
         val meta = store.get(id) ?: run { echo("No artifact $id."); throw ProgramResult(1) }
         val formats = EXPORTS.getValue(meta.kind)
+        if (meta.kind == Kind.CHART) { echo("A chart exports as SVG or PNG from the page: sophi artifacts open $id, then Export."); throw ProgramResult(1) }
         if (format !in formats) { echo("A ${meta.kind.wire} exports as: ${formats.joinToString()}."); throw ProgramResult(1) }
         val v = store.latest(id) ?: run { echo("No artifact $id."); throw ProgramResult(1) }
         val file = out?.let { userPath(it) }
@@ -208,9 +212,11 @@ class ArtifactsExportCommand : CliktCommand(name = "export", help = "Save an art
             "mermaid" -> Files.writeString(file, toMermaid(Kinds.diagram(v.source)))
             "bpmn" -> Files.writeString(file, dev.sophi.artifacts.export.toBpmn(Kinds.flow(v.source)))
             "html" -> {
+                // A deck's diagrams and charts, and the sheets those charts draw from.
                 val diagrams = if (meta.kind == Kind.DECK) {
-                    Kinds.deck(v.source).slides.mapNotNull { it.diagram }.distinct()
-                        .mapNotNull { d -> store.latest(d)?.let { d to it.source } }.toMap()
+                    val ids = Kinds.deck(v.source).slides.flatMap { listOfNotNull(it.diagram, it.chart) }.distinct()
+                    val sheets = ids.mapNotNull { c -> store.find(c)?.takeIf { it.first == Kind.CHART }?.let { Kinds.chart(it.second).sheet } }
+                    (ids + sheets).distinct().mapNotNull { d -> store.latest(d)?.let { d to it.source } }.toMap()
                 } else emptyMap()
                 Files.writeString(file, standaloneHtml(meta, v, diagrams))
             }
@@ -221,8 +227,13 @@ class ArtifactsExportCommand : CliktCommand(name = "export", help = "Save an art
                 if (deck.slides.any { it.layout == "diagram" }) {
                     echo("Diagram slides list their boxes here; for the pictures, export from the page (sophi artifacts open $id).")
                 }
+                if (deck.slides.any { it.layout == "chart" }) {
+                    echo("Chart slides are drawn by the page: export from there to get them (sophi artifacts open $id).")
+                }
                 toPptx(deck, emptyMap(), file, diagrams)
             }
+            "csv" -> Files.write(file, toCsv(Kinds.sheet(v.source)))
+            "xlsx" -> toXlsx(Kinds.sheet(v.source), file)
         }
         echo("Saved $file")
     }

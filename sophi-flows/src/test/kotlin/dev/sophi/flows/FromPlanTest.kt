@@ -28,6 +28,6 @@ class FromPlanTest : FunSpec({
         f.steps[0].args.toString() shouldBe """{"path":"a.md","content":"A"}"""
         f.steps[0].label shouldBe "1. write_file"
         f.links.map { it.from to it.to } shouldBe listOf("step1" to "step3", "step3" to "end")
-        Kinds.check(Kind.FLOW, Json.encodeToJsonElement(Flow.serializer(), f), { false }).shouldBeInstanceOf<Checked.Ok>()
+        Kinds.check(Kind.FLOW, Json.encodeToJsonElement(Flow.serializer(), f), isDiagram = { false }).shouldBeInstanceOf<Checked.Ok>()
     }
 })

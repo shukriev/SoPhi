@@ -8,9 +8,11 @@ enum class Kind {
     @SerialName("diagram") DIAGRAM,
     @SerialName("deck") DECK,
     @SerialName("page") PAGE,
+    @SerialName("sheet") SHEET,
+    @SerialName("chart") CHART,
     @SerialName("flow") FLOW;
 
-    /** The name the model and the CLI use: "diagram", "deck", "page", "flow". */
+    /** The name the model and the CLI use: "diagram", "deck", "page", "sheet", "chart", "flow". */
     val wire: String get() = name.lowercase()
 
     companion object {
@@ -32,7 +34,7 @@ data class ArtifactMeta(
     val latest: Int,
 )
 
-/** One saved version. [source] is canonical text: JSON for diagram, deck and flow, HTML for a page. */
+/** One saved version. [source] is canonical text: JSON for diagram, deck, sheet, chart and flow, HTML for a page. */
 @Serializable
 data class Version(
     val n: Int,

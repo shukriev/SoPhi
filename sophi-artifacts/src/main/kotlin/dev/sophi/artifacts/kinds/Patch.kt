@@ -38,6 +38,7 @@ object Patches {
     fun apply(kind: Kind, canonical: String, patch: JsonElement): Result<String> = runCatching {
         when (kind) {
             Kind.PAGE -> throw IllegalArgumentException("pages take a full \"html\" replacement")
+            Kind.SHEET, Kind.CHART -> throw IllegalArgumentException("a ${kind.wire} takes a full \"${kind.wire}\" replacement")
             Kind.DIAGRAM -> json.encodeToString(Diagram.serializer(), diagram(Kinds.diagram(canonical), decode(DiagramPatch.serializer(), patch)))
             Kind.DECK -> json.encodeToString(Deck.serializer(), deck(Kinds.deck(canonical), decode(DeckPatch.serializer(), patch)))
             Kind.FLOW -> json.encodeToString(Flow.serializer(), flow(Kinds.flow(canonical), decode(FlowPatch.serializer(), patch)))

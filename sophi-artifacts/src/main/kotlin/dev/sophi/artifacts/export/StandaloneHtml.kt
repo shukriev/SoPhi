@@ -25,7 +25,7 @@ private fun unexported(js: String) =
 
 /**
  * One read-only HTML file for [v]: the renderer, its CSS, dagre and the source inlined, so it opens from disk with no
- * server. A deck takes the [diagrams] (id → source) its slides show. A page keeps its own HTML under the same CSP.
+ * server. A deck takes the [diagrams] (id → source) its slides show: diagrams, charts and the charts' sheets. A page keeps its own HTML under the same CSP.
  */
 fun standaloneHtml(meta: ArtifactMeta, v: Version, diagrams: Map<String, String> = emptyMap()): String {
     val csp = "<meta http-equiv=\"Content-Security-Policy\" content=\"$STANDALONE_CSP\">"
@@ -41,7 +41,9 @@ fun standaloneHtml(meta: ArtifactMeta, v: Version, diagrams: Map<String, String>
     // Joined, not trimMargin'd: the inlined files have lines that start with `|`.
     val boot = listOf(
         "const D = (() => {", unexported(web("diagram.js")), "return { renderDiagram }; })();",
-        "const K = ((renderDiagram) => {", unexported(web("deck.js")), "return { renderDeck }; })(D.renderDiagram);",
+        "const F = (() => {", unexported(web("formula.js")), "return { evaluate, numText }; })();",
+        "const C = ((evaluate, numText) => {", unexported(web("chart.js")), "return { renderChart }; })(F.evaluate, F.numText);",
+        "const K = ((renderDiagram, renderChart) => {", unexported(web("deck.js")), "return { renderDeck }; })(D.renderDiagram, C.renderChart);",
         "const data = JSON.parse(document.getElementById('sophi-source').textContent);",
         "const view = document.getElementById('view');",
         "view.className = 'kind-' + data.kind;",

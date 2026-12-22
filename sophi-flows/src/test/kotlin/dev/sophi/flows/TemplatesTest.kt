@@ -15,7 +15,7 @@ class TemplatesTest : FunSpec({
     }
     test("every template is a valid flow") {
         for (name in FlowTemplates.names()) {
-            withClue(name) { Kinds.check(Kind.FLOW, Json.parseToJsonElement(FlowTemplates.get(name)!!), { false }).shouldBeInstanceOf<Checked.Ok>() }
+            withClue(name) { Kinds.check(Kind.FLOW, Json.parseToJsonElement(FlowTemplates.get(name)!!), isDiagram = { false }).shouldBeInstanceOf<Checked.Ok>() }
         }
     }
     test("an unknown template is null") { FlowTemplates.get("nope") shouldBe null }

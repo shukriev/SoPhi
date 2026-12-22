@@ -31,9 +31,11 @@ import java.nio.file.StandardOpenOption
 import dev.sophi.artifacts.export.downloadsDir
 import dev.sophi.artifacts.export.fileBase
 import dev.sophi.artifacts.export.freeFile
+import dev.sophi.artifacts.export.toCsv
 import dev.sophi.artifacts.export.Pos
 import dev.sophi.artifacts.export.toBpmn
 import dev.sophi.artifacts.export.toPptx
+import dev.sophi.artifacts.export.toXlsx
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
 import java.security.MessageDigest
@@ -86,7 +88,7 @@ internal fun askText(kind: Kind, source: String, verb: String, itemId: String): 
             else -> null
         }
     }
-    Kind.PAGE -> null
+    Kind.PAGE, Kind.SHEET, Kind.CHART -> null
 }
 
 /** The biggest body a POST may carry. */
@@ -96,10 +98,16 @@ const val MAX_POST_BYTES = 1024 * 1024
 const val MAX_EXPORT_BYTES = 20 * 1024 * 1024
 
 /** What the page may export, and the content type each comes as. */
-private val EXPORT_TYPES = mapOf("svg" to "image/svg+xml", "png" to "image/png", "pptx" to "application/json", "bpmn" to "application/json")
+private val EXPORT_TYPES = mapOf(
+    "svg" to "image/svg+xml", "png" to "image/png", "pptx" to "application/json", "csv" to "application/json", "xlsx" to "application/json",
+    "bpmn" to "application/json",
+)
 
 /** The exports each kind takes from the page. */
-private val KIND_EXPORTS = mapOf(Kind.DIAGRAM to setOf("svg", "png"), Kind.DECK to setOf("pptx"), Kind.FLOW to setOf("bpmn"))
+private val KIND_EXPORTS = mapOf(
+    Kind.DIAGRAM to setOf("svg", "png"), Kind.CHART to setOf("svg", "png"), Kind.DECK to setOf("pptx"),
+    Kind.SHEET to setOf("csv", "xlsx"), Kind.FLOW to setOf("bpmn"),
+)
 
 /** Where sophi-flows keeps runs (its RunStore.DEFAULT_ROOT); read here as plain JSON for the run overlay. */
 val DEFAULT_RUNS_DIR: Path = Path.of(System.getProperty("user.home"), ".sophi", "flows", "runs")
@@ -116,6 +124,10 @@ val STATIC_FILES: Map<String, String> = mapOf(
     "export.js" to "text/javascript; charset=utf-8",
     "edit-diagram.js" to "text/javascript; charset=utf-8",
     "edit-deck.js" to "text/javascript; charset=utf-8",
+    "formula.js" to "text/javascript; charset=utf-8",
+    "sheet.js" to "text/javascript; charset=utf-8",
+    "edit-sheet.js" to "text/javascript; charset=utf-8",
+    "chart.js" to "text/javascript; charset=utf-8",
     "flow.js" to "text/javascript; charset=utf-8",
     "edit-flow.js" to "text/javascript; charset=utf-8",
     "vendor/dagre.min.js" to "text/javascript; charset=utf-8",
@@ -303,7 +315,7 @@ private class Routes(
                 val source = body["source"] ?: return send(ex, 400, "source is required")
                 // A stale base reloads the page whatever the edit, so say that first.
                 if (base != meta.latest) return send(ex, 409, """{"latest":${meta.latest}}""", "application/json")
-                when (val c = Kinds.check(meta.kind, source, { store.get(it)?.kind == Kind.DIAGRAM })) {
+                when (val c = Kinds.check(meta.kind, source, store::find) { store.get(it)?.kind == Kind.DIAGRAM }) {
                     is Checked.Invalid -> send(ex, 422, buildJsonObject {
                         put("problems", JsonArray(c.problems.map { JsonPrimitive(it) }))
                     }.toString(), "application/json")
@@ -335,6 +347,14 @@ private class Routes(
             pptx(ex, meta, bytes) ?: return
         } else if (format == "bpmn") {
             bpmn(ex, meta, bytes) ?: return
+        } else if (meta.kind == Kind.SHEET) {
+            // Made here from the saved sheet; the page sends nothing but the ask.
+            val sheet = Kinds.sheet(store.latest(meta.id)?.source ?: return send(ex, 404, "not found"))
+            if (format == "csv") saveExport(meta, "csv") { Files.write(it, toCsv(sheet), StandardOpenOption.CREATE_NEW) }
+            else saveExport(meta, "xlsx") { target ->
+                val tmp = Files.createTempFile(exportDir, ".sophi-", ".xlsx")
+                try { toXlsx(sheet, tmp); Files.move(tmp, target) } finally { Files.deleteIfExists(tmp) }
+            }
         } else {
             saveExport(meta, format!!) { Files.write(it, bytes, StandardOpenOption.CREATE_NEW) }
         }
@@ -355,8 +375,8 @@ private class Routes(
                 if (png == null || !png.copyOf(4).contentEquals(PNG_MAGIC)) return problem("the picture for $id is not a PNG")
                 png
             }
-        val ids = deck.slides.mapNotNull { it.diagram }.toSet()
-        val diagrams = ids.mapNotNull { id -> store.latest(id)?.let { id to Kinds.diagram(it.source) } }.toMap()
+        val ids = deck.slides.flatMap { listOfNotNull(it.diagram, it.chart) }.toSet()
+        val diagrams = deck.slides.mapNotNull { it.diagram }.toSet().mapNotNull { id -> store.latest(id)?.let { id to Kinds.diagram(it.source) } }.toMap()
         return saveExport(meta, "pptx") { target ->
             val tmp = Files.createTempFile(exportDir, ".sophi-", ".pptx")
             try {

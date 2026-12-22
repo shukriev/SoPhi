@@ -44,15 +44,20 @@ internal fun fitSize(lines: List<String>, box: Rectangle2D, start: Double): Doub
     return generateSequence(start) { it - 2 }.takeWhile { it >= MIN_PT }.firstOrNull { height(it) <= box.height - 10 } ?: MIN_PT
 }
 
-/**
- * Writes [deck] as a PowerPoint file. A diagram slide shows its picture from [diagramPngs] (made by the page), else a
- * list of the boxes in [diagrams], else a line saying it isn't available. Notes go into the speaker notes.
- */
-fun toPptx(deck: Deck, diagramPngs: Map<String, ByteArray>, out: Path, diagrams: Map<String, Diagram> = emptyMap()) {
-    // POI logs through log4j-api; with no log4j behind it, it would print a warning on every first export.
+/** POI logs through log4j-api; with no log4j behind it, it would print a warning on every first export. */
+internal fun quietPoiLogging() {
     if (System.getProperty("log4j2.loggerContextFactory") == null) {
         System.setProperty("log4j2.loggerContextFactory", "org.apache.logging.log4j.simple.SimpleLoggerContextFactory")
     }
+}
+
+/**
+ * Writes [deck] as a PowerPoint file. A diagram or chart slide shows its picture from [diagramPngs] (by artifact id, made
+ * by the page), else a
+ * list of the boxes in [diagrams], else a line saying it isn't available. Notes go into the speaker notes.
+ */
+fun toPptx(deck: Deck, diagramPngs: Map<String, ByteArray>, out: Path, diagrams: Map<String, Diagram> = emptyMap()) {
+    quietPoiLogging()
     XMLSlideShow().use { ppt ->
         ppt.pageSize = Dimension(W.toInt(), H.toInt())
         val master = ppt.slideMasters.first()
@@ -62,7 +67,7 @@ fun toPptx(deck: Deck, diagramPngs: Map<String, ByteArray>, out: Path, diagrams:
                 "title" -> titleSlide(ppt.createSlide(master.getLayout(SlideLayout.TITLE)), s)
                 "bullets" -> content(ppt.createSlide(master.getLayout(SlideLayout.TITLE_AND_CONTENT)), s.title, listOf(s.bullets.orEmpty()))
                 "two-column" -> content(ppt.createSlide(master.getLayout(SlideLayout.TWO_OBJ)), s.title, listOf(s.left.orEmpty(), s.right.orEmpty()))
-                "diagram" -> diagramSlide(ppt, ppt.createSlide(master.getLayout(SlideLayout.TITLE_AND_CONTENT)), s, diagramPngs, diagrams)
+                "diagram", "chart" -> diagramSlide(ppt, ppt.createSlide(master.getLayout(SlideLayout.TITLE_AND_CONTENT)), s, diagramPngs, diagrams)
                 else -> quoteSlide(ppt.createSlide(master.getLayout(SlideLayout.BLANK)), s)
             }
             if (dark) {
@@ -116,10 +121,11 @@ private fun content(slide: XSLFSlide, title: String?, columns: List<List<String>
 }
 
 private fun diagramSlide(ppt: XMLSlideShow, slide: XSLFSlide, s: Slide, pngs: Map<String, ByteArray>, diagrams: Map<String, Diagram>): XSLFSlide {
-    val png = s.diagram?.let { pngs[it] }
+    val png = (s.diagram ?: s.chart)?.let { pngs[it] }
     if (png == null) {
         val boxes = s.diagram?.let { diagrams[it] }?.nodes?.map { it.label }
-        return content(slide, s.title, listOf(boxes ?: listOf("Diagram ${s.diagram} isn't available.")))
+        val missing = if (s.chart != null) "Chart ${s.chart} isn't available." else "Diagram ${s.diagram} isn't available."
+        return content(slide, s.title, listOf(boxes ?: listOf(missing)))
     }
     slide.setTitle(s.title)
     slide.placeholder(Placeholder.BODY, Placeholder.CONTENT).forEach { slide.removeShape(it) }

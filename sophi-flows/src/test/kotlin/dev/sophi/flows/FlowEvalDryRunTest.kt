@@ -21,7 +21,7 @@ class FlowEvalDryRunTest : FunSpec({
         val roots = java.io.File(dir!!).walkTopDown().filter { it.name == "artifact.json" }.map { it.parentFile.parentFile.toPath() }.distinct()
         for (root in roots) for (meta in ArtifactStore(root).list().filter { it.kind == Kind.FLOW }) {
             val source = ArtifactStore(root).latest(meta.id)!!.source
-            val valid = Kinds.check(Kind.FLOW, Json.parseToJsonElement(source), { false })
+            val valid = Kinds.check(Kind.FLOW, Json.parseToJsonElement(source), isDiagram = { false })
             if (valid is Checked.Invalid) { println("FLOW-EVAL ${root.parent?.parent?.fileName} ${meta.id} INVALID ${valid.problems}"); continue }
             val fx = FakeEffects()
             val engine = Engine(RunStore(tempdir().toPath()), { _, _ -> Kinds.flow(source) }, fx)

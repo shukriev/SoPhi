@@ -328,3 +328,15 @@ for _n in 1 2 4 5 6 8 9 10; do eval "ref_art_k$_n() { ref_artifact deck; }"; don
 for _n in 3 7; do eval "ref_art_k$_n() { ref_artifact deck diagram; }"; done
 for _n in 1 2 3 4 5 6 7 8 9 10; do eval "ref_art_d$_n() { ref_artifact diagram; }"; done
 unset _n
+
+# art-s*: a sheet with a formula, and (when asked) a chart that reads it, as ArtifactStore writes them.
+ref_sheet_chart() {
+  local a=../home/.sophi/artifacts
+  ref_artifact sheet "$@"
+  printf '%s' '{"n":1,"by":"sophi","atMs":0,"source":"{\"columns\":[{\"name\":\"A\"}],\"rows\":[[\"1\"],[\"=SUM(A2:A2)\"]]}"}' > "$a/art-00000001/v0001.json"
+  [ $# -gt 0 ] && printf '%s' '{"n":1,"by":"sophi","atMs":0,"source":"{\"type\":\"bar\",\"sheet\":\"art-00000001\",\"x\":\"A\",\"series\":[\"A\"]}"}' > "$a/art-00000002/v0001.json"
+  return 0
+}
+for _n in 1 2 3 7 9; do eval "ref_art_s$_n() { ref_sheet_chart; }"; done
+for _n in 4 5 6 8 10; do eval "ref_art_s$_n() { ref_sheet_chart chart; }"; done
+unset _n

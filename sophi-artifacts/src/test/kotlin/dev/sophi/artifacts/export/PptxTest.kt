@@ -90,5 +90,14 @@ class PptxTest : FunSpec({
         val bg = s.background.fillColor
         (bg.red + bg.green + bg.blue) / 3.0 shouldBeLessThanOrEqual 60.0
     }
+
+    test("a chart slide has the chart's picture, or says it isn't available") {
+        val charts = Deck(slides = listOf(Slide("c1", "chart", title = "Sales", chart = "art-0000c0de")))
+        val dir = tempdir().toPath()
+        toPptx(charts, mapOf("art-0000c0de" to png(800, 450)), dir.resolve("a.pptx"))
+        open(dir.resolve("a.pptx")).slides[0].shapes.filterIsInstance<XSLFPictureShape>().size shouldBe 1
+        toPptx(charts, emptyMap(), dir.resolve("b.pptx"))
+        open(dir.resolve("b.pptx")).slides[0].texts().joinToString("\n") shouldContain "Chart art-0000c0de isn't available"
+    }
 })
 

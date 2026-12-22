@@ -20,7 +20,7 @@ Claude fills one scorecard per run at `runs/YYYY-MM-DD-<case>-<n>.md`.
 5. **`unclear`** is the only tag that triggers a Claude-backed re-run (command in `README.md`).
    Claude passes → retag `model-capacity`. Claude fails → retag with the harness fault it shows.
 
-## Artifacts (art-d*, art-k*)
+## Artifacts (art-d*, art-k*, art-s*)
 
 The check only proves an artifact of the right kind was saved with at most 2 `Error: artifact source invalid`
 results. Open it (`sophi artifacts open <id>` with `-Duser.home=<RUN>/home`) and mark it **accepted** or not:
@@ -30,6 +30,11 @@ results. Open it (`sophi artifacts open <id>` with `-Duser.home=<RUN>/home`) and
   with labelled outcomes; a mindmap has the prompt's subject as its one root.
 - **Decks:** six slides, on topic, the layouts the prompt asks for are used (a diagram slide pointing at a real
   diagram, a quote slide, a two-column slide, a dark theme).
+- **Sheets (art-s\*):** every item and number the prompt gives is a row or cell, in sensible columns; totals, running
+  totals, averages and line totals are formulas (not typed results) and compute the right values (`artifact_read`
+  gives the values); no `#` error codes in the result.
+- **Charts (art-s4, s5, s6, s8, s10):** the chart type asked for, drawn from the sheet (`sheet`, `x`, `series` name
+  its columns), the right columns as series (s8: revenue and costs, not the profit or the quarter).
 - Count the fix-up retries (invalid results before the saved one). Record valid, retries, accepted and a note per
   case in `evals/artifacts/RESULTS.md`. Never loosen these to reach the pass mark (8/10 per kind).
 
