@@ -7,6 +7,8 @@ import dev.sophi.artifacts.Kind
 import dev.sophi.artifacts.kinds.Step
 import dev.sophi.flows.FlowEffects
 import dev.sophi.flows.FlowRun
+import dev.sophi.flows.GhStatus
+import io.kotest.matchers.string.shouldNotContain
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.shouldBe
@@ -31,7 +33,9 @@ class FlowCommandTest : FunSpec({
         val home: Path = tempdir().toPath()
         val fx = Effects()
         val chats = mutableListOf<String>()
-        fun run(args: String, stdin: String = "") = FlowCommand(effects = { fx }, chat = { _, p -> chats += p }).test("$args --home \"$home\"", stdin = stdin)
+        var gh = GhStatus.READY
+        fun run(args: String, stdin: String = "") = FlowCommand(effects = { fx }, chat = { _, p -> chats += p }, gh = { gh })
+            .test("$args --home \"$home\"", stdin = stdin)
         val store get() = ArtifactStore(home.resolve("artifacts"))
         fun created(out: String) = Regex("art-[0-9a-f]{8}").find(out)!!.value
     }
@@ -134,5 +138,38 @@ class FlowCommandTest : FunSpec({
         r.store.create(Kind.PAGE, "P", null, "<p/>", Author.YOU)
         val id = r.created(r.run("from-template morning-check").output)
         r.run("list").output shouldStartWith "$id  v1  timer  Morning check"
+    }
+
+    test("from-template issue-worker lists the values it needs, with an example") {
+        val r = Rig()
+        r.run("from-template issue-worker").let {
+            it.statusCode shouldBe 1
+            it.output shouldContain "repo=<value> label=<value> folder=<value>"
+        }
+        r.store.list() shouldBe emptyList()
+    }
+
+    test("from-template issue-worker fills the values, and says when gh isn't ready") {
+        val r = Rig()
+        val clone = Files.createDirectories(r.home.resolve("hello"))
+        r.gh = GhStatus.MISSING
+        val out = r.run("from-template issue-worker repo=octo/hello label=sophi folder=\"$clone\"").output
+        out shouldContain "Created flow art-"
+        out shouldContain "gh auth login"
+        val source = r.store.latest(r.created(out))!!.source
+        source shouldContain "octo/hello"
+        source shouldContain clone.toString().replace("\\", "\\\\")
+        source shouldNotContain "{{"
+    }
+
+    test("from-template refuses a folder that isn't there, and an unsafe value") {
+        val r = Rig()
+        r.run("from-template issue-worker repo=octo/hello label=sophi folder=\"${r.home.resolve("nope")}\"").let {
+            it.statusCode shouldBe 1; it.output shouldContain "isn't a folder"
+        }
+        r.run("from-template issue-worker repo=octo/hello label=\"a\$(x)\" folder=\"${r.home}\"").let {
+            it.statusCode shouldBe 1; it.output shouldContain "label:"
+        }
+        r.store.list() shouldBe emptyList()
     }
 })

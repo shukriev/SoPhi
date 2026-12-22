@@ -81,4 +81,18 @@ class BashSplitTest : FunSpec({
         splitBashCommand("git status; LD_PRELOAD=/tmp/x.so ls")!!.map { it.assigns } shouldBe listOf(false, true)
         splitBashCommand("git status FOO=1")!!.single().assigns shouldBe false
     }
+
+    test("the command core drops wrappers, a path or .exe on the command word, and git's global options") {
+        listOf(
+            "/usr/bin/git push" to "git push", "git.exe push -u origin x" to "git push -u origin x",
+            "C:/Program/Git/bin/GIT.EXE push" to "git push", "./git push" to "git push",
+            "command git push" to "git push", "env git push" to "git push", "env -i FOO=1 git push" to "git push",
+            "nice -n 5 git push" to "git push", "nohup git push" to "git push", "sudo -u me git push" to "git push",
+            "timeout -s KILL 10 git push" to "git push", "xargs -n 1 git push" to "git push", "exec git push" to "git push",
+            "env nice /usr/bin/git push" to "git push",
+            "git --no-pager push" to "git push", "git --git-dir=.git push" to "git push", "git -C /a -c x=y -P push" to "git push",
+            "git --work-tree /a push" to "git push",
+        ).forEach { (cmd, core) -> bashCommandCore(cmd) shouldBe core }
+        listOf("git status", "ls -la", "rm -rf x", "git", "env").forEach { bashCommandCore(it) shouldBe it }
+    }
 })

@@ -32,6 +32,9 @@ import dev.sophi.flows.FlowEffects
 import dev.sophi.flows.FlowRun
 import dev.sophi.flows.FlowScheduler
 import dev.sophi.flows.FlowTemplates
+import dev.sophi.flows.GhStatus
+import dev.sophi.flows.ghAdvice
+import dev.sophi.flows.ghStatus
 import dev.sophi.flows.RunStatus
 import dev.sophi.flows.RunStore
 import dev.sophi.flows.RuntimeEffects
@@ -136,9 +139,11 @@ class FlowCommand(
     /** Tests pass their own; otherwise steps run through a SoPhi runtime built from the provider options. */
     private val effects: (() -> FlowEffects)? = null,
     private val chat: (args: List<String>, prompt: String) -> Unit = startChat,
+    /** Whether the user's gh is ready, for templates that reach GitHub through it (tests pass their own). */
+    private val gh: () -> GhStatus = { ghStatus() },
 ) : CliktCommand(name = "flow", help = "Flows: processes SoPhi runs step by step. " +
     "list, show <id>, new \"<describe>\", approve <id>, run <id>, runs [<id>], answer <run> <step> <answer>, stop <run>, " +
-    "import <file.bpmn>, export <id> [--out], templates, from-template <name>") {
+    "import <file.bpmn>, export <id> [--out], templates, from-template <name> [key=value ...]") {
     private val action by argument(help = "list, show, new, approve, run, runs, answer, stop, import, export, templates, from-template")
     private val rest by argument(help = "The flow id, run id, file or text the action takes").multiple()
     private val out by option("--out", help = "export: the file to write (default: a new file in your Downloads folder)")
@@ -282,11 +287,23 @@ class FlowCommand(
             "templates" -> FlowTemplates.names().forEach { echo(it) }
             "from-template" -> {
                 val name = arg(0, "template")
-                val text = FlowTemplates.get(name) ?: fail("No template $name. These are: ${FlowTemplates.names().joinToString()}")
+                val raw = FlowTemplates.get(name) ?: fail("No template $name. These are: ${FlowTemplates.names().joinToString()}")
+                val needs = FlowTemplates.paramsIn(raw)
+                val given = rest.drop(1).associate { kv ->
+                    val k = kv.substringBefore('=', "")
+                    if (k !in needs) fail("$name takes ${needs.joinToString { "$it=<value>" }.ifEmpty { "no values" }}; \"$kv\" isn't one of them.")
+                    k to kv.substringAfter('=').trim()
+                }.mapValues { (k, v) ->
+                    if (k != "folder") v
+                    else userPath(v).also { if (!Files.isDirectory(it)) fail("$it isn't a folder. Give the folder of your clone of the project.") }.toString()
+                }
+                if (needs.any { it !in given }) fail("$name needs: sophi flow from-template $name ${needs.joinToString(" ") { "$it=<value>" }}")
+                val text = try { FlowTemplates.fill(raw, given) } catch (e: IllegalArgumentException) { fail("Can't use that: ${e.message}") }
                 val c = Kinds.check(Kind.FLOW, Json.parseToJsonElement(text), isDiagram = { false }) as Checked.Ok
                 val flow = Kinds.flow(c.canonical)
                 val meta = home.artifacts.create(Kind.FLOW, flow.name, null, c.canonical, Author.YOU)
                 echo("Created flow ${meta.id} “${flow.name}”. See it with: sophi flow show ${meta.id}; approve it with: sophi flow approve ${meta.id}")
+                if (raw.contains("gh auth status")) ghAdvice(System.getProperty("os.name").orEmpty(), gh())?.let { echo(it) }
             }
             else -> fail("Unknown action $action. Try: list, show, new, approve, run, runs, answer, stop, import, export, templates, from-template")
         }

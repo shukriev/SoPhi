@@ -27,6 +27,7 @@ import dev.sophi.core.context.WorkingSet
 import dev.sophi.core.permissions.Effect
 import dev.sophi.core.permissions.PermissionRules
 import dev.sophi.core.permissions.PermissionScope
+import dev.sophi.core.permissions.PermissionSubject
 import dev.sophi.core.prompt.PromptBuilder
 import dev.sophi.core.reports.TurnEvidence
 import dev.sophi.core.session.AgentSession
@@ -426,13 +427,14 @@ class AgentLoop(
         // Rules first: deny > ask > allow; no effect = no rule applies, the tier/grant/policy flow decides.
         val effects = mutableMapOf<String, Effect>()
         val kindsOf = mutableMapOf<String, Set<EffectKind>>()
+        val subjectsOf = mutableMapOf<String, List<PermissionSubject>?>()
         val unattended = currentCoroutineContext()[Unattended.Key] != null
         val classified = calls.map { call ->
             val tool = registry.getOrNull(call.name)
             val tier = tool?.riskLevel(call.argumentsJson) ?: RiskLevel.SAFE
             val preview = tool?.confirmationPreview(call.argumentsJson)
             // A tool that throws computing its subjects (e.g. a NUL in a path) gets null: R3, fail closed, not a crashed round.
-            val subjects = if (rules == null) null else runCatching { tool?.permissionSubjects(call.argumentsJson) }.getOrNull()
+            val subjects = (if (rules == null) null else runCatching { tool?.permissionSubjects(call.argumentsJson) }.getOrNull()).also { subjectsOf[call.id] = it }
             // A bash command that only writes one workspace file answers to write_file's rules too: the stricter effect wins.
             val writes = if (rules == null) null else runCatching { (tool as? BashTool)?.fileWriteSubject(call.argumentsJson) }.getOrNull()
             val kinds = tool?.callEffects(call.argumentsJson).orEmpty().also { kindsOf[call.id] = it }
@@ -595,7 +597,7 @@ class AgentLoop(
                         "Error: this turn's plan is runbook ${recorder!!.runbook}; changes can't be added to it"
                     } else if (!allowed) {
                         failed = true
-                        val why = effects[call.id]?.let { rules?.why(it, call.name, kindsOf[call.id].orEmpty(), unattended) }
+                        val why = effects[call.id]?.let { rules?.why(it, call.name, kindsOf[call.id].orEmpty(), unattended, subjectsOf[call.id]) }
                         currentCoroutineContext()[DenialLimit]?.denied(call.name, call.argumentsJson, why)
                         if (effects[call.id] == Effect.DENY) "Error: Tool '${call.name}' denied by a permission rule${why?.let { " ($it)" }.orEmpty()}"
                         else if (verdicts[call.id]?.effect == Effect.DENY) "Error: Tool '${call.name}' denied by the guardian: ${verdicts.getValue(call.id).reason}"

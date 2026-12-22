@@ -2,6 +2,7 @@ package dev.sophi.artifacts.export
 
 import dev.sophi.artifacts.Kind
 import dev.sophi.artifacts.kinds.Checked
+import dev.sophi.artifacts.kinds.Deny
 import dev.sophi.artifacts.kinds.Flow
 import dev.sophi.artifacts.kinds.Kinds
 import dev.sophi.artifacts.kinds.MORNING_CHECK
@@ -20,6 +21,11 @@ class BpmnTest : FunSpec({
     val supported = listOf("tasks-and-choice.bpmn", "timers-and-parallel.bpmn", "watch-and-error.bpmn")
 
     test("the morning check survives a round trip") { ok(toBpmn(morning)) shouldBe morning }
+
+    test("an agent step's deny list survives a round trip") {
+        val f = morning.copy(steps = morning.steps.map { if (it.type == "agent") it.copy(deny = listOf(Deny("bash", "git push*"), Deny("send_email"))) else it })
+        ok(toBpmn(f)) shouldBe f
+    }
 
     test("every supported fixture imports, validates and survives a round trip") {
         for (name in supported) {

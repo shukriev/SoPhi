@@ -28,6 +28,7 @@ enum class Effect {
 /**
  * [tool] is a glob over tool names; a null [pattern] matches every call of the tool. A [kind] rule matches only calls
  * that have that kind ([Tool.effects][dev.sophi.core.tools.Tool.effects]); an [unattended] rule only runs nobody watches.
+ * [reason] is told to the model when the rule refuses a call (a flow step's deny list sets it).
  */
 @Serializable
 data class PermissionRule(
@@ -36,10 +37,14 @@ data class PermissionRule(
     val effect: Effect,
     val kind: EffectKind? = null,
     val unattended: Boolean = false,
+    val reason: String? = null,
 )
 
-/** What a call touches, for matching: a bash part, a path, a URL. [allowable] = false: no allow rule may match it (R4). */
-data class PermissionSubject(val text: String, val allowable: Boolean = true)
+/**
+ * What a call touches, for matching: a bash part, a path, a URL. [allowable] = false: no allow rule may match it (R4).
+ * [denyOnly]: only deny and ask rules see it (a bash part's [bashCommandCore]); allow and "always" ignore it.
+ */
+data class PermissionSubject(val text: String, val allowable: Boolean = true, val denyOnly: Boolean = false)
 
 /** The rules of the outermost loop, so nested loops (subagents, plan steps) obey the same ones. */
 class PermissionScope(val rules: PermissionRules) : AbstractCoroutineContextElement(Key) {
@@ -125,15 +130,33 @@ class PermissionRules(
         return when {
             anyMatch(Effect.DENY) -> Effect.DENY
             anyMatch(Effect.ASK) -> Effect.ASK
-            subjects.all { s -> s.allowable && any(Effect.ALLOW) { matches(it, s) } } -> Effect.ALLOW
+            subjects.filterNot { it.denyOnly }.all { s -> s.allowable && any(Effect.ALLOW) { matches(it, s) } } -> Effect.ALLOW
             else -> null
         }
     }
 
-    /** The kind rule behind an [effect] for this call, e.g. "network deny (unattended)", for a run's report; null = none. */
-    fun why(effect: Effect, toolName: String, effects: Set<EffectKind>, unattended: Boolean): String? =
+    /**
+     * The kind rule behind an [effect] for this call, e.g. "network deny (unattended)", for a run's report; else the
+     * [PermissionRule.reason] of a rule with that effect matching one of [subjects]; null = none.
+     */
+    fun why(effect: Effect, toolName: String, effects: Set<EffectKind>, unattended: Boolean, subjects: List<PermissionSubject>? = null): String? =
         active.firstOrNull { it.kind != null && it.effect == effect && applies(it, toolName, effects, unattended) }
             ?.let { "${it.kind!!.name.lowercase()} ${it.effect.name.lowercase()}${if (it.unattended) " (unattended)" else ""}" }
+            ?: unreadable(effect, toolName, effects, unattended, subjects)
+            ?: active.firstOrNull { r ->
+                r.reason != null && r.effect == effect && applies(r, toolName, effects, unattended) &&
+                    (r.pattern == null || subjects.orEmpty().any { globMatches(r.pattern, it.text) })
+            }?.reason
+
+    /** R3 refused a call only because its subjects couldn't be computed (no rule denies the whole tool): say so, and how to write it. */
+    private fun unreadable(effect: Effect, toolName: String, effects: Set<EffectKind>, unattended: Boolean, subjects: List<PermissionSubject>?): String? {
+        if (subjects != null || effect != Effect.DENY) return null
+        val rules = active.filter { it.effect == Effect.DENY && applies(it, toolName, effects, unattended) }
+        if (rules.isEmpty() || rules.any { it.pattern == null || it.pattern == "*" }) return null
+        val by = rules.mapNotNull { it.reason }.distinct().joinToString("; ").ifEmpty { "a deny rule for $toolName" }
+        return "the call couldn't be read to check it against the rules (in bash: a heredoc, \$'..', or a quoted, escaped or " +
+            "\$VAR command word), so it is refused: $by. Write it plainly; put long text in a file first and pass the file"
+    }
 
     /** Trusts every project allow rule now in the file; persists the trust file. */
     @Synchronized
@@ -198,10 +221,10 @@ class PermissionRules(
         /** The rules "always allow" writes for these subjects: one exact rule per subject, a tool-wide rule
          *  when the tool has no subjects (empty list; subject-based tools pass null instead), or null when "always" can't be offered (subjects null, any not allowable). */
         fun alwaysAllowRules(toolName: String, subjects: List<PermissionSubject>?): List<PermissionRule>? {
-            if (subjects == null || subjects.any { !it.allowable }) return null
+            if (subjects == null || subjects.any { !it.allowable && !it.denyOnly }) return null
             val tool = globEscape(toolName)
             if (subjects.isEmpty()) return listOf(PermissionRule(tool, null, Effect.ALLOW))
-            return subjects.map { it.text }.distinct().map { PermissionRule(tool, globEscape(it), Effect.ALLOW) }
+            return subjects.filterNot { it.denyOnly }.map { it.text }.distinct().map { PermissionRule(tool, globEscape(it), Effect.ALLOW) }
         }
 
         private fun key(projectFile: Path) = projectFile.toAbsolutePath().normalize().toString()

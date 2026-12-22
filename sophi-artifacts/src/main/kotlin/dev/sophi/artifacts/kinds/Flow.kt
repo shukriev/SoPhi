@@ -18,6 +18,7 @@ data class Start(val type: String, val cron: String? = null, val url: String? = 
 /**
  * [type]: agent ([goal]), tool ([tool], [args]), user ([question], [choices]), exclusive, parallel, wait ([waitMinutes] or
  * [until], a local "HH:mm") or end. Agent and tool steps retry [retries] times (0-3), then go to [onError] or fail the run.
+ * An agent step's [deny] list is refused in code during its turn, whatever the user's rules allow.
  */
 @Serializable
 data class Step(
@@ -33,7 +34,12 @@ data class Step(
     val until: String? = null,
     val retries: Int = 0,
     val onError: String? = null,
+    val deny: List<Deny>? = null,
 )
+
+/** A call an agent step may not make: [tool] (a glob over tool names), only calls matching [pattern] when set (a bash command glob, like "git push*"). */
+@Serializable
+data class Deny(val tool: String, val pattern: String? = null)
 
 /** From an exclusive gateway a link takes a [condition] (an expression), an [ask] (a yes/no question to the model) or is the [default]. */
 @Serializable
@@ -173,6 +179,8 @@ internal fun Flow.problems(toolNames: (() -> Collection<String>)? = null): List<
                     "${'$'}{<step id>.result} or ${'$'}{<step id>.answer} (steps: ${steps.take(20).joinToString { it.id }})")
             }
         }
+        if (s.deny != null && s.type != "agent") add("$at: only agent steps take a deny list")
+        if (s.deny.orEmpty().any { it.tool.isBlank() }) add("$at: a deny entry needs a tool")
         if (s.retries !in 0..3) add("$at: retries must be 0-3")
         if (s.onError != null && steps.none { it.id == s.onError }) add("$at: onError \"${s.onError}\" names no step: add " +
             "{\"id\":\"${s.onError}\",\"type\":\"user\",\"label\":\"Failed\",\"question\":\"${s.label} failed. Look at it?\",\"choices\":[\"ok\"]} " +

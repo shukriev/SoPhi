@@ -2,6 +2,7 @@ package dev.sophi.core.tools
 
 import dev.sophi.core.permissions.PermissionSubject
 import dev.sophi.core.permissions.pathSubject
+import dev.sophi.core.permissions.bashCommandCore
 import dev.sophi.core.permissions.splitBashCommand
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -105,7 +106,11 @@ class BashTool(
             ?.let { splitBashCommand(it) }
             // nothing to match (empty command, bare assignment) is null, never an empty list: that means "no subjects"
             ?.takeIf { it.isNotEmpty() }
-            ?.map { PermissionSubject(it.text, allowable = !it.redirects && !it.assigns) }
+            ?.flatMap { part ->
+                val core = bashCommandCore(part.text)
+                listOfNotNull(PermissionSubject(part.text, allowable = !part.redirects && !part.assigns),
+                    PermissionSubject(core, allowable = false, denyOnly = true).takeIf { core != part.text })
+            }
     /**
      * write_file's permission subject for a command whose only effect is writing one file inside the workspace
      * ([shellFileWriteTarget]), so write_file rules cover it too; null for any other command. Undo needs nothing more:

@@ -1,10 +1,12 @@
 package dev.sophi.artifacts.export
 
+import dev.sophi.artifacts.kinds.Deny
 import dev.sophi.artifacts.kinds.Flow
 import dev.sophi.artifacts.kinds.Link
 import dev.sophi.artifacts.kinds.Start
 import dev.sophi.artifacts.kinds.Step
 import dev.sophi.artifacts.kinds.first
+import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -59,7 +61,10 @@ fun toBpmn(flow: Flow, positions: Map<String, Pos>? = null): String {
         fun attr(name: String, v: String?) { if (v != null) a.append(""" $name="${esc(v)}"""") }
         if (s.retries > 0) attr("sophi:retries", s.retries.toString())
         when (s.type) {
-            "agent" -> { attr("sophi:type", "agent"); attr("sophi:goal", s.goal); line("    <bpmn:task$a />") }
+            "agent" -> {
+                attr("sophi:type", "agent"); attr("sophi:goal", s.goal); attr("sophi:deny", s.deny?.let { Json.encodeToString(ListSerializer(Deny.serializer()), it) })
+                line("    <bpmn:task$a />")
+            }
             "tool" -> { attr("sophi:tool", s.tool); attr("sophi:args", s.args?.toString()); line("    <bpmn:serviceTask$a />") }
             "user" -> {
                 attr("sophi:question", s.question); attr("sophi:choices", s.choices?.let { c -> JsonArray(c.map { JsonPrimitive(it) }).toString() })
@@ -212,7 +217,8 @@ fun fromBpmn(xml: String): Imported {
         val label = (e.attr("name")?.takeIf { it.isNotBlank() } ?: xmlId).take(200)
         val base = Step(stepId(xmlId), "", label, retries = e.sophi("retries")?.toIntOrNull() ?: 0, onError = onError[xmlId]?.let(::stepId))
         when (e.localName) {
-            "task" -> base.copy(type = "agent", goal = e.sophi("goal") ?: label)
+            "task" -> base.copy(type = "agent", goal = e.sophi("goal") ?: label,
+                deny = e.sophi("deny")?.let { d -> runCatching { json.decodeFromString(ListSerializer(Deny.serializer()), d) }.getOrNull() })
             "serviceTask" -> base.copy(type = "tool", tool = e.sophi("tool"),
                 args = e.sophi("args")?.let { runCatching { json.parseToJsonElement(it).jsonObject }.getOrNull() })
             "userTask" -> base.copy(type = "user", question = e.sophi("question") ?: label,
