@@ -57,8 +57,8 @@ private data class ManageTaskArgs(
     val runbook: String? = null,
     @SerialName("save_report") val saveReport: Boolean? = null,
 ) {
-    /** Tool grants and a watch's unattended fetches both hand the task power the user should approve. */
-    val grantingPower get() = action in setOf("create", "update") && toolGrants?.isNotEmpty() == true || action == "create" && mode == "watch" ||
+    /** Tool grants, a watch's unattended fetches, and a webhook (a door anyone with the secret can open) need the user's approval. */
+    val grantingPower get() = action in setOf("create", "update") && (toolGrants?.isNotEmpty() == true || triggerType == "webhook") || action == "create" && mode == "watch" ||
         action == "update" && url != null || action == "create" && mode == "check" ||
         action == "update" && (checkType != null || target != null || pattern != null || cwd != null || runbook != null)
     val hasCheckFields get() = checkType != null || target != null || pattern != null || alertWhen != null || confirmRuns != null ||
@@ -88,6 +88,7 @@ private fun checkType(p: Probe) = when (p) { is Probe.Http -> "http"; is Probe.C
 private const val HTTP_EQUALITY = "on an http check alert_when compares the response time in ms, and the status is checked already " +
     "(not 2xx is bad). Use '> 500' to alert on slow responses, or leave alert_when out."
 
+/** [profile]: the chat's agent profile; tasks it creates carry it; updates leave an existing task's profile as it was. */
 class ScheduleTaskTool(
     private val store: TaskStore,
     private val runLog: RunLog,
@@ -95,6 +96,7 @@ class ScheduleTaskTool(
     private val defaultAlertVia: List<String> = listOf("hub"),
     private val modelPriced: () -> Boolean = { false },
     private val workingDir: Path = Path.of("").toAbsolutePath(),
+    private val profile: String? = null,
 ) : Tool {
     override val name = TOOL_NAME
     override fun riskLevel(argumentsJson: String): RiskLevel {
@@ -151,7 +153,7 @@ class ScheduleTaskTool(
           "action":{"type":"string","enum":["create","list","update","pause","resume","remove","runs"]},
           "name":{"type":"string"},
           "prompt":{"type":"string","description":"What the agent does each run"},
-          "trigger_type":{"type":"string","enum":["interval","once","cron","manual"]},
+          "trigger_type":{"type":"string","enum":["interval","once","cron","manual","webhook"],"description":"webhook: runs when a signed POST arrives; the body is given to the prompt as data"},
           "every_seconds":{"type":"integer","description":"Required when trigger_type=interval"},
           "at":{"type":"string","description":"ISO-8601 local, e.g. 2026-07-27T12:00:00; for trigger_type=once"},
           "cron_expression":{"type":"string","description":"Required when trigger_type=cron. 5-field Unix cron (minute hour day-of-month month day-of-week), e.g. \"0 9 * * *\" is 9am daily, local time."},
@@ -278,7 +280,8 @@ class ScheduleTaskTool(
                 Trigger.Cron(expr)
             } ?: return "Error: 'cron_expression' is required for trigger_type=cron"
             "manual" -> Trigger.Manual
-            else -> return "Error: 'trigger_type' must be interval, once, cron, or manual"
+            "webhook" -> Trigger.Webhook()
+            else -> return "Error: 'trigger_type' must be interval, once, cron, manual, or webhook"
         }
         val mode = when (args.mode) {
             "recurring" -> TaskMode.Recurring
@@ -303,7 +306,7 @@ class ScheduleTaskTool(
         }
         val check = mode as? TaskMode.Check
         val via = if (check != null) checkAlertVia(args.alertVia ?: defaultAlertVia) else null
-        val task = store.add(
+        val task = try { store.add(
             ScheduledTask(
                 name = name,
                 trigger = trigger,
@@ -317,9 +320,11 @@ class ScheduleTaskTool(
                 maxTokensPerWindow = if (check != null) DEFAULT_TOKENS_PER_WINDOW else null,
                 maxUsdPerWindow = if (check != null) DEFAULT_USD_PER_WINDOW.takeIf { modelPriced() } else null,
                 saveReport = args.saveReport == true,
+                profile = profile,
             )
-        )
-        return "Created task ${task.id} (${oneLine(task.name)})"
+        ) } catch (e: IllegalArgumentException) { return "Error: ${e.message}" }
+        val url = if (trigger is Trigger.Webhook) ". Its URL and signing secret: run `sophi schedule webhook-url ${task.id}` (the secret is never shown here)" else ""
+        return "Created task ${task.id} (${oneLine(task.name)})$url"
     }
 
     private fun update(args: ManageTaskArgs): String = try { updateTask(args) } catch (e: IllegalArgumentException) { "Error: ${e.message}" }
@@ -355,11 +360,12 @@ class ScheduleTaskTool(
                 Trigger.Cron(expr)
             } ?: return "Error: 'cron_expression' is required when trigger_type=cron"
             "manual" -> Trigger.Manual
-            else -> return "Error: 'trigger_type' must be interval, once, cron, or manual"
+            "webhook" -> current.trigger as? Trigger.Webhook ?: Trigger.Webhook()
+            else -> return "Error: 'trigger_type' must be interval, once, cron, manual, or webhook"
         }
 
         fun typeOf(m: TaskMode.Check) = if (m.probe is Probe.Command) "command" else "http"
-        val updated = store.update(id) { task ->
+        val updated = try { store.update(id) { task ->
             val grants = (args.toolGrants?.toSet() ?: task.toolGrants).let { g ->
                 if (newCheck != null && typeOf(newCheck) != typeOf(curCheck!!)) g - impliedGrant(typeOf(curCheck)) + impliedGrant(typeOf(newCheck)) else g
             }
@@ -373,8 +379,9 @@ class ScheduleTaskTool(
                 mode = newUrl?.let { TaskMode.Watch(it) } ?: newCheck ?: task.mode,
                 mcpServers = args.mcpServers?.toSet() ?: task.mcpServers,
                 saveReport = args.saveReport ?: task.saveReport,
+                // An update never changes a task's profile: only tasks made in a profiled chat carry it.
             )
-        }
+        } } catch (e: IllegalArgumentException) { return "Error: ${e.message}" }
         // The new page compared with the old one's snapshot would report a bogus change: its first check starts fresh.
         if (updated && newUrl != null && newUrl != (current.mode as TaskMode.Watch).url) {
             Files.deleteIfExists(watchSnapshot(runLog, id))
@@ -387,6 +394,7 @@ class ScheduleTaskTool(
         is Trigger.Once -> "once at epoch ${trigger.atMs}ms"
         is Trigger.Cron -> "cron '${trigger.expression}'"
         is Trigger.Manual -> "manual"
+        is Trigger.Webhook -> "webhook"
     }
 
     private fun list(): String {

@@ -91,6 +91,22 @@ class SlashCommandsTest : FunSpec({
         output shouldBe listOf("Auto mode: on", "Auto mode: off")
     }
 
+    test("/auto in a profile set to ask turns auto on and warns that it overrides the profile for this session") {
+        val toggle = ToggleableConfirmationPolicy(ConfirmationPolicy.ALLOW_ALL, ConfirmationPolicy.DENY_ALL, autoModeEnabled = false)
+        val handler = SlashHandler(sessionManager, null, config, autoModeToggle = toggle, askProfile = "research") { output.add(it) }
+
+        handler.handle("/auto", AgentSession(id = "x"))
+        toggle.autoModeEnabled shouldBe true
+        output shouldBe listOf(
+            "Auto mode: on",
+            "Note: profile research is set to ask before writes; /auto overrides that for this session.",
+        )
+
+        handler.handle("/auto", AgentSession(id = "x"))
+        toggle.autoModeEnabled shouldBe false
+        output.last() shouldBe "Auto mode: off"
+    }
+
     test("/auto reports unavailable when no toggle is configured") {
         val handler = SlashHandler(sessionManager, null, config) { output.add(it) }
         handler.handle("/auto", AgentSession(id = "x"))

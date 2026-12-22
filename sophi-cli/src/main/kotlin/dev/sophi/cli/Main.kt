@@ -36,7 +36,7 @@ fun main(args: Array<String>) {
                 ScheduleRunDueCommand(), ScheduleDaemonCommand(),
                 ScheduleListCommand(), ScheduleLogCommand(), ScheduleRunCommand(), ScheduleTestCommand(),
                 SchedulePauseCommand(), ScheduleResumeCommand(), ScheduleRemoveCommand(),
-                ScheduleInstallLaunchdCommand(), ScheduleInstallCronCommand()
+                ScheduleInstallLaunchdCommand(), ScheduleInstallCronCommand(), ScheduleProfileCommand(), ScheduleWebhookUrlCommand()
             ),
             ProposalsCommand().subcommands(
                 ProposalsListCommand(), ProposalsAcceptCommand(), ProposalsRejectCommand(),
@@ -53,7 +53,9 @@ fun main(args: Array<String>) {
             TournamentCommand().subcommands(TournamentRunCommand(), TournamentPromoteCommand(), TournamentStatusCommand()),
             ConfigCommand().subcommands(ConfigActivateCommand(), ConfigSeedCommand()),
             SetupCommand().subcommands(SetupLocalCommand()),
+            ProfileCommand().subcommands(ProfileListCommand(), ProfileShowCommand(), ProfileCreateCommand(), ProfileEditCommand(), ProfileRemoveCommand()),
             DoctorCommand(),
+            ResumeCommand(),
             BriefingCommand(),
             ReportsCommand(),
             DayCommand(),

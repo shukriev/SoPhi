@@ -93,6 +93,14 @@ class BuildCliRuntimeTest : FunSpec({
         java.nio.file.Files.exists(dir.resolve("jobs/${ProcessHandle.current().pid()}/s/j1.log")) shouldBe true
     }
 
+    test("--profile narrows the CLI's tools, calendar ones included, and adds its prompt") {
+        val dir = tempdir().toPath()
+        val p = dev.sophi.core.agent.AgentDefinition("work", "d", "Be brief.", listOf("read_file", "manage_scheduled_task"))
+        val cli = autoClose(buildCliRuntime(optionsFor(dir).copy(profile = p), mockk<LLMProvider>(relaxed = true), Terminal(), ScriptedInputSource(emptyList())))
+        cli.registry.names().toSet() shouldBe setOf("read_file", "manage_scheduled_task", "result_read")
+        cli.runtime.config.systemPrompt!! shouldContain "Be brief."
+    }
+
     test("result_read pages at the options' result-page-chars") {
         val dir = tempdir().toPath()
         val cli = autoClose(buildCliRuntime(optionsFor(dir).copy(resultPageChars = 1_234), mockk<LLMProvider>(relaxed = true), Terminal(), ScriptedInputSource(emptyList())))

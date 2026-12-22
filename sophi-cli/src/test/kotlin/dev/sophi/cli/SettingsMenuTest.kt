@@ -120,9 +120,9 @@ class SettingsMenuTest : FunSpec({
     test("Enter on a Choice cycles to the next value") {
         val f = Fixture()
         runBlocking { f.keys(TurnKey.Enter) }
-        if (dev.sophi.core.tools.SeatbeltSandbox.available) {
-            f.sandbox.mode shouldBe SandboxMode.SEATBELT
-            f.store.saved()["sandbox"] shouldBe "seatbelt"
+        if (dev.sophi.core.tools.nativeSandboxProblem(dev.sophi.core.tools.HostOs.current, network = true) == null) {
+            f.sandbox.mode shouldBe SandboxMode.NATIVE
+            f.store.saved()["sandbox"] shouldBe "native"
         }
     }
 

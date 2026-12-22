@@ -251,5 +251,13 @@ class ToolRegistryTest : FunSpec({
         registry.loadedBy("go with the overflow") .shouldBeEmpty()
         registry.loadedBy(null).shouldBeEmpty()
     }
+
+    test("restrictTo drops tools that don't match and keeps later ones out") {
+        val registry = ToolRegistry().register(echoTool("read_file")).register(echoTool("bash"))
+        registry.restrictTo { it == "read_file" || it.startsWith("github__") }
+        registry.names() shouldContainExactly listOf("read_file")
+        registry.register(echoTool("write_file")).register(echoTool("github__issues"))
+        registry.names() shouldContainExactly listOf("github__issues", "read_file")
+    }
 })
 
