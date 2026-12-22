@@ -96,8 +96,17 @@ internal fun Sheet.problems(): List<String> = buildList {
     }
 }
 
+/** Rows that are the column names again (every cell, case and spaces aside): row 1 already is. */
+private fun Sheet.headerRepeats(): List<String> {
+    val names = columns.map { it.name.trim().lowercase() }
+    return rows.mapIndexedNotNull { r, row ->
+        if (row.map { it.trim().lowercase() } != names) null
+        else "row ${r + 2} repeats the column names; row 1 is already the names, so start rows with the values"
+    }
+}
+
 /** Only for what the model writes: a person may type a total by hand in the browser. */
-internal fun Sheet.typedTotals(): List<String> = rows.flatMapIndexed { r, row ->
+internal fun Sheet.typedTotals(): List<String> = headerRepeats() + rows.flatMapIndexed { r, row ->
     row.mapIndexedNotNull { c, text ->
         val at = "${columnLetters(c)}${r + 2}"
         if (typedWorkedOut(r, c, text)) return@mapIndexedNotNull "$at: \"$text\" is worked out from other cells, so write it " +

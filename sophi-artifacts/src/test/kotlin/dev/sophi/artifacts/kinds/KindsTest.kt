@@ -235,6 +235,15 @@ class KindsTest : FunSpec({
         Kinds.check(Kind.SHEET, j("""{"columns":[$cols],"rows":[["1","5","7","=E2-D2"]]}"""), isDiagram = none)
             .shouldBeInstanceOf<Checked.Ok>()
     }
+    test("a row that repeats the column names is refused for the model") {
+        fun sheet(s: String) = Kinds.check(Kind.SHEET, j(s), isDiagram = none, byModel = true)
+        val cols = """{"name":"Day"},{"name":"Temperature (°C)"}"""
+        invalid(sheet("""{"columns":[$cols],"rows":[["day"," Temperature (°C) "],["Mon","3"]]}"""),
+            "row 2 repeats the column names; row 1 is already the names, so start rows with the values")
+        sheet("""{"columns":[$cols],"rows":[["Mon","3"],["Day",""]]}""").shouldBeInstanceOf<Checked.Ok>()
+        Kinds.check(Kind.SHEET, j("""{"columns":[$cols],"rows":[["Day","Temperature (°C)"]]}"""), isDiagram = none)
+            .shouldBeInstanceOf<Checked.Ok>()
+    }
     test("a cycle is valid: it shows as #CYCLE, not as a refusal") {
         sheet("""{"columns":[{"name":"A"},{"name":"B"}],"rows":[["=B2","=A2"]]}""").shouldBeInstanceOf<Checked.Ok>()
     }
