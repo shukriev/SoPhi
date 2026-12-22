@@ -7,8 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Changed
-- The phone gateway is channel-neutral: `ChatGateway`, `ChatPort`, `ChatState`, `ChatStatus` and `ChatEvent` live in the new `sophi-gateway-chat` module (`dev.sophi.gateway.chat`), and Discord is one `ChatPort` adapter (`DiscordClient`) like Telegram, Slack and Signal. A port names its `service` (the prefix of the gateway ids it hands the host, e.g. `telegram:42`) and reads its own attachments (`fetch`). `DiscordGateway`, `DiscordPort`, `DiscordState`, `DiscordStatus`, `Pairing`, `TokenStore`, `OutgoingMessage` and the message constants stay in `dev.sophi.gateway.discord` as deprecated aliases; `DiscordStatus.Connected`/`Offline`/`Connecting` must be written `ChatStatus.*` (Kotlin can't reach nested classes through a typealias).
+## [1.3.0] - 2026-12-23
 
 ### Added
 - Reports: `/research <question>` (and RPC `/research`) researches with the tools it already has and keeps the answer with `save_report`, which refuses a source that was never read or fetched in that session and lists what to fix. Reports are Markdown files in `~/.sophi/reports` (`reports-dir` in `/settings`, `--reports-dir`), listed with `sophi reports` and `/reports`, opened with `sophi reports show <id>`, searched with `sophi reports <words>`, and found by `session_search` and `/search`. A report saved without checked sources is marked `unverified`.
@@ -24,23 +23,64 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A status bar pinned to the last row of the console: `Running`, `Needs you` or `Idle`, the permission mode, plan-first and how much of the context window is used. `status-bar` in `/settings` (`--no-status-bar` for one run) turns it off.
 - Plan first review block in the console: aligned step rows, `a` / `b` / `c 2,3` / `d` / `s` / `t 18:00` keys, and an `N of M changes done` summary after a run. Playbook case `console-2` covers it.
 - "Allow for this session" in permission prompts: it lasts until `sophi` exits and is never written to disk. A batch prompt offers "Show every diff".
-- Calendar events carry attendees (name and email) read from the macOS calendar; `get_calendar_event` shows them.
-- Memories record where they came from (`Origin`: chat, ambient, meeting, confirmed, shared) and the session they came from, without keeping a copy of the user's words.
-- Voice tools release builds `whisper-stream` for macOS, Linux and Windows, with a short list of candidate languages instead of one guess.
+- Runbooks: a plan-first plan saved with its inputs left open, as `~/.sophi/runbooks/<name>.yaml`, and run again with new values. No model is called, and every run ends at a pending plan you approve. Commands: `sophi run <name> [--<input> value ...]` (or `--param k=v`), `sophi runbooks [list]`, `sophi runbooks show|save|remove`, and `/run` and `/runbooks` in a session. Placeholders are `{{input}}`, `{{r1.path}}` (a lookup's result) and `{{s1.path}}` (an earlier step's result), with paths `.key`, `[0]` and `[field=name]`. Every save is a new version in `.versions`, and `sophi versions` reverts them (artifact type `runbook`). Piped, `sophi run` saves the plan and exits 0; a run that stops exits 2. Model tools: `save_runbook`, `run_runbook`. A check's `runbook` now prepares that runbook when the alert fires and puts `Plan waiting: <id>` in the alert. See `docs/extending.md`.
+- SDK, experimental: `RuntimeBuilder.runbooks(dir)`, and `SophiRuntime.runbooks`, `runbook`, `runbookText`, `saveRunbook`, `prepareRunbook` and `removeRunbook`.
+- `write_file` takes `append: true` to add to the end of a file. Without it, a write over an existing file now says how many bytes it replaced.
+- Artifacts: the `artifact_create`, `artifact_update` and `artifact_read` tools make things the user sees in the browser: diagrams (`flowchart`, `architecture`, `mindmap`), decks (`light`/`dark` theme; `title`, `bullets`, `two-column`, `diagram`, `chart`, `quote` slides), sheets and charts, and pages (free HTML, at most 512 KiB, no network). Each change is a new version under `~/.sophi/artifacts`. A local viewer (127.0.0.1, random port, token in the URL) opens a new artifact in the browser; turn that off with `open-artifacts` in `/settings`, or `--no-open-artifacts` for one run. Commands: `sophi artifacts list [--session] [--kind] [--json]`, `sophi artifacts open|undo|rm <id>`.
+- Artifacts can be edited in the page, and each save is a new version. At the start of its next turn SoPhi is told what you changed in this chat's artifacts. "Ask SoPhi" on a diagram node, slide or flow step puts a one-line question into the chat's prompt and never sends it. `artifact_update` takes a `patch` for diagrams and decks as well as a whole new source.
+- `sophi artifacts export <id> --format mermaid|html|pptx|csv|xlsx|bpmn` (`--out`, `--force`; the default is a new file in Downloads). Diagrams and charts export as SVG or PNG from the page.
+- `sophi artifacts build <id> <action>` starts a chat with `--plan-first every`: a diagram can `build`, `spec`, `tasks` or `deck` (`build` and `spec` need `--into <folder>` and write only there), a deck can `pptx` or `notes`, a sheet can `chart` or `xlsx`.
+- Sheet formulas: `SUM`, `AVERAGE`, `MIN`, `MAX`, `COUNT`, `COUNTA`, `ROUND`, `IF`, `ABS`, and cell arithmetic; a sheet's source is at most 100 KB. Charts: `bar`, `line`, `area`, `pie`, `scatter`, drawn from a sheet's columns or from inline data. A chart drawn from a sheet follows its edits, and `artifact_create` refuses inline data that a saved sheet already holds. `artifact_read` returns a sheet's computed values and the cells that show an error.
+- Flows: processes SoPhi runs step by step, made with the deferred `flow_create` tool. Step types: `agent`, `tool`, `user`, `exclusive`, `parallel`, `wait`, `end`; starts: `manual`, `timer` (cron) or `watch` (a URL). Commands: `sophi flow list|show|new|approve|run|runs|answer|stop|import|export|templates|from-template`. An approval covers one version, so an edit must be approved again. A triggered run is unattended, so any call that would ask is denied. A run stops after 200 steps. The scheduler starts timer and watch flows and resumes waiting or interrupted runs (`sophi schedule run-due` included). `/flow save [name]` saves the chat's last approved plan as a flow. BPMN import and export. Templates: `invoices-to-sheet`, `issue-worker`, `morning-check`, `watch-and-summarise`.
+- Issue worker template: `sophi flow from-template issue-worker repo=<owner/name> label=<label> folder=<clone>`. Each hour it picks the oldest open issue with that label, plans and fixes it on a `sophi/issue-<n>` worktree branch, and runs the tests. It asks before pushing and opening a draft pull request, and never merges. It reaches GitHub only through your own `gh` login, and `from-template` says how to install or log in to `gh` if it isn't ready. Template values are at most 200 characters, with no quotes, backticks, `$` or line breaks.
+- A flow's agent step can carry a `deny` list (`{tool, pattern}`), refused during that step whatever your rules allow. It is kept through BPMN export and import.
+- Office tools: `office_read`, `office_write` and `office_edit` read and write Word (`.docx`, as Markdown), Excel (`.xlsx`, cells and formulas) and PowerPoint (`.pptx`, slides with notes) in the working directory. Limits: 10 MB per file, 100,000 characters per read. Writes are atomic and undoable like `write_file`, and old `.doc`/`.xls`/`.ppt` files are refused. The tools are deferred (loaded with `tool_search`). New opt-in module `sophi-office` (Apache POI), published to Maven Central.
+- Knowledge stores: named sets of documents (PDF, Word, Excel, PowerPoint, Markdown, text, CSV) that SoPhi searches and cites by file and page, slide, sheet or lines. Commands: `sophi kb add <store> <file|folder>`, `sophi kb list`, `sophi kb remove <store> [path]`, `sophi kb search <store> <words> [--limit 1-20]`. In a chat, `--kb <store>` (repeatable, not saved in settings) gives the model `search_knowledge`. Search is by meaning when a local embedding model is running (llama.cpp, LM Studio or Ollama on loopback, or `SOPHI_CONTEXT_EMBED`), otherwise by words, and `kb list`/`kb search` say which. Scanned PDFs without a text layer are reported as having no text (no OCR).
+- SDK: `RuntimeBuilder.knowledge(kb, owned, stores)` registers `search_knowledge`.
 
 ### Changed
+- The phone gateway is channel-neutral: `ChatGateway`, `ChatPort`, `ChatState`, `ChatStatus` and `ChatEvent` live in the new `sophi-gateway-chat` module (`dev.sophi.gateway.chat`), and Discord is one `ChatPort` adapter (`DiscordClient`) like Telegram, Slack and Signal. A port names its `service` (the prefix of the gateway ids it hands the host, e.g. `telegram:42`) and reads its own attachments (`fetch`). `DiscordGateway`, `DiscordPort`, `DiscordState`, `DiscordStatus`, `Pairing`, `TokenStore`, `OutgoingMessage` and the message constants stay in `dev.sophi.gateway.discord` as deprecated aliases; `DiscordStatus.Connected`/`Offline`/`Connecting` must be written `ChatStatus.*` (Kotlin can't reach nested classes through a typealias).
 - A bare ESC in model text shown in the terminal now also drops the character after it, and a stray VT or FF is dropped instead of becoming a space.
 - `manage_scheduled_task` "Always allow" is scoped by subject (`create check http`, `update check http target`), and creating a command check or changing its command, `cwd` or type always asks. Only new choices are narrowed: a rule saved before this release is tool-wide and still allows every other call (see `docs/cli.md`).
 - `sophi schedule install-launchd` no longer assumes a binary called `sophi`: it uses `SOPHI_LAUNCHER` or `--sophi-bin`.
 - Every prompt that needs you (permission, batch, ask_user, stuck loop, `/goal` run) is a lettered block: answer with the letter, `y`/`n` still work, Enter and Esc deny.
 - The interactive console uses one palette, compact tool rows and a collapsed thinking line (Ctrl+O shows it); `/help` lists commands.
-- System 1 tier: context-file summaries, risk, outside-read and skill-security judgments get specs, so `sophi system1 render`/`parse` cover them.
+- Calendar tools are deferred. A message that mentions calendars, meetings, events, appointments, agenda, invites, rescheduling, standups, "free on" or "busy on" loads them for that turn without a `tool_search` call. SDK: `Tool.loadsOn` (a `Regex`) does this for any deferred tool.
+- `--memory` picks a loaded `multilingual-e5-large-instruct` (1024 dims) over `nomic-embed` on the local server, and says which model it picked. `--embedding-dimensions` now defaults to the named model's size (1024 e5, 768 nomic, else 1536), also in `sophi memory forget` and the schedule daemon. With e5, recall uses its own calibrated thresholds, and queries carry the model's instruction prefix.
+- `invoke_claude_code` needs an absolute `project_path` to an existing folder. Permission rules match its real path (symlinks resolved), so "always" allows exactly that project.
+- `/goal` replans tell the planner what the judge said was missing.
+- `sophi plans` loads your permission rules.
+- Windows: opening a link or file in the browser works (`rundll32`).
+
+### Fixed
+- Switching the memory embedding model no longer drops the stored vectors unless the new model answers at the configured size. Otherwise memory keeps the old embeddings and warns.
+- A `/goal` replan that reused a finished step's id no longer clashes with it; duplicates are renamed.
+- `sophi proposal implement` and `cleanup` accept a relative `--worktrees-parent`.
 
 ### Security
 - Dependency CVEs fixed in the published modules: Spring Boot 4.0.11 (Jackson 2.21.9 / 3.1.9, Micrometer 1.16.10, Spring Framework 7.0.12), HttpComponents client 5.6.6 / core 5.4.4, jsoup 1.23.2, ArcadeDB 26.7.2, lz4-java 1.11.4, snappy-java 1.1.10.9. `undertow-core` GHSA-3x3v-w654-m28m (multipart DoS) has no fixed release yet; Sophi's embedded ArcadeDB server listens on 127.0.0.1 only.
 - ArcadeDB 26.7 ranks full-text results by relevance, so its `$score` is no longer a hit count. Context search computes its own BM25 and is unaffected.
 - `my_day`'s result is fenced and read-checked as outside text (calendar titles and locations come from a connector), and the briefing and `sophi day` lede prompts wrap the text they summarize in the same data fence, so a title cannot close it.
 - A report's file name drops any title word of 12+ characters with a digit in it, so a key in a format redaction doesn't know never reaches the name.
+- Deny and ask rules for `bash` also see the command a wrapper runs (`env`, `command`, `nohup`, `exec`, `nice`, `sudo`, `doas`, `timeout`, `xargs`, `stdbuf`), with its path, `.exe` and git's global options stripped. For example, `env /usr/bin/git --no-pager push` matches `git push*`. Allow rules are unchanged. When a deny rule with a pattern can't read a call (a heredoc, `$'..'`, or a quoted or `$VAR` command word), the refusal now says why.
+- Artifact pages run in a sandboxed frame with their own CSP (`connect-src 'none'`). Your edits, "Ask SoPhi" lines and the source given to `sophi artifacts build` reach the model fenced as data.
+
+## [1.2.1] - 2026-12-16
+
+### Changed
+- Release pipeline only, no library or CLI changes: the build fails on binary-incompatible changes to the stable SDK API (japicmp, baseline 1.2.0), and macOS installer signing imports the Developer ID CA only when the `.p12` lacks it.
+
+## [1.2.0] - 2026-12-15
+
+First release on Maven Central, as `com.sophiloop:sophi-sdk` and the modules it depends on; the CLI installers ship from the same `v1.2.0` tag. SDK API is marked stable, `@ExperimentalSophiApi` or `@InternalSophiApi`.
+
+### Added
+- Calendar events carry attendees (name and email) read from the macOS calendar; `get_calendar_event` shows them.
+- Memories record where they came from (`Origin`: chat, ambient, meeting, confirmed, shared) and the session they came from, without keeping a copy of the user's words.
+- Voice tools release builds `whisper-stream` for macOS, Linux and Windows, with a short list of candidate languages instead of one guess.
+
+### Changed
+- System 1 tier: context-file summaries, risk, outside-read and skill-security judgments get specs, so `sophi system1 render`/`parse` cover them.
 
 ### Removed
 - `sophi-infra` (`MetricsPlugin`), which no module used and which counted turns per session id. OpenTelemetry export is on the roadmap instead.
@@ -207,7 +247,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Contributing guidelines and governance documentation
 - Contributor Covenant Code of Conduct
 
-[Unreleased]: https://github.com/shukriev/SoPhi/compare/cli-v1.1.1...HEAD
+[Unreleased]: https://github.com/shukriev/SoPhi/compare/v1.3.0...HEAD
+[1.3.0]: https://github.com/shukriev/SoPhi/compare/v1.2.1...v1.3.0
+[1.2.1]: https://github.com/shukriev/SoPhi/compare/v1.2.0...v1.2.1
+[1.2.0]: https://github.com/shukriev/SoPhi/compare/cli-v1.1.1...v1.2.0
 [cli-v1.1.1]: https://github.com/shukriev/SoPhi/compare/cli-v1.0.1...cli-v1.1.1
 [cli-v1.0.1]: https://github.com/shukriev/SoPhi/compare/cli-v1.0.0...cli-v1.0.1
 [cli-v1.0.0]: https://github.com/shukriev/SoPhi/releases/tag/cli-v1.0.0
