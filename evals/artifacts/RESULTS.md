@@ -372,3 +372,26 @@ at cells that exist (s7) would be cheap; the rest needs a larger model.
 Runs so far: 5, 5, 5, 6, 10. The three model-only checks (typed totals, charts copying a sheet, formula reach) each
 fixed the failure they target, but s1 and s9's misses in run 4 were model noise the checks don't cover, and the
 reach check never fired here: one run is not proof. A second run on this commit would show whether 10 holds.
+
+### Run 6 (confirm run, same commit as run 5)
+
+**Result: misses (5/10 accepted).** Run 5's 10/10 did not hold; same commit 64f899db, same jar. Run label 8.
+Date: 2026-12-22.
+
+| case | valid | retries | accepted | note |
+|---|---|---|---|---|
+| art-s1 | yes | 2 | no | Each category its own column, values on a diagonal (run 1's miss); the grand total is right (2130). |
+| art-s2 | yes | 0 | yes | Numbers in unit-named columns. |
+| art-s3 | yes | 0 | yes | Running total `=B3+C2` …, right values. |
+| art-s4 | no | 3 | no | Sheet right, but three invalid tries and no chart. |
+| art-s5 | yes | 0 | yes | Pie chart reads the sheet. |
+| art-s6 | yes | 3 | no | Sheet and chart right in the end, but 3 retries (one was the reach check). |
+| art-s7 | yes | 0 | yes | Months column, `=1100*B2`, `=1650*B2`, difference `=C2-D2`. |
+| art-s8 | yes | 2 | yes | Profit formulas; bar chart reads the sheet. |
+| art-s9 | yes | 1 | no | The column names repeated as row 2, so `=B2*C2` multiplies the header text. |
+| art-s10 | yes | 0 | no | The column names repeated as row 2, so the chart has a "Day" point. |
+
+Runs on the 9B: 5, 5, 5, 6, 10, 5. The checks fixed the failures they target, but the model finds a new way to miss
+each run; 10/10 was a lucky run. Two cheap ideas left (refuse a row that repeats the column names, s9 and s10;
+nothing for the diagonal layout or retry overruns). The honest reading: sheets on Qwen3.5 9B sit near 5–6/10;
+reaching 8 reliably needs a larger model (Phase B) or accepting the score.
