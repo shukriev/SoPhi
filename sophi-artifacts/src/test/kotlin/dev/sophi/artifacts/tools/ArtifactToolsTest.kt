@@ -66,6 +66,13 @@ class ArtifactToolsTest : FunSpec({
         r.run("artifact_read", """{"id":"$id"}""") shouldContain "\"kind\":\"flow\""
     }
 
+    test("flow_create loads on a request that names a flow, an automation or a workflow, not on other words") {
+        val re = Rig().tool("flow_create").loadsOn!!
+        for (ask in listOf("Make a flow that every weekday at 8:00 checks my calendar", "Set up an automation for invoices",
+            "Automate my backups", "Build a workflow for new hires", "Make a Flow for reviews")) re.containsMatchIn(ask) shouldBe true
+        for (ask in listOf("The cash flowed in", "Draw a flowchart of signup", "Make a sheet of my savings")) re.containsMatchIn(ask) shouldBe false
+    }
+
     test("flow_create with an id changes that flow: a patch or the whole flow") {
         val r = Rig()
         r.run("flow_create", """{"title":"Morning","flow":${dev.sophi.artifacts.kinds.MORNING_CHECK}}""")

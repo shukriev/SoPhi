@@ -258,6 +258,8 @@ class FlowTool(private val store: ArtifactStore, private val create: CreateArtif
       "flow":$FLOW_SCHEMA,
       "patch":{"type":"object"}}}"""
     override val deferred = true
+    // Not mentioned in artifact_create (the prompt has no room), so a request naming a flow loads it (eval run 2: 0/10 found it).
+    override val loadsOn = Regex("""\b(flows?|automat\w*|workflows?)\b""", RegexOption.IGNORE_CASE)
 
     override fun effects(argumentsJson: String) = setOf(EffectKind.WRITES)
 
