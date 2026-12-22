@@ -56,6 +56,16 @@ class DayCommandTest : FunSpec({
         text shouldContain "(calendar unavailable: denied)"
     }
 
+    test("a cancelled calendar read is cancellation, not 'calendar unavailable'") {
+        val dir = tempdir().toPath()
+        io.kotest.assertions.throwables.shouldThrow<kotlin.coroutines.cancellation.CancellationException> {
+            runBlocking {
+                runDay(mapOf("schedule-dir" to dir.toString(), "reports-dir" to tempdir().toPath().toString()), ms("2026-12-22", 8),
+                    { error("no model") }, calendar = { throw kotlin.coroutines.cancellation.CancellationException("stop") }, plans = plans(), zone = zone)
+            }
+        }
+    }
+
     test("events from the calendar show up in the day") {
         val dir = tempdir().toPath()
         val now = ms("2026-12-22", 8)

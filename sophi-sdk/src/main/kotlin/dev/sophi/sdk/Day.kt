@@ -126,6 +126,10 @@ public suspend fun myDay(
     return withLede(template, provider, model, LedeKind.AHEAD)
 }
 
+/** The closing line of a day shown without calendar events because the calendar couldn't be read. */
+@InternalSophiApi
+public fun calendarUnavailable(message: String?): String = "\n\n(calendar unavailable: $message)"
+
 /** `my_day`: what is still ahead today, as [myDay] lays it out, with no lede. */
 internal class MyDayTool(
     private val scheduleDir: Path,
@@ -144,6 +148,6 @@ internal class MyDayTool(
         // A calendar that can't be read leaves the day without events, and says so.
         val found = try { Result.success(events(now, dayWindowEnd(now))) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { Result.failure(e) }
         return myDay(scheduleDir, now, found.getOrDefault(emptyList()), commitments(), plans = plans, reports = reports) +
-            (found.exceptionOrNull()?.let { "\n\n(calendar unavailable: ${it.message})" } ?: "")
+            (found.exceptionOrNull()?.let { calendarUnavailable(it.message) } ?: "")
     }
 }

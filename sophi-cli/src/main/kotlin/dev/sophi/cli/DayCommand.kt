@@ -7,6 +7,7 @@ import dev.sophi.calendar.tools.buildCalendarProvider
 import dev.sophi.core.dryrun.ChangePlanStore
 import dev.sophi.core.reports.ReportStore
 import dev.sophi.sdk.DayEvent
+import dev.sophi.sdk.calendarUnavailable
 import dev.sophi.sdk.dayWindowEnd
 import dev.sophi.sdk.myDay
 import kotlinx.coroutines.runBlocking
@@ -41,11 +42,12 @@ internal suspend fun runDay(
     zone: ZoneId = ZoneId.systemDefault(),
 ): String {
     val dir = settings["schedule-dir"]?.let { Path.of(it) } ?: defaultScheduleDir()
-    val events = runCatching { calendarDayEvents(calendar(), nowMs, dayWindowEnd(nowMs, zone), zone) }
+    val events = try { Result.success(calendarDayEvents(calendar(), nowMs, dayWindowEnd(nowMs, zone), zone)) }
+        catch (e: kotlin.coroutines.cancellation.CancellationException) { throw e } catch (e: Exception) { Result.failure(e) }
     val m = runCatching(model).getOrNull()
     val text = myDay(dir, nowMs, events.getOrDefault(emptyList()), commitments(), m?.first, m?.second, plans = plans,
         reports = ReportStore(reportsDirOf(settings["reports-dir"])), zone = zone)
-    return text + (events.exceptionOrNull()?.let { "\n\n(calendar unavailable: ${it.message})" } ?: "")
+    return text + (events.exceptionOrNull()?.let { calendarUnavailable(it.message) } ?: "")
 }
 
 class DayCommand : CliktCommand(name = "day", help = "What is still ahead today: calendar, scheduled tasks, promises, plans waiting, today's reports") {
