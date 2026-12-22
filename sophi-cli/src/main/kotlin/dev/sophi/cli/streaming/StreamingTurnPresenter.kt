@@ -82,6 +82,7 @@ class StreamingTurnPresenter(
             }
         }
         is TurnEvent.ModelFallback -> Rendered.ToolLine(paint(Role.M, "↪ switched to ${event.to}: ${event.from} is unavailable (${event.reason})"))
+        is TurnEvent.PromptLeak -> Rendered.ToolLine(paint(Role.M, "⚠ this reply repeats ${event.words} words of SoPhi's instructions word for word"))
         is TurnEvent.SteerApplied, is TurnEvent.FollowUpStarted, is TurnEvent.RoundUsage, is TurnEvent.PlanReady, is TurnEvent.HintedReads -> null
     }
 

@@ -34,4 +34,6 @@ sealed class TurnEvent {
     data class RoundUsage(val usage: dev.sophi.ai.api.TokenUsage, val generationMillis: Long) : TurnEvent()
     /** [from] was unavailable ([reason]), so the rest of this turn runs on [to], the next model of the fallback chain. */
     data class ModelFallback(val from: String, val to: String, val reason: String) : TurnEvent()
+    /** The reply repeated [words] words of the system prompt verbatim (see [promptLeak]); recorded on the reply, shown as a warning. */
+    data class PromptLeak(val words: Int) : TurnEvent()
 }

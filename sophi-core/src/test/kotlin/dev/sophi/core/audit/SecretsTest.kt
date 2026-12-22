@@ -407,4 +407,18 @@ class SecretsTest : FunSpec({
         content("""{"path":"c.json","content":"```json\n{\"pin_password\": 123456\n```"}""") shouldBe "[unredactable]"
         content("""{"path":"c.json","content":"  ﻿[{\"pin_password\": 123"}""") shouldBe "[unredactable]"
     }
+
+    test("auditEntry masks personal data in args, result and verdicts") {
+        val e = auditEntry("a", null, "s", "send_email", RiskLevel.SAFE,
+            """{"to":"anna@example.com","body":"IBAN DE89 3704 0044 0532 0130 00, call +359 888 123 456","qty":3}""",
+            "safe", "ok", "sent to anna@example.com", 0, guardian = "allow: mails anna@example.com",
+            readCheck = "shadow clean: card 4111 1111 1111 1111")
+        val args = Json.parseToJsonElement(e.args).jsonObject
+        args["to"]!!.jsonPrimitive.content shouldBe "[PII:email]"
+        args["body"]!!.jsonPrimitive.content shouldBe "IBAN [PII:iban], call [PII:phone]"
+        e.args shouldContain "\"qty\":3"
+        e.result shouldBe "sent to [PII:email]"
+        e.guardian shouldBe "allow: mails [PII:email]"
+        e.readCheck shouldBe "shadow clean: card [PII:card]"
+    }
 })

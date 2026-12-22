@@ -4,6 +4,7 @@ import dev.sophi.core.agent.TurnEvent
 import dev.sophi.ai.api.TokenUsage
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -44,5 +45,7 @@ class RpcProtocolTest : FunSpec({
             RpcEvent.ToolCallStarted("bash", """{"k":"***"}""")
         TurnEvent.RoundUsage(TokenUsage(3, 4), 50).toRpcEvent { it } shouldBe RpcEvent.Usage(3, 4, 50)
         TurnEvent.ConfirmationFinished.toRpcEvent { it } shouldBe null
+        TurnEvent.PromptLeak(42).toRpcEvent { it } shouldBe RpcEvent.PromptLeak(42)
+        encodeRpcEvent(RpcEvent.PromptLeak(42)) shouldContain "prompt_leak"
     }
 })
