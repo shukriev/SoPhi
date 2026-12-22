@@ -25,3 +25,12 @@ fun calendarTools(provider: CalendarProvider): List<Tool> = listOf(
     DeleteCalendarEventTool(provider),
     ListCalendarsTool(provider)
 )
+
+/**
+ * Words that load the calendar tools for a turn ([dev.sophi.core.tools.Tool.loadsOn]). They are deferred to keep the
+ * tool prefix under its ceiling; a request worded without these still finds them through tool_search.
+ */
+val CALENDAR_WORDS = Regex(
+    """\b(calendars?|meetings?|events?|appointments?|agenda|invites?|invitations?|reschedul\w*|standups?|free on|busy on)\b""",
+    RegexOption.IGNORE_CASE,
+)

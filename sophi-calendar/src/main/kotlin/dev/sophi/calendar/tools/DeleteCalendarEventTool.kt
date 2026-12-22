@@ -15,6 +15,8 @@ private data class DeleteEventArgs(
 )
 
 class DeleteCalendarEventTool(private val provider: CalendarProvider) : Tool {
+    override val deferred = true
+    override val loadsOn = CALENDAR_WORDS
     override val name = "delete_calendar_event"
     override val description = "Delete a calendar event by id"
     override fun riskLevel(argumentsJson: String): RiskLevel = RiskLevel.DESTRUCTIVE

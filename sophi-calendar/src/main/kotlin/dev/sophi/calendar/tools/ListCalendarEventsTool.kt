@@ -16,6 +16,8 @@ private data class ListEventsArgs(
 )
 
 class ListCalendarEventsTool(private val provider: CalendarProvider) : Tool {
+    override val deferred = true
+    override val loadsOn = CALENDAR_WORDS
     override val name = "list_calendar_events"
     override val description = "List calendar events overlapping a time range. range_start/range_end are ISO-8601 " +
         "local date-times you must compute yourself — if the request uses a relative range (\"today\", \"this week\"), " +

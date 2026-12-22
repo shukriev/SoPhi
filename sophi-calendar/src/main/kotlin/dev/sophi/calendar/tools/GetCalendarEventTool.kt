@@ -13,6 +13,8 @@ private data class GetEventArgs(
 )
 
 class GetCalendarEventTool(private val provider: CalendarProvider) : Tool {
+    override val deferred = true
+    override val loadsOn = CALENDAR_WORDS
     override val name = "get_calendar_event"
     override val description = "Get a single calendar event by id"
     override val parametersJson = """

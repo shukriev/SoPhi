@@ -49,6 +49,8 @@ interface Tool {
      * `tool_search` (see [ToolRegistry.definitions]). Only honoured while `tool_search` is registered.
      */
     val deferred: Boolean get() = false
+    /** For a [deferred] tool: a user message this matches loads it for that turn, without a `tool_search` call. */
+    val loadsOn: Regex? get() = null
     /** True when the result carries text from outside this machine; the read check judges it. */
     val outsideText: Boolean get() = false
     fun riskLevel(argumentsJson: String): RiskLevel = RiskLevel.SAFE

@@ -36,6 +36,10 @@ class ToolRegistry {
             .map { ToolDefinition(it.name, it.description, it.parametersJson) }
     }
 
+    /** The deferred tools whose [Tool.loadsOn] matches [userInput]: loaded for that turn as if found by tool_search. */
+    fun loadedBy(userInput: String?): Set<String> = if (userInput == null) emptySet() else
+        tools.values.filter { it.deferred && it.loadsOn?.containsMatchIn(userInput) == true }.map { it.name }.toSet()
+
     fun deferredNames(): List<String> = tools.values.filter { it.deferred }.map { it.name }.sorted()
 
     /** Registers [ToolSearchTool] once there is a deferred tool and none registered yet. */

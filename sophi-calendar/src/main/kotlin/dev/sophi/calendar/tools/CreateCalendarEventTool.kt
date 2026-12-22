@@ -44,6 +44,8 @@ private fun RecurrenceArgs.toModel(): Recurrence = Recurrence(
 )
 
 class CreateCalendarEventTool(private val provider: CalendarProvider) : Tool {
+    override val deferred = true
+    override val loadsOn = CALENDAR_WORDS
     override val name = "create_calendar_event"
     override fun riskLevel(argumentsJson: String): RiskLevel = RiskLevel.CAUTION
     override fun effects(argumentsJson: String) = setOf(dev.sophi.core.tools.EffectKind.WRITES)
