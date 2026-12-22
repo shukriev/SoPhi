@@ -37,6 +37,23 @@ object Expr {
         is Cmp -> compare(node.op, value(node.left, vars), value(node.right, vars))
     }
 
+    /** Texts standing alone inside `or`/`and` (`... or "bug"`): always true, never what was meant. */
+    fun bareTexts(node: Node): List<String> = when (node) {
+        is Or -> listOf(node.left, node.right).flatMap { if (it is Truthy && it.operand is Lit) listOf((it.operand as Lit).value) else bareTexts(it) }
+        is And -> listOf(node.left, node.right).flatMap { if (it is Truthy && it.operand is Lit) listOf((it.operand as Lit).value) else bareTexts(it) }
+        is Not -> bareTexts(node.node)
+        else -> emptyList()
+    }
+
+    /** The first `${step.field}` [node] reads, as written. */
+    fun firstVar(node: Node): String? = when (node) {
+        is Or -> firstVar(node.left) ?: firstVar(node.right)
+        is And -> firstVar(node.left) ?: firstVar(node.right)
+        is Not -> firstVar(node.node)
+        is Truthy -> (node.operand as? Var)?.let { "${'$'}{${it.step}.${it.field}}" }
+        is Cmp -> listOf(node.left, node.right).filterIsInstance<Var>().firstOrNull()?.let { "${'$'}{${it.step}.${it.field}}" }
+    }
+
     /** The step ids [node] reads. */
     fun vars(node: Node): Set<String> = when (node) {
         is Or -> vars(node.left) + vars(node.right)

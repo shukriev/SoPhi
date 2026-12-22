@@ -6,6 +6,7 @@ import dev.sophi.artifacts.Author
 import dev.sophi.artifacts.Kind
 import dev.sophi.artifacts.SaveResult
 import dev.sophi.artifacts.kinds.CONDITION_HELP
+import dev.sophi.artifacts.kinds.FLOW_EXAMPLE
 import dev.sophi.artifacts.kinds.Checked
 import dev.sophi.artifacts.kinds.Kinds
 import dev.sophi.artifacts.kinds.Patches
@@ -250,7 +251,12 @@ class FlowTool(private val store: ArtifactStore, private val create: CreateArtif
             "(tool + args: one call of a tool that exists; ${'$'}{<step id>.result} or ${'$'}{<step id>.answer} in a text arg is filled in " +
             "from that step); user (question, choices); wait (waitMinutes, or until HH:mm); exclusive (branches); parallel " +
             "(splits or joins); end (every flow needs one). Only links from an exclusive step take a condition, an ask (a yes/no " +
-            "question for SoPhi) or default; give it exactly one default link. $CONDITION_HELP."
+            "question for SoPhi) or default; give it exactly one default link. $CONDITION_HELP. " +
+            "Rules: \"if ...\" in the request means an agent step that finds out, then an exclusive step whose condition reads " +
+            "that agent's result (never the exclusive step's own); \"at the same time\" means a parallel step linking to each, " +
+            "and a parallel step they all link to; to save what a step made, put ${'$'}{<that step>.result} in the tool's args, " +
+            "never a description of it; \"retry\" or \"if it fails\" means retries and onError on that step. Example: " +
+            FLOW_EXAMPLE.replace("\n", "")
     override val parametersJson = """{"type":"object","properties":{
       "id":{"type":"string","description":"to change a flow"},
       "base":{"type":"integer"},

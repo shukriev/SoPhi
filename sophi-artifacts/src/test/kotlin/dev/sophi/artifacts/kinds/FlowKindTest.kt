@@ -198,6 +198,15 @@ class FlowKindTest : FunSpec({
         check(toolFlow("""{"command":"echo ${'$'}{HOME} ${'$'}{MY_VAR}"}""")).shouldBeInstanceOf<Checked.Ok>()
     }
 
+    test("a bare text in or/and is always true: refused, saying how to write the second test") {
+        problems(gate("${'$'}{a.result} contains \"issue\" or \"vulnerability\"")) shouldContain
+            "link x -> e2: \"vulnerability\" on its own is always true; write ${'$'}{a.result} contains \"vulnerability\""
+        check(gate("${'$'}{a.result} contains \"issue\" or ${'$'}{a.result} contains \"bug\"")).shouldBeInstanceOf<Checked.Ok>()
+    }
+    test("the example flow in flow_create's help is valid") {
+        check(FLOW_EXAMPLE).shouldBeInstanceOf<Checked.Ok>()
+    }
+
     fun withTools(s: String, names: List<String>) = Kinds.check(Kind.FLOW, Json.parseToJsonElement(s), { false }, toolNames = { names })
     test("a tool the model names that doesn't exist is refused, with close matches") {
         val c = withTools(toolFlow("{}").replace("write_file", "write_files"), listOf("write_file", "read_file", "bash"))

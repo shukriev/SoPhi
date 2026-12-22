@@ -49,6 +49,19 @@ private val CLOCK = Regex("^([01][0-9]|2[0-3]):[0-5][0-9]$")
 val STEP_VALUE = Regex("\\$\\{([A-Za-z0-9_-]{1,40})\\.(result|answer)}")
 private val DOLLAR_BRACES = Regex("\\$\\{([^}]*)}")
 
+/** A valid flow showing what models get wrong: run at once, branch only "if", save a step's own result, retry then tell. */
+val FLOW_EXAMPLE = """{"name":"Morning","start":{"type":"timer","cron":"0 7 * * 1-5"},"steps":[
+{"id":"both","type":"parallel","label":"At once"},{"id":"weather","type":"agent","label":"Weather","goal":"Get today's forecast"},
+{"id":"cal","type":"agent","label":"Calendar","goal":"List today's meetings"},{"id":"join","type":"parallel","label":"Join"},
+{"id":"judge","type":"agent","label":"Rain?","goal":"Say yes if it rains during a meeting, else no"},
+{"id":"if_rain","type":"exclusive","label":"If rain"},
+{"id":"ask","type":"user","label":"Umbrella","question":"Rain during a meeting. Remind you?","choices":["yes","no"]},
+{"id":"save","type":"tool","label":"Save","tool":"write_file","args":{"path":"morning.txt","content":"${'$'}{judge.result}"},"retries":2,"onError":"tell"},
+{"id":"tell","type":"user","label":"Failed","question":"Saving failed. Look at it?","choices":["ok"]},{"id":"done","type":"end","label":"Done"}],
+"links":[{"from":"both","to":"weather"},{"from":"both","to":"cal"},{"from":"weather","to":"join"},{"from":"cal","to":"join"},
+{"from":"join","to":"judge"},{"from":"judge","to":"if_rain"},{"from":"if_rain","to":"ask","condition":"${'$'}{judge.result} contains \"yes\""},
+{"from":"if_rain","to":"save","default":true},{"from":"ask","to":"save"},{"from":"save","to":"done"},{"from":"tell","to":"done"}]}"""
+
 const val CONDITION_HELP = "A condition uses ${'$'}{<step id>.result} or ${'$'}{<step id>.answer} for a value, puts text in double quotes, and the " +
     "operators == != < <= > >= contains matches and or not, e.g. ${'$'}{check.result} contains \"late\""
 
@@ -155,6 +168,9 @@ internal fun Flow.problems(toolNames: (() -> Collection<String>)? = null): List<
             Expr.parse(c).fold(
                 onSuccess = { n ->
                     Expr.vars(n).filter { it !in byId }.forEach { add("link ${l.from} -> ${l.to}: condition reads step \"$it\", which does not exist") }
+                    Expr.bareTexts(n).forEach { t ->
+                        add("link ${l.from} -> ${l.to}: \"$t\" on its own is always true; write ${Expr.firstVar(n) ?: "${'$'}{<step id>.result}"} contains \"$t\"")
+                    }
                     if (from?.type == "exclusive" && l.from in Expr.vars(n)) {
                         val before = links.firstOrNull { it.to == l.from }?.from ?: "<the step before it>"
                         add("link ${l.from} -> ${l.to}: an exclusive step has no result of its own; read the step before it, e.g. ${'$'}{$before.result}" +
