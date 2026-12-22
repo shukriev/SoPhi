@@ -203,7 +203,8 @@ class ScheduleWiringTest : FunSpec({
         val runtime = buildScheduleEngine(
             resolved = ResolvedProvider("claude", null, "m", 100_000, null, emptyList()), apiKeyOption = "test-key",
             scheduleDir = createTempDirectory("schedule-test"), sessionsDir = createTempDirectory("sessions-test"),
-            agentsDir = createTempDirectory("agents-test"), braveApiKeyOption = null
+            agentsDir = createTempDirectory("agents-test"), braveApiKeyOption = null,
+            reportsDir = createTempDirectory("reports-test"),
         ).runtime
         // Both private to sophi-sdk: read them reflectively rather than widen the API for a test.
         fun Any.field(name: String): Any? = javaClass.getDeclaredField(name).apply { isAccessible = true }.get(this)
