@@ -116,7 +116,7 @@ public suspend fun myDay(
     val endMs = dayWindowEnd(nowMs, zone)
     val tasks = TaskStore(scheduleDir.resolve("tasks.json")).list()
     val pending = plans.list().filter { it.status == PlanStatus.PENDING }
-    val sections = daySections(nowMs, endMs, zone, events, tasks, commitments, pending, reports?.list().orEmpty())
+    val sections = daySections(nowMs, endMs, zone, events, tasks, commitments, pending, reports?.since(Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate().atStartOfDay(zone).toInstant().toEpochMilli()).orEmpty())
     val now = Instant.ofEpochMilli(nowMs).atZone(zone)
     val clock = DateTimeFormatter.ofPattern("HH:mm", Locale.ENGLISH).format(now)
     if (sections.isEmpty()) return "Nothing on today after $clock."

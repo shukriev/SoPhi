@@ -24,7 +24,7 @@ class TuiEngine(
     private companion object {
         val EXIT_COMMANDS = setOf("exit", "quit")
         /** Slash commands that run the model or tools, so the bar says Running rather than Idle. */
-        val WORKING_SLASH = setOf("/plan", "/goal")
+        val WORKING_SLASH = setOf("/plan", "/goal", "/day")
     }
 
     suspend fun run(session: AgentSession) {

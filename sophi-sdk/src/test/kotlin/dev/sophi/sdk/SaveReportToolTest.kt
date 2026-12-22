@@ -49,7 +49,7 @@ class SaveReportToolTest : FunSpec({
     beforeEach {
         dir = tempdir().toPath()
         store = ReportStore(dir)
-        tool = SaveReportTool(store, "qwen3-8b", home)
+        tool = SaveReportTool(store, { "qwen3-8b" }, home)
     }
 
     fun args(title: String = "Retry policy", body: String = "Retries are capped [1].", sources: String = """[{"n":1,"ref":"docs/a.md"}]""") =
@@ -80,7 +80,7 @@ class SaveReportToolTest : FunSpec({
     }
 
     test("success line names the id, source count and path with home as ~; kind research, session from SessionIdContext") {
-        val homeTool = SaveReportTool(store, "qwen3-8b", dir.parent)
+        val homeTool = SaveReportTool(store, { "qwen3-8b" }, dir.parent)
         val out = runBlocking { withContext(SessionIdContext("s1") + TurnEvidence { readA }) { homeTool.execute(args()) } }
         out shouldMatch Regex("""Saved report \d{4}-\d\d-\d\d-retry-policy \(1 source\): ~/${Regex.escape(dir.fileName.toString())}/\d{4}-\d\d-\d\d-retry-policy\.md""")
         store.list().single().let {
@@ -103,6 +103,20 @@ class SaveReportToolTest : FunSpec({
         val out = exec(TurnEvidence { emptyList() }, args(sources = """[{"n":1,"ref":"memory:retries are capped"}]"""))
         out shouldStartWith "Saved report "
         store.list().single().verified shouldBe false
+    }
+
+    test("a report with no sources saves, but is not verified") {
+        exec(TurnEvidence { emptyList() }, args(body = "Plan: standup at 9, then review.", sources = "[]")) shouldStartWith "Saved report "
+        store.list().single().verified shouldBe false
+    }
+
+    test("the model is read when the report is saved, so a /model switch shows in the next report") {
+        var current = "qwen3-8b"
+        val t = SaveReportTool(store, { current }, home)
+        runBlocking { withContext(TurnEvidence { readA }) { t.execute(args(title = "First")) } } shouldStartWith "Saved report "
+        current = "gemma-4"
+        runBlocking { withContext(TurnEvidence { readA }) { t.execute(args(title = "Second")) } } shouldStartWith "Saved report "
+        store.list().associate { it.title to it.model } shouldBe mapOf("First" to "qwen3-8b", "Second" to "gemma-4")
     }
 
     test("sources as a JSON-encoded string are accepted") {
@@ -182,6 +196,34 @@ class SaveReportToolTest : FunSpec({
         runBlocking { tool.execute("not json") } shouldBe msg
         runBlocking { tool.execute("""{"title":"t","body":"b"}""") } shouldBe msg
         runBlocking { tool.execute("""{"title":"t","body":"b","sources":"nope"}""") } shouldBe msg
+    }
+
+    test("plan-first: a fetch held as a plan step can't be cited (AgentLoop end to end)") {
+        val fetch = object : dev.sophi.core.tools.Tool {
+            override val name = "fetch_url"
+            override val description = "fetch"
+            override val parametersJson = """{"type":"object","properties":{"url":{"type":"string"}}}"""
+            override fun riskLevel(argumentsJson: String) = RiskLevel.DESTRUCTIVE
+            override suspend fun execute(argumentsJson: String) = "HTTP 200 https://x.io\n\nreal page"
+        }
+        val provider = mockk<LLMProvider>()
+        val sm = mockk<SessionManager>()
+        every { sm.save(any()) } just Runs
+        fun use(id: String, name: String, a: String) = LLMResponse.ToolUse(listOf(ToolCall(id, name, a)), TokenUsage(1, 0))
+        val rounds = listOf(
+            use("1", "fetch_url", """{"url":"https://x.io"}"""),
+            use("2", "save_report", args(body = "X is fine [1].", sources = """[{"n":1,"ref":"https://x.io"}]""")),
+            LLMResponse.Text("done", TokenUsage(1, 1)),
+        )
+        var n = 0
+        every { provider.stream(any()) } answers { rounds[n++.coerceAtMost(rounds.size - 1)].toStreamFlow() }
+        val loop = AgentLoop(provider, ToolRegistry().register(fetch).register(tool), sm, contextWindowTokens = 100_000)
+        val recorder = dev.sophi.core.dryrun.PlanRecorder(dev.sophi.core.dryrun.PlanFirst.EVERY)
+        val session = withContext(recorder) { loop.turn(AgentSession("s"), "go", AgentConfig(model = "m", systemPrompt = "s")) {} }
+        recorder.steps.single().tool shouldBe "fetch_url"
+        store.list() shouldBe emptyList()
+        session.entries.last { it.role == EntryRole.TOOL_RESULT }.content shouldBe
+            "Error: not saved. Fix and call save_report again:\n- https://x.io was never fetched in this session: fetch it with fetch_url, or remove it"
     }
 
     test("read_file then save_report in one turn saves a verified report (AgentLoop end to end)") {

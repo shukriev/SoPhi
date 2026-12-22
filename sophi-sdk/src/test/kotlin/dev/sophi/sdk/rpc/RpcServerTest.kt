@@ -258,6 +258,20 @@ class RpcServerTest : FunSpec({
         users[1] shouldBe "plain question"
     }
 
+    test("a bare /research prompt gets the usage text and never reaches the model") {
+        val provider = mockk<LLMProvider>()
+        every { provider.name } returns "fake"
+        val r = rig(provider)
+        val job = launch { r.server.run(r.input) }
+        r.send("""{"type":"prompt","text":"/research","id":"p1"}""")
+        r.send("""{"type":"prompt","text":"  /research   ","id":"p2"}""")
+        r.awaitType("error", count = 2)
+        r.input.close()
+        job.join()
+        r.lines.filter { "\"error\"" in it }.forEach { it shouldContain "Usage: /research <question>" }
+        io.mockk.verify(exactly = 0) { provider.stream(any()) }
+    }
+
     test("every line is one JSON object with a type") {
         val r = rig(streaming(call("c1", "rm_all"), text("done \"quoted\"\nnext line ü")))
         val job = launch { r.server.run(r.input) }

@@ -143,7 +143,8 @@ public class RpcServer(
 
     private suspend fun CoroutineScope.handle(cmd: RpcCommand) {
         when (cmd) {
-            is RpcCommand.Prompt -> queueOrStart(dev.sophi.core.reports.researchPrompt(cmd.text) ?: cmd.text, steer = false)
+            is RpcCommand.Prompt -> if (cmd.text.trim() == "/research") emit(RpcEvent.Error("Usage: /research <question>", cmd.id))
+                else queueOrStart(dev.sophi.core.reports.researchPrompt(cmd.text) ?: cmd.text, steer = false)
             is RpcCommand.FollowUp -> queueOrStart(cmd.text, steer = false)
             is RpcCommand.Steer -> queueOrStart(cmd.text, steer = true)
             // Joined, so a command read next sees the turn gone instead of queueing behind it.

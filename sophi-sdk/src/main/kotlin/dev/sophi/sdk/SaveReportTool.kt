@@ -19,10 +19,13 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.nio.file.Path
 
-/** Saves a finished answer as a report, but only when every cited source was read in this turn (see [checkCitations]). */
+/**
+ * Saves a finished answer as a report, but only when every cited source was read in this turn (see [checkCitations]).
+ * [model] is read at each save, so a model switch mid-session shows in the next report.
+ */
 internal class SaveReportTool(
     private val store: ReportStore,
-    private val model: String?,
+    private val model: () -> String?,
     private val home: Path = Path.of(System.getProperty("user.home")),
 ) : Tool {
     override val name = "save_report"
@@ -52,8 +55,9 @@ internal class SaveReportTool(
 
         val run = ctx[ReportRun]
         val r = store.save(
-            title, if (run != null) "schedule" else "research", body, sources, ctx[SessionIdContext]?.sessionId, model,
-            taskId = run?.taskId, verified = sources.none { it.ref.startsWith("memory:") },
+            title, if (run != null) "schedule" else "research", body, sources, ctx[SessionIdContext]?.sessionId, model(),
+            // no sources: only the model's own claims, so never shown as verified
+            taskId = run?.taskId, verified = sources.isNotEmpty() && sources.none { it.ref.startsWith("memory:") },
         )
         val shown = if (r.path.startsWith(home)) "~/" + home.relativize(r.path) else r.path.toString()
         return "Saved report ${r.id} (${sources.size} source${if (sources.size == 1) "" else "s"}): $shown"

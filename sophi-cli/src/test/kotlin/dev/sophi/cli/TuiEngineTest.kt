@@ -128,6 +128,14 @@ class TuiEngineTest : FunSpec({
         slashOutput shouldBe listOf("Usage: /research <question>")
     }
 
+    test("the bar is Running while /day waits for its lede") {
+        val bar = RecordingStatusBar()
+        val input = ScriptedInputSource(listOf("/day", "exit"))
+        val turnController = TurnController(runtime, input, LiveRegion(StringBuilder()) { 80 }) {}
+        TuiEngine(turnController, slashHandler, input, statusBar = bar).run(AgentSession(id = "s1"))
+        bar.activities.take(2) shouldBe listOf(Activity.Idle, Activity.Running(null))
+    }
+
     test("the bar is Running during a /research turn") {
         val bar = RecordingStatusBar()
         val input = ScriptedInputSource(listOf("/research what is X?", "exit"))

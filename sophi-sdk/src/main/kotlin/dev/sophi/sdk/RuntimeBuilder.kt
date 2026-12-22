@@ -470,6 +470,8 @@ public class RuntimeBuilder {
             store.get(id)?.let { v -> Json.decodeFromString<HarnessConfig>(v.content) }
         }
         val reportStore = reportsConfig?.let { dev.sophi.core.reports.ReportStore(it.dir) }
+        // set on return: save_report reads the runtime's current model, which /model and RPC switchModel change
+        var built: SophiRuntime? = null
         val readRoots = listOfNotNull(reportStore?.dir)
         val schedulesDir = scheduleDir ?: Path.of(System.getProperty("user.home"), ".sophi", "schedule")
         val jobs = builtinToolsConfig?.let { dev.sophi.core.tools.BashJobs(jobsHome) }
@@ -624,7 +626,7 @@ public class RuntimeBuilder {
         memoryPlugin?.palace()?.let { palace -> registry.register(ListHabitsTool(palace)) }
         reportsConfig?.let { cfg ->
             val store = checkNotNull(reportStore)
-            registry.register(SaveReportTool(store, model))
+            registry.register(SaveReportTool(store, { built?.config?.model ?: model }))
             registry.register(MyDayTool(cfg.scheduleDir ?: schedulesDir, planFirstSettings?.store ?: dev.sophi.core.dryrun.ChangePlanStore(), store, cfg.dayEvents) {
                 memoryPlugin?.palace()?.openCommitments()?.sortedByDescending { it.createdAt }?.map { it.text }.orEmpty()
             })
@@ -703,7 +705,7 @@ public class RuntimeBuilder {
             deferOver, checkpointStore, auditSink, permissionRules, bashSandbox, metered, jobs,
             credentialStore.takeIf { mcpClientManager == null }, oauth, planFirstSettings, subagents, guardian,
             runbookService, reportStore,
-        )
+        ).also { built = it }
     }
 }
 
