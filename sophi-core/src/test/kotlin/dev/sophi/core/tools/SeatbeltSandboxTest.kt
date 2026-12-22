@@ -62,7 +62,7 @@ class SeatbeltSandboxTest : FunSpec({
         test("acceptance: ~/Desktop can't be written, the workspace can, /etc/hosts can be read") {
             val ws = createTempDirectory("ws")
             val name = "sophi-x-${System.nanoTime()}"
-            val desktop = Path.of(System.getProperty("user.home"), "Desktop", name)
+            val desktop = Path.of(System.getProperty("user.home"), "Desktop", name).also { it.parent.createDirectories() }
             val tool = BashTool(ws, BashSandbox(ws).apply { set(SandboxMode.SEATBELT) shouldBe null })
             try {
                 tool.run("touch \"\$HOME/Desktop/$name\"") shouldContain "Operation not permitted"
