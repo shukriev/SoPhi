@@ -86,7 +86,9 @@ internal fun chooseEmbedding(
 internal fun sophiVersion(): String = SophiCli::class.java.`package`?.implementationVersion ?: "dev"
 
 class SophiCli(
-    private val settingsFile: Path = DEFAULT_SETTINGS_FILE
+    private val settingsFile: Path = DEFAULT_SETTINGS_FILE,
+    /** Sent as the first turn of an interactive chat (`sophi artifacts build`). */
+    private val firstMessage: String? = null,
 ) : CliktCommand(name = "sophi", help = "SoPhi — your AI agent, on your machine", invokeWithoutSubcommand = true) {
     private val settings = CliSettingsStore(settingsFile) { System.err.println(TextColors.yellow(it)) }
     init { readSettingsFrom(settings); versionOption(sophiVersion()) }
@@ -581,7 +583,7 @@ class SophiCli(
 
         try {
             bar?.update { it }
-            engine.run(session)
+            engine.run(session, firstMessage)
         } finally {
             // TuiEngine.run returns on both exit paths (exit/quit and EOF); record the outcome once.
             endSession(cli) { mordantTerminal.println(it) }

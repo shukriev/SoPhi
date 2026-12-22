@@ -9,7 +9,18 @@ import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.choice
 import dev.sophi.artifacts.ArtifactMeta
 import dev.sophi.artifacts.ArtifactStore
+import dev.sophi.artifacts.BuildAction
+import dev.sophi.artifacts.buildPrompt
 import dev.sophi.artifacts.Kind
+import dev.sophi.artifacts.export.downloadsDir
+import dev.sophi.artifacts.export.fileBase
+import dev.sophi.artifacts.export.freeFile
+import dev.sophi.artifacts.export.standaloneHtml
+import dev.sophi.artifacts.export.toMermaid
+import dev.sophi.artifacts.export.toPptx
+import dev.sophi.artifacts.kinds.Kinds
+import com.github.ajalt.clikt.parameters.options.required
+import java.nio.file.Files
 import dev.sophi.artifacts.server.ArtifactServer
 import dev.sophi.artifacts.tools.ArtifactListener
 import dev.sophi.core.tools.Desktop
@@ -98,11 +109,13 @@ class ArtifactsListCommand : CliktCommand(name = "list", help = "List artifacts,
 class ArtifactsOpenCommand : CliktCommand(name = "open", help = "Open an artifact in the browser") {
     private val root by rootOption()
     private val id by argument()
+    private val exportDir by option("--export-dir", help = "Where exports from the page are saved (default: your Downloads folder)")
 
     override fun run() {
         val store = storeAt(root)
         if (store.get(id) == null) { echo("No artifact $id."); throw ProgramResult(1) }
-        val server = ArtifactServer.ensure(store)
+        val server = ArtifactServer.ensure(store, exportDir = exportDir?.let { userPath(it) } ?: downloadsDir())
+        if (exportDir != null && !server.owned) echo("A SoPhi viewer is already running, so exports go to the folder it started with.")
         runBlocking { openOrPrint(SystemDesktop.detect(), server.url(id)) { echo(it) } }
         if (server.owned) {
             echo("Serving artifacts until Ctrl-C.")
@@ -134,5 +147,80 @@ class ArtifactsRemoveCommand : CliktCommand(name = "rm", help = "Remove an artif
     override fun run() {
         if (storeAt(root).remove(id)) echo("Removed $id.")
         else { echo("No artifact $id."); throw ProgramResult(1) }
+    }
+}
+
+/** `~/x` → the home folder's `x`; any other path as given. Absolute and normalized. */
+internal fun userPath(s: String, home: String = System.getProperty("user.home")): Path =
+    (if (s == "~" || s.startsWith("~/") || s.startsWith("~\\")) Path.of(home, s.drop(1).trimStart('/', '\\')) else Path.of(s))
+        .toAbsolutePath().normalize()
+
+/** Starts the chat: `--plan-first every` and the artifact's session as [args], [prompt] as its first turn. */
+private val startChat: (List<String>, String) -> Unit = { args, prompt -> SophiCli(firstMessage = prompt).main(args) }
+
+class ArtifactsBuildCommand(
+    private val chat: (args: List<String>, prompt: String) -> Unit = startChat,
+) : CliktCommand(name = "build", help = "Build from an artifact: a diagram can build, spec, tasks, deck; a deck can pptx, notes. Every change waits for your OK.") {
+    private val root by rootOption()
+    private val id by argument()
+    private val action by argument(help = "build, spec, tasks, deck (diagram); pptx, notes (deck)")
+    private val into by option("--into", help = "The folder to build in (build, spec); nothing is written outside it")
+
+    override fun run() {
+        val store = storeAt(root)
+        val meta = store.get(id) ?: run { echo("No artifact $id."); throw ProgramResult(1) }
+        val a = BuildAction.parse(meta.kind, action) ?: run {
+            val can = BuildAction.forKind(meta.kind).joinToString { it.wire }
+            echo(if (can.isEmpty()) "A ${meta.kind.wire} has nothing to build." else "A ${meta.kind.wire} can: $can.")
+            throw ProgramResult(1)
+        }
+        val folder = into?.let { userPath(it) }
+        if (a.needsFolder && folder == null) { echo("Pick a folder first: add --into <folder>."); throw ProgramResult(1) }
+        val source = store.latest(id)?.source ?: run { echo("No artifact $id."); throw ProgramResult(1) }
+        // Plan-first on every change for this turn: you see the plan and approve it before anything is written.
+        chat(listOf("--plan-first", "every") + listOfNotNull(meta.sessionId?.let { "--session" }, meta.sessionId), buildPrompt(a, meta, source, folder))
+    }
+}
+
+private val EXPORTS = mapOf(Kind.DIAGRAM to listOf("mermaid", "html"), Kind.DECK to listOf("html", "pptx"), Kind.PAGE to listOf("html"))
+private val EXTENSIONS = mapOf("mermaid" to "mmd", "html" to "html", "pptx" to "pptx")
+
+class ArtifactsExportCommand : CliktCommand(name = "export", help = "Save an artifact as a file: Mermaid (diagram), a standalone HTML file, or PowerPoint (deck)") {
+    private val root by rootOption()
+    private val id by argument()
+    private val format by option("--format", help = "mermaid, html or pptx").choice("mermaid", "html", "pptx").required()
+    private val out by option("--out", help = "The file to write (default: a new file in your Downloads folder)")
+    private val force by option("--force", help = "Replace --out if it exists").flag()
+
+    override fun run() {
+        val store = storeAt(root)
+        val meta = store.get(id) ?: run { echo("No artifact $id."); throw ProgramResult(1) }
+        val formats = EXPORTS.getValue(meta.kind)
+        if (format !in formats) { echo("A ${meta.kind.wire} exports as: ${formats.joinToString()}."); throw ProgramResult(1) }
+        val v = store.latest(id) ?: run { echo("No artifact $id."); throw ProgramResult(1) }
+        val file = out?.let { userPath(it) }
+            ?: downloadsDir().also { Files.createDirectories(it) }.let { freeFile(it, fileBase(meta.title, meta.id), EXTENSIONS.getValue(format)) }
+        if (out != null && Files.exists(file) && !force) { echo("$file already exists. Add --force to replace it."); throw ProgramResult(1) }
+        Files.createDirectories(file.parent)
+        when (format) {
+            "mermaid" -> Files.writeString(file, toMermaid(Kinds.diagram(v.source)))
+            "html" -> {
+                val diagrams = if (meta.kind == Kind.DECK) {
+                    Kinds.deck(v.source).slides.mapNotNull { it.diagram }.distinct()
+                        .mapNotNull { d -> store.latest(d)?.let { d to it.source } }.toMap()
+                } else emptyMap()
+                Files.writeString(file, standaloneHtml(meta, v, diagrams))
+            }
+            "pptx" -> {
+                val deck = Kinds.deck(v.source)
+                val diagrams = deck.slides.mapNotNull { it.diagram }.distinct()
+                    .mapNotNull { d -> store.latest(d)?.let { d to Kinds.diagram(it.source) } }.toMap()
+                if (deck.slides.any { it.layout == "diagram" }) {
+                    echo("Diagram slides list their boxes here; for the pictures, export from the page (sophi artifacts open $id).")
+                }
+                toPptx(deck, emptyMap(), file, diagrams)
+            }
+        }
+        echo("Saved $file")
     }
 }

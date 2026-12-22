@@ -8,6 +8,8 @@ import dev.sophi.artifacts.Kind
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.shouldNotBe
+import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldMatch
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
@@ -69,5 +71,75 @@ class ArtifactsCommandTest : FunSpec({
         val r = cmd().test("open --root \"${tempdir()}\" art-00000000")
         r.output shouldBe "No artifact art-00000000.\n"
         r.statusCode shouldBe 1
+    }
+
+    test("build runs a plan-first turn in the artifact's session with the build prompt") {
+        val store = ArtifactStore(tempdir().toPath())
+        val id = store.create(Kind.DIAGRAM, "Auth", "s1", "{\"nodes\":[]}", Author.SOPHI).id
+        var ran: Pair<List<String>, String>? = null
+        val c = ArtifactsCommand().subcommands(ArtifactsBuildCommand { args, prompt -> ran = args to prompt })
+        val into = tempdir().toPath().resolve("auth")
+        c.test("build --root \"${store.root}\" $id build --into \"$into\"").statusCode shouldBe 0
+        ran!!.first shouldBe listOf("--plan-first", "every", "--session", "s1")
+        ran!!.second.lines().first() shouldBe "Build what this diagram describes in $into. Make a plan first."
+    }
+
+    test("build without a folder, or with another kind's action, says what to do and exits 1") {
+        val store = ArtifactStore(tempdir().toPath())
+        val id = store.create(Kind.DIAGRAM, "Auth", null, "{}", Author.SOPHI).id
+        val c = { ArtifactsCommand().subcommands(ArtifactsBuildCommand { _, _ -> error("must not run") }) }
+        c().test("build --root \"${store.root}\" $id build").let {
+            it.output shouldBe "Pick a folder first: add --into <folder>.\n"; it.statusCode shouldBe 1
+        }
+        c().test("build --root \"${store.root}\" $id notes").let {
+            it.output shouldBe "A diagram can: build, spec, tasks, deck.\n"; it.statusCode shouldBe 1
+        }
+    }
+
+    test("a folder given with ~ is under the home folder") {
+        val home = tempdir().toPath().toString()
+        userPath("~/auth", home) shouldBe java.nio.file.Path.of(home, "auth")
+        userPath("~", home) shouldBe java.nio.file.Path.of(home)
+    }
+
+    val flow = """{"type":"flowchart","direction":"TB","nodes":[{"id":"a","label":"A"},{"id":"b","label":"B"}],"edges":[{"from":"a","to":"b"}]}"""
+    fun exportCmd() = ArtifactsCommand().subcommands(ArtifactsExportCommand())
+
+    test("export writes Mermaid and standalone HTML, and won't replace a file without --force") {
+        val store = ArtifactStore(tempdir().toPath())
+        val id = store.create(Kind.DIAGRAM, "Flow", null, flow, Author.SOPHI).id
+        val out = tempdir().toPath()
+        val mmd = out.resolve("flow.mmd")
+        exportCmd().test("export --root \"${store.root}\" $id --format mermaid --out \"$mmd\"").let {
+            it.statusCode shouldBe 0; it.output shouldBe "Saved $mmd\n"
+        }
+        java.nio.file.Files.readString(mmd) shouldBe "flowchart TB\n  a[\"A\"]\n  b[\"B\"]\n  a --> b\n"
+        exportCmd().test("export --root \"${store.root}\" $id --format mermaid --out \"$mmd\"").let {
+            it.statusCode shouldBe 1; it.output shouldBe "$mmd already exists. Add --force to replace it.\n"
+        }
+        exportCmd().test("export --root \"${store.root}\" $id --format mermaid --out \"$mmd\" --force").statusCode shouldBe 0
+        val html = out.resolve("flow.html")
+        exportCmd().test("export --root \"${store.root}\" $id --format html --out \"$html\"").statusCode shouldBe 0
+        java.nio.file.Files.readString(html) shouldContain "connect-src 'none'"
+    }
+
+    test("export of a format the kind has not exits 1") {
+        val store = ArtifactStore(tempdir().toPath())
+        val id = store.create(Kind.PAGE, "P", null, "<p>x</p>", Author.SOPHI).id
+        exportCmd().test("export --root \"${store.root}\" $id --format mermaid --out \"${tempdir()}/x.mmd\"").let {
+            it.statusCode shouldBe 1; it.output shouldBe "A page exports as: html.\n"
+        }
+    }
+
+    test("export of a deck as pptx lists the diagram's boxes and says the pictures come from the page") {
+        val store = ArtifactStore(tempdir().toPath())
+        val d = store.create(Kind.DIAGRAM, "Flow", null, flow, Author.SOPHI).id
+        val id = store.create(Kind.DECK, "Pitch", null, """{"theme":"light","slides":[{"id":"s1","layout":"diagram","title":"T","diagram":"$d"}]}""", Author.SOPHI).id
+        val file = tempdir().toPath().resolve("p.pptx")
+        exportCmd().test("export --root \"${store.root}\" $id --format pptx --out \"$file\"").let {
+            it.statusCode shouldBe 0
+            it.output shouldBe "Diagram slides list their boxes here; for the pictures, export from the page (sophi artifacts open $id).\nSaved $file\n"
+        }
+        java.nio.file.Files.size(file) shouldNotBe 0L
     }
 })

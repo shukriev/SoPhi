@@ -125,3 +125,15 @@ svg.diagram .edge.drawing { stroke: var(--accent); stroke-dasharray: 6 4; }
 .deck .notes-edit { flex: none; height: 90px; font: 14px var(--font); padding: 8px; resize: vertical; }
 .deck .editable { cursor: text; outline: 1px dashed transparent; }
 .deck .editable:hover { outline-color: var(--s-accent); }
+
+/* Print: PDF through the browser's Save as PDF. A deck prints one slide per 16:9 page. */
+.print-deck { display: none; }
+@media print {
+  @page { size: 1280px 720px; margin: 0; }
+  html, body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  #toolbar, #banner { display: none !important; }
+  body.printing-deck > *:not(.print-deck) { display: none !important; }
+  body.printing-deck .print-deck { display: block; position: static; overflow: visible; background: none; }
+  .print-deck .stage { transform: none; break-after: page; }
+  .print-deck .slide { box-shadow: none; }
+}

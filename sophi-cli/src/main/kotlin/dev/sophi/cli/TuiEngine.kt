@@ -42,8 +42,13 @@ class TuiEngine(
         const val ASK_CHECK_MS = 2_000L
     }
 
-    suspend fun run(session: AgentSession) {
+    /** [first]: a message to send before the first prompt, as is (a build from an artifact; already fenced). */
+    suspend fun run(session: AgentSession, first: String? = null) {
         var current = session
+        if (first != null) {
+            statusBar?.update { it.copy(activity = Activity.Running(null)) }
+            current = turnController.runTurn(current, first)
+        }
         while (true) {
             statusBar?.update { it.copy(activity = Activity.Idle) }
             val line = nextLine(current.id) ?: break

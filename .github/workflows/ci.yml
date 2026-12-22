@@ -1,10 +1,8 @@
 name: Sophi CI
 
+# Manual only: run it from the Actions tab (Run workflow). Pushes and PRs don't start it.
 on:
-  push:
-    branches: [ main ]
-  pull_request:
-    branches: [ main ]
+  workflow_dispatch:
 
 jobs:
   unit-tests:

@@ -207,4 +207,64 @@ class ArtifactServerTest : FunSpec({
         post(r.api(id, "/ask"), """{"verb":"split","itemId":"s3"}""", r.origin).statusCode() shouldBe 422
         dev.sophi.artifacts.Asks(r.store.root).take("s1").single().text shouldBe "Improve slide \"Costs\""
     }
+
+    fun postBytes(url: String, body: ByteArray, origin: String?, type: String): HttpResponse<String> {
+        val b = HttpRequest.newBuilder(URI.create(url)).POST(HttpRequest.BodyPublishers.ofByteArray(body)).header("Content-Type", type)
+        origin?.let { b.header("Origin", it) }
+        return client.send(b.build(), HttpResponse.BodyHandlers.ofString())
+    }
+
+    test("an export from the page is saved in the export folder; a name clash adds (2)") {
+        val store = ArtifactStore(tempdir().toPath())
+        val out = tempdir().toPath()
+        val h = ArtifactServer.ensure(store, exportDir = out).also { handles += it }
+        val r = Rig(store, h)
+        val id = store.create(Kind.DIAGRAM, "Auth: flow/v2", "s1", flow, Author.SOPHI).id
+        val url = "${r.origin}/api/$id/export?format=svg&t=${h.token}"
+        val svg = "<svg xmlns='http://www.w3.org/2000/svg'/>".toByteArray()
+        postBytes(url, svg, r.origin, "image/svg+xml").let { it.statusCode() shouldBe 200; it.body() shouldContain "Auth flow v2.svg" }
+        postBytes(url, svg, r.origin, "image/svg+xml").statusCode() shouldBe 200
+        Files.readAllBytes(out.resolve("Auth flow v2.svg")) shouldBe svg
+        Files.exists(out.resolve("Auth flow v2 (2).svg")) shouldBe true
+        val png = byteArrayOf(0x89.toByte(), 'P'.code.toByte(), 'N'.code.toByte(), 'G'.code.toByte())
+        postBytes(url.replace("svg", "png"), png, r.origin, "image/png").statusCode() shouldBe 200
+        Files.readAllBytes(out.resolve("Auth flow v2.png")) shouldBe png
+    }
+
+    test("an export needs the token, the origin and its own content type, and is at most 20 MiB") {
+        val store = ArtifactStore(tempdir().toPath())
+        val out = tempdir().toPath()
+        val h = ArtifactServer.ensure(store, exportDir = out).also { handles += it }
+        val r = Rig(store, h)
+        val id = store.create(Kind.DIAGRAM, "F", "s1", flow, Author.SOPHI).id
+        val url = "${r.origin}/api/$id/export?format=svg&t=${h.token}"
+        postBytes(url.substringBefore("&t="), "<svg/>".toByteArray(), r.origin, "image/svg+xml").statusCode() shouldBe 403
+        postBytes(url, "<svg/>".toByteArray(), "http://evil.test", "image/svg+xml").statusCode() shouldBe 403
+        postBytes(url, "<svg/>".toByteArray(), r.origin, "text/plain").statusCode() shouldBe 403
+        postBytes(url.replace("svg", "exe"), "x".toByteArray(), r.origin, "image/svg+xml").statusCode() shouldBe 400
+        postBytes(url, ByteArray(MAX_EXPORT_BYTES + 1), r.origin, "image/svg+xml").statusCode() shouldBe 413
+        Files.list(out).use { it.count() } shouldBe 0L
+    }
+
+    test("a PowerPoint export takes the page's diagram pictures as JSON") {
+        val store = ArtifactStore(tempdir().toPath())
+        val out = tempdir().toPath()
+        val h = ArtifactServer.ensure(store, exportDir = out).also { handles += it }
+        val r = Rig(store, h)
+        val d = store.create(Kind.DIAGRAM, "F", "s1", flow, Author.SOPHI).id
+        val deck = """{"theme":"light","slides":[{"id":"s1","layout":"diagram","title":"Arch","diagram":"$d"}]}"""
+        val id = store.create(Kind.DECK, "Pitch", "s1", deck, Author.SOPHI).id
+        val img = java.io.ByteArrayOutputStream().also {
+            javax.imageio.ImageIO.write(java.awt.image.BufferedImage(40, 20, java.awt.image.BufferedImage.TYPE_INT_RGB), "png", it)
+        }.toByteArray()
+        val url = "${r.origin}/api/$id/export?format=pptx&t=${h.token}"
+        val b64 = java.util.Base64.getEncoder().encodeToString(img)
+        post(url, """{"pngs":{"$d":"$b64"}}""", r.origin).statusCode() shouldBe 200
+        val ppt = Files.newInputStream(out.resolve("Pitch.pptx")).use { org.apache.poi.xslf.usermodel.XMLSlideShow(it) }
+        ppt.slides[0].shapes.filterIsInstance<org.apache.poi.xslf.usermodel.XSLFPictureShape>().size shouldBe 1
+        post(url, """{"pngs":{"$d":"bm90IGEgcG5n"}}""", r.origin).statusCode() shouldBe 422
+        post(url, """{"pngs":{}}""", r.origin, "text/plain").statusCode() shouldBe 403
+        val diagramUrl = "${r.origin}/api/$d/export?format=pptx&t=${h.token}"
+        post(diagramUrl, """{"pngs":{}}""", r.origin).statusCode() shouldBe 400
+    }
 })

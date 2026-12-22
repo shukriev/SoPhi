@@ -14,8 +14,11 @@ const VERBS = {
   slide: [['explain', 'Explain'], ['improve', 'Improve']],
 };
 
-/** Builds the toolbar into [parent]. Callbacks: onMode(editing), onUndo(), onAsk(verb, item). */
-export function createToolbar(parent, { onMode, onUndo, onAsk }) {
+/**
+ * Builds the toolbar into [parent]. Callbacks: onMode(editing), onUndo(), onAsk(verb, item). [exports]: the Export
+ * menu, as [label, run] pairs.
+ */
+export function createToolbar(parent, { onMode, onUndo, onAsk, exports = [] }) {
   const bar = document.createElement('div');
   bar.id = 'toolbar';
   bar.setAttribute('role', 'toolbar');
@@ -26,6 +29,8 @@ export function createToolbar(parent, { onMode, onUndo, onAsk }) {
   const version = document.createElement('span');
   version.className = 'version';
   bar.append(version);
+  const exportButton = button(bar, 'Export', 'Save this as a file');
+  exportButton.hidden = !exports.length;
   const ask = button(bar, 'Ask SoPhi', 'Ask SoPhi about the selected item');
   ask.hidden = true;
   const menu = document.createElement('div');
@@ -50,6 +55,15 @@ export function createToolbar(parent, { onMode, onUndo, onAsk }) {
     onMode(editing);
   });
   undo.addEventListener('click', () => onUndo());
+  exportButton.addEventListener('click', () => {
+    menu.replaceChildren();
+    for (const [label, run] of exports) {
+      const b = button(menu, label);
+      b.setAttribute('role', 'menuitem');
+      b.addEventListener('click', () => { menu.hidden = true; run(); });
+    }
+    menu.hidden = !menu.hidden;
+  });
   ask.addEventListener('click', () => {
     menu.replaceChildren();
     for (const [verb, label] of VERBS[item?.type] || []) {
