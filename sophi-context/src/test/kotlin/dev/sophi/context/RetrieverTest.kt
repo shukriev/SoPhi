@@ -83,4 +83,14 @@ class RetrieverTest : FunSpec({
         Retriever(s, queryVector = { error("down") }).search("garage storage banana", listOf("p")) shouldBe lexical
         Retriever(s, queryVector = { null }).search("garage storage banana", listOf("p")) shouldBe lexical
     }
+
+    test("perFile keeps several chunks of one file, and passage shapes the snippet") {
+        val store = autoClose(EmbeddedArcadeStore.open(tempdir().toPath()))
+        val root = tempdir().toPath()
+        indexedStore(store, root, mapOf("notes.md" to "# Alpha one\n\nzebra facts here\n\n# Alpha two\n\nmore zebra facts\n"))
+        Retriever(store).search("zebra", listOf("p")).size shouldBe 1
+        val hits = Retriever(store, Weights(perFile = 2), passage = { "P:" + it.length }).search("zebra", listOf("p"))
+        hits.size shouldBe 2
+        hits.all { it.snippet.startsWith("P:") } shouldBe true
+    }
 })

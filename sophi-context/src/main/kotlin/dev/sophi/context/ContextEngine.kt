@@ -5,8 +5,12 @@ import dev.sophi.store.arcade.ArcadeStore
 import dev.sophi.store.arcade.IncompatibleHostException
 import dev.sophi.store.arcade.Role
 import dev.sophi.store.arcade.SharedArcadeHost
+import java.nio.channels.FileChannel
+import java.nio.channels.FileLock
+import java.nio.channels.OverlappingFileLockException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardOpenOption
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
@@ -26,7 +30,15 @@ class ContextEngine(
     private val git: GitProbe = GitProbe.system,
     private val scanInterval: Long = 30_000,
     private val drainEveryMillis: Long = 2_000,
-    private val embedder: ChunkEmbedder? = ChunkEmbedder.fromKnobs(System.getenv())
+    embedder: ChunkEmbedder? = ChunkEmbedder.fromKnobs(System.getenv()),
+    /** The ArcadeDB database on the shared host: `context` for code, `knowledge` for [KnowledgeBase]. */
+    val database: String = DATABASE,
+    private val newIndexer: (ArcadeStore, () -> Boolean) -> Indexer = { s, cancelled -> Indexer(s, git, cancelled = cancelled) },
+    /**
+     * Who runs scan/drop requests. Default: the index host. Set for a database the host process may not use
+     * (`knowledge`): then whichever process holds a lock on `root/<database>-writer.lock` runs them, host or client.
+     */
+    private val ownWriter: Boolean = false
 ) : AutoCloseable {
 
     companion object {
@@ -39,12 +51,16 @@ class ContextEngine(
         private val writers = java.util.concurrent.ConcurrentHashMap<Path, Any>()
     }
 
+    /** Set once, null → found, by [KnowledgeBase] after it reads which model the index was embedded with. */
+    @Volatile internal var embedder: ChunkEmbedder? = embedder
     @Volatile private var lease: SharedArcadeHost.Lease? = null
     private val started = AtomicBoolean(false)
-    private val writerLock: Any = writers.computeIfAbsent(root.toAbsolutePath().normalize()) { Any() }
+    private val writerLock: Any = writers.computeIfAbsent(root.toAbsolutePath().normalize().resolve(database)) { Any() }
     @Volatile private var closed = false
     @Volatile private var lastError = 0L
     private val opened = CountDownLatch(1)
+    private var writerFile: FileChannel? = null   // writer thread only (and close, after the writer stopped)
+    private var writerFileLock: FileLock? = null
     private var hostTermPrepared = false   // writer thread only
     private var embedPrepared = false      // writer thread only
     private var embedIdleUntil = 0L        // writer thread only; Long.MAX_VALUE = idle until a scan changes something
@@ -64,9 +80,9 @@ class ContextEngine(
                 val l = SharedArcadeHost.acquire(root, engineVersion = "sophi-context/$SCHEMA_VERSION")
                 var registered = false
                 try {
-                    l.host.register(DATABASE, SCHEMA_VERSION); registered = true
-                    l.host.withStore(DATABASE) { ContextSchema.ensure(it) }
-                } catch (e: Exception) { if (registered) l.host.unregister(DATABASE); l.close(); throw e }
+                    l.host.register(database, SCHEMA_VERSION); registered = true
+                    l.host.withStore(database) { ContextSchema.ensure(it) }
+                } catch (e: Exception) { if (registered) l.host.unregister(database); l.close(); throw e }
                 synchronized(this) { lease = l }   // paired with release()
                 if (closed) release()
             } catch (e: IncompatibleHostException) {
@@ -85,7 +101,7 @@ class ContextEngine(
 
     fun <T> withStoreOrNull(block: (ArcadeStore) -> T): T? {
         val h = lease?.host ?: return null
-        return try { h.withStore(DATABASE, block) } catch (e: InterruptedException) {
+        return try { h.withStore(database, block) } catch (e: InterruptedException) {
             Thread.currentThread().interrupt(); null
         } catch (e: Exception) {
             val now = System.currentTimeMillis()
@@ -138,7 +154,7 @@ class ContextEngine(
         val projects = if (closed) null else projectsOrNull()
         return IndexStatus(ready = projects != null, reason = if (projects != null) null else unavailableReason ?: NOT_READY,
             role = lease?.host?.role?.let { if (it == Role.HOST) "host" else "client" }, projects = projects ?: emptyList(),
-            diskBytes = dirSize(root.resolve("databases").resolve(DATABASE)))
+            diskBytes = dirSize(root.resolve("databases").resolve(database)))
     }
 
     /** Best effort: ArcadeDB creates/deletes files while we walk, so unreadable or vanished entries are skipped. */
@@ -157,6 +173,9 @@ class ContextEngine(
     }
 
     fun requestScan(projectId: String) { withStoreOrNull { requestScan(it, projectId) } }
+
+    /** The query embedding, or null (no local embedder, or it failed): callers then search by words. */
+    fun queryVector(query: String): FloatArray? = embedder?.queryVector(query)
 
     /** [vectors] = false keeps the BM25 scale (the hint's gate is calibrated on it). The query is embedded outside the store call. */
     fun search(query: String, projectIds: List<String>, limit: Int = 8, vectors: Boolean = true): List<SearchHit>? {
@@ -202,6 +221,7 @@ class ContextEngine(
         closed = true
         writer.shutdown()   // let an in-flight scan finish its file: Indexer polls `closed`
         runCatching { writer.awaitTermination(10, TimeUnit.SECONDS) }
+        runCatching { writerFile?.close() }   // releases writerFileLock
         release()
     }
 
@@ -210,7 +230,7 @@ class ContextEngine(
     private fun release() {
         val l = lease ?: return
         lease = null
-        runCatching { l.host.unregister(DATABASE) }
+        runCatching { l.host.unregister(database) }
         l.close()
     }
 
@@ -224,14 +244,23 @@ class ContextEngine(
             (r["scanned"] as Number?)?.toInt(), (r["scanTotal"] as Number?)?.toInt())
     }.sortedBy { it.root }
 
+    /** Writer thread only. True while this process holds the cross-process writer lock (taken on first success, kept until close). */
+    private fun holdWriterFile(): Boolean {
+        if (writerFileLock?.isValid == true) return true
+        val ch = writerFile ?: FileChannel.open(root.resolve("$database-writer.lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE)
+            .also { writerFile = it }
+        writerFileLock = try { ch.tryLock() } catch (e: OverlappingFileLockException) { null }   // another engine in this JVM has it
+        return writerFileLock != null
+    }
+
     /** Writer thread only. */
     private fun drain() {
         val h = lease?.host ?: return
-        if (h.role != Role.HOST) { hostTermPrepared = false; embedPrepared = false; embedIdleUntil = 0; return }
+        if (if (ownWriter) !holdWriterFile() else h.role != Role.HOST) { hostTermPrepared = false; embedPrepared = false; embedIdleUntil = 0; return }
         synchronized(writerLock) {
             if (closed || lease?.host !== h) return   // closed or released while waiting for the lock
-            h.withStore(DATABASE) { s ->
-            val indexer = Indexer(s, git, cancelled = { closed })
+            h.withStore(database) { s ->
+            val indexer = newIndexer(s) { closed }
             if (!hostTermPrepared) { indexer.rebuildIfStale(SCHEMA_VERSION); hostTermPrepared = true }
             s.documents(ContextSchema.REQUEST).sortedBy { (it["requestedAt"] as Number?)?.toLong() ?: 0L }.forEach { req ->
                 if (closed) return@withStore

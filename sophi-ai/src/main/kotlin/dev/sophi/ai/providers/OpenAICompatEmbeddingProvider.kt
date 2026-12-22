@@ -83,3 +83,13 @@ fun buildOpenAiCompatEmbeddingProvider(
     dimensions: Int = 1536,
     requestTimeout: Duration = Duration.ofSeconds(30)
 ): EmbeddingProvider = OpenAICompatEmbeddingProvider(baseUrl, apiKey, model, dimensions, requestTimeout)
+
+/** The vector length [model] at [baseUrl] returns for one short text (no API key), or null on any failure. */
+fun probeEmbeddingDimensions(baseUrl: String, model: String, timeout: Duration): Int? = try {
+    val request = HttpRequest.newBuilder(URI.create(baseUrl.trimEnd('/') + "/embeddings")).timeout(timeout)
+        .header("Content-Type", "application/json")
+        .POST(HttpRequest.BodyPublishers.ofString(buildEmbeddingRequestBody(model, listOf("ping")))).build()
+    val response = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).connectTimeout(timeout).build()
+        .send(request, HttpResponse.BodyHandlers.ofString())
+    if (response.statusCode() !in 200..299) null else parseEmbeddingResponse(response.body()).singleOrNull()?.size?.takeIf { it > 0 }
+} catch (e: InterruptedException) { Thread.currentThread().interrupt(); null } catch (e: Exception) { null }

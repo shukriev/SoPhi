@@ -24,7 +24,11 @@ class Indexer(
     private val analyze: (String, Role, String, String) -> Analysis = Analyzers::analyze,
     private val cancelled: () -> Boolean = { false },
     private val progressEvery: Int = 250,
-    private val options: IndexOptions = IndexOptions()
+    private val options: IndexOptions = IndexOptions(),
+    /** Files of a project: its root and, for a one-file source, that file's name (the `only` field). */
+    private val list: (Path, String?) -> Listing = { root, _ -> ProjectFiles.list(root, git, maxFiles) },
+    /** A file's bytes as text (knowledge stores: PDF and Office extraction). */
+    private val extract: (String, ByteArray) -> String = { _, bytes -> String(bytes, Charsets.UTF_8) }
 ) {
     /** ChunkVec is content-addressed (id = chunk hash) and deliberately kept: vectors stay valid across a rebuild. */
     fun rebuildIfStale(schemaVersion: Int) {
@@ -46,7 +50,7 @@ class Indexer(
             store.command("UPDATE ${ContextSchema.PROJECT} SET status = 'missing', scanned = null, scanTotal = null WHERE id = ?", projectId)
             return ScanStats(0, 0, 0, 0, false)
         }
-        val listing = ProjectFiles.list(root, git, maxFiles)
+        val listing = list(root, project["only"] as String?)
         val paths = Relations.PathIndex(listing.files.map { it.relPath })
         var relationsDirty = project["relationsAt"] == null
         fun markDirty() {   // before the first add/remove, so a crash mid-scan still leaves relations due for a rebuild
@@ -72,7 +76,7 @@ class Indexer(
                     unchanged++
                 } else {
                     if (old == null) markDirty()
-                    replaceFile(projectId, f, String(bytes, Charsets.UTF_8), hash, paths)
+                    replaceFile(projectId, f, extract(f.relPath, bytes), hash, paths)
                     if (old == null) added++ else changed++
                 }
             } catch (e: InterruptedException) { Thread.currentThread().interrupt(); throw e
