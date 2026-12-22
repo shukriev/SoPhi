@@ -320,3 +320,25 @@ loads `flow_create` for that turn). Run label 3. Date: 2026-12-22.
 Causes, and what went in after (commit after this section): the gateway reading itself (f4, f9, f10), the literal
 `step.` (f5), two first steps / "start" as a step (f5, f7), unfilled lower-case names in tool args (f6) all now get a
 pointed error. f1's fixed dates are model-capacity.
+
+## Run 4 (after the four new flow errors)
+
+**Result: miss (3/10 accepted).** Commit e0763029, run label 4, date 2026-12-22. 7 flows saved, all run to DONE
+with fake tools; the scripted check passes 7/10.
+
+| case | valid | retries | runs to DONE | accepted | note |
+|---|---|---|---|---|---|
+| art-f1 | yes | 1 | yes | yes | Weekday 8:00 timer; branch on `${check_calendar.result} contains "clash"`; asks only then. |
+| art-f2 | yes | 0 | yes | yes | Watch start; compare, sum, say which prices went up. |
+| art-f3 | no | 3 | - | no | Conditions on links from non-exclusive steps, then other errors; over the retry limit. (Passed in runs 1 and 3.) |
+| art-f4 | yes | 0 | yes | no | Monday 9:00 timer, but asks always, not only when something is overdue. |
+| art-f5 | no | 1 | - | no | Got the "exclusive step has no result of its own" error, then stopped without retrying. |
+| art-f6 | yes | 1 | yes | no | `${ask_folder.answer}` now fills the glob path, but write_file's content is placeholder text, not the extracted rows. |
+| art-f7 | yes | 1 | yes | no | Weather and calendar one after the other, not in a parallel step. |
+| art-f8 | yes | 0 | yes | yes | Draft, wait 30 min, ask whether to send, end. |
+| art-f9 | no | 3 | - | no | Same gateway-reads-itself error, fixed one thing and broke another; over the retry limit. |
+| art-f10 | yes | 0 | yes | no | Condition `... contains "issue" or "vulnerability"`: a bare string is always true, so it always asks. |
+
+Runs on the 9B: 2, 0 (tool not found), 3, 3. Each round's errors fixed what they named (no gateway reads itself, no
+literal `step.`, filled tool args), but the model then misses in a new way or stops retrying. Flows need multi-step
+structure the 9B doesn't hold reliably; the reviewer's misses are now mostly model-capacity (Phase B).
