@@ -8,9 +8,12 @@ private const val SANDBOX_EXEC = "/usr/bin/sandbox-exec"
 /** Name lookups go through this socket, not IP: with the network off, DNS would otherwise still leak data out. */
 private const val MDNS_SOCKET = "/private/var/run/mDNSResponder"
 
-/** Where Docker's API socket lives: the system path, Docker Desktop's, and `DOCKER_HOST` when it is a Unix socket. */
+/**
+ * Where Docker's API socket lives: the system path, Docker Desktop's (macOS, then Linux's, reached through a
+ * docker context), and `DOCKER_HOST` when it is a Unix socket.
+ */
 fun dockerSockets(home: Path = Path.of(System.getProperty("user.home"))): List<Path> =
-    listOf(Path.of("/var/run/docker.sock"), home.resolve(".docker/run/docker.sock")) +
+    listOf(Path.of("/var/run/docker.sock"), home.resolve(".docker/run/docker.sock"), home.resolve(".docker/desktop/docker.sock")) +
         listOfNotNull(System.getenv("DOCKER_HOST")?.removePrefix("unix://")?.takeIf { it.startsWith("/") }?.let(Path::of))
 
 /**

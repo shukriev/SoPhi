@@ -43,3 +43,31 @@ class BashSandboxTest : FunSpec({
         }
     }
 })
+
+class NativeSandboxSelectionTest : FunSpec({
+    val yes = { _: HostOs -> true }
+    val no = { _: HostOs -> false }
+    test("macOS uses seatbelt when it's there, else says why") {
+        nativeSandboxProblem(HostOs.MAC, network = false, available = yes) shouldBe null
+        nativeSandboxProblem(HostOs.MAC, network = true, available = no)!! shouldContain "seatbelt"
+    }
+    test("Linux uses bubblewrap when it runs, else says how to get it") {
+        nativeSandboxProblem(HostOs.LINUX, network = false, available = yes) shouldBe null
+        nativeSandboxProblem(HostOs.LINUX, network = true, available = no)!! shouldContain "apt install bubblewrap"
+    }
+    test("other systems have none and say so") {
+        nativeSandboxProblem(HostOs.OTHER, network = true, available = yes)!! shouldContain "no built-in sandbox"
+    }
+    test("native on Linux wraps commands in bwrap; a missing bwrap leaves the mode off") {
+        val ws = createTempDirectory("ws")
+        val sb = BashSandbox(ws, os = HostOs.LINUX)
+        if (BubblewrapSandbox.available) {
+            sb.set(SandboxMode.NATIVE) shouldBe null
+            sb.wrap(listOf("true")).first() shouldBe "bwrap"
+        } else {
+            sb.set(SandboxMode.NATIVE)!! shouldContain "bubblewrap"
+            sb.mode shouldBe SandboxMode.OFF
+            sb.wrap(listOf("true")) shouldBe listOf("true")
+        }
+    }
+})

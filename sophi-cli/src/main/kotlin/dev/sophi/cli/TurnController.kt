@@ -59,7 +59,31 @@ class TurnController(
     /** Text the user typed during the last turn that never reached the model; "" once read. */
     fun takeDraft(): String = draft.also { draft = "" }
 
-    suspend fun runTurn(session: AgentSession, userInput: String): AgentSession {
+    /**
+     * `/side`: answers [question] in a throwaway session seeded with [main]'s recent context, then deletes it.
+     * [main] gets no turn; only one undo record of the files the side turn changed, as a replay=false entry.
+     */
+    suspend fun runSide(main: AgentSession, question: String): AgentSession {
+        val sessions = runtime.sessionManager
+        val side = sessions.create(parentSessionId = main.id)
+        sideSeed(main.branch()).forEach { side.append(it.role, it.content, it.metadata) }
+        output(paint(Role.F, "side question: SoPhi sees the recent chat, but this is not added to it"))
+        try {
+            // the side turn's own Changed block would name side-session ids, gone once it is deleted; main's block names the copy
+            sideUndoRecord(runTurn(side, question, showChanged = false).branch())?.let { record ->
+                val idsBefore = main.branch().map { it.id }.toSet()
+                main.append(dev.sophi.core.session.EntryRole.ASSISTANT, "[side question file changes]", record)
+                sessions.save(main)
+                output(withContext(Dispatchers.IO) { changedBlock(runtime.checkpointStore, main, idsBefore, liveRegion.columns()) }
+                    ?: paint(Role.F, "the side question changed files: /undo puts them back"))
+            }
+        } finally {
+            runCatching { sessions.delete(side.id) }
+        }
+        return main
+    }
+
+    suspend fun runTurn(session: AgentSession, userInput: String, showChanged: Boolean = true): AgentSession {
         val inbox = TurnInbox()
         val editor = SteerEditor(inbox)
         // The draft is taken once coroutineScope returns, i.e. after a cancelled turn has settled:
@@ -157,7 +181,7 @@ class TurnController(
             select<AgentSession> {
                 turnDeferred.onAwait { (result, error) ->
                     // Off the main thread, spinner still animating: a slow snapshot shouldn't freeze the terminal. On an error `session` already holds the rounds that ran.
-                    val changed = withContext(Dispatchers.IO) { changedBlock(runtime.checkpointStore, result, idsBefore, liveRegion.columns()) }
+                    val changed = if (!showChanged) null else withContext(Dispatchers.IO) { changedBlock(runtime.checkpointStore, result, idsBefore, liveRegion.columns()) }
                     animationJob.cancel()
                     controlKeysDeferred.cancel()
                     liveRegion.clear()
