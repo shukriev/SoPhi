@@ -112,6 +112,10 @@ class SophiCli(
         "--schedule-dir",
         help = "Directory for scheduled/goal task definitions and run history"
     ).default("${System.getProperty("user.home")}/.sophi/schedule")
+    private val reportsDirStr: String by option(
+        "--reports-dir",
+        help = "Where reports are saved and searched"
+    ).default("${System.getProperty("user.home")}/.sophi/reports")
     @Suppress("unused") // a start flag only so it is a setting: scheduled runs read it from settings.json
     private val scheduleWorkdirStr: String? by option(
         "--schedule-workdir",
@@ -291,6 +295,7 @@ class SophiCli(
             sessionsDir = sessionsDirStr,
             agentsDir = agentsDirStr,
             scheduleDir = scheduleDirStr,
+            reportsDir = reportsDirStr,
             plansDir = plansDirStr,
             mcpConfigPath = mcpConfigPathStr,
             alertChannels = alertDefaults(alertChannels),
@@ -504,6 +509,12 @@ class SophiCli(
         val slashHandler = SlashHandler(
             cli.runtime.sessionManager, cli.runtime, cli.runtime.config, learningPlugin,
             scheduleDir = Path.of(scheduleDirStr), memoryPlugin = memoryPlugin,
+            reports = cli.runtime.reportStore,
+            day = {
+                dayText(Path.of(scheduleDirStr), cli.runtime.reportStore, System.currentTimeMillis(), { provider to cli.runtime.config.model },
+                    { cli.calendarProvider },
+                    { runCatching { memoryPlugin?.palace()?.openCommitments()?.sortedByDescending { it.createdAt }?.map { it.text }.orEmpty() }.getOrDefault(emptyList()) })
+            },
             skillRegistry = cli.skillRegistry,
             provider = provider, calendarProvider = cli.calendarProvider, confirmationPolicy = cli.confirmationPolicy,
             autoModeToggle = cli.autoModeToggle,

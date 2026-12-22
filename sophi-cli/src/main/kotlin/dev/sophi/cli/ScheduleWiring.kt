@@ -4,6 +4,9 @@ import com.github.ajalt.clikt.core.UsageError
 import dev.sophi.ai.api.UnavailableProvider
 import dev.sophi.ai.providers.LocalServer
 import dev.sophi.ai.providers.discoverLocalServer
+import dev.sophi.ai.api.LLMProvider
+import dev.sophi.calendar.provider.CalendarProvider
+import dev.sophi.calendar.tools.buildCalendarProvider
 import dev.sophi.core.credentials.CredentialStore
 import dev.sophi.core.credentials.KeychainCredentialStore
 import dev.sophi.core.credentials.SecretMask
@@ -64,20 +67,26 @@ internal fun buildScheduleEngine(
     alertChannels: Map<String, Notifier> = emptyMap(),
     /** Where an alert goes when none of [alertChannels] took it. */
     alertFallback: Notifier = CrossPlatformNotifier(),
+    /** Where scheduled runs' reports go and `my_day` reads them from (the `reports-dir` setting). */
+    reportsDir: Path,
+    /** `my_day`'s calendar; read when asked, and `my_day` shows the day without events when it can't be read. */
+    calendar: () -> CalendarProvider = ::buildCalendarProvider,
+    /** The model provider; null = built from [resolved] (or the unavailable placeholder). */
+    provider: LLMProvider? = null,
 ): ScheduleRuntime {
-    val provider = unavailable?.let(::UnavailableProvider) ?: buildProvider(resolved, apiKeyOption, llmTimeoutSeconds, llmMaxRetries)
+    val llm = provider ?: unavailable?.let(::UnavailableProvider) ?: buildProvider(resolved, apiKeyOption, llmTimeoutSeconds, llmMaxRetries)
     val model = resolved.model
     val contextWindowTokens = resolved.contextWindowTokens
     val registry = dev.sophi.core.tools.ToolRegistry()
     registry.register(
         TournamentTool(
-            provider = provider, model = model, contextWindowTokens = contextWindowTokens,
+            provider = llm, model = model, contextWindowTokens = contextWindowTokens,
             sessionsDir = sessionsDir, versioningHome = versioningHome, evalsDir = evalsDir
         )
     )
     val proposalStore = dev.sophi.schedule.store.ProposalStore(scheduleDir.resolve("proposals.jsonl"))
     val runtime = Sophi.runtime {
-        this.provider = provider
+        this.provider = llm
         this.model = model
         this.sessionsDir = sessionsDir
         contextWindowTokens(contextWindowTokens)
@@ -88,6 +97,7 @@ internal fun buildScheduleEngine(
         agentsDir(agentsDir)
         auditLog()
         permissionRules(workspaceRoot)
+        reports(reportsDir.also { d -> reportsDirWarning(d)?.let(onWarning) }, { from, to -> calendarDayEvents(calendar(), from, to) }, scheduleDir = scheduleDir)
         tool(dev.sophi.schedule.tools.ProposeImprovementTool())
         plugin(dev.sophi.schedule.tools.ProposalPlugin(proposalStore))
         if (mcpConfigPath != null && mcpConfigPath.toFile().exists()) {

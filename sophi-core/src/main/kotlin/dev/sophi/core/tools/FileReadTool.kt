@@ -17,7 +17,17 @@ private const val MAX_FILE_BYTES = 1_000_000L
 @Serializable
 private data class FileReadArgs(val path: String)
 
-class FileReadTool(private val root: Path = Paths.get("").toAbsolutePath()) : Tool {
+/**
+ * [readRoots] are extra folders it may read (the reports dir), and what it reads there comes back fenced as data; one
+ * that is `/`, [home] or above it is ignored. `~/` means [home]. Anything else outside [root] is refused.
+ */
+class FileReadTool(
+    private val root: Path = Paths.get("").toAbsolutePath(),
+    readRoots: List<Path> = emptyList(),
+    private val home: Path = Paths.get(System.getProperty("user.home")),
+) : Tool {
+    private val readRoots = readRoots.map { it.toAbsolutePath().normalize() }
+        .filterNot { home.toAbsolutePath().normalize().startsWith(it) }
 
     override val name = "read_file"
     override val description = "Read the contents of a UTF-8 text file within the working directory"
@@ -29,12 +39,13 @@ class FileReadTool(private val root: Path = Paths.get("").toAbsolutePath()) : To
 
     override fun permissionSubjects(argumentsJson: String): List<PermissionSubject>? =
         runCatching { json.decodeFromString<FileReadArgs>(argumentsJson) }.getOrNull()
-            ?.let { pathSubject(root, root.resolve(it.path).normalize()) }?.let { listOf(it) }
+            ?.let { pathSubject(root, resolveUserPath(root, home, it.path)) }?.let { listOf(it) }
     override suspend fun execute(argumentsJson: String): String {
         val args = json.decodeFromString<FileReadArgs>(argumentsJson)
-        val resolved = root.resolve(args.path).normalize()
+        val resolved = resolveUserPath(root, home, args.path).toAbsolutePath().normalize()
 
-        require(resolved.startsWith(root)) { "Path escapes working directory: ${args.path}" }
+        val inReadRoot = readRoots.any { resolved.startsWith(it) }
+        require(inReadRoot || resolved.startsWith(root.toAbsolutePath().normalize())) { "Path escapes working directory: ${args.path}" }
 
         if (!resolved.isRegularFile()) {
             throw FileNotFoundException("File not found: ${args.path}")
@@ -44,6 +55,8 @@ class FileReadTool(private val root: Path = Paths.get("").toAbsolutePath()) : To
             "File too large (max $MAX_FILE_BYTES bytes): ${args.path}"
         }
 
-        return resolved.readText()
+        // a report was written by a model from pages it fetched: outside text, fenced like a fetched page, also when the
+        // workspace holds the read root (sophi started in ~)
+        return if (inReadRoot) fenceAsData("read_file", resolved.readText()) else resolved.readText()
     }
 }

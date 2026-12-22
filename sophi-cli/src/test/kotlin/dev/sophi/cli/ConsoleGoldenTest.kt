@@ -54,8 +54,60 @@ class ConsoleGoldenTest : FunSpec({
         }
     }
 
+    test("my-day") {
+        withDslPalette {
+            val utc = java.time.ZoneOffset.UTC
+            val now = Instant.parse("2026-12-17T08:12:00Z").toEpochMilli()
+            fun at(h: Int, m: Int = 0) = Instant.parse("2026-12-17T00:00:00Z").plusSeconds(h * 3_600L + m * 60L).toEpochMilli()
+            fun task(id: String, name: String, trigger: dev.sophi.schedule.model.Trigger, mode: dev.sophi.schedule.model.TaskMode, paused: String? = null) =
+                dev.sophi.schedule.model.ScheduledTask(id = id, name = name, trigger = trigger, mode = mode, prompt = "p", enabled = paused == null, pausedReason = paused)
+            val scheduleDir = java.nio.file.Files.createTempDirectory("day-schedule")
+            java.nio.file.Files.writeString(scheduleDir.resolve("tasks.json"), kotlinx.serialization.json.Json.encodeToString(
+                kotlinx.serialization.builtins.ListSerializer(dev.sophi.schedule.model.ScheduledTask.serializer()), listOf(
+                    task("t1", "uptime check", dev.sophi.schedule.model.Trigger.Cron("0 14 * * *"), dev.sophi.schedule.model.TaskMode.Recurring),
+                    task("t2", "status page", dev.sophi.schedule.model.Trigger.Interval(600), dev.sophi.schedule.model.TaskMode.Watch("https://status.example")),
+                    task("t3", "api health", dev.sophi.schedule.model.Trigger.Interval(300),
+                        dev.sophi.schedule.model.TaskMode.Check(dev.sophi.schedule.model.Probe.Http("https://api.example/health"))),
+                    task("t4", "nightly backup", dev.sophi.schedule.model.Trigger.Cron("0 2 * * *"), dev.sophi.schedule.model.TaskMode.Recurring, paused = "disk full"))))
+            val plans = dev.sophi.core.dryrun.ChangePlanStore(java.nio.file.Files.createTempDirectory("day-plans")).apply {
+                save(dev.sophi.core.dryrun.ChangePlan("plan_4e2a", at(7), "offboard jane@acme.com", "s1", reads = emptyList(), steps = emptyList(), runbook = "offboard@3"))
+            }
+            val reports = dev.sophi.core.reports.ReportStore(java.nio.file.Files.createTempDirectory("day-reports"), utc).apply {
+                save("Postgres 17 upgrade notes", "research", "Upgrade in place [1].", listOf(dev.sophi.core.reports.ReportSource(1, "https://postgresql.org/docs", null)), null, "m", nowMs = at(7, 40))
+            }
+            val calendar = io.mockk.mockk<dev.sophi.calendar.provider.CalendarProvider>().also {
+                io.mockk.every { it.list(null, any(), any()) } returns listOf(
+                    dev.sophi.calendar.model.CalendarEvent(title = "Team offsite", allDay = true, startDate = "2026-12-17", endDate = "2026-12-18"),
+                    dev.sophi.calendar.model.CalendarEvent(title = "Standup", start = at(8), end = at(8, 30)),
+                    dev.sophi.calendar.model.CalendarEvent(title = "Dentist", start = at(14), end = at(15), location = "Riverside Dental"))
+            }
+            val text = kotlinx.coroutines.runBlocking {
+                dayText(scheduleDir, reports, now, { error("no model") }, { calendar }, { listOf("send the invoice to Acme", "call Ana back") }, plans, utc)
+            }
+            assertGolden("my-day", (listOf(paint(Role.P, YOU_PROMPT) + " /day") + paintDay(text)).joinToString("\n"))
+        }
+    }
+
+    test("reports-list") {
+        withDslPalette {
+            fun at(day: String) = java.time.LocalDate.parse(day).atTime(12, 0).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+            val store = dev.sophi.core.reports.ReportStore(java.nio.file.Files.createTempDirectory("reports-list")).apply {
+                save("Zebra migration routes", "research", "Zebras migrate [1] [2].", listOf(
+                    dev.sophi.core.reports.ReportSource(1, "https://z.example/a", null), dev.sophi.core.reports.ReportSource(2, "https://z.example/b", null),
+                    dev.sophi.core.reports.ReportSource(3, "https://z.example/c", null), dev.sophi.core.reports.ReportSource(4, "https://z.example/d", null)),
+                    null, "m", nowMs = at("2026-12-16"))
+                save("Heron census", "research", "Herons nest in reeds.", listOf(dev.sophi.core.reports.ReportSource(1, "https://h.example", null)), null, "m",
+                    verified = false, nowMs = at("2026-12-17"))
+            }
+            val out = mutableListOf(paint(Role.P, YOU_PROMPT) + " /reports")
+            reportsAction(store, emptyList(), { out += it }, ::paintReportLine)
+            assertGolden("reports-list", out.joinToString("\n"))
+        }
+    }
+
     test("every non-ASCII glyph in a golden is on the allowed list (docs/cli-console.md), and none is an emoji") {
-        val allowed = "✓✗→←●┃◇◉○↻↑↓⤷↪▰▱›─…·".codePoints().toArray().toSet()
+        // The en and em dash are punctuation in what the SDK writes (`15:00–16:00`, `id — title`), not glyphs.
+        val allowed = "✓✗→←●┃◇◉○↻↑↓⤷↪▰▱›─…·–—".codePoints().toArray().toSet()
         val bad = File("src/test/resources/console").listFiles { f -> f.extension == "dsl" }.orEmpty().flatMap { f ->
             f.readText().codePoints().toArray()
                 .filter { it > 127 && it !in allowed && it !in 0xE000..0xE002 && it !in 0x2800..0x28FF } // DSL markers, braille spinner

@@ -28,8 +28,10 @@ import dev.sophi.core.permissions.Effect
 import dev.sophi.core.permissions.PermissionRules
 import dev.sophi.core.permissions.PermissionScope
 import dev.sophi.core.prompt.PromptBuilder
+import dev.sophi.core.reports.TurnEvidence
 import dev.sophi.core.session.AgentSession
 import dev.sophi.core.session.EntryRole
+import dev.sophi.core.session.SessionEntry
 import dev.sophi.core.session.SessionIdContext
 import dev.sophi.core.session.SessionManager
 import dev.sophi.core.tools.BashTool
@@ -80,7 +82,9 @@ import kotlin.coroutines.CoroutineContext
 private data class ToolCallRecord(val id: String, val name: String, val argumentsJson: String)
 
 internal data class PendingEntry(
-    val role: EntryRole, val content: String, val metadata: Map<String, String>
+    val role: EntryRole, val content: String, val metadata: Map<String, String>,
+    /** Fixed when the round is created, so every [TurnEvidence] snapshot of it agrees. */
+    val timestamp: Long = System.currentTimeMillis()
 )
 
 /** One turn's rounds so far, and whether they were already written to the session. */
@@ -305,7 +309,9 @@ class AgentLoop(
     ): AgentSession {
         val turn = TurnProgress(images)
         return try {
-            withContext(turnScope()) { runTurn(session, userInput, config, onEvent, turn, turnPreamble, inbox) }
+            withContext(turnScope() + TurnEvidence(session.id) { session.entries + turn.pendingRounds.toList().mapIndexed(::pendingEntry) }) {
+                runTurn(session, userInput, config, onEvent, turn, turnPreamble, inbox)
+            }
         } catch (e: CancellationException) {
             val limit = currentCoroutineContext()[DenialLimit]?.takeIf { it.tripped }
             if (!turn.persisted) withContext(NonCancellable) {
@@ -354,6 +360,10 @@ class AgentLoop(
         sessionManager.save(session)
     }
 
+    /** A not-yet-saved round shaped like the entry [AgentSession.append] will make of it (same role, content and metadata). */
+    private fun pendingEntry(index: Int, e: PendingEntry) =
+        SessionEntry(id = "pending-$index", role = e.role, content = e.content, timestamp = e.timestamp, metadata = e.metadata)
+
     /** The audit sink, rules, hooks and guardian a turn's tool calls answer to; fresh tool_search activations. */
     private suspend fun turnScope(): CoroutineContext {
         // Fresh per turn (and per nested AgentLoop): tool_search activations die with the turn.
@@ -376,7 +386,8 @@ class AgentLoop(
      * One tool call with no model turn around it (a scheduled page watch's fetch), through the same pipeline as a
      * model's call: before-tool hooks, rules, grants, confirmation, guardian, audit, after-tool hooks. Returns the
      * tool's raw result (not cut or fenced: the caller reads it, not a model) or the pipeline's error when denied.
-     * [session] only names the call in audit and hooks; nothing is saved to it.
+     * [session] only names the call in audit and hooks; nothing is saved to it. It installs no [TurnEvidence]
+     * (called from inside a turn it inherits that turn's, since [turnScope] doesn't clear it).
      */
     suspend fun callTool(session: AgentSession, name: String, argumentsJson: String): DirectCallResult = withContext(turnScope()) {
         val call = ToolCall("call-" + java.util.UUID.randomUUID().toString().take(8), name, argumentsJson)

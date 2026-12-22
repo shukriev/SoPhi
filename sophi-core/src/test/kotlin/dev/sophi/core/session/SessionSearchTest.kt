@@ -2,9 +2,12 @@ package dev.sophi.core.session
 
 import dev.sophi.core.audit.ActorContext
 import dev.sophi.core.credentials.SecretMask
+import dev.sophi.core.reports.ReportStore
 import dev.sophi.core.tools.SessionSearchTool
+import dev.sophi.core.tools.formatSessionHits
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldBeEmpty
+import io.kotest.matchers.ints.shouldBeLessThan
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
@@ -81,5 +84,85 @@ class SessionSearchTest : FunSpec({
         miss shouldContain "skill" // seen live (gemma, playbook tool-5): an empty search ended the hunt for notes kept in a skill
         tool.description shouldContain "skill"
         runBlocking { withContext(ActorContext("bob")) { tool.execute("""{"query":"papaya"}""") } } shouldStartWith "Error:"
+    }
+
+    fun reportStore() = ReportStore(createTempDirectory("sophi-search-reports"))
+    fun ReportStore.add(title: String, body: String) = save(title, "research", body, emptyList(), null, null)
+    fun String.count(sub: String) = windowed(sub.length).count { it == sub }
+
+    test("report hits come after session hits, within limit, masked and fenced") {
+        saved("sess1", "Chat", 1_000, EntryRole.USER to "sqlite revisit later")
+        val store = reportStore()
+        store.add("Database choice", "We chose SQLite, revisit at 50k rows, token sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789")
+        val out = runBlocking { SessionSearchTool(manager, SecretMask(), store).execute("""{"query":"sqlite revisit","limit":8}""") }
+        out.indexOf("sess1") shouldBeLessThan out.indexOf("report 2")
+        out shouldContain "<tool_data source=\"reports\">"
+        out shouldNotContain "sk-ant-api03"
+        out shouldContain "(0 sources)"
+        out shouldContain "read it: read_file "
+        out shouldNotContain "To read a report"
+    }
+
+    test("many session hits still leave room for reports") {
+        repeat(10) { saved("s$it", null, 1_000L + it, EntryRole.USER to "sqlite revisit $it") }
+        val store = reportStore()
+        repeat(3) { store.add("Report $it", "sqlite revisit $it") }
+        val out = runBlocking { SessionSearchTool(manager, null, store).execute("""{"query":"sqlite revisit","limit":8}""") }
+        out.count("  (1 match)") shouldBe 6
+        out.count("  report ") shouldBe 2
+    }
+
+    test("one report hit takes one slot from the sessions") {
+        repeat(10) { saved("s$it", null, 1_000L + it, EntryRole.USER to "sqlite revisit $it") }
+        val store = reportStore()
+        store.add("Only report", "sqlite revisit")
+        val out = runBlocking { SessionSearchTool(manager, null, store).execute("""{"query":"sqlite revisit","limit":8}""") }
+        out.count("  (1 match)") shouldBe 7
+        out.count("  report ") shouldBe 1
+    }
+
+    test("a report alone answers; an unverified one says so") {
+        val store = reportStore()
+        store.save("Lonely", "research", "pear tart", emptyList(), null, null, verified = false)
+        val out = runBlocking { SessionSearchTool(manager, null, store).execute("""{"query":"pear"}""") }
+        out shouldContain "(0 sources) unverified"
+        out shouldNotContain "No past sessions"
+    }
+
+    test("a report with one source says (1 source)") {
+        val store = reportStore()
+        store.save("Single", "research", "quince jam [1]", listOf(dev.sophi.core.reports.ReportSource(1, "memory:x")), null, null)
+        runBlocking { SessionSearchTool(manager, null, store).execute("""{"query":"quince"}""") } shouldContain "(1 source)"
+    }
+
+    test("no ReportStore: output is exactly today's") {
+        saved("sess1", "Chat", 1_000, EntryRole.USER to "sqlite revisit later")
+        runBlocking { SessionSearchTool(manager).execute("""{"query":"sqlite revisit"}""") } shouldBe
+            formatSessionHits(searchSessions(manager, "sqlite revisit", 8, null, null))
+    }
+
+    test("a secret in a report title is printed masked") {
+        val store = reportStore()
+        store.add("Key ghp_abcdefghijklmnopqrstuvwxyz0123 rotation", "rotate the deploy key")
+        val out = runBlocking { SessionSearchTool(manager, null, store).execute("""{"query":"deploy"}""") }
+        out shouldContain "rotation"
+        out shouldNotContain "ghp_abc"
+    }
+
+    test("a report whose only match sits inside a secret does not use up the limit") {
+        val store = reportStore()
+        store.save("Older", "research", "the deploy plan", emptyList(), null, null, nowMs = 1_000)
+        store.save("Newer", "research", "key ghp_deployabcdefghijklmnopqrstuvwxyz0123 here", emptyList(), null, null, nowMs = 2_000)
+        searchReports(store, "deploy", 1).map { it.report.title } shouldBe listOf("Older")
+    }
+
+    test("the description mentions reports only when there is a store") {
+        SessionSearchTool(manager).description shouldBe
+            "Search past chat sessions for what was said or done, e.g. an earlier decision. " +
+            "Every word of the query must appear in one message (any case). Returns the newest matching sessions with id, title, date and a snippet. " +
+            "Notes or conventions the user wrote down for you are skills: check the `skill` tool first."
+        SessionSearchTool(manager, null, reportStore()).description shouldContain "saved reports"
+        SessionSearchTool(manager).parametersJson shouldContain "most sessions to return, 1-20 (default 8)"
+        SessionSearchTool(manager, null, reportStore()).parametersJson shouldContain "most hits (sessions and reports) to return, 1-20 (default 8)"
     }
 })

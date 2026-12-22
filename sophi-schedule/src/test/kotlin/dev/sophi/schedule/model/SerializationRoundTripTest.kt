@@ -111,6 +111,17 @@ class SerializationRoundTripTest : FunSpec({
         decoded.mcpServers shouldBe null
     }
 
+    test("a tasks.json without saveReport loads with false, and true round-trips") {
+        val tolerantJson = Json { ignoreUnknownKeys = true }
+        val old = """
+            {"id":"task_old","name":"legacy","trigger":{"type":"dev.sophi.schedule.model.Trigger.Manual"},
+             "mode":{"type":"dev.sophi.schedule.model.TaskMode.Recurring"},"prompt":"p","createdAtMs":1000}
+        """.trimIndent()
+        tolerantJson.decodeFromString<ScheduledTask>(old).saveReport shouldBe false
+        val kept = ScheduledTask(id = "task_k", name = "k", trigger = Trigger.Manual, mode = TaskMode.Recurring, prompt = "p", saveReport = true, createdAtMs = 1000L)
+        json.decodeFromString<ScheduledTask>(json.encodeToString(kept)) shouldBe kept
+    }
+
     test("a check task round-trips with each probe") {
         listOf(
             Probe.Http("https://x.test/health", 500, "ok"),

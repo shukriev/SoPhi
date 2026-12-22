@@ -25,6 +25,7 @@ import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
+import io.kotest.matchers.string.shouldStartWith
 import io.kotest.matchers.collections.shouldNotContain
 import io.mockk.coEvery
 import io.mockk.every
@@ -240,6 +241,35 @@ class RpcServerTest : FunSpec({
         types.takeLast(2) shouldBe listOf("turn_ended", "exited")
         r.last("turn_ended") shouldContain "\"stopReason\":\"Completed\""
         r.last("turn_ended") shouldContain "\"reply\":\"hello\""
+    }
+
+    test("a /research prompt runs as the research recipe; other prompts are unchanged") {
+        val r = rig(streaming(text("one"), text("two")))
+        val job = launch { r.server.run(r.input) }
+        r.send("""{"type":"prompt","text":"/research what is X?"}""")
+        r.awaitType("turn_ended")
+        r.send("""{"type":"prompt","text":"plain question"}""")
+        r.awaitType("turn_ended", count = 2)
+        r.input.close()
+        job.join()
+        val users = r.runtime.sessionManager.load(r.session.id).entries.filter { it.role == EntryRole.USER }.map { it.content }
+        users[0] shouldStartWith dev.sophi.core.reports.RESEARCH_INSTRUCTIONS
+        users[0] shouldContain "what is X?"
+        users[1] shouldBe "plain question"
+    }
+
+    test("a bare /research prompt gets the usage text and never reaches the model") {
+        val provider = mockk<LLMProvider>()
+        every { provider.name } returns "fake"
+        val r = rig(provider)
+        val job = launch { r.server.run(r.input) }
+        r.send("""{"type":"prompt","text":"/research","id":"p1"}""")
+        r.send("""{"type":"prompt","text":"  /research   ","id":"p2"}""")
+        r.awaitType("error", count = 2)
+        r.input.close()
+        job.join()
+        r.lines.filter { "\"error\"" in it }.forEach { it shouldContain "Usage: /research <question>" }
+        io.mockk.verify(exactly = 0) { provider.stream(any()) }
     }
 
     test("every line is one JSON object with a type") {

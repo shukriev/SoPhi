@@ -77,9 +77,12 @@ private fun StepResult.label() = when (outcome) {
     else -> "$n not run"
 }
 
+/** How [planStepStub] starts, so a citation check knows a recorded call never ran. */
+internal const val PLAN_STEP_STUB_PREFIX = "Not run yet:"
+
 /** What the model gets back for a recorded call. */
 fun planStepStub(n: Int): String =
-    "Not run yet: recorded as plan step $n. It runs only if the user approves the plan after this turn. " +
+    "$PLAN_STEP_STUB_PREFIX recorded as plan step $n. It runs only if the user approves the plan after this turn. " +
         "Don't say it happened; finish planning and summarise what you intend to change."
 
 /** MCP tools are named `server__tool`; the server part is what the plan screen shows as the system. */

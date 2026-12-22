@@ -44,9 +44,11 @@ import java.nio.file.Path
 internal fun buildBuiltinTools(root: Path = Path.of("").toAbsolutePath(), braveApiKey: String? = null, sandboxed: Boolean = false,
     sandbox: BashSandbox = BashSandbox(root).apply { if (sandboxed) set(SandboxMode.SEATBELT) },
     /** Background bash jobs; null = `bash(background)` is refused and `bash_output`/`bash_kill` aren't registered. */
-    jobs: BashJobs? = null): List<Tool> {
+    jobs: BashJobs? = null,
+    /** Extra directories `read_file` may read besides [root] (the reports dir). */
+    readRoots: List<Path> = emptyList()): List<Tool> {
     val tools = mutableListOf<Tool>(
-        FileReadTool(root), FileWriteTool(root), GrepTool(root), GlobTool(root), EditTool(root), ApplyPatchTool(root),
+        FileReadTool(root, readRoots), FileWriteTool(root), GrepTool(root), GlobTool(root), EditTool(root), ApplyPatchTool(root),
         BashTool(root, sandbox, jobs),
         MoveFileTool(root), DeleteFileTool(root), SqliteShowTool(root), ArchiveListTool(root), ArchiveExtractTool(root),
         FetchUrlTool(), WebInspectTool(), GetCurrentDateTimeTool(), RunClaudeCodeTool(), TodoTool()

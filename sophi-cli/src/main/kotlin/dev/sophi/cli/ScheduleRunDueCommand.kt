@@ -93,6 +93,7 @@ internal class ScheduleRunOptions : OptionGroup() {
             llmTimeoutSeconds = provider.timeoutSeconds, llmMaxRetries = provider.maxRetries,
             mcpConfigPath = defaultScheduleMcpConfig(),
             planFirst = planFirst, trustReadOnlyHints = trustHints,
+            reportsDir = savedReportsDir(settings),
             workspaceRoot = workdir,
             unavailable = unavailable,
             alertChannels = alerts,

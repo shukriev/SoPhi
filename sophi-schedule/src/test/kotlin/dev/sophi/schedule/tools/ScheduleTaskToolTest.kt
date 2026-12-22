@@ -45,6 +45,30 @@ class ScheduleTaskToolTest : FunSpec({
         task.mcpServers shouldBe null
     }
 
+    test("create and update accept save_report; it grants no power") {
+        val s = store()
+        val tool = ScheduleTaskTool(s, runLog())
+        runBlocking {
+            tool.execute("""{"action":"create","name":"adv","prompt":"p","trigger_type":"cron","cron_expression":"0 8 * * 1-5","mode":"recurring","save_report":true}""")
+        }
+        val task = s.list().single()
+        task.saveReport shouldBe true
+        tool.riskLevel("""{"action":"update","task_id":"x","save_report":false}""") shouldBe dev.sophi.core.tools.RiskLevel.SAFE
+        tool.riskLevel("""{"action":"create","name":"a","prompt":"p","trigger_type":"manual","mode":"recurring","save_report":true}""") shouldBe dev.sophi.core.tools.RiskLevel.SAFE
+        runBlocking { tool.execute("""{"action":"update","task_id":"${task.id}","name":"renamed"}""") }
+        s.get(task.id)!!.saveReport shouldBe true
+        runBlocking { tool.execute("""{"action":"update","task_id":"${task.id}","save_report":false}""") }
+        s.get(task.id)!!.saveReport shouldBe false
+    }
+
+    test("a task made without save_report keeps it off") {
+        val s = store()
+        runBlocking {
+            ScheduleTaskTool(s, runLog()).execute("""{"action":"create","name":"m","prompt":"p","trigger_type":"manual","mode":"recurring"}""")
+        }
+        s.list().single().saveReport shouldBe false
+    }
+
     test("create and update store the MCP servers (accounts) the task's runs may use") {
         val s = store()
         val tool = ScheduleTaskTool(s, runLog())

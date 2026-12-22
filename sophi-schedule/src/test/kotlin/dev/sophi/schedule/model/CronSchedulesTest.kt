@@ -29,4 +29,20 @@ class CronSchedulesTest : FunSpec({
         (next!! > afterMs) shouldBe true
         (next < afterMs + 25 * 60 * 60 * 1000) shouldBe true
     }
+
+    test("nextFireTimeAfter honours the zone it is given") {
+        val after = java.time.Instant.parse("2026-12-17T08:12:00Z").toEpochMilli()
+        CronSchedules.nextFireTimeAfter("0 14 * * *", after, java.time.ZoneOffset.UTC) shouldBe
+            java.time.Instant.parse("2026-12-17T14:00:00Z").toEpochMilli()
+        CronSchedules.nextFireTimeAfter("0 14 * * *", after, java.time.ZoneOffset.ofHours(2)) shouldBe
+            java.time.Instant.parse("2026-12-17T12:00:00Z").toEpochMilli()
+    }
+
+    test("the zone can move the next fire to another day") {
+        val after = java.time.Instant.parse("2026-12-17T23:30:00Z").toEpochMilli()
+        CronSchedules.nextFireTimeAfter("0 1 * * *", after, java.time.ZoneOffset.UTC) shouldBe
+            java.time.Instant.parse("2026-12-18T01:00:00Z").toEpochMilli()
+        CronSchedules.nextFireTimeAfter("0 1 * * *", after, java.time.ZoneOffset.ofHours(2)) shouldBe
+            java.time.Instant.parse("2026-12-18T23:00:00Z").toEpochMilli()
+    }
 })

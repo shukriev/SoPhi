@@ -78,6 +78,7 @@ class ScheduleDaemonCommand : CliktCommand(
                 llmTimeoutSeconds = provider.timeoutSeconds, llmMaxRetries = provider.maxRetries,
                 mcpConfigPath = defaultScheduleMcpConfig(),
                 planFirst = savedPlanFirst().first, trustReadOnlyHints = savedPlanFirst().second,
+                reportsDir = reportsDirOf(saved["reports-dir"]),
                 workspaceRoot = scheduleWorkdir(saved, daemon = true) ?: Path.of("").toAbsolutePath(),
                 alertChannels = alertNotifiers(saved, alertCredentialStore()),
             ) }

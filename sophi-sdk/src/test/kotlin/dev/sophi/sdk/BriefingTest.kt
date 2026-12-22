@@ -20,6 +20,7 @@ import dev.sophi.schedule.model.Trigger
 import dev.sophi.schedule.store.RunLog
 import dev.sophi.schedule.store.TaskStore
 import io.kotest.core.spec.style.FunSpec
+import io.kotest.matchers.ints.shouldBeGreaterThan
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
@@ -213,5 +214,78 @@ class BriefingTest : FunSpec({
             run("d1", now - 3 * h, RunOutcome.Succeeded, "Disk usage is 95%"),
         )
         outcomes(runs, listOf(t), emptyList(), now - 24 * h, now).map { it.atMs } shouldBe listOf(now - 3 * h)
+    }
+
+    @OptIn(ExperimentalSophiApi::class)
+    context("Today") {
+        val since = now - 24 * h
+        fun ev(title: String, from: Long, to: Long) = DayEvent(title, from, to, false)
+        fun scheduleDir(vararg t: ScheduledTask) = createTempDirectory("brief").also { d ->
+            // Written directly: TaskStore.add recomputes nextRunAtMs from the real clock, and these tests run on a fixed one.
+            java.nio.file.Files.writeString(d.resolve("tasks.json"),
+                kotlinx.serialization.json.Json.encodeToString(kotlinx.serialization.builtins.ListSerializer(ScheduledTask.serializer()), t.toList()))
+        }
+        fun lede(count: MutableList<CompletionRequest>) = mockk<LLMProvider>().also {
+            coEvery { it.complete(capture(count)) } returns LLMResponse.Text("Lede.", TokenUsage(1, 1))
+        }
+
+        test("Today lists the remaining events and due tasks after the backward look") {
+            val d = scheduleDir(task("t1", "Inbox triage"))
+            RunLog(d.resolve("runs.jsonl")).append(run("t1", now - h, RunOutcome.Succeeded, "Archived 3."))
+            val out = runBlocking { briefing(d, since, now, events = listOf(ev("Dentist", now + h, now + 2 * h)), zone = ZoneOffset.UTC, plans = pending) }
+            out shouldContain "\n\nToday (1)\n  - 23:13–00:13 Dentist"
+            out.indexOf("Today (") shouldBeGreaterThan out.indexOf("Since ")
+        }
+
+        test("no events and no due tasks: output as before") {
+            val d = scheduleDir(task("t1", "Inbox triage"))
+            RunLog(d.resolve("runs.jsonl")).append(run("t1", now - h, RunOutcome.Succeeded, "Archived 3."))
+            val before = runBlocking { briefing(d, since, now, zone = ZoneOffset.UTC, plans = pending) }
+            val past = listOf(ev("Gone", now - 3 * h, now - 2 * h))
+            runBlocking { briefing(d, since, now, events = past, zone = ZoneOffset.UTC, plans = pending) } shouldBe before
+            before shouldBe "Since Mon 13 Nov 22:13 (24h)\n\nDone (1)\n  - Inbox triage: 21:13. Archived 3."
+        }
+
+        test("nothing ran but something is ahead: Nothing ran, then Today, and one lede covers both") {
+            val calls = mutableListOf<CompletionRequest>()
+            val d = scheduleDir()
+            val out = runBlocking {
+                briefing(d, since, now, lede(calls), "m", events = listOf(ev("Dentist", now + h, now + 2 * h)), zone = ZoneOffset.UTC, plans = pending)
+            }
+            out shouldBe "Lede.\n\nNothing ran since Mon 13 Nov 22:13.\n\nToday (1)\n  - 23:13–00:13 Dentist"
+            calls.size shouldBe 1
+        }
+
+        test("a cron task due later today shows under Today") {
+            val t = task("c1", "Backup").copy(trigger = Trigger.Cron("30 23 * * *"))
+            val out = runBlocking { briefing(scheduleDir(t), since, now, zone = ZoneOffset.UTC, plans = pending) }
+            out shouldBe "Nothing ran since Mon 13 Nov 22:13.\n\nToday (1)\n  - 23:30 Backup"
+        }
+
+        // The next three guard behaviour that already held: a standing task is never news, so no lede is asked for.
+        test("a watch alone: no Today section and no lede request") {
+            val calls = mutableListOf<CompletionRequest>()
+            val w = task("w1", "Price").copy(mode = TaskMode.Watch("https://x.example"))
+            val out = runBlocking { briefing(scheduleDir(w), since, now, lede(calls), "m", zone = ZoneOffset.UTC, plans = pending) }
+            out shouldBe "Nothing ran since Mon 13 Nov 22:13."
+            calls.size shouldBe 0
+        }
+
+        test("a check alone, not firing: no Today section and no lede request") {
+            val calls = mutableListOf<CompletionRequest>()
+            val c = task("k1", "Site up").copy(mode = TaskMode.Check(Probe.Http("https://x.example")))
+            val out = runBlocking { briefing(scheduleDir(c), since, now, lede(calls), "m", zone = ZoneOffset.UTC, plans = pending) }
+            out shouldBe "Nothing ran since Mon 13 Nov 22:13."
+            calls.size shouldBe 0
+        }
+
+        test("a failing provider with a Today section: the template alone, Today included") {
+            val down = mockk<LLMProvider>()
+            coEvery { down.complete(any()) } throws java.net.ConnectException("Connection refused")
+            val out = runBlocking {
+                briefing(scheduleDir(), since, now, down, "m", events = listOf(ev("Dentist", now + h, now + 2 * h)), zone = ZoneOffset.UTC, plans = pending)
+            }
+            out shouldBe "Nothing ran since Mon 13 Nov 22:13.\n\nToday (1)\n  - 23:13–00:13 Dentist"
+        }
     }
 })

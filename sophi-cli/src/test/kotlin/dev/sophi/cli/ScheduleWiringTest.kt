@@ -92,6 +92,7 @@ class ScheduleWiringTest : FunSpec({
             scheduleDir = scheduleDir, sessionsDir = createTempDirectory("sessions-test"),
             agentsDir = createTempDirectory("agents-test"), braveApiKeyOption = null,
             workspaceRoot = createTempDirectory("work-test"), unavailable = "no server answered",
+            reportsDir = createTempDirectory("reports-test"),
         )
         val task = TaskStore(scheduleDir.resolve("tasks.json")).add(ScheduledTask(name = "t", trigger = Trigger.Manual, mode = TaskMode.Recurring, prompt = "p"))
         val outcome = kotlinx.coroutines.runBlocking { engine.runNow(task.id) }!!.outcome
@@ -161,7 +162,8 @@ class ScheduleWiringTest : FunSpec({
         val (engine, _) = buildScheduleEngine(
             resolved = ResolvedProvider("claude", null, "m", 100_000, null, emptyList()), apiKeyOption = "test-key",
             scheduleDir = scheduleDir, sessionsDir = createTempDirectory("sessions-test"),
-            agentsDir = agentsDir, braveApiKeyOption = null
+            agentsDir = agentsDir, braveApiKeyOption = null,
+            reportsDir = createTempDirectory("reports-test"),
         )
         val taskStore = TaskStore(scheduleDir.resolve("tasks.json"))
         val task = taskStore.add(ScheduledTask(
@@ -191,7 +193,8 @@ class ScheduleWiringTest : FunSpec({
         val runtime = buildScheduleEngine(
             resolved = ResolvedProvider("claude", null, "m", 100_000, null, emptyList()), apiKeyOption = "test-key",
             scheduleDir = createTempDirectory("schedule-test"), sessionsDir = createTempDirectory("sessions-test"),
-            agentsDir = createTempDirectory("agents-test"), braveApiKeyOption = null
+            agentsDir = createTempDirectory("agents-test"), braveApiKeyOption = null,
+            reportsDir = createTempDirectory("reports-test"),
         ).runtime
         (runtime.checkpointStore != null) shouldBe true
     }
@@ -202,8 +205,46 @@ class ScheduleWiringTest : FunSpec({
             resolved = ResolvedProvider("claude", null, "m", 100_000, null, emptyList()), apiKeyOption = "test-key",
             scheduleDir = createTempDirectory("schedule-test"), sessionsDir = createTempDirectory("sessions-test"),
             agentsDir = createTempDirectory("agents-test"), braveApiKeyOption = null,
-            onWarning = { warnings += it }, workspaceRoot = java.nio.file.Path.of(System.getProperty("user.home"))
+            onWarning = { warnings += it }, reportsDir = createTempDirectory("reports-test"), workspaceRoot = java.nio.file.Path.of(System.getProperty("user.home"))
         )
         warnings.single() shouldContain "too broad"
+    }
+
+    test("a scheduler whose reports-dir is / warns that read_file won't read it") {
+        val warnings = mutableListOf<String>()
+        buildScheduleEngine(
+            resolved = ResolvedProvider("claude", null, "m", 100_000, null, emptyList()), apiKeyOption = "test-key",
+            scheduleDir = createTempDirectory("schedule-test"), sessionsDir = createTempDirectory("sessions-test"),
+            agentsDir = createTempDirectory("agents-test"), braveApiKeyOption = null,
+            onWarning = { warnings += it }, reportsDir = java.nio.file.Path.of("/"), workspaceRoot = createTempDirectory("ws-test"),
+        )
+        warnings.single() shouldContain "read_file"
+    }
+
+    test("my_day in a scheduled run reads the configured schedule dir, not ~/.sophi/schedule") {
+        val scheduleDir = createTempDirectory("schedule-myday")
+        TaskStore(scheduleDir.resolve("tasks.json")).add(
+            ScheduledTask(name = "status-page", trigger = Trigger.Interval(600), mode = TaskMode.Watch("https://a.example"), prompt = "watch"))
+        val runner = TaskStore(scheduleDir.resolve("tasks.json")).add(
+            ScheduledTask(name = "runner", trigger = Trigger.Manual, mode = TaskMode.Recurring, prompt = "what is on today?"))
+        var calls = 0
+        var toolResult = ""
+        val llm = io.mockk.mockk<dev.sophi.ai.api.LLMProvider>()
+        io.mockk.every { llm.stream(any()) } answers {
+            if (calls++ == 0) kotlinx.coroutines.flow.flowOf(dev.sophi.ai.api.StreamEvent.ToolCallsReady(listOf(dev.sophi.ai.api.ToolCall("c1", "my_day", "{}"))))
+            else {
+                toolResult = firstArg<dev.sophi.ai.api.CompletionRequest>().messages.last { it.role == dev.sophi.ai.api.MessageRole.TOOL }.content
+                kotlinx.coroutines.flow.flowOf(dev.sophi.ai.api.StreamEvent.Content("done"))
+            }
+        }
+        val (engine, _) = buildScheduleEngine(
+            resolved = ResolvedProvider("local", null, "m", 100_000, null, emptyList()), apiKeyOption = null,
+            scheduleDir = scheduleDir, sessionsDir = createTempDirectory("sessions-test"),
+            agentsDir = createTempDirectory("agents-test"), braveApiKeyOption = null,
+            workspaceRoot = createTempDirectory("work-test"),
+            reportsDir = createTempDirectory("reports-test"), calendar = { error("no calendar") }, provider = llm,
+        )
+        kotlinx.coroutines.runBlocking { engine.runNow(runner.id) }
+        toolResult shouldContain "status-page"
     }
 })

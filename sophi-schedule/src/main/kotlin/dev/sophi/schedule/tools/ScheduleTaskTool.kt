@@ -55,6 +55,7 @@ private data class ManageTaskArgs(
     @SerialName("alert_via") val alertVia: List<String>? = null,
     val explain: Boolean? = null,
     val runbook: String? = null,
+    @SerialName("save_report") val saveReport: Boolean? = null,
 ) {
     /** Tool grants and a watch's unattended fetches both hand the task power the user should approve. */
     val grantingPower get() = action in setOf("create", "update") && toolGrants?.isNotEmpty() == true || action == "create" && mode == "watch" ||
@@ -162,6 +163,7 @@ class ScheduleTaskTool(
           "confirm_runs":{"type":"integer"},"cwd":{"type":"string","description":"dir for the command or a relative log"},
           "alert_via":{"type":"array","items":{"type":"string"},"description":"hub, desktop, discord, telegram"},
           "explain":{"type":"boolean"},"runbook":{"type":"string"},
+          "save_report":{"type":"boolean","description":"save each run's answer as a report the user can find later"},
           "url":{"type":"string","description":"Required for mode=watch; on update, the watch's new page"},
           "stop_condition_type":{"type":"string","enum":["llm_judged","shell_check"],"description":"Required when mode=goal"},
           "shell_command":{"type":"string","description":"Required when stop_condition_type=shell_check"},
@@ -314,6 +316,7 @@ class ScheduleTaskTool(
                 alertVia = via ?: listOf("hub"),
                 maxTokensPerWindow = if (check != null) DEFAULT_TOKENS_PER_WINDOW else null,
                 maxUsdPerWindow = if (check != null) DEFAULT_USD_PER_WINDOW.takeIf { modelPriced() } else null,
+                saveReport = args.saveReport == true,
             )
         )
         return "Created task ${task.id} (${oneLine(task.name)})"
@@ -369,6 +372,7 @@ class ScheduleTaskTool(
                 toolGrants = grants + listOfNotNull("fetch_url".takeIf { newUrl != null }),
                 mode = newUrl?.let { TaskMode.Watch(it) } ?: newCheck ?: task.mode,
                 mcpServers = args.mcpServers?.toSet() ?: task.mcpServers,
+                saveReport = args.saveReport ?: task.saveReport,
             )
         }
         // The new page compared with the old one's snapshot would report a bogus change: its first check starts fresh.

@@ -26,6 +26,7 @@ import dev.sophi.schedule.store.RunLog
 import dev.sophi.schedule.store.TaskStore
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
+import io.kotest.matchers.collections.shouldBeIn
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
@@ -252,7 +253,8 @@ class CheckRunTest : FunSpec({
         probe("true; false").let { it.state shouldBe CheckState.BAD; it.detail shouldBe "exit 1" }
         // A cwd that exists but can't be entered: the cd fails, and the commands after the `;` must not run elsewhere and read OK.
         val locked = tempdir().resolve("locked").also { it.mkdirs(); it.setExecutable(false) }
-        try { probe("echo 1; echo 2", locked.absolutePath).let { it.state shouldBe CheckState.BAD; it.detail shouldBe "exit 1" } }
+        // sh's failed cd exits 1 under bash (macOS) and 2 under dash (Ubuntu); either way nothing ran and the check is BAD
+        try { probe("echo 1; echo 2", locked.absolutePath).let { it.state shouldBe CheckState.BAD; it.detail shouldBeIn listOf("exit 1", "exit 2") } }
         finally { locked.setExecutable(true) }
     }
 

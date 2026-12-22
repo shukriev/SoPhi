@@ -26,7 +26,7 @@ private val json = Json { ignoreUnknownKeys = true }
  * `~` and `~/…` expand to [home], absolute paths stay, anything else is relative to [root].
  * Unlike write_file these may leave the root on purpose (organising ~/Downloads); ruleVerdict flags that.
  */
-private fun resolveUserPath(root: Path, home: Path, raw: String): Path = when {
+internal fun resolveUserPath(root: Path, home: Path, raw: String): Path = when {
     raw == "~" -> home
     raw.startsWith("~/") -> home.resolve(raw.substring(2))
     else -> root.resolve(raw)

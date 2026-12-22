@@ -130,6 +130,7 @@ class ScheduleTestCommand(private val settingsFile: Path = DEFAULT_SETTINGS_FILE
             home, sophi.resolve("sessions"), sophi.resolve("agents"), null,
             onWarning = warn, workspaceRoot = scheduleWorkdir(saved, daemon = false)!!,
             unavailable = "schedule test calls no model",
+            reportsDir = reportsDirOf(saved["reports-dir"]),
         )
         echo(scheduleTest(engine, TaskStore(home.resolve("tasks.json")), id))
     }

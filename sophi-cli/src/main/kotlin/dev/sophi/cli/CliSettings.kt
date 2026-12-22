@@ -71,6 +71,7 @@ val CLI_SETTINGS: List<Setting> = listOf(
     next("result-page-chars", SettingKind.Int, "TOOLS", "Result page size"),
     next("agents-dir", SettingKind.Text, "TOOLS"),
     next("schedule-dir", SettingKind.Text, "TOOLS"),
+    next("reports-dir", SettingKind.Text, "TOOLS"),
     next("schedule-workdir", SettingKind.Text, "TOOLS", "Schedule workdir"),
     next("alert-channels", SettingKind.Text, "TOOLS"),
     next("alert-telegram-chat", SettingKind.Text, "TOOLS", "Alert Telegram chat"),

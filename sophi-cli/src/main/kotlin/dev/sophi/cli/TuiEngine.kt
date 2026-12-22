@@ -1,5 +1,6 @@
 package dev.sophi.cli
 
+import dev.sophi.core.reports.researchPrompt
 import dev.sophi.core.session.AgentSession
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.coroutineScope
@@ -23,7 +24,7 @@ class TuiEngine(
     private companion object {
         val EXIT_COMMANDS = setOf("exit", "quit")
         /** Slash commands that run the model or tools, so the bar says Running rather than Idle. */
-        val WORKING_SLASH = setOf("/plan", "/goal")
+        val WORKING_SLASH = setOf("/plan", "/goal", "/day")
     }
 
     suspend fun run(session: AgentSession) {
@@ -34,8 +35,11 @@ class TuiEngine(
             val trimmed = line.trim()
             if (trimmed.isEmpty()) continue
             if (trimmed.lowercase() in EXIT_COMMANDS) break
-            if (!trimmed.startsWith("/") || trimmed.substringBefore(" ").lowercase() in WORKING_SLASH) statusBar?.update { it.copy(activity = Activity.Running(null)) }
-            current = if (trimmed.startsWith("/")) {
+            val research = researchPrompt(trimmed)
+            if (research != null || !trimmed.startsWith("/") || trimmed.substringBefore(" ").lowercase() in WORKING_SLASH) statusBar?.update { it.copy(activity = Activity.Running(null)) }
+            current = if (research != null) {
+                turnController.runTurn(current, research)
+            } else if (trimmed.startsWith("/")) {
                 slashHandler.handle(trimmed, current)
             } else {
                 turnController.runTurn(current, trimmed)

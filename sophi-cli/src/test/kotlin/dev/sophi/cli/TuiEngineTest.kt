@@ -113,6 +113,38 @@ class TuiEngineTest : FunSpec({
         bar.activities.last() shouldBe Activity.Idle
     }
 
+    test("/research <q> runs one turn whose input is the research recipe") {
+        val requests = mutableListOf<dev.sophi.ai.api.CompletionRequest>()
+        every { provider.stream(any()) } answers { requests += firstArg<dev.sophi.ai.api.CompletionRequest>(); flowOf(StreamEvent.Content("ok")) }
+        buildEngine(listOf("/research what is X?", "exit")).run(AgentSession(id = "s1"))
+        requests.size shouldBe 1
+        requests.single().messages.last().content shouldBe dev.sophi.core.reports.researchPrompt("/research what is X?")
+        slashOutput shouldBe emptyList()
+    }
+
+    test("/research with no question prints the usage and runs no turn") {
+        buildEngine(listOf("/research", "exit")).run(AgentSession(id = "s1"))
+        verify(exactly = 0) { provider.stream(any()) }
+        slashOutput shouldBe listOf("Usage: /research <question>")
+    }
+
+    test("the bar is Running while /day waits for its lede") {
+        val bar = RecordingStatusBar()
+        val input = ScriptedInputSource(listOf("/day", "exit"))
+        val turnController = TurnController(runtime, input, LiveRegion(StringBuilder()) { 80 }) {}
+        TuiEngine(turnController, slashHandler, input, statusBar = bar).run(AgentSession(id = "s1"))
+        bar.activities.take(2) shouldBe listOf(Activity.Idle, Activity.Running(null))
+    }
+
+    test("the bar is Running during a /research turn") {
+        val bar = RecordingStatusBar()
+        val input = ScriptedInputSource(listOf("/research what is X?", "exit"))
+        every { provider.stream(any()) } answers { bar.activities += Activity.Running("probe"); flowOf(StreamEvent.Content("ok")) }
+        val turnController = TurnController(runtime, input, LiveRegion(StringBuilder()) { 80 }) {}
+        TuiEngine(turnController, slashHandler, input, statusBar = bar).run(AgentSession(id = "s1"))
+        bar.activities.take(3) shouldBe listOf(Activity.Idle, Activity.Running(null), Activity.Running("probe"))
+    }
+
     test("run() calls provider.stream() once for each regular input line") {
         buildEngine(listOf("hello", "exit")).run(AgentSession(id = "s1"))
         verify(exactly = 1) { provider.stream(any()) }

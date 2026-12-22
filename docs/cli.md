@@ -42,6 +42,7 @@ sophi --memory                # enable long-term memory (see docs/learning-and-m
 sophi --embedding-model <m>   # embedding model for --memory (local: a loaded multilingual-e5-large-instruct, else nomic-embed, is used if present)
 sophi --embedding-base-url <url>   # embeddings endpoint (defaults to --base-url)
 sophi --embedding-dimensions <n>   # vector size (1024 multilingual-e5-large-instruct, 768 nomic-embed-text, 1536 OpenAI; default 1536)
+sophi --reports-dir <path>    # where reports are saved and searched (default: ~/.sophi/reports)
 sophi --hub-port <port>       # port a running companion's hub listens on (default: 8765)
 sophi --no-remote             # don't register with a running companion's hub for this session
 ```
@@ -78,7 +79,10 @@ In-session slash commands:
 /settings [key [value]] open the settings menu, or show or set one setting
 /model [id]              show the model and its window, or switch to another one
 /jobs [kill <id>]        list background bash jobs, or stop one
-/search <words>          find past sessions that mention every word (the model has the same search as `session_search`)
+/search <words>          find past sessions, and saved reports, that mention every word (the model has the same search as `session_search`)
+/research <question>    research it, cite sources and save a report (one turn)
+/reports [words]        list your newest saved reports, or search them
+/day                    what is still ahead today (same as `sophi day`)
 /feedback [list|delete <id>]   inspect and manage explicit feedback records
 /lessons [list|archive <id>|forget <id>]   inspect and manage learned lessons
 /memory [list|show <id>|threads|profile|why]   browse Jane's Theory memory (needs --memory)
@@ -144,6 +148,8 @@ Known limits of permission rules:
 - Rules are not a sandbox: the real containment is a sandboxed backend.
 
 **Sessions.** Each session is a JSONL file under `~/.sophi/sessions` that only grows: a save appends the entries that are new or changed, so saving a long session costs the same as a short one. A crash mid-write loses at most the last, partial line. The checked-out entry is saved too, so `--session <id>` resumes where `/checkout` left you, not at the last entry.
+
+**Reports and your day.** In the chat, `/research <question>` runs one turn that researches, cites and saves a report, `/reports [words]` lists or searches them and `/day` shows your day; `/search` also lists matching reports after the sessions. Outside the chat, `sophi reports` lists your newest 20 saved reports (`date  id  title  (n sources)`, plus `unverified` when no checked source backs it: no sources, a `memory:` source, or a scheduled run's fallback), `sophi reports show <id>` prints one, and `sophi reports <words>` searches them (every word must match). `sophi day` shows what is still ahead today: calendar events, scheduled tasks, promises, plans waiting for you and today's reports, with a short lede from the model when one answers; from 18:00 it covers tonight and tomorrow. A calendar that can't be read leaves the day without events and ends with a `(calendar unavailable: ...)` line. Unlike `sophi briefing` it starts no new briefing window. `sophi briefing` itself now ends with a Today section (the calendar and the scheduled tasks still ahead). Reports live in the folder set by `reports-dir` (a TOOLS row in `/settings`, or `--reports-dir`; default `~/.sophi/reports`, `~` allowed); scheduled runs read the saved setting.
 
 **Schedule settings.** Three rows in the TOOLS group of `/settings` configure checks (see [schedules](schedules.md#checks-and-alerts)): `schedule-workdir` (the folder the background scheduler runs in), `alert-channels` (default channels for new checks, comma-separated: `hub`, `desktop`, `discord`, `telegram`) and `alert-telegram-chat` (the Telegram chat id). Webhook and bot tokens are secrets and stay in the Keychain or env vars. `sophi schedule run <id>` runs one task now, logged and alerting like a scheduled run; `sophi schedule test <id>` probes a check once and says what a run would do, logging and sending nothing; `sophi schedule install-cron` prints the crontab line. `sophi doctor` checks the scheduler and its log.
 
