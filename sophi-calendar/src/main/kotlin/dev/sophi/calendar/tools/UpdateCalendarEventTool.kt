@@ -44,6 +44,8 @@ private fun UpdateRecurrenceArgs.toModel(): Recurrence = Recurrence(
 )
 
 class UpdateCalendarEventTool(private val provider: CalendarProvider) : Tool {
+    override val deferred = true
+    override val loadsOn = CALENDAR_WORDS
     override val name = "update_calendar_event"
     override val description = "Update fields on an existing calendar event; omitted fields are left unchanged"
     override fun riskLevel(argumentsJson: String): RiskLevel = RiskLevel.DESTRUCTIVE

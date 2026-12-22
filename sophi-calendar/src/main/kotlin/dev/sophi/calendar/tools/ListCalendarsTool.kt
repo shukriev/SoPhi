@@ -4,6 +4,8 @@ import dev.sophi.calendar.provider.CalendarProvider
 import dev.sophi.core.tools.Tool
 
 class ListCalendarsTool(private val provider: CalendarProvider) : Tool {
+    override val deferred = true
+    override val loadsOn = CALENDAR_WORDS
     override val name = "list_calendars"
     override val description = "List the calendars available on this OS"
     override val parametersJson = """{"type":"object","properties":{}}"""
