@@ -31,7 +31,9 @@ object Kinds {
         Kind.DECK -> structured(raw, Deck.serializer(), "deck") { d ->
             d.problems(isDiagram) to { json.encodeToString(Deck.serializer(), d.withDefaults()) }
         }
-        Kind.FLOW -> structured(raw, Flow.serializer(), "flow") { f ->
+        Kind.FLOW -> structured(raw, Flow.serializer(), "flow") { given ->
+            // toolNames is given only for what the model writes: its missing gateways are put in (Flow.withGates).
+            val f = if (toolNames != null) given.withGates() else given
             f.problems(toolNames) to { json.encodeToString(Flow.serializer(), f) }
         }
     }

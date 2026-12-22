@@ -219,6 +219,28 @@ class FlowKindTest : FunSpec({
         FLOW_LOOP_RULE shouldContain "link back to that earlier step"
     }
 
+    test("from the model, conditions on an agent step's links get an exclusive step put in; from a person, refused") {
+        val e2 = """{"id":"e2","type":"end","label":"E2"}"""
+        val src = flow("$agent,$end,$e2", """{"from":"a","to":"e2","condition":"${'$'}{a.result} contains \"x\""},$ae""")
+        val fixed = Kinds.check(Kind.FLOW, Json.parseToJsonElement(src), { false }, toolNames = { emptyList() })
+        fixed.shouldBeInstanceOf<Checked.Ok>()
+        val f = Kinds.flow(fixed.canonical)
+        f.steps.single { it.id == "a_if" }.type shouldBe "exclusive"
+        f.links.filter { it.from == "a" }.map { it.to } shouldBe listOf("a_if")
+        f.links.single { it.from == "a_if" && it.to == "e" }.default shouldBe true
+        problems(src) shouldContain "only an exclusive step branches"
+    }
+    test("a plain step with two links out is refused, saying onError handles failure") {
+        val e2 = """{"id":"e2","type":"end","label":"E2"}"""
+        problems(flow("$agent,$end,$e2", """$ae,{"from":"a","to":"e2"}""")) shouldContain
+            "step \"a\": an agent step goes on by one link (it has 2); to run steps at the same time use a parallel step, to branch an exclusive step; a failure goes to onError by itself"
+    }
+    test("an exclusive step with one link out says to add a default link") {
+        problems(flow("$agent,{\"id\":\"x\",\"type\":\"exclusive\",\"label\":\"X\"},$end",
+            """{"from":"a","to":"x"},{"from":"x","to":"e","condition":"${'$'}{a.result} contains \"y\""}""")) shouldContain
+            "add a default link to where it goes otherwise, e.g. {\"from\":\"x\",\"to\":\"e\",\"default\":true}"
+    }
+
     fun withTools(s: String, names: List<String>) = Kinds.check(Kind.FLOW, Json.parseToJsonElement(s), { false }, toolNames = { names })
     test("a tool the model names that doesn't exist is refused, with close matches") {
         val c = withTools(toolFlow("{}").replace("write_file", "write_files"), listOf("write_file", "read_file", "bash"))

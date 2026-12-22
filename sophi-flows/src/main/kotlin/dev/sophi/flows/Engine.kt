@@ -1,5 +1,7 @@
 package dev.sophi.flows
 
+import dev.sophi.artifacts.kinds.STEP_VALUE
+
 import dev.sophi.artifacts.kinds.Expr
 import dev.sophi.artifacts.kinds.Flow
 import dev.sophi.artifacts.kinds.Step
@@ -167,10 +169,13 @@ class Engine(
             run = when (s.type) {
                 "agent", "tool" -> work(run, flow, s).also { if (it.status.finished) return it }
                 "user" -> {
-                    val asked = run.copy(results = run.results + (s.id to StepOutcome("asked", s.question ?: s.label, choices = s.choices)),
+                    // The question may show earlier results (${'$'}{sum.result}); one pass, so text that came in isn't expanded.
+                    val vars = run.vars()
+                    val shown = s.question?.let { q -> STEP_VALUE.replace(q) { m -> vars["${m.groupValues[1]}.${m.groupValues[2]}"] ?: m.value } }
+                    val asked = run.copy(results = run.results + (s.id to StepOutcome("asked", shown ?: s.label, choices = s.choices)),
                         stepsTaken = run.stepsTaken + 1)
                     save(asked)
-                    effects.ask(asked, s)
+                    effects.ask(asked, s.copy(question = shown))
                     asked
                 }
                 "exclusive" -> {

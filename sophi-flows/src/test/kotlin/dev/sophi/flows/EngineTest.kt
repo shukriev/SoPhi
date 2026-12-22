@@ -18,6 +18,7 @@ class FakeEffects : FlowEffects {
     val calls = mutableListOf<String>()
     val replies = HashMap<String, ArrayDeque<Result<String>>>()
     val asked = mutableListOf<String>()
+    val questions = mutableListOf<String?>()
     var judgeSays: Result<Boolean> = Result.success(false)
     var onCall: (String) -> Unit = {}
 
@@ -28,7 +29,7 @@ class FakeEffects : FlowEffects {
     }
     override suspend fun agent(run: FlowRun, step: Step) = reply(step)
     override suspend fun tool(run: FlowRun, step: Step) = reply(step)
-    override suspend fun ask(run: FlowRun, step: Step) { asked += step.id }
+    override suspend fun ask(run: FlowRun, step: Step) { asked += step.id; questions += step.question }
     override suspend fun judge(run: FlowRun, question: String): Result<Boolean> { calls += "judge:$question"; return judgeSays }
     override fun now() = clock
 }
@@ -161,6 +162,14 @@ class EngineTest : FunSpec({
         done.status shouldBe RunStatus.DONE
         done.results.getValue("q").answer shouldBe "Yes"
         r.fx.calls shouldContainExactly listOf("yes")
+    }
+    test("a user step's question shows earlier results; what came in is not expanded again") {
+        val r = Rig(flowOf(agent("sum"), Step("q", "user", "Q", question = "Changes: \${sum.result}. Ok? \${nope.result}", choices = listOf("ok")), end(),
+            links = chain("sum", "q", "end")))
+        r.fx.replies["sum"] = ArrayDeque(listOf(Result.success("price up \${sum.result}")))
+        val parked = r.run()
+        r.fx.questions shouldBe listOf("Changes: price up \${sum.result}. Ok? \${nope.result}")
+        parked.results.getValue("q").result shouldBe "Changes: price up \${sum.result}. Ok? \${nope.result}"
     }
     test("an answer that isn't one of the choices is refused") {
         val r = Rig(flowOf(Step("q", "user", "Q", question = "Go on?", choices = listOf("Yes", "No")), end(), links = chain("q", "end")))

@@ -362,3 +362,24 @@ structure the 9B doesn't hold reliably; the reviewer's misses are now mostly mod
 
 Next (commit after this section): onError naming no step says exactly what step to add; a loop is a link back;
 parser messages say `${<step id>.result}`.
+
+## Run 6 (onError says what step to add; a loop is a link back)
+
+**Result: miss (4/10 accepted).** Commit 6d58b971, run label 6, date 2026-12-22. 9 flows saved, all run to DONE.
+
+| case | accepted | note |
+|---|---|---|
+| art-f1 | no | Nothing saved: an exclusive step with only one link out, three times. |
+| art-f2 | no | The question shows `[SUMMARY OF CHANGES]`: a user question couldn't show a step's result. |
+| art-f3 | yes | Ask name, draft, ask approval, checklist, end. |
+| art-f4 | yes | Monday 9:00; branch on `${check_overdue.result} contains "overdue"` asks only then; saves with retries and onError. |
+| art-f5 | no | Fix, test with retries and onError, branch back to fixing, PR description; but the test step's working directory is `${read_issue.result}` (the issue text). |
+| art-f6 | no | The save step links to both "done" and its onError step, so the failure question always shows. |
+| art-f7 | no | Parallel weather and calendar, then always asks "it's raining, remind you?" whatever the judge said. |
+| art-f8 | yes | Draft, wait 30, ask whether to send. |
+| art-f9 | yes | 18:00 timer, read, write `${read_report.result}` with retries 2 and onError "tell" (the fix worked). |
+| art-f10 | no | Nothing saved: conditions on links from the agent step, three times despite the error. |
+
+Next (commit after this section): from the model, conditions on a non-exclusive step's links get an exclusive step
+put in (one plain link becomes the default); a plain step with two links out is refused; an exclusive step with one
+link out says to add a default link; a user question shows `${<step id>.result}`.

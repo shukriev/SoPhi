@@ -103,6 +103,27 @@ fun Flow.first(): Step? = roots().singleOrNull()
 internal fun Flow.roots(): List<Step> = steps.filter { s -> links.none { it.to == s.id } && steps.none { it.onError == s.id } }
 
 /** Every rule a flow breaks, in order; the caller caps the list. [toolNames]: when given, a tool step must name one of them. */
+/**
+ * For what the model writes: conditions on links out of a step that isn't exclusive get an exclusive step put in after
+ * it (`<id>_if`), when the meaning is clear: exactly one of those links is plain, and it becomes the default.
+ * Models kept doing this after three rounds of errors saying not to (flows eval runs 3-6).
+ */
+internal fun Flow.withGates(): Flow {
+    var f = this
+    for (s in steps) {
+        if (s.type == "exclusive" || s.type == "parallel") continue
+        val out = f.links.filter { it.from == s.id }
+        val gated = out.filter { it.condition != null || it.ask != null }
+        val plain = out.filter { it.condition == null && it.ask == null }
+        if (gated.isEmpty() || plain.size != 1) continue
+        val id = "${s.id}_if".take(40)
+        if (f.steps.any { it.id == id }) continue
+        val moved = gated.map { it.copy(from = id, default = false) } + plain.map { it.copy(from = id, default = true) }
+        f = f.copy(steps = f.steps + Step(id, "exclusive", "If"), links = f.links - out.toSet() + Link(s.id, id) + moved)
+    }
+    return f
+}
+
 internal fun Flow.problems(toolNames: (() -> Collection<String>)? = null): List<String> = buildList {
     if (name.isBlank() || name.length > 200) add("name must be 1-200 characters")
     when (start.type) {
@@ -196,10 +217,13 @@ internal fun Flow.problems(toolNames: (() -> Collection<String>)? = null): List<
         if (s.type == "end" && o.isNotEmpty()) add("$at: an end step has no links out")
         if (s.type != "end" && o.isEmpty()) add("$at: no link leads on from it")
         if (s.type == "exclusive" && o.isNotEmpty()) {
-            if (o.size < 2) add("$at: an exclusive gateway needs 2 or more links out")
+            if (o.size < 2) add("$at: an exclusive gateway needs 2 or more links out; add a default link to where it goes otherwise, " +
+                "e.g. {\"from\":\"${s.id}\",\"to\":\"${steps.firstOrNull { it.type == "end" }?.id ?: "done"}\",\"default\":true}")
             if (o.count { it.default } != 1) add("$at: an exclusive gateway needs exactly one default link")
             o.filter { !it.default && it.condition == null && it.ask == null }.forEach { add("link ${it.from} -> ${it.to}: needs a condition or ask") }
         }
+        if (s.type in setOf("agent", "tool", "user", "wait") && o.size > 1) add("$at: ${article(s.type)} ${s.type} step goes on by one link " +
+            "(it has ${o.size}); to run steps at the same time use a parallel step, to branch an exclusive step; a failure goes to onError by itself")
         if (s.type == "parallel" && o.size < 2 && i.size < 2) add("$at: a parallel gateway splits (2+ links out) or joins (2+ links in)")
     }
     val roots = roots()
