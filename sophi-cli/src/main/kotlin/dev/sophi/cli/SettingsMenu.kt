@@ -47,8 +47,9 @@ class SettingsController(
     private val switchModel: (suspend (String) -> String?)? = null,
     /** The pinned status bar; `status-bar` turns it on or off. Null: this terminal has none. */
     private val statusBar: StatusBar? = null,
-    /** Saves a `model` choice into the session's setup instead of settings.json: true when it did (the session is on a setup). */
-    private val saveModelToSetup: (String) -> Boolean = { false },
+    /** The setup the session is on (null: none): a `model` choice is saved into it, not settings.json, and shown as its origin. */
+    private val modelSetup: () -> String? = { null },
+    private val saveModelToSetup: (setup: String, model: String) -> Unit = { _, _ -> },
 ) {
     /** Changed or reset in this session: their origin is no longer what the command line said. */
     private val touched = mutableSetOf<String>()
@@ -73,6 +74,7 @@ class SettingsController(
     fun originText(s: Setting): String = ignoredReason(s)?.let { "saved, ignored: $it" } ?: origin(s)
 
     fun origin(s: Setting): String = when {
+        s.key == "model" && modelSetup() != null && (s.key in touched || origin(s.key, argv, store) != "flag") -> "setup ${modelSetup()}"
         s.key !in touched -> origin(s.key, argv, store)
         s.key in store.saved() -> "saved"
         else -> "default"
@@ -90,8 +92,9 @@ class SettingsController(
         val value = store.normalise(s, raw)
         if (s.live) apply(s.key, value)?.let { return it }
         // On a setup, settings.json's model would be ignored at every start (with a warning): the setup keeps it.
-        val inSetup = s.key == "model" && try { saveModelToSetup(value) } catch (e: Exception) { return e.message ?: "the setup couldn't be saved" }
-        if (!inSetup) store.save(s.key, value)?.let { return it }
+        val setup = if (s.key == "model") modelSetup() else null
+        if (setup != null) try { saveModelToSetup(setup, value) } catch (e: Exception) { return "couldn't save it to setup $setup: ${e.message}" }
+        else store.save(s.key, value)?.let { return it }
         touched += s.key
         return null
     }

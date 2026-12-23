@@ -577,17 +577,25 @@ class SlashHandler(
     /** `/models` opens the picker (or lists, without a terminal menu); `/models <n>` or `<setup>/<model>` switches. */
     private suspend fun handleModels(arg: String?) {
         val host = models ?: return output("Switching between setups isn't available in this session.")
-        val groups = host.list()
-        val a = arg?.trim().orEmpty()
-        val pick = if (a.isNotEmpty()) parseModelsArg(a, groups)
-            ?: return output("No model $a listed — /models shows them; /models <n> or /models <setup>/<model> switches")
-        // the settings controller is what knows whether this terminal has a raw-mode menu
-        else if (settings?.interactive == true) ModelsPicker(groups, host.current(), { liveRegion.columns() }, { liveRegion.rows() })
-            .also { runMenu(it, input, liveRegion) }.chosen ?: return
-        else return output(modelsListText(groups, host.current()))
-        val (setup, model) = pick
-        val reason = host.switch(setup, model)
-        output(if (reason != null) paint(Role.DEL, "✗ $setup/$model: $reason") else "model: $setup/$model")
+        // The REPL doesn't catch what a slash command throws, so nothing may escape from here.
+        try {
+            output(paint(Role.F, "Asking each setup's server for its models…"))
+            val groups = host.list()
+            val a = arg?.trim().orEmpty()
+            val pick = if (a.isNotEmpty()) parseModelsArg(a, groups)
+                ?: return output("No model $a listed — /models shows them; /models <n> or /models <setup>/<model> switches")
+            // the settings controller is what knows whether this terminal has a raw-mode menu
+            else if (settings?.interactive == true) ModelsPicker(groups, host.current(), { liveRegion.columns() }, { liveRegion.rows() })
+                .also { runMenu(it, input, liveRegion) }.chosen ?: return
+            else return output(modelsListText(groups, host.current()))
+            val (setup, model) = pick
+            val reason = host.switch(setup, model)
+            output(if (reason != null) paint(Role.DEL, "✗ $setup/$model: $reason") else "model: $setup/$model")
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            output(paint(Role.DEL, "✗ /models: ${e.message ?: e.javaClass.simpleName}"))
+        }
     }
 
     private fun handlePermissions(arg: String?) {

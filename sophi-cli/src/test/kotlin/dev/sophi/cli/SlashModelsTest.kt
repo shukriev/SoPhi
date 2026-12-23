@@ -33,6 +33,17 @@ class SlashModelsTest : FunSpec({
         text shouldContain "work  https://w/v1"
         text shouldContain "1 ● gpt"
         text shouldContain "3   q"
+        out.first() shouldContain "Asking each setup's server"
+    }
+
+    test("whatever the host throws is printed, never thrown into the REPL") {
+        val out = mutableListOf<String>()
+        val host = object : ModelsHost by FakeModels() {
+            override suspend fun switch(setup: String, model: String): String? = throw IllegalStateException("boom")
+        }
+        runBlocking { handler(host, out).handle("/models 1", AgentSession(id = "s")) }
+        out.last() shouldContain "✗"
+        out.last() shouldContain "boom"
     }
 
     test("/models 2 switches to the second row; setup/model names one") {
@@ -72,7 +83,7 @@ class SlashModelsTest : FunSpec({
         val ctl = SettingsController(
             store, emptyList(), emptyMap(), emptyMap(), null, null,
             currentModel = { model }, switchModel = { model = it; null },
-            saveModelToSetup = { id -> setup?.let { setups.setModel(it, id); true } ?: false },
+            modelSetup = { setup }, saveModelToSetup = { name, id -> setups.setModel(name, id) },
         )
         val out = mutableListOf<String>()
         val h = SlashHandler(mockk<SessionManager>(relaxed = true), null, AgentConfig(model = "gpt"), settings = ctl) { out += it }
@@ -80,10 +91,13 @@ class SlashModelsTest : FunSpec({
         model shouldBe "mini"
         setups.get("work")!!.model shouldBe "mini"
         store.saved()["model"] shouldBe null
+        val modelSetting = CLI_SETTINGS.single { it.key == "model" }
+        ctl.origin(modelSetting) shouldBe "setup work"
 
         setup = null // no setup: today's behaviour
         runBlocking { h.handle("/model big", AgentSession(id = "s")) }
         store.saved()["model"] shouldBe "big"
+        ctl.origin(modelSetting) shouldBe "saved"
         setups.get("work")!!.model shouldBe "mini"
     }
 })

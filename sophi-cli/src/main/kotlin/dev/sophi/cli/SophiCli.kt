@@ -617,12 +617,20 @@ class SophiCli(
                 mordantTerminal.println(paint(Role.M, msg))
             }
         }
+        val settingsCtl = SettingsController(
+            settings, currentContext.originalArgv, effectiveValues(),
+            registeredOptions().associate { o -> o.names.maxBy { it.length }.removePrefix("--") to o.optionHelp(currentContext) },
+            cli.runtime.bashSandbox, cli.autoModeToggle, interactive = sophiTerminal.isInteractive,
+            costMeter = cli.runtime.costMeter, currentModel = { cli.runtime.config.model }, switchModel = switchModel, statusBar = bar,
+            modelSetup = { activeSetup }, saveModelToSetup = { name, id -> setupStore.setModel(name, id) },
+        )
         val modelsHost = object : ModelsHost {
             override suspend fun list() = setupModels(setupStore, catalog, resolved, sessionKey)
             override fun current() = activeSetup to cli.runtime.config.model
             override suspend fun switch(setup: String, model: String) = switchToSetup(
                 setup, model, activeSetup, setupStore, cli.runtime, catalog,
                 sameEndpoint = switchModel,
+                asModelCommand = { id -> settingsCtl.commit(CLI_SETTINGS.single { it.key == "model" }, id) },
                 resolve = { t, url, m -> resolveProvider(t, url, m, null, catalog) },
                 build = { r, key ->
                     dev.sophi.ai.providers.buildProviderFromType(
@@ -633,6 +641,7 @@ class SophiCli(
                     activeSetup = name; resolved = r; sessionKey = key
                     r.warnings.forEach { mordantTerminal.println(paint(Role.M, it)) }
                 },
+                warn = { mordantTerminal.println(paint(Role.M, it)) },
             )
         }
         val planFirstHost = cli.runtime.planFirst?.let { PlanFirstHost(cli.runtime, inputSource, bar) { mordantTerminal.println(it) } }
@@ -670,13 +679,7 @@ class SophiCli(
                 mcpAuth(action, server, Path.of(mcpConfigPathStr),
                     login = { c -> cli.runtime.mcpLogin(c, openInBrowser) }, logout = { cli.runtime.mcpLogout(it) })
             },
-            settings = SettingsController(
-                settings, currentContext.originalArgv, effectiveValues(),
-                registeredOptions().associate { o -> o.names.maxBy { it.length }.removePrefix("--") to o.optionHelp(currentContext) },
-                cli.runtime.bashSandbox, cli.autoModeToggle, interactive = sophiTerminal.isInteractive,
-                costMeter = cli.runtime.costMeter, currentModel = { cli.runtime.config.model }, switchModel = switchModel, statusBar = bar,
-                saveModelToSetup = { id -> activeSetup?.let { setupStore.setModel(it, id); true } ?: false },
-            ),
+            settings = settingsCtl,
             contextWindowTokens = contextWindowTokens,
             live = { cli.runtime.config to cli.runtime.contextWindowTokens },
             liveRegion = liveRegion,

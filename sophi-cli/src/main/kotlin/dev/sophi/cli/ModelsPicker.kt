@@ -83,8 +83,10 @@ class ModelsPicker(
     override fun render(): String = buildString {
         val w = minOf(width(), 112).coerceAtLeast(0)
         val footer = listOfNotNull(HINT.takeIf { onlySession(groups) }, "↑↓ move · Enter switch · Esc close")
+        val room = height() - 1 - footer.size
+        if (room < 1) return paint(Role.P, cut("Models", w)) + if (height() >= 2) "\n" + paint(Role.F, cut("(terminal too short — make it taller, or Esc)", w)) else ""
         appendLine(paint(Role.P, cut("Models", w)))
-        val count = (height() - 1 - footer.size).coerceIn(minOf(1, rows.size), rows.size)
+        val count = room.coerceAtMost(rows.size)
         val first = windowStart(cursor, count, rows.size)
         rows.subList(first, first + count).forEachIndexed { i, r ->
             val line = when {

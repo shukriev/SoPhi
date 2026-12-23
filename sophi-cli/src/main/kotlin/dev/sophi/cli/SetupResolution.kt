@@ -4,7 +4,6 @@ import com.github.ajalt.clikt.core.UsageError
 import dev.sophi.ai.api.LLMProvider
 import dev.sophi.ai.providers.LocalServer
 import dev.sophi.ai.providers.ModelList
-import dev.sophi.ai.providers.ProviderConfigException
 import dev.sophi.ai.providers.discoverLocalServer
 import dev.sophi.ai.providers.fetchModels
 import dev.sophi.ai.providers.isChatModel
@@ -13,6 +12,7 @@ import dev.sophi.sdk.ModelCatalog
 import dev.sophi.sdk.ModelSetup
 import dev.sophi.sdk.ModelSetups
 import dev.sophi.sdk.SophiRuntime
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -114,17 +114,21 @@ internal suspend fun setupModels(
         saved.map { s ->
             async(Dispatchers.IO) {
                 val g = SetupModels(s, emptyList(), null)
-                val key = try { setupPick(s.name, setups, s.model, envKey).apiKey } catch (e: UsageError) { return@async g.copy(error = e.message) }
-                ask(g, s.provider, s.baseUrl, key)
+                try {
+                    // the catalog lists claude's models: no token to read
+                    val key = if (s.provider == "claude") null else setupPick(s.name, setups, s.model, envKey).apiKey
+                    ask(g, s.provider, s.baseUrl, key)
+                } catch (e: CancellationException) { throw e } catch (e: Exception) { g.copy(error = e.message ?: e.javaClass.simpleName) }
             }
         }.awaitAll()
     }
 }
 
 /**
- * Switches [runtime] to [model] of setup [target]. On [current] (the session's setup; null: [THIS_SESSION]) it is
- * [sameEndpoint]; another setup's provider is built by [build] with that setup's own key, never the session's,
- * and only once its server answered. The model is saved into the setup; settings.json is never touched.
+ * Switches [runtime] to [model] of setup [target]. On [current], the session's setup, it is [sameEndpoint]; with no
+ * setup ([THIS_SESSION]) it is [asModelCommand], so it saves as `/model <id>` does. Another setup's provider is built
+ * by [build] with that setup's own key, never the session's, and only once its server answered. The model is saved
+ * into the setup (a failure to save is only [warn]ed: the switch stands); settings.json is never touched here.
  * Returns why it couldn't switch, and then nothing changed.
  */
 internal suspend fun switchToSetup(
@@ -135,16 +139,23 @@ internal suspend fun switchToSetup(
     runtime: SophiRuntime,
     catalog: ModelCatalog,
     sameEndpoint: suspend (String) -> String?,
+    asModelCommand: suspend (String) -> String?,
     resolve: (type: String, baseUrl: String?, model: String) -> ResolvedProvider,
     build: (ResolvedProvider, key: String?) -> LLMProvider,
     switched: (setup: String, ResolvedProvider, key: String?) -> Unit,
+    warn: (String) -> Unit,
     fetch: (String, String?) -> ModelList = { url, key -> fetchModels(url, key, PROBE) },
     envKey: String? = System.getenv("SOPHI_API_KEY"),
 ): String? {
-    fun save(name: String) = try { setups.setModel(name, model); null } catch (e: Exception) { "switched, but $name couldn't be saved: ${e.message}" }
-    if (target == (current ?: THIS_SESSION)) return sameEndpoint(model) ?: current?.let(::save)
-    val s = setups.get(target) ?: return "no setup named $target"
+    fun save(name: String): String? {
+        try { setups.setModel(name, model) } catch (e: Exception) { warn("switched to $name/$model; couldn't save it to setup $name: ${e.message}") }
+        return null
+    }
+    // The REPL doesn't catch what a slash command throws: anything here becomes the reason, before anything changed.
     return try {
+        if (current == null && target == THIS_SESSION) return asModelCommand(model)
+        if (target == current) return sameEndpoint(model) ?: save(current)
+        val s = setups.get(target) ?: return "no setup named $target"
         val pick = setupPick(s.name, setups, model, envKey)
         val r = withContext(Dispatchers.IO) { resolve(pick.type, pick.baseUrl, model) }
         r.server?.let { if (model !in it.models) return "$model isn't on the server at ${it.baseUrl}" }
@@ -158,9 +169,9 @@ internal suspend fun switchToSetup(
         runtime.switchProvider(provider, r.model, r.contextWindowTokens) { m -> if (r.cloud) catalog.find(m, r.catalogProvider) else null }
         switched(s.name, r, pick.apiKey)
         save(s.name)
-    } catch (e: UsageError) {
-        e.message ?: "can't switch to $target"
-    } catch (e: ProviderConfigException) {
-        e.message ?: "can't switch to $target"
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        e.message ?: "can't switch to $target (${e.javaClass.simpleName})"
     }
 }
