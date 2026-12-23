@@ -46,8 +46,11 @@ internal fun terminalSetupWizard(
  * True when stdin and stdout are a terminal. From JDK 22 `System.console()` is non-null even when redirected, so its
  * `isTerminal()` (looked up by name: the build targets 21) must say so too.
  */
-internal fun hasTerminal(console: java.io.Console? = System.console()): Boolean = console != null &&
-    runCatching { java.io.Console::class.java.getMethod("isTerminal").invoke(console) as Boolean }.getOrDefault(true)
+internal fun hasTerminal(console: java.io.Console? = System.console()): Boolean {
+    if (console == null) return false
+    val isTerminal = runCatching { java.io.Console::class.java.getMethod("isTerminal") }.getOrNull() ?: return true // JDK 21
+    return runCatching { isTerminal.invoke(console) as Boolean }.getOrDefault(false) // unknown: no wizard
+}
 
 /** A local server that answers but lists no chat model, for the wizard to point at. */
 internal fun modelessLocalServer(): LocalServer? = discoverLocalServer()?.takeIf { s -> s.models.none(::isChatModel) }

@@ -148,3 +148,7 @@ class SetupResolutionTest : FunSpec({
         wizardAllowed("interactive", serving = false, nothingConfigured = nothingConfigured("work", emptySet(), emptySet()), terminal = true) shouldBe false
     }
 })
+
+class HasTerminalTest : FunSpec({
+    test("no console is no terminal") { hasTerminal(null) shouldBe false }
+})
