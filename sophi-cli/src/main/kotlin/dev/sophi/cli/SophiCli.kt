@@ -90,6 +90,8 @@ class SophiCli(
     private val settingsFile: Path = DEFAULT_SETTINGS_FILE,
     /** Sent as the first turn of an interactive chat (`sophi artifacts build`). */
     private val firstMessage: String? = null,
+    /** `~/.sophi/setups.json` unless a test points elsewhere. */
+    private val setupsFile: Path = dev.sophi.sdk.DEFAULT_SETUPS_FILE,
 ) : CliktCommand(name = "sophi", help = "SoPhi — your AI agent, on your machine", invokeWithoutSubcommand = true) {
     private val settings = CliSettingsStore(settingsFile) { System.err.println(TextColors.yellow(it)) }
     init { readSettingsFrom(settings); versionOption(sophiVersion()) }
@@ -411,6 +413,7 @@ class SophiCli(
         val pick = pickProvider(
             setup,
             dev.sophi.sdk.ModelSetups(
+                setupsFile,
                 credentials = setup?.let { dev.sophi.core.credentials.osCredentialStore(dev.sophi.sdk.MODEL_SETUPS_SERVICE) },
                 onWarning = { System.err.println(it) },
             ),
@@ -419,11 +422,10 @@ class SophiCli(
             if (setup != null && origin("api-key", argv, settings) != "flag") null else providerOptions.apiKey,
             flagged, settings.saved().keys intersect setOf("provider", "base-url", "model"),
             warn = { System.err.println(it) },
+            profile = profile,
         )
-        val (startType, startUrl, startModel) = profileProvider(pick.type, pick.baseUrl, pick.model, profile, flagged)
-        // A profile that moves to another server never gets the setup's token.
-        val apiKey = if (pick.setup != null && (startType != pick.type || startUrl != pick.baseUrl)) providerOptions.apiKey else pick.apiKey
-        val resolved = resolveProvider(startType, startUrl, startModel, providerOptions.contextWindowTokens, catalog)
+        val apiKey = pick.apiKey
+        val resolved = resolveProvider(pick.type, pick.baseUrl, pick.model, providerOptions.contextWindowTokens, catalog)
             .also { r -> r.warnings.forEach { System.err.println(it) } }
         if (resolved.info?.tools == false) System.err.println(
             "${resolved.model}: the model catalog says it has no tool calling, so SoPhi's tools may not work with it"

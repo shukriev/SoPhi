@@ -1,6 +1,7 @@
 package dev.sophi.cli
 
 import com.github.ajalt.clikt.core.UsageError
+import dev.sophi.core.agent.AgentDefinition
 import dev.sophi.core.credentials.CredentialStore
 import dev.sophi.sdk.ModelSetup
 import dev.sophi.sdk.ModelSetups
@@ -22,11 +23,13 @@ private class Creds : CredentialStore {
 class SetupResolutionTest : FunSpec({
     val creds = Creds()
     lateinit var setups: ModelSetups
+    lateinit var file: java.nio.file.Path
     val warnings = mutableListOf<String>()
 
     beforeTest {
         creds.map.clear(); warnings.clear()
-        setups = ModelSetups(tempdir().toPath().resolve("setups.json"), creds) {}
+        file = tempdir().toPath().resolve("setups.json")
+        setups = ModelSetups(file, creds) {}
         setups.save(ModelSetup("work", "openai-compat", "https://w/v1", "gpt"), "tok-w")
         setups.save(ModelSetup("local1", "local", null, "qwen"), null)
     }
@@ -34,7 +37,9 @@ class SetupResolutionTest : FunSpec({
     fun pick(
         setup: String?, model: String? = null, apiKey: String? = null,
         flagged: Set<String> = emptySet(), legacySaved: Set<String> = emptySet(), envKey: String? = null,
-    ) = pickProvider(setup, setups, "local", null, model, apiKey, flagged, legacySaved, { warnings += it }, envKey)
+        type: String = "local", profile: AgentDefinition? = null,
+    ) = pickProvider(setup, setups, type, null, model, apiKey, flagged, legacySaved, { warnings += it }, envKey, profile)
+    fun profile(provider: String? = null, model: String? = null) = AgentDefinition("p", "d", "", emptyList(), model = model, provider = provider)
 
     test("no setup: the inputs pass through unchanged (today's path)") {
         pickProvider(null, setups, "claude", "u", "m", "k", emptySet(), setOf("model"), { warnings += it }, "e") shouldBe
@@ -88,6 +93,38 @@ class SetupResolutionTest : FunSpec({
 
     test("a flag that moves to another server drops the stored token") {
         pick("work", flagged = setOf("base-url")).let { it.baseUrl shouldBe null; it.apiKey shouldBe null }
+    }
+
+    test("a --provider flag that moves away drops the stored token") {
+        pick("work", type = "claude", flagged = setOf("provider")) shouldBe ProviderPick("claude", null, "gpt", null, "work")
+    }
+
+    test("a profile that moves to another provider never gets the setup's token") {
+        pick("work", profile = profile(provider = "claude")) shouldBe ProviderPick("claude", null, "gpt", null, "work")
+        pick("work", profile = profile(provider = "claude"), envKey = "e").apiKey shouldBe "e"
+    }
+
+    test("a profile that keeps the setup's server keeps its token, and its model beats the setup's") {
+        pick("work", profile = profile(model = "pm")) shouldBe ProviderPick("openai-compat", "https://w/v1", "pm", "tok-w", "work")
+    }
+
+    test("no setup: a profile still applies, the key passes through") {
+        pick(null, apiKey = "k", profile = profile(provider = "claude", model = "c")) shouldBe ProviderPick("claude", null, "c", "k", null)
+    }
+
+    test("a setup with no base URL never sends its token to whatever local server is found; claude needs none") {
+        setups.save(ModelSetup("lan", "local", null, "q"), "tok-lan")
+        pick("lan") shouldBe ProviderPick("local", null, "q", null, "lan")
+        setups.save(ModelSetup("anth", "claude", null, "sonnet"), "tok-a")
+        pick("anth").apiKey shouldBe "tok-a"
+    }
+
+    test("with no secret store on this machine, a token setup says so") {
+        setups = ModelSetups(file, null) {}
+        val e = shouldThrow<UsageError> { pick("work") }
+        e.message!! shouldContain "no secret store"
+        e.message!! shouldContain "SOPHI_API_KEY"
+        pick("work", envKey = "e").apiKey shouldBe "e"
     }
 
     test("nothingConfigured") {

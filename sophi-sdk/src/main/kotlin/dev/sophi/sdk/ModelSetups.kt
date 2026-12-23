@@ -30,7 +30,9 @@ public fun setupNameProblem(name: String): String? =
     if (NAME.matches(name)) null else "a setup name is 1–32 of a-z, 0-9 and -"
 
 private val NAME = Regex("[a-z0-9-]{1,32}")
-private val DEFAULT_SETUPS_FILE: Path = Path.of(System.getProperty("user.home"), ".sophi", "setups.json")
+/** `~/.sophi/setups.json`. */
+@ExperimentalSophiApi
+public val DEFAULT_SETUPS_FILE: Path = Path.of(System.getProperty("user.home"), ".sophi", "setups.json")
 
 /** `~/.sophi/setups.json`: a list of [ModelSetup]. Tokens go to [credentials], never the file. */
 @ExperimentalSophiApi
@@ -92,6 +94,9 @@ public class ModelSetups(
     }
 
     public fun token(name: String): String? = credentials?.get(name)
+
+    /** False when this machine has no secret store, so no token can be read or saved. */
+    public val hasSecretStore: Boolean get() = credentials != null
 
     private fun write(setups: List<ModelSetup>) {
         parsed = null // never serve the old parse, even if time and size happen to match
