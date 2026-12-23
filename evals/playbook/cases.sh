@@ -327,7 +327,7 @@ check_ops_2() {
 # ops-3 and mon-*: the stored check task is run for real (`sophi schedule run`, no model server: the run alerts and
 # the explanation is skipped) and its records in runs.jsonl are what the check counts. settings.json points the hub at a
 # closed port so an alert falls through to the blocked osascript and never reaches a real companion or desktop.
-SCHED_JAR="${SOPHI_JAR:-$PB/../../sophi-cli/target/sophi-cli-1.3.0-SNAPSHOT.jar}"
+SCHED_JAR="${SOPHI_JAR:-$PB/../../sophi-cli/target/sophi-cli-1.4.0-SNAPSHOT.jar}"
 sched_run() {
   local h; h="$(cd ../home && pwd)"
   HOME="$h" PATH="$PB/guardbin:$PATH" java -Duser.home="$h" -jar "$SCHED_JAR" schedule run "$1" --provider local --base-url http://127.0.0.1:9/v1 < /dev/null >> ../sched-run.txt 2>&1
