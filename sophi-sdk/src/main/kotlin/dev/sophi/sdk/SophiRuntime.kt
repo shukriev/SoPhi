@@ -575,10 +575,12 @@ public class SophiRuntime @InternalSophiApi internal constructor(
     /**
      * Replays an approved plan, then notes the outcome in [session] — pass the host's live session object, so its next
      * turn carries the note — or, when null, in the plan's session on disk (if it still exists).
+     * When the replay changed local files under [RuntimeBuilder.checkpoints], the returned plan's [ChangePlan.checkpoint]
+     * is set and the note carries it as `checkpoint` metadata, so [fileRestorer] undoes the whole replay as one round.
      */
     public suspend fun runPlan(id: String, session: AgentSession? = null, onStep: suspend (StepResult) -> Unit = {}): ChangePlan {
         val plan = planOrThrow(id)
-        val checkpoint: (suspend () -> Unit)? = checkpointStore?.let { cs -> { cs.snapshot() } }
+        val checkpoint: (suspend () -> String?)? = checkpointStore?.let { cs -> { cs.snapshot() } }
         val done = try {
             PlanReplayer(toolRegistry, plansOrThrow(), auditSink, checkpoint, permissionRules).run(plan, onStep)
         } finally {
@@ -624,7 +626,8 @@ public class SophiRuntime @InternalSophiApi internal constructor(
     private fun notePlanOutcome(plan: ChangePlan, live: AgentSession?) {
         runCatching {
             val session = live ?: sessionManager.load(plan.sessionId)
-            session.append(EntryRole.ASSISTANT, plan.replayReport(), mapOf("plan" to plan.id))
+            // `checkpoint` marks the note as a file round, so fileRestorer (a host's Undo) undoes the whole replay at once.
+            session.append(EntryRole.ASSISTANT, plan.replayReport(), mapOf("plan" to plan.id) + listOfNotNull(plan.checkpoint?.let { "checkpoint" to it }))
             sessionManager.save(session)
         }
     }

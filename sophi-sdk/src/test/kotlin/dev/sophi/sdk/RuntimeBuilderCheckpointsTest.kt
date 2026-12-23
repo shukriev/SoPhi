@@ -87,4 +87,40 @@ class RuntimeBuilderCheckpointsTest : FunSpec({
         }
         root.resolve("x.txt").exists() shouldBe false
     }
+    test("a replayed plan that writes files marks its note with the checkpoint, and fileRestorer undoes the whole replay") {
+        val root = tempdir().toPath()
+        val rounds = listOf<LLMResponse>(
+            LLMResponse.ToolUse(listOf(
+                ToolCall("c1", "write_file", """{"path":"x.txt","content":"hi"}"""),
+                ToolCall("c2", "write_file", """{"path":"y.txt","content":"yo"}"""),
+            ), TokenUsage(1, 0)),
+            LLMResponse.Text("planned", TokenUsage(1, 1)),
+        )
+        var n = 0
+        val llm = mockk<LLMProvider>()
+        every { llm.stream(any()) } answers { rounds[(n++).coerceAtMost(rounds.size - 1)].toStreamFlow() }
+        val runtime = builder(llm).builtinTools(root).checkpoints(home = tempdir().toPath())
+            .apply { planFirst(dev.sophi.core.dryrun.PlanFirst.EVERY, dir = tempdir().toPath()) }.build()
+
+        runBlocking {
+            val id = runtime.newSession()
+            runtime.turn(id, "write both")
+            root.resolve("x.txt").exists() shouldBe false
+            val planId = runtime.plans().single().id
+            runtime.approvePlan(planId)
+            val done = runtime.runPlan(planId)
+            root.resolve("x.txt").exists() shouldBe true
+            root.resolve("y.txt").exists() shouldBe true
+
+            val session = runtime.sessionManager.load(id)
+            val note = session.entries.last { it.metadata["plan"] == planId }
+            note.metadata["checkpoint"] shouldBe done.checkpoint
+            (done.checkpoint != null) shouldBe true
+            val restore = runtime.fileRestorer.plan(session)!!
+            restore.targetEntryId shouldBe note.id
+            runtime.fileRestorer.apply(session, restore)
+        }
+        root.resolve("x.txt").exists() shouldBe false
+        root.resolve("y.txt").exists() shouldBe false
+    }
 })

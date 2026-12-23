@@ -195,13 +195,21 @@ class PlanReplayerTest : FunSpec({
         entries.forEach { it.actor shouldBe "alice"; it.rule shouldBe "plan"; it.outcome shouldBe "ok" }
     }
 
-    test("a local step takes one checkpoint first") {
+    test("a local step takes one checkpoint first, and the plan keeps its id") {
         var checkpoints = 0
         val s = store()
-        PlanReplayer(ToolRegistry().register(Recording("okta__x")).register(Recording("write_file", Reach.LOCAL)).register(Recording("rm", Reach.LOCAL)),
-            s, checkpoint = { checkpoints++ })
+        val out = PlanReplayer(ToolRegistry().register(Recording("okta__x")).register(Recording("write_file", Reach.LOCAL)).register(Recording("rm", Reach.LOCAL)),
+            s, checkpoint = { checkpoints++; "cp1" })
             .run(approved("okta__x" to "{}", "write_file" to "{}", "rm" to "{}").also(s::save))
         checkpoints shouldBe 1
+        out.checkpoint shouldBe "cp1"
+        s.get(out.id)!!.checkpoint shouldBe "cp1"
+    }
+
+    test("a plan with no local step keeps no checkpoint") {
+        val s = store()
+        PlanReplayer(ToolRegistry().register(Recording("okta__x")), s, checkpoint = { "cp1" })
+            .run(approved("okta__x" to "{}").also(s::save)).checkpoint shouldBe null
     }
 
     test("cancelling mid-replay saves which steps ran") {
