@@ -100,4 +100,23 @@ class SlashModelsTest : FunSpec({
         ctl.origin(modelSetting) shouldBe "saved"
         setups.get("work")!!.model shouldBe "mini"
     }
+
+    test("/model <id> on a setup that can't be saved still switches, with a warning instead of ✗") {
+        val store = CliSettingsStore(tempdir().toPath().resolve("settings.json")) {}
+        var model = "gpt"
+        val warnings = mutableListOf<String>()
+        val ctl = SettingsController(
+            store, emptyList(), emptyMap(), emptyMap(), null, null,
+            currentModel = { model }, switchModel = { model = it; null },
+            modelSetup = { "work" }, saveModelToSetup = { _, _ -> throw IllegalStateException("disk full") },
+            warn = { warnings += it },
+        )
+        val out = mutableListOf<String>()
+        val h = SlashHandler(mockk<SessionManager>(relaxed = true), null, AgentConfig(model = "gpt"), settings = ctl) { out += it }
+        runBlocking { h.handle("/model mini", AgentSession(id = "s")) }
+        model shouldBe "mini"
+        warnings.single() shouldBe "switched to mini; couldn't save it to setup work: disk full"
+        out.none { "✗" in it } shouldBe true
+        store.saved()["model"] shouldBe null
+    }
 })

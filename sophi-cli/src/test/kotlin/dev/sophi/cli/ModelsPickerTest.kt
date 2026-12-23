@@ -267,9 +267,11 @@ class ModelsPickerTest : FunSpec({
         }
 
         test("a save that fails after the switch is a warning, not a failure") {
+            if (System.getProperty("os.name").startsWith("Windows")) return@test
             val f = Fx()
             f.dir.toFile().setWritable(false)
             try {
+                if (f.dir.toFile().canWrite()) return@test // running as root
                 runBlocking { f.go("work", "mini") } shouldBe null
             } finally { f.dir.toFile().setWritable(true) }
             f.rt.config.model shouldBe "mini"

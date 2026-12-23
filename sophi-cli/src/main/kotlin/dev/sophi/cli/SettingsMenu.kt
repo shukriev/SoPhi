@@ -50,6 +50,8 @@ class SettingsController(
     /** The setup the session is on (null: none): a `model` choice is saved into it, not settings.json, and shown as its origin. */
     private val modelSetup: () -> String? = { null },
     private val saveModelToSetup: (setup: String, model: String) -> Unit = { _, _ -> },
+    /** A change that applied but couldn't be saved: said, not failed. */
+    private val warn: (String) -> Unit = {},
 ) {
     /** Changed or reset in this session: their origin is no longer what the command line said. */
     private val touched = mutableSetOf<String>()
@@ -93,7 +95,8 @@ class SettingsController(
         if (s.live) apply(s.key, value)?.let { return it }
         // On a setup, settings.json's model would be ignored at every start (with a warning): the setup keeps it.
         val setup = if (s.key == "model") modelSetup() else null
-        if (setup != null) try { saveModelToSetup(setup, value) } catch (e: Exception) { return "couldn't save it to setup $setup: ${e.message}" }
+        // the model is already switched (apply above): a failed save doesn't undo that, so it is a warning
+        if (setup != null) try { saveModelToSetup(setup, value) } catch (e: Exception) { warn("switched to $value; couldn't save it to setup $setup: ${e.message}") }
         else store.save(s.key, value)?.let { return it }
         touched += s.key
         return null

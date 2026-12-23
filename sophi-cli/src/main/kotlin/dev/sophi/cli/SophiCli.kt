@@ -623,6 +623,7 @@ class SophiCli(
             cli.runtime.bashSandbox, cli.autoModeToggle, interactive = sophiTerminal.isInteractive,
             costMeter = cli.runtime.costMeter, currentModel = { cli.runtime.config.model }, switchModel = switchModel, statusBar = bar,
             modelSetup = { activeSetup }, saveModelToSetup = { name, id -> setupStore.setModel(name, id) },
+            warn = { mordantTerminal.println(paint(Role.M, it)) },
         )
         val modelsHost = object : ModelsHost {
             override suspend fun list() = setupModels(setupStore, catalog, resolved, sessionKey)
