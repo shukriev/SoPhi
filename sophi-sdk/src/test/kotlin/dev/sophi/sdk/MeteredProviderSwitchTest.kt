@@ -17,6 +17,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 
 private class Fake(override val name: String, val gate: CompletableDeferred<Unit>? = null) : LLMProvider {
     val models = mutableListOf<String>()
@@ -121,5 +122,20 @@ class MeteredProviderSwitchTest : FunSpec({
         mp.fallbacks = listOf(FallbackModel("same-server", 8_000), FallbackModel("other", 8_000, own))
         mp.switchProvider(Fake("b"), "m2") { null }
         mp.fallbacks.map { it.model } shouldBe listOf("other")
+    }
+
+    test("a turn whose fallback a switch removed continues on the new endpoint as its model") {
+        val down = object : LLMProvider {
+            override val name = "a"
+            override suspend fun complete(request: CompletionRequest) =
+                LLMResponse.Error("failed", IllegalStateException("LLM stream error", java.net.ConnectException("Connection refused")))
+            override fun stream(request: CompletionRequest) = flow<StreamEvent> { }
+        }
+        val b = Fake("b")
+        val mp = MeteredProvider(down, CostMeter({ null }), "m1")
+        mp.fallbacks = listOf(FallbackModel("same", 8_000))
+        val turn = FallbackTurn { mp.switchProvider(b, "m2") { null } } // the switch lands as the turn moves to its fallback
+        runBlocking { withContext(turn) { mp.complete(req("m1")) } }
+        b.models shouldBe listOf("m2")
     }
 })

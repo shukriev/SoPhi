@@ -144,7 +144,7 @@ public class MeteredProvider(delegate: LLMProvider, public val meter: CostMeter,
     private fun target(at: Int, sent: CompletionRequest): Attempt {
         val t = current
         if (at == 0) return Attempt(t.provider, sent, null, t.price)
-        val f = fallbacks.getOrNull(at - 1) ?: return Attempt(t.provider, sent, null, t.price) // a switch dropped it
+        val f = fallbacks.getOrNull(at - 1) ?: return Attempt(t.provider, sent.copy(model = activeModel), null, t.price) // a switch dropped it: run on what the new endpoint serves
         val need = estimateTokens(sent)
         check(need <= f.contextWindowTokens) {
             "${sent.model} is unavailable and the fallback ${f.model} has a ${f.contextWindowTokens}-token window, " +
