@@ -234,7 +234,7 @@ class ScheduleManageCommandsTest : FunSpec({
         val runtime = chatRuntime()
         runtime.maskSecrets(secret) shouldBe secret
         val fallback = mutableListOf<String>()
-        val alerts = chatAlertNotifiers(emptyMap(), runtime, os = "Linux", getenv = { if (it == "SOPHI_ALERT_DISCORD_WEBHOOK") secret else null }) +
+        val alerts = chatAlertNotifiers(emptyMap(), runtime, os = dev.sophi.core.tools.HostOs.OTHER, getenv = { if (it == "SOPHI_ALERT_DISCORD_WEBHOOK") secret else null }) +
             ("desktop" to Notifier { _, r -> fallback += r.summary })
         val out = mutableListOf<String>()
         val handler = SlashHandler(mockk<SessionManager>(relaxed = true), runtime, AgentConfig(model = "test-model"), scheduleDir = home,

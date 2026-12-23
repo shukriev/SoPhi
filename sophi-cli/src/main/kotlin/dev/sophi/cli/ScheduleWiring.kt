@@ -8,7 +8,8 @@ import dev.sophi.ai.api.LLMProvider
 import dev.sophi.calendar.provider.CalendarProvider
 import dev.sophi.calendar.tools.buildCalendarProvider
 import dev.sophi.core.credentials.CredentialStore
-import dev.sophi.core.credentials.KeychainCredentialStore
+import dev.sophi.core.credentials.osCredentialStore
+import dev.sophi.core.tools.HostOs
 import dev.sophi.core.credentials.SecretMask
 import dev.sophi.core.tools.oneLine
 import dev.sophi.memory.MemoryPlugin
@@ -189,9 +190,9 @@ internal fun scheduleWorkdir(saved: Map<String, String>, daemon: Boolean, home: 
     return Files.createDirectories(home.resolve(".sophi/schedule/work"))
 }
 
-/** The Keychain on macOS; elsewhere alert secrets come from env vars only. */
-internal fun alertCredentialStore(os: String = System.getProperty("os.name"), mask: SecretMask? = null): CredentialStore? =
-    if (os.startsWith("Mac")) KeychainCredentialStore(mask = mask) else null
+/** The OS secret store; without one, alert secrets come from env vars only. */
+internal fun alertCredentialStore(os: HostOs = HostOs.current, mask: SecretMask? = null): CredentialStore? =
+    osCredentialStore(mask = mask, os = os)
 
 /** Every alert channel the scheduler can send to; telegram only once `alert-telegram-chat` is set. Secrets are read at send time. */
 internal fun alertNotifiers(saved: Map<String, String>, store: CredentialStore?, getenv: (String) -> String? = System::getenv): Map<String, Notifier> = buildMap {
@@ -203,11 +204,11 @@ internal fun alertNotifiers(saved: Map<String, String>, store: CredentialStore?,
     }
 }
 
-/** [alertNotifiers] for a chat session: every secret they read, Keychain or env, joins [runtime]'s mask, so the transcript can't keep it. */
+/** [alertNotifiers] for a chat session: every secret they read, secret store or env, joins [runtime]'s mask, so the transcript can't keep it. */
 internal fun chatAlertNotifiers(
     saved: Map<String, String>,
     runtime: SophiRuntime,
-    os: String = System.getProperty("os.name"),
+    os: HostOs = HostOs.current,
     getenv: (String) -> String? = System::getenv,
 ): Map<String, Notifier> {
     val mask = runtime.secretMask

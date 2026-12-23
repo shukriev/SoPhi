@@ -217,12 +217,12 @@ public class RuntimeBuilder {
     public fun mcpClientManager(manager: McpClientManager): RuntimeBuilder = apply { mcpClientManager = manager }
 
     /**
-     * Secrets for MCP servers: `${secret:name}` in mcp.json resolves from [store] (the macOS Keychain by default), and
+     * Secrets for MCP servers: `${secret:name}` in mcp.json resolves from [store] (the OS secret store by default), and
      * remote servers can sign in (see [SophiRuntime.mcpLogin]). Every value is masked out of tool results and errors.
      * Ignored when the host passes its own [mcpClientManager].
      */
     public fun credentials(store: dev.sophi.core.credentials.CredentialStore? = null): RuntimeBuilder = apply {
-        credentialStore = store ?: dev.sophi.core.credentials.KeychainCredentialStore(mask = secretMask)
+        credentialStore = store ?: dev.sophi.core.credentials.osCredentialStore(mask = secretMask)
     }
 
     /** Told when an MCP server needs sign-in (none stored, or refresh refused), at connect or mid-session; once per failure streak. Default: stderr. */

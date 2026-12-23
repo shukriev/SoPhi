@@ -1,6 +1,6 @@
 package dev.sophi.sdk
 
-import dev.sophi.core.credentials.KeychainCredentialStore
+import dev.sophi.core.credentials.osCredentialStore
 import dev.sophi.core.credentials.OAuthFlow
 import dev.sophi.core.credentials.SecretMask
 import dev.sophi.core.tools.oneLine
@@ -86,8 +86,8 @@ public fun mcpToolCounter(manager: McpClientManager = doctorMcpManager()): suspe
 
 private fun doctorMcpManager(): McpClientManager {
     val mask = SecretMask()
-    val store = KeychainCredentialStore(mask = mask)
-    val oauth = McpOAuth(store, mask, OAuthFlow(openBrowser = { error("doctor never signs in") }))
+    val store = osCredentialStore(mask = mask)
+    val oauth = store?.let { McpOAuth(it, mask, OAuthFlow(openBrowser = { error("doctor never signs in") })) }
     return McpClientManager(httpConnector = StreamableHttpMcpConnector(auth = oauth), credentials = store, mask = mask)
 }
 

@@ -3,8 +3,11 @@ package dev.sophi.cli
 import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.parameters.arguments.argument
 import dev.sophi.core.credentials.CredentialStore
-import dev.sophi.core.credentials.KeychainCredentialStore
+import dev.sophi.core.credentials.osCredentialStore
 import dev.sophi.core.credentials.SecretMask
+import dev.sophi.core.credentials.secretStoreName
+import com.github.ajalt.clikt.core.CliktError
+import dev.sophi.core.tools.HostOs
 import java.io.Console
 import java.io.InputStream
 
@@ -28,24 +31,28 @@ class SecretActions(private val store: CredentialStore, private val echo: (Strin
     }
 }
 
+/** This machine's secret store, or a failure saying there is none (and, on Linux, what to install). */
+internal fun requireSecretStore(mask: SecretMask? = null): CredentialStore = osCredentialStore(mask = mask)
+    ?: throw CliktError("No secret store on this machine (${if (HostOs.current == HostOs.LINUX) "install libsecret-tools and start a keyring such as GNOME Keyring or KWallet" else "${secretStoreName()}"})")
+
 /** A hidden prompt on a terminal; else one line of [stdin], so `pbpaste | sophi secret set x` works. Never an argument. */
 fun readSecretValue(name: String, console: Console? = System.console(), stdin: InputStream = System.`in`): String? =
     console?.readPassword("Value for $name: ")?.let(::String) ?: stdin.bufferedReader().readLine()
 
-class SecretCommand : CliktCommand(name = "secret", help = "Store secrets for MCP servers in the macOS Keychain") {
+class SecretCommand : CliktCommand(name = "secret", help = "Store secrets for MCP servers in the OS secret store") {
     override fun run() = Unit
 }
 
 class SecretSetCommand : CliktCommand(name = "set", help = "Store a secret; the value is read from a hidden prompt or stdin") {
     private val name by argument()
-    override fun run() = SecretActions(KeychainCredentialStore(), ::echo).set(name, readSecretValue(name))
+    override fun run() = SecretActions(requireSecretStore(), ::echo).set(name, readSecretValue(name))
 }
 
 class SecretListCommand : CliktCommand(name = "list", help = "List stored secret names") {
-    override fun run() = SecretActions(KeychainCredentialStore(), ::echo).list()
+    override fun run() = SecretActions(requireSecretStore(), ::echo).list()
 }
 
 class SecretRemoveCommand : CliktCommand(name = "remove", help = "Remove a stored secret") {
     private val name by argument()
-    override fun run() = SecretActions(KeychainCredentialStore(), ::echo).remove(name)
+    override fun run() = SecretActions(requireSecretStore(), ::echo).remove(name)
 }
