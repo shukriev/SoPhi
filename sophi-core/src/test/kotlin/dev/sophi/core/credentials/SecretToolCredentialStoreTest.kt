@@ -59,6 +59,14 @@ class SecretToolCredentialStoreTest : FunSpec({
         SecretToolCredentialStore(run = FakeSecretTool(1 to "").run).get("gh") shouldBe null
     }
 
+    test("get is null on any non-zero exit") {
+        SecretToolCredentialStore(run = FakeSecretTool(2 to "tok-123456789").run).get("gh") shouldBe null
+    }
+
+    test("names is empty on a non-zero exit") {
+        SecretToolCredentialStore(run = FakeSecretTool(1 to SEARCH).run).names() shouldBe emptyList()
+    }
+
     test("remove clears the entry") {
         val tool = FakeSecretTool()
         SecretToolCredentialStore(run = tool.run).remove("gh")
@@ -70,7 +78,7 @@ class SecretToolCredentialStoreTest : FunSpec({
         val store = SecretToolCredentialStore(run = tool.run)
         store.names() shouldBe listOf("cloudflare")
         store.names("alice") shouldBe listOf("gh")
-        tool.calls.first().first shouldBe listOf("secret-tool", "search", "--all", "service", "dev.sophi.credentials")
+        tool.calls.first().first shouldBe listOf("secret-tool", "search", "--all", "--unlock", "service", "dev.sophi.credentials")
     }
 
     test("an actor prefixes the account") {

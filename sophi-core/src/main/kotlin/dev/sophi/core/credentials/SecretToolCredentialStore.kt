@@ -13,6 +13,8 @@ class SecretToolCredentialStore(
     private val run: (List<String>, String) -> Pair<Int, String> = { args, stdin -> runBlocking { SystemDesktop.runCommand(args, stdin) } },
 ) : CredentialStore {
     override fun get(name: String, actor: String): String? {
+        // ponytail: runCommand merges stderr into stdout, so a warning printed at exit 0 would join the token; Keychain's
+        // `find-generic-password -w` shares this ceiling. A fix needs a runner that keeps the streams apart.
         val (code, out) = run(listOf("secret-tool", "lookup", "service", service, "account", account(name, actor)), "")
         return out.takeIf { code == 0 && it.isNotEmpty() }?.also { mask?.add(it) }
     }
@@ -31,7 +33,9 @@ class SecretToolCredentialStore(
     }
 
     override fun names(actor: String): List<String> {
-        val (code, out) = run(listOf("secret-tool", "search", "--all", "service", service), "")
+        // ponytail: `search` prints every `secret = ...` value and runCommand buffers output in a 0600 temp file; secret-tool
+        // has no flag to omit secrets (Keychain's dump-keychain is similar). --unlock keeps locked items from being skipped.
+        val (code, out) = run(listOf("secret-tool", "search", "--all", "--unlock", "service", service), "")
         if (code != 0) return emptyList()
         val prefix = if (actor == LOCAL_ACTOR) "" else "$actor/"
         return out.lineSequence().filter { it.startsWith(ACCOUNT_LINE) }.map { it.removePrefix(ACCOUNT_LINE) }
