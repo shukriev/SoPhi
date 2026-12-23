@@ -430,9 +430,9 @@ class SophiCli(
         // A var: `/models` can move the session to another setup's server, and later `/model <id>` must use that one.
         var resolved = try { resolve(pick) } catch (e: com.github.ajalt.clikt.core.UsageError) {
             // Only when nothing at all is configured, at a terminal: a configured setup that fails stays an error.
-            val wizard = if (wizardAllowed(mode, serve != null, nothingConfigured(setup, flagged, legacySaved, profile), hasTerminal()))
-                terminalSetupWizard(setupsFile, settings, modelessLocalServer()) else null
-            val made = wizard?.run() ?: throw e
+            val wizard = if (wizardAllowed(mode, serve != null, nothingConfigured(setup, flagged, legacySaved, profile), consoleIsTerminal(System.console())))
+                terminalSetupWizard(setupsFile, settings) else null
+            val made = wizard?.run() ?: throw withSetupHint(e, pick.setup)
             pick = pickFor(made.name)
             resolve(pick)
         }.also { r -> r.warnings.forEach { System.err.println(it) } }
@@ -613,7 +613,7 @@ class SophiCli(
         var activeSetup = pick.setup
         var sessionKey = apiKey
         val setupStore by lazy {
-            dev.sophi.sdk.ModelSetups(setupsFile, dev.sophi.core.credentials.osCredentialStore(dev.sophi.sdk.MODEL_SETUPS_SERVICE)) { msg ->
+            dev.sophi.sdk.ModelSetups.default(setupsFile) { msg ->
                 mordantTerminal.println(paint(Role.M, msg))
             }
         }
@@ -624,9 +624,10 @@ class SophiCli(
             costMeter = cli.runtime.costMeter, currentModel = { cli.runtime.config.model }, switchModel = switchModel, statusBar = bar,
             modelSetup = { activeSetup }, saveModelToSetup = { name, id -> setupStore.setModel(name, id) },
             warn = { mordantTerminal.println(paint(Role.M, it)) },
+            setupNames = { setupStore.list().map { it.name } },
         )
         val modelsHost = object : ModelsHost {
-            override suspend fun list() = setupModels(setupStore, catalog, resolved, sessionKey)
+            override suspend fun list() = setupModels(setupStore, catalog, resolved, sessionKey, current = activeSetup)
             override fun current() = activeSetup to cli.runtime.config.model
             override suspend fun switch(setup: String, model: String) = switchToSetup(
                 setup, model, activeSetup, setupStore, cli.runtime, catalog,
@@ -688,7 +689,7 @@ class SophiCli(
             input = inputSource,
             goalController = goalController,
             planFirst = planFirstHost,
-            scheduleAlerts = chatAlertNotifiers(settings.saved(), cli.runtime),
+            scheduleAlerts = chatAlertNotifiers(settings.saved(), cli.runtime, cli.secretStore),
             flowSave = { sessionId, name ->
                 val plans = runCatching { cli.runtime.plans() }.getOrElse { return@SlashHandler "Plan-first is off, so there are no approved plans to save." }
                 saveLastPlanAsFlow(plans, sessionId, dev.sophi.artifacts.ArtifactStore(), name)

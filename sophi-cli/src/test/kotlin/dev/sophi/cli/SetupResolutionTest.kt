@@ -149,6 +149,11 @@ class SetupResolutionTest : FunSpec({
     }
 })
 
-class HasTerminalTest : FunSpec({
-    test("no console is no terminal") { hasTerminal(null) shouldBe false }
+class SetupHintTest : FunSpec({
+    test("a setup whose server doesn't answer at start points at the other setups; no setup keeps the error as it was") {
+        val e = UsageError("Cannot reach http://w/v1")
+        withSetupHint(e, "work").message shouldBe "Cannot reach http://w/v1\n/models or `sophi setup default` picks another setup"
+        withSetupHint(e, null) shouldBe e
+    }
 })
+

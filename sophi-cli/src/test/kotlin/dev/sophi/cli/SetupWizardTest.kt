@@ -130,6 +130,14 @@ class SetupWizardTest : FunSpec({
         creds.map.keys.shouldBeEmpty()
     }
 
+    test("a local endpoint checked with SOPHI_API_KEY saves as openai-compat, so the next start sends the key too") {
+        val saved = wizard(script("2", "http://localhost:1234/v1", "1", "lms"), secrets = listOf(""), envKey = "env-key-123").run()
+        fetched shouldBe listOf("http://localhost:1234/v1" to "env-key-123")
+        saved?.provider shouldBe "openai-compat"
+        // with no key at all a local endpoint stays `local`
+        wizard(script("2", "http://localhost:1234/v1", "1", "lms2", "n"), secrets = listOf("")).run()?.provider shouldBe "local"
+    }
+
     test("saved setups with no default are named first") {
         setups.save(ModelSetup("a", "local", null, "q"), null)
         setups.save(ModelSetup("b", "local", null, "q"), null)

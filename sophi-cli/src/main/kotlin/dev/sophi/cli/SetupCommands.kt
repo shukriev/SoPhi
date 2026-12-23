@@ -5,7 +5,6 @@ import com.github.ajalt.clikt.core.CliktError
 import com.github.ajalt.clikt.core.ProgramResult
 import com.github.ajalt.clikt.parameters.arguments.argument
 import com.github.ajalt.clikt.parameters.arguments.optional
-import dev.sophi.ai.providers.LocalServer
 import dev.sophi.ai.providers.discoverLocalServer
 import dev.sophi.ai.providers.fetchModels
 import dev.sophi.ai.providers.isChatModel
@@ -19,43 +18,26 @@ import dev.sophi.sdk.setupNameProblem
 import java.nio.file.Path
 
 /**
- * The wizard on this terminal, or null when there is none (stdin piped, CI). Opens the secret store; [discovered] is a
- * local server that answered with no chat model.
+ * The wizard on this terminal, or null when there is none (stdin piped, CI). Opens the secret store, and points at a
+ * local server that answers with no chat model.
  */
-internal fun terminalSetupWizard(
-    setupsFile: Path, settings: CliSettingsStore, discovered: LocalServer?, name: String? = null,
-): SetupWizard? {
-    val console = System.console()?.takeIf { hasTerminal(it) } ?: return null
-    val credentials = osCredentialStore(MODEL_SETUPS_SERVICE)
+internal fun terminalSetupWizard(setupsFile: Path, settings: CliSettingsStore, name: String? = null): SetupWizard? {
+    val console = System.console()?.takeIf { consoleIsTerminal(it) } ?: return null
+    val setups = ModelSetups.default(setupsFile) { System.err.println(it) }
     return SetupWizard(
-        ModelSetups(setupsFile, credentials) { System.err.println(it) }, settings,
+        setups, settings,
         ask = { p -> print(p); System.out.flush(); console.readLine() },
         askSecret = { p -> console.readPassword(p)?.let(::String) },
         echo = ::println,
         fetch = { url, token -> fetchModels(url, token) },
         claudeModels = { loadModelCatalog { }.search("anthropic/").filter { it.provider == "anthropic" && it.tools }.map { it.id } },
-        storeName = credentials?.let { secretStoreName() },
-        discovered = discovered,
+        storeName = if (setups.hasSecretStore) secretStoreName() else null,
+        discovered = discoverLocalServer()?.takeIf { s -> s.models.none(::isChatModel) },
         setupLocal = { SetupLocalCommand().parse(emptyList()) },
         name = name,
         envKey = System.getenv("SOPHI_API_KEY"),
     )
 }
-
-/**
- * True when stdin and stdout are a terminal. From JDK 22 `System.console()` is non-null even when redirected, so its
- * `isTerminal()` (looked up by name: the build targets 21) must say so too.
- */
-internal fun hasTerminal(console: java.io.Console? = System.console()): Boolean {
-    if (console == null) return false
-    val isTerminal = runCatching { java.io.Console::class.java.getMethod("isTerminal") }.getOrNull() ?: return true // JDK 21
-    return runCatching { isTerminal.invoke(console) as Boolean }.getOrDefault(false) // unknown: no wizard
-}
-
-/** A local server that answers but lists no chat model, for the wizard to point at. */
-internal fun modelessLocalServer(): LocalServer? = discoverLocalServer()?.takeIf { s -> s.models.none(::isChatModel) }
-
-private fun settingsStore() = CliSettingsStore(DEFAULT_SETTINGS_FILE) { System.err.println(it) }
 
 class SetupAddCommand(
     private val setupsFile: Path = DEFAULT_SETUPS_FILE,
@@ -64,7 +46,7 @@ class SetupAddCommand(
 
     override fun run() {
         name?.let { n -> setupNameProblem(n)?.let { throw CliktError(it) } }
-        val wizard = terminalSetupWizard(setupsFile, settingsStore(), modelessLocalServer(), name)
+        val wizard = terminalSetupWizard(setupsFile, CliSettingsStore(DEFAULT_SETTINGS_FILE) { System.err.println(it) }, name)
             ?: throw CliktError("sophi setup add asks questions, so it needs a terminal")
         wizard.run()
     }
@@ -94,7 +76,7 @@ class SetupRemoveCommand(
     override fun run() {
         val setups = ModelSetups(setupsFile, credentials()) { echo(it, err = true) }
         setups.cannotSave()?.let { fail(it) }
-        if (setups.get(name) == null) fail("No setup named $name. Saved setups: ${setups.list().joinToString { it.name }.ifEmpty { "none" }}")
+        if (setups.get(name) == null) fail(noSuchSetup(name, setups.list().map { it.name }))
         setups.remove(name)
         val settings = CliSettingsStore(settingsFile) { echo(it, err = true) }
         if (settings.saved()["setup"] == name) settings.reset("setup")?.let { fail("Removed $name, but it is still the default: $it") }
@@ -111,7 +93,7 @@ class SetupDefaultCommand(
     override fun run() {
         val setups = ModelSetups(setupsFile, null) { echo(it, err = true) }
         setups.cannotSave()?.let { fail(it) }
-        if (setups.get(name) == null) fail("No setup named $name. Saved setups: ${setups.list().joinToString { it.name }.ifEmpty { "none" }}")
+        if (setups.get(name) == null) fail(noSuchSetup(name, setups.list().map { it.name }))
         CliSettingsStore(settingsFile) { echo(it, err = true) }.save("setup", name)?.let(::fail)
         echo("$name is the default.")
     }

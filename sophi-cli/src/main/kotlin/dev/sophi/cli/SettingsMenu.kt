@@ -52,6 +52,8 @@ class SettingsController(
     private val saveModelToSetup: (setup: String, model: String) -> Unit = { _, _ -> },
     /** A change that applied but couldn't be saved: said, not failed. */
     private val warn: (String) -> Unit = {},
+    /** The saved setups' names: `setup` takes only one of them. Null: not checked. */
+    private val setupNames: (() -> List<String>)? = null,
 ) {
     /** Changed or reset in this session: their origin is no longer what the command line said. */
     private val touched = mutableSetOf<String>()
@@ -90,6 +92,7 @@ class SettingsController(
         val raw = rawInput.trim()
         if (s.kind !is SettingKind.Choice && s.kind != SettingKind.Bool && raw.isEmpty()) return reset(s)
         store.validate(s, raw)?.let { return it }
+        if (s.key == "setup") setupNames?.invoke()?.let { names -> if (raw !in names) return noSuchSetup(raw, names) }
         store.cannotSave()?.let { return it }
         val value = store.normalise(s, raw)
         if (s.live) apply(s.key, value)?.let { return it }

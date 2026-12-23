@@ -88,8 +88,8 @@ class SetupWizard(
         val host = runCatching { URI(conn.url).host }.getOrNull()
         val provider = when {
             conn.url == "claude" -> "claude"
-            // `local` probes the server with no token, so a server that needs one is openai-compat.
-            conn.token == null && isLocalHost(host) -> "local"
+            // `local` probes the server with no key, so one checked with a token or SOPHI_API_KEY is openai-compat.
+            conn.token == null && envKey == null && isLocalHost(host) -> "local"
             else -> "openai-compat"
         }
         val setup = ModelSetup(setupName, provider, conn.url.takeUnless { it == "claude" }, model)

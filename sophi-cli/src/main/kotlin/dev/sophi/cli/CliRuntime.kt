@@ -119,7 +119,9 @@ class CliRuntime(
     val calendarProvider: CalendarProvider,
     val session: AgentSession,
     val hubClient: HubClient?,
-    private val contextEngine: ContextEngine
+    private val contextEngine: ContextEngine,
+    /** The OS secret store probed once at build (null: none), for whatever else in the session reads secrets. */
+    val secretStore: dev.sophi.core.credentials.CredentialStore? = null,
 ) : AutoCloseable {
     /** Stops the context index host (tests; the CLI process exits instead). */
     override fun close() = contextEngine.close()
@@ -223,6 +225,7 @@ internal suspend fun buildCliRuntime(
         } to stores
     }
 
+    val secretStore = osCredentialStore() // probed once, shared by the alert check, the MCP secrets and the chat alerts
     val runtime = try { Sophi.runtime {
         this.provider = provider
         this.metered = metered
@@ -259,7 +262,6 @@ internal suspend fun buildCliRuntime(
         learning(LearningConfig(home = opts.learningHome, sessionModel = opts.model))
         schedule(Path.of(opts.scheduleDir))
         reports(reportsDirOf(opts.reportsDir).also { d -> reportsDirWarning(d)?.let(onWarning) }, { from, to -> calendarDayEvents(calendarProvider, from, to) })
-        val secretStore = osCredentialStore() // probed once, shared by the alert check and the MCP secrets
         // ponytail: SophiRuntime has no public secret mask to join; the secret is only checked for presence here, never shown.
         alertChannels(alertChannelConfigured(listOfNotNull(opts.alertTelegramChat?.let { "alert-telegram-chat" to it }).toMap(), secretStore), opts.alertChannels)
         // mcpConfig throws on a missing file; sophi-web guards identically today.
@@ -314,6 +316,7 @@ internal suspend fun buildCliRuntime(
         calendarProvider = calendarProvider,
         session = currentSession,
         hubClient = hubClient,
-        contextEngine = contextEngine
+        contextEngine = contextEngine,
+        secretStore = secretStore,
     )
 }

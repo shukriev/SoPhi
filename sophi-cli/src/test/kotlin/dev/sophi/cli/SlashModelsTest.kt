@@ -119,4 +119,14 @@ class SlashModelsTest : FunSpec({
         out.none { "✗" in it } shouldBe true
         store.saved()["model"] shouldBe null
     }
+
+    test("the setup setting takes only a saved setup's name, and says which are saved") {
+        val store = CliSettingsStore(tempdir().toPath().resolve("settings.json")) {}
+        val ctl = SettingsController(store, emptyList(), emptyMap(), emptyMap(), null, null, setupNames = { listOf("work", "lab") })
+        val setup = CLI_SETTINGS.single { it.key == "setup" }
+        runBlocking { ctl.commit(setup, "nope") } shouldBe "No setup named nope. Saved setups: work, lab (sophi setup list)"
+        store.saved()["setup"] shouldBe null
+        runBlocking { ctl.commit(setup, "lab") } shouldBe null
+        store.saved()["setup"] shouldBe "lab"
+    }
 })

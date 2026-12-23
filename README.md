@@ -174,7 +174,7 @@ Installers (no Java needed), the one-liner for Windows, pinning a version, and `
 see [docs/install.md](docs/install.md). Then run `sophi doctor` to check the model server, settings, MCP
 servers and skills, with one fix line per problem.
 
-First run: type `sophi`. With no model set up it asks for an endpoint (an OpenAI-compatible URL, or `claude`), a token, a model and a name, and saves them as a setup. Tokens go in the OS secret store (macOS Keychain, Linux Secret Service, Windows Credential Manager), never in `setups.json`. Manage setups with `sophi setup add|list|remove|default`, and pick any model of any setup in a session with `/models`.
+First run: type `sophi`. With no model set up it asks for an endpoint (an OpenAI-compatible URL, or `claude`), a token, a model and a name, and saves them as a setup. Tokens go in the OS secret store (macOS Keychain, Linux Secret Service, Windows Credential Manager), never in `setups.json`. Manage setups with `sophi setup add|list|remove|default`, and pick any model of any setup in a session with `/models`. `/models` moves only the chat model to the other endpoint: `--guardian-model` and `--goal-escalation-model` ids stay as they are, so set them again if the new endpoint lacks them.
 
 </details>
 

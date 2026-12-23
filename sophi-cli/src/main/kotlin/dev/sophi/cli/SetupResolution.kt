@@ -45,9 +45,7 @@ internal fun pickProvider(
     profile: AgentDefinition? = null,
 ): ProviderPick {
     if (setupName == null) return profileProvider(type, baseUrl, model, profile, flagged).let { (t, u, m) -> ProviderPick(t, u, m, apiKey, null) }
-    val s = setups.get(setupName) ?: throw UsageError(
-        "No setup named $setupName. Saved setups: ${setups.list().joinToString { it.name }.ifEmpty { "none" }} (sophi setup list)"
-    )
+    val s = setups.get(setupName) ?: throw UsageError(noSuchSetup(setupName, setups.list().map { it.name }))
     if (legacySaved.isNotEmpty()) warn("settings: provider/base-url/model are ignored while setup=$setupName")
     val t0 = if ("provider" in flagged) type else s.provider
     val (t, url, m) = profileProvider(
@@ -66,6 +64,14 @@ internal fun pickProvider(
     return ProviderPick(t, url, m, key, s.name)
 }
 
+/** [e], the start's error, with a pointer to the other setups when [setup] (the session's setup) is what failed. */
+internal fun withSetupHint(e: UsageError, setup: String?): UsageError =
+    if (setup == null) e else UsageError("${e.message}\n/models or `sophi setup default` picks another setup")
+
+/** "No setup named [name]", and the [saved] names. */
+internal fun noSuchSetup(name: String, saved: List<String>) =
+    "No setup named $name. Saved setups: ${saved.joinToString().ifEmpty { "none" }} (sophi setup list)"
+
 /** True when nothing says which model to use: no setup, no provider, base URL or model flag or saved setting, and no [profile] naming one. */
 internal fun nothingConfigured(setupName: String?, flagged: Set<String>, legacySaved: Set<String>, profile: AgentDefinition? = null): Boolean =
     setupName == null && (flagged + legacySaved).none { it in PROVIDER_KEYS } && profile?.provider == null && profile?.model == null
@@ -81,8 +87,9 @@ private fun setupPick(name: String, setups: ModelSetups, model: String, envKey: 
     pickProvider(name, setups, "local", null, model, null, setOf("model"), emptySet(), {}, envKey)
 
 /**
- * Every saved setup with the models its server lists now (asked in parallel, each with that setup's own key);
- * claude setups list the catalog's Anthropic models. With none saved, one [THIS_SESSION] group for [session]'s server.
+ * Every saved setup with the models its server lists now (asked in parallel, each with that setup's own key; [envKey]
+ * only for [current], the session's setup, whose server already gets it); claude setups list the catalog's Anthropic
+ * models. With none saved, one [THIS_SESSION] group for [session]'s server.
  */
 internal suspend fun setupModels(
     setups: ModelSetups,
@@ -90,6 +97,7 @@ internal suspend fun setupModels(
     session: ResolvedProvider,
     sessionKey: String?,
     envKey: String? = System.getenv("SOPHI_API_KEY"),
+    current: String? = null,
     fetch: (String, String?) -> ModelList = { url, key -> fetchModels(url, key, PROBE) },
     discover: () -> LocalServer? = { discoverLocalServer() },
 ): List<SetupModels> {
@@ -116,7 +124,7 @@ internal suspend fun setupModels(
                 val g = SetupModels(s, emptyList(), null)
                 try {
                     // the catalog lists claude's models: no token to read
-                    val key = if (s.provider == "claude") null else setupPick(s.name, setups, s.model, envKey).apiKey
+                    val key = if (s.provider == "claude") null else setupPick(s.name, setups, s.model, envKey.takeIf { s.name == current }).apiKey
                     ask(g, s.provider, s.baseUrl, key)
                 } catch (e: CancellationException) { throw e } catch (e: Exception) { g.copy(error = e.message ?: e.javaClass.simpleName) }
             }
@@ -151,7 +159,7 @@ internal suspend fun switchToSetup(
         try { setups.setModel(name, model) } catch (e: Exception) { warn("switched to $name/$model; couldn't save it to setup $name: ${e.message}") }
         return null
     }
-    // The REPL doesn't catch what a slash command throws: anything here becomes the reason, before anything changed.
+    // Anything thrown here becomes the reason (the REPL would only print a bare error), before anything changed.
     return try {
         if (current == null && target == THIS_SESSION) return asModelCommand(model)
         if (target == current) return sameEndpoint(model) ?: save(current)

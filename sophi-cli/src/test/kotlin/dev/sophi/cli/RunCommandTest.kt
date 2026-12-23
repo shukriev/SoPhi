@@ -11,6 +11,7 @@ import io.kotest.matchers.string.shouldNotContain
 class OldConsole
 class PipedConsole { fun isTerminal() = false }
 class TtyConsole { fun isTerminal() = true }
+class BrokenConsole { fun isTerminal(): Boolean = error("no tty info") }
 
 class RunCommandTest : FunSpec({
     test("parseInputs") {
@@ -134,6 +135,7 @@ class RunCommandTest : FunSpec({
         consoleIsTerminal(OldConsole()) shouldBe true
         consoleIsTerminal(PipedConsole()) shouldBe false
         consoleIsTerminal(TtyConsole()) shouldBe true
+        consoleIsTerminal(BrokenConsole()) shouldBe false // it can tell but failed: not a terminal
     }
 
     test("a terminal asks for a missing input, then reviews") {

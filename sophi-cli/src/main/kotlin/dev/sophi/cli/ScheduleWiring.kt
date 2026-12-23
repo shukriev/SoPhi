@@ -10,7 +10,6 @@ import dev.sophi.calendar.tools.buildCalendarProvider
 import dev.sophi.core.credentials.CredentialStore
 import dev.sophi.core.credentials.osCredentialStore
 import dev.sophi.core.tools.HostOs
-import dev.sophi.core.credentials.SecretMask
 import dev.sophi.core.tools.oneLine
 import dev.sophi.memory.MemoryPlugin
 import dev.sophi.schedule.engine.ScheduleEngine
@@ -191,8 +190,7 @@ internal fun scheduleWorkdir(saved: Map<String, String>, daemon: Boolean, home: 
 }
 
 /** The OS secret store; without one, alert secrets come from env vars only. */
-internal fun alertCredentialStore(os: HostOs = HostOs.current, mask: SecretMask? = null): CredentialStore? =
-    osCredentialStore(mask = mask, os = os)
+internal fun alertCredentialStore(os: HostOs = HostOs.current): CredentialStore? = osCredentialStore(os = os)
 
 /** Every alert channel the scheduler can send to; telegram only once `alert-telegram-chat` is set. Secrets are read at send time. */
 internal fun alertNotifiers(saved: Map<String, String>, store: CredentialStore?, getenv: (String) -> String? = System::getenv): Map<String, Notifier> = buildMap {
@@ -204,15 +202,21 @@ internal fun alertNotifiers(saved: Map<String, String>, store: CredentialStore?,
     }
 }
 
-/** [alertNotifiers] for a chat session: every secret they read, secret store or env, joins [runtime]'s mask, so the transcript can't keep it. */
+/**
+ * [alertNotifiers] for a chat session, reading [store] (the one the session already probed): every secret they read,
+ * secret store or env, joins [runtime]'s mask, so the transcript can't keep it.
+ */
 internal fun chatAlertNotifiers(
     saved: Map<String, String>,
     runtime: SophiRuntime,
-    os: HostOs = HostOs.current,
+    store: CredentialStore?,
     getenv: (String) -> String? = System::getenv,
 ): Map<String, Notifier> {
     val mask = runtime.secretMask
-    return alertNotifiers(saved, alertCredentialStore(os, mask)) { name -> getenv(name)?.also { mask?.add(it) } }
+    val masked = store?.let { s -> object : CredentialStore by s {
+        override fun get(name: String, actor: String) = s.get(name, actor)?.also { mask?.add(it) }
+    } }
+    return alertNotifiers(saved, masked) { name -> getenv(name)?.also { mask?.add(it) } }
 }
 
 /** Whether a check may name [channel] in `alert_via`: hub and desktop always; discord with its webhook; telegram with a token and a chat. */

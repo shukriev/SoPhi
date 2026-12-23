@@ -101,9 +101,15 @@ internal suspend fun runAction(
     }
 }
 
-/** Whether [console] (System.console()) is a terminal: JDK 22-24 return a console on piped stdin, and Console.isTerminal() (not in 21) tells. */
-internal fun consoleIsTerminal(console: Any?): Boolean =
-    console != null && runCatching { console.javaClass.getMethod("isTerminal").invoke(console) as Boolean }.getOrDefault(true)
+/**
+ * Whether [console] (System.console()) is a terminal: JDK 22-24 return a console on piped stdin, and Console.isTerminal()
+ * (not in 21, looked up by name) tells. No such method (JDK 21): a terminal; the method failing: not one.
+ */
+internal fun consoleIsTerminal(console: Any?): Boolean {
+    if (console == null) return false
+    val isTerminal = runCatching { console.javaClass.getMethod("isTerminal") }.getOrNull() ?: return true
+    return runCatching { isTerminal.invoke(console) as Boolean }.getOrDefault(false)
+}
 
 class RunCommand(
     private val isInteractive: () -> Boolean = { consoleIsTerminal(System.console()) },

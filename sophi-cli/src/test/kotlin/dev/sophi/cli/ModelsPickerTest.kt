@@ -126,6 +126,19 @@ class ModelsPickerTest : FunSpec({
         groups.map { it.setup.name to (it.error ?: it.models.joinToString()) } shouldBe listOf("work" to "gpt", "home" to "token refused")
     }
 
+    test("setupModels sends SOPHI_API_KEY only to the session's own tokenless setup") {
+        val setups = ModelSetups(tempdir().toPath().resolve("setups.json"), PickerCreds()) {}
+        setups.save(WORK, null)
+        setups.save(HOME, null)
+        val asked = mutableMapOf<String, String?>()
+        runBlocking {
+            setupModels(setups, ModelCatalog(emptyList()), ResolvedProvider("openai-compat", "https://w/v1", "gpt", 1, null, emptyList()),
+                sessionKey = "e", envKey = "e", current = "work",
+                fetch = { url, key -> synchronized(asked) { asked[url] = key }; ModelList.Models(listOf("gpt")) })
+        }
+        asked shouldBe mapOf("https://w/v1" to "e", "https://h/v1" to null)
+    }
+
     test("a terminal too short for title, footer and one row says so instead of overflowing") {
         val text = picker(height = 2).render()
         text shouldContain "too short"
