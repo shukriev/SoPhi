@@ -15,6 +15,9 @@ private fun renderRange(e: CalendarEvent): String =
 private fun formatMs(ms: Long): String =
     Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).format(DISPLAY_FORMAT)
 
+/** Events in `[fromMs, toMs)` from every calendar: the provider's null id reads only the default one. */
+internal fun CalendarProvider.listAll(fromMs: Long, toMs: Long) = listCalendars().flatMap { list(it.id, fromMs, toMs) }
+
 class CalendarList(
     private val provider: CalendarProvider,
     private val days: Int,
@@ -22,7 +25,7 @@ class CalendarList(
 ) {
     fun run() {
         val now = System.currentTimeMillis()
-        val events = provider.list(null, now, now + days * 86_400_000L)
+        val events = provider.listAll(now, now + days * 86_400_000L)
         if (events.isEmpty()) { echo("No events in the next $days day(s)."); return }
         events.forEach { echo("${it.id}  ${it.title}  ${renderRange(it)}") }
     }

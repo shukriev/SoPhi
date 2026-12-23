@@ -26,7 +26,7 @@ private class FakeCalendarProvider(
     override fun get(eventId: String, calendarId: String?): CalendarEvent? = events[eventId]
 
     override fun list(calendarId: String?, rangeStartMs: Long, rangeEndMs: Long): List<CalendarEvent> =
-        events.values.filter { it.start < rangeEndMs && it.end > rangeStartMs }
+        events.values.filter { it.calendarId == (calendarId ?: calendars.first().id) && it.start < rangeEndMs && it.end > rangeStartMs }
 
     override fun update(eventId: String, calendarId: String?, patch: CalendarEventPatch): CalendarEvent =
         error("not used by CalendarManageCommandsTest")
@@ -39,6 +39,17 @@ class CalendarManageCommandsTest : FunSpec({
         val provider = FakeCalendarProvider()
         val now = System.currentTimeMillis()
         provider.create(CalendarEvent(title = "Standup", start = now + 3_600_000, end = now + 5_400_000))
+        val out = StringBuilder()
+
+        CalendarList(provider, days = 7, echo = { out.appendLine(it) }).run()
+
+        out.toString() shouldContain "Standup"
+    }
+
+    test("CalendarList shows events from every calendar, not only the default one") {
+        val provider = FakeCalendarProvider(listOf(CalendarInfo("Home", "Home", true), CalendarInfo("Work", "Work", false)))
+        val now = System.currentTimeMillis()
+        provider.create(CalendarEvent(title = "Standup", start = now + 3_600_000, end = now + 5_400_000, calendarId = "Work"))
         val out = StringBuilder()
 
         CalendarList(provider, days = 7, echo = { out.appendLine(it) }).run()

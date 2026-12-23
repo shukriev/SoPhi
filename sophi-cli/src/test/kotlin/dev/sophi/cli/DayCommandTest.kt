@@ -1,6 +1,7 @@
 package dev.sophi.cli
 
 import dev.sophi.calendar.model.CalendarEvent
+import dev.sophi.calendar.model.CalendarInfo
 import dev.sophi.calendar.provider.CalendarProvider
 import dev.sophi.core.dryrun.ChangePlanStore
 import dev.sophi.sdk.DayEvent
@@ -22,7 +23,16 @@ class DayCommandTest : FunSpec({
     fun plans() = ChangePlanStore(tempdir().toPath())
 
     fun calendarOf(vararg events: CalendarEvent): CalendarProvider = mockk<CalendarProvider>().also {
-        every { it.list(null, any(), any()) } returns events.toList()
+        every { it.listCalendars() } returns listOf(CalendarInfo("Home", "Home", isDefault = true))
+        every { it.list("Home", any(), any()) } returns events.toList()
+    }
+
+    test("events come from every calendar, not only the first") {
+        val cal = mockk<CalendarProvider>()
+        every { cal.listCalendars() } returns listOf(CalendarInfo("Home", "Home", isDefault = true), CalendarInfo("Work", "Work", isDefault = false))
+        every { cal.list("Home", any(), any()) } returns listOf(CalendarEvent(title = "Dentist", start = ms("2026-12-22", 14), end = ms("2026-12-22", 15)))
+        every { cal.list("Work", any(), any()) } returns listOf(CalendarEvent(title = "Standup", start = ms("2026-12-22", 10), end = ms("2026-12-22", 11)))
+        calendarDayEvents(cal, ms("2026-12-22"), ms("2026-12-23"), zone).map { it.title } shouldBe listOf("Dentist", "Standup")
     }
 
     test("timed events map straight across, with their location") {

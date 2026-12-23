@@ -36,7 +36,8 @@ class BriefingCommandTest : FunSpec({
         val dir = createTempDirectory("briefing-today")
         val now = java.time.LocalDate.now().atTime(8, 0).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
         val cal = io.mockk.mockk<dev.sophi.calendar.provider.CalendarProvider>()
-        io.mockk.every { cal.list(null, any(), any()) } returns listOf(
+        io.mockk.every { cal.listCalendars() } returns listOf(dev.sophi.calendar.model.CalendarInfo("Home", "Home", isDefault = true))
+        io.mockk.every { cal.list("Home", any(), any()) } returns listOf(
             dev.sophi.calendar.model.CalendarEvent(title = "Dentist", start = now + 6 * 3_600_000, end = now + 7 * 3_600_000))
         val text = runBlocking { runBriefing(mapOf("schedule-dir" to dir.toString()), now, { error("no model") }, { cal }, ChangePlanStore(createTempDirectory("plans"))) }
         text shouldContain "Today (1)"
