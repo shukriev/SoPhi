@@ -4,16 +4,32 @@ import dev.sophi.calendar.model.Attendee
 import dev.sophi.calendar.model.CalendarInfo
 import dev.sophi.calendar.model.Frequency
 import dev.sophi.calendar.model.Recurrence
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
+import io.kotest.matchers.string.shouldStartWith
 import java.time.DayOfWeek
 
 private const val FIELD_SEP_FOR_TEST = "::SOPHI_FIELD::"
 
+private val onMac = System.getProperty("os.name").contains("Mac", ignoreCase = true)
+
 class MacCalendarProviderTest : FunSpec({
+    // Real osascript, no Calendar.app access: the handlers run on a record shaped like an event.
+    test("formatEvent runs: its arguments are not Calendar terms").config(enabled = onMac) {
+        val script = HANDLERS_PRELUDE + "\nusing terms from application \"Calendar\"\n" +
+            "return my formatEvent({uid:\"u1\", summary:\"T\", start date:(current date), end date:(current date), " +
+            "allday event:false, location:missing value, description:missing value}, false)\nend using terms from"
+        osascript(script) shouldStartWith "u1${FIELD_SEP_FOR_TEST}T$FIELD_SEP_FOR_TEST"
+    }
+
+    test("a failing script throws with osascript's message instead of returning it as output").config(enabled = onMac) {
+        shouldThrow<IllegalStateException> { osascript("error \"boom\"") }.message shouldContain "boom"
+    }
+
     test("listCalendars parses one calendar name per line, first line is default") {
         val provider = MacCalendarProvider(runScript = { "Home\nWork\n" })
         provider.listCalendars() shouldBe listOf(
