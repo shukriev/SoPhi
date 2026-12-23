@@ -1,12 +1,11 @@
 package dev.sophi.cli
 
 import com.github.ajalt.clikt.core.CliktCommand
+import com.github.ajalt.clikt.core.CliktError
 import com.github.ajalt.clikt.parameters.arguments.argument
 import dev.sophi.core.credentials.CredentialStore
-import dev.sophi.core.credentials.osCredentialStore
 import dev.sophi.core.credentials.SecretMask
-import dev.sophi.core.credentials.secretStoreName
-import com.github.ajalt.clikt.core.CliktError
+import dev.sophi.core.credentials.osCredentialStore
 import dev.sophi.core.tools.HostOs
 import java.io.Console
 import java.io.InputStream
@@ -32,8 +31,11 @@ class SecretActions(private val store: CredentialStore, private val echo: (Strin
 }
 
 /** This machine's secret store, or a failure saying there is none (and, on Linux, what to install). */
-internal fun requireSecretStore(mask: SecretMask? = null): CredentialStore = osCredentialStore(mask = mask)
-    ?: throw CliktError("No secret store on this machine (${if (HostOs.current == HostOs.LINUX) "install libsecret-tools and start a keyring such as GNOME Keyring or KWallet" else "${secretStoreName()}"})")
+internal fun requireSecretStore(mask: SecretMask? = null, os: HostOs = HostOs.current): CredentialStore = osCredentialStore(mask = mask, os = os)
+    ?: throw CliktError("No secret store on this machine (" + when (os) {
+        HostOs.LINUX -> "install libsecret-tools and start a keyring such as GNOME Keyring or KWallet"
+        else -> "this OS has no supported secret store"
+    } + ")")
 
 /** A hidden prompt on a terminal; else one line of [stdin], so `pbpaste | sophi secret set x` works. Never an argument. */
 fun readSecretValue(name: String, console: Console? = System.console(), stdin: InputStream = System.`in`): String? =

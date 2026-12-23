@@ -2,8 +2,8 @@ package dev.sophi.core.credentials
 
 import dev.sophi.core.tools.HostOs
 import dev.sophi.core.tools.SystemDesktop
+import dev.sophi.core.tools.findOnPath
 import kotlinx.coroutines.runBlocking
-import java.io.File
 
 /** What [osCredentialStore] uses on [os], for messages. */
 fun secretStoreName(os: HostOs = HostOs.current): String = when (os) {
@@ -21,7 +21,7 @@ fun osCredentialStore(
     service: String = "dev.sophi.credentials",
     mask: SecretMask? = null,
     os: HostOs = HostOs.current,
-    onPath: (String) -> Boolean = ::onSystemPath,
+    onPath: (String) -> Boolean = { findOnPath(it) != null },
     run: (List<String>, String) -> Pair<Int, String> = { args, stdin -> runBlocking { SystemDesktop.runCommand(args, stdin) } },
 ): CredentialStore? = when (os) {
     HostOs.MAC -> KeychainCredentialStore(service, mask)
@@ -33,6 +33,3 @@ fun osCredentialStore(
     }
     HostOs.OTHER -> null
 }
-
-private fun onSystemPath(program: String) =
-    System.getenv("PATH").orEmpty().split(File.pathSeparator).any { it.isNotBlank() && File(it, program).canExecute() }

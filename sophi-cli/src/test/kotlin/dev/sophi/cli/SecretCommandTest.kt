@@ -2,6 +2,8 @@ package dev.sophi.cli
 
 import dev.sophi.core.credentials.CredentialStore
 import dev.sophi.core.credentials.LOCAL_ACTOR
+import dev.sophi.core.tools.HostOs
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
@@ -16,6 +18,11 @@ internal class MemoryCredentials(vararg e: Pair<String, String>) : CredentialSto
 }
 
 class SecretCommandTest : FunSpec({
+
+    test("no secret store says so, with what to install on Linux") {
+        shouldThrow<com.github.ajalt.clikt.core.CliktError> { requireSecretStore(os = HostOs.OTHER) }
+            .message shouldBe "No secret store on this machine (this OS has no supported secret store)"
+    }
 
     test("secret set reads stdin and never echoes the value") {
         val store = MemoryCredentials()

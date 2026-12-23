@@ -653,7 +653,7 @@ public class SophiRuntime @InternalSophiApi internal constructor(
      * returning its tool names. The only path in Sophi that opens a browser for a sign-in.
      */
     public suspend fun mcpLogin(config: McpServerConfig, openBrowser: (java.net.URI) -> Unit): Result<List<String>> = runCatching {
-        val oauth = requireNotNull(mcpOAuth) { "MCP sign-in needs credentials() on the RuntimeBuilder" }
+        val oauth = requireNotNull(mcpOAuth) { "MCP sign-in needs credentials() on the RuntimeBuilder, and a secret store on this machine" }
         val manager = requireNotNull(mcpClientManager) { "MCP not configured for this runtime" }
         val resolved = dev.sophi.mcp.config.resolveSecrets(config, credentials, manager.mask)
         oauth.login(resolved, dev.sophi.core.credentials.OAuthFlow(openBrowser = openBrowser)).getOrThrow()

@@ -12,6 +12,7 @@ import dev.sophi.core.tools.SystemDesktop
 import dev.sophi.office.officeTools
 import dev.sophi.context.ContextEngine
 import dev.sophi.core.agent.AgentLoop
+import dev.sophi.core.credentials.osCredentialStore
 import dev.sophi.core.agent.LoopGuardPolicy
 import dev.sophi.core.agent.plan.PlanLog
 import dev.sophi.core.session.AgentSession
@@ -258,11 +259,12 @@ internal suspend fun buildCliRuntime(
         learning(LearningConfig(home = opts.learningHome, sessionModel = opts.model))
         schedule(Path.of(opts.scheduleDir))
         reports(reportsDirOf(opts.reportsDir).also { d -> reportsDirWarning(d)?.let(onWarning) }, { from, to -> calendarDayEvents(calendarProvider, from, to) })
+        val secretStore = osCredentialStore() // probed once, shared by the alert check and the MCP secrets
         // ponytail: SophiRuntime has no public secret mask to join; the secret is only checked for presence here, never shown.
-        alertChannels(alertChannelConfigured(listOfNotNull(opts.alertTelegramChat?.let { "alert-telegram-chat" to it }).toMap(), alertCredentialStore()), opts.alertChannels)
+        alertChannels(alertChannelConfigured(listOfNotNull(opts.alertTelegramChat?.let { "alert-telegram-chat" to it }).toMap(), secretStore), opts.alertChannels)
         // mcpConfig throws on a missing file; sophi-web guards identically today.
-        // ${secret:name} in mcp.json from the Keychain; remote servers sign in with `sophi mcp login` or /mcp login.
-        credentials()
+        // ${secret:name} in mcp.json from the OS secret store; remote servers sign in with `sophi mcp login` or /mcp login.
+        secretStore?.let { credentials(it) }
         onMcpSignInNeeded { server -> onWarning(dev.sophi.mcp.auth.signInNotice(server)) }
         if (mcpConfigPath.exists()) mcpConfig(mcpConfigPath)
         planFirst(opts.planFirst, opts.trustReadOnlyHints)
