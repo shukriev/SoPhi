@@ -42,6 +42,8 @@ class SetupWizard(
     private val discovered: LocalServer?,
     private val setupLocal: () -> Unit,
     private val name: String? = null,
+    /** SOPHI_API_KEY: what a start with no stored token sends, so the check sends it too. */
+    private val envKey: String? = null,
 ) {
     private class Eof : RuntimeException(null, null, false, false)
     private class Conn(val url: String, val token: String?, val models: List<String>, val model: String? = null)
@@ -56,6 +58,9 @@ class SetupWizard(
         setups.cannotSave()?.let { echo(it); return null }
         val existing = setups.list()
         echo(if (existing.isEmpty()) "No model is set up yet. Let's set one up." else "Add a model setup.")
+        val default = settings.saved()["setup"]
+        if (existing.isNotEmpty() && existing.none { it.name == default })
+            echo("You have saved setups: ${existing.joinToString { it.name }} — `sophi setup default <name>` picks one.")
         discovered?.let { echo("${serverName(it.kind)} is running at ${it.baseUrl} but has no model loaded. Load one and press Enter to retry, or pick below.") }
         var conn: Conn? = null
         while (conn == null) {
@@ -65,9 +70,12 @@ class SetupWizard(
                 "1" -> { setupLocal(); return null }
                 "2" -> conn = connect()
                 "" -> if (discovered == null) conn = connect() else {
-                    val ids = (fetch(discovered.baseUrl, null) as? ModelList.Models)?.ids.orEmpty()
-                    if (ids.isNotEmpty()) conn = Conn(discovered.baseUrl, null, ids)
-                    else echo("Still no model loaded at ${discovered.baseUrl}.")
+                    when (val r = fetch(discovered.baseUrl, null)) {
+                        is ModelList.Models -> if (r.ids.isNotEmpty()) conn = Conn(discovered.baseUrl, null, r.ids)
+                            else echo("Still no model loaded at ${discovered.baseUrl}.")
+                        ModelList.Refused -> echo("${discovered.baseUrl} now asks for a token: pick 2 and enter it.")
+                        is ModelList.Unreachable -> echo("No answer from ${discovered.baseUrl}: ${r.reason}")
+                    }
                 }
                 else -> echo("Type 1 or 2.")
             }
@@ -106,8 +114,8 @@ class SetupWizard(
             if (url == "claude") return Conn(url, claudeKey(), claudeModels())
             var token = token()
             while (true) {
-                echo("Checking $url/models …")
-                when (val r = fetch(url, token)) {
+                echo("Checking $url/models …" + if (token == null && envKey != null) " (with SOPHI_API_KEY)" else "")
+                when (val r = fetch(url, token ?: envKey)) {
                     is ModelList.Models ->
                         if (r.ids.isNotEmpty()) { echo("${r.ids.size} model${if (r.ids.size == 1) "" else "s"}."); return Conn(url, token, r.ids) }
                         else echo("$url lists no chat model.")

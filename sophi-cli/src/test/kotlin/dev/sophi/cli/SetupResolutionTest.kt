@@ -133,5 +133,18 @@ class SetupResolutionTest : FunSpec({
         nothingConfigured(null, setOf("model"), emptySet()) shouldBe false
         nothingConfigured(null, emptySet(), setOf("base-url")) shouldBe false
         nothingConfigured(null, setOf("max-tokens"), emptySet()) shouldBe true
+        nothingConfigured(null, emptySet(), emptySet(), profile(provider = "claude")) shouldBe false
+        nothingConfigured(null, emptySet(), emptySet(), profile(model = "m")) shouldBe false
+        nothingConfigured(null, emptySet(), emptySet(), profile()) shouldBe true
+    }
+
+    test("wizardAllowed: only an interactive terminal session with nothing configured") {
+        wizardAllowed("interactive", serving = false, nothingConfigured = true, terminal = true) shouldBe true
+        wizardAllowed("rpc", serving = false, nothingConfigured = true, terminal = true) shouldBe false
+        wizardAllowed("acp", serving = false, nothingConfigured = true, terminal = true) shouldBe false
+        wizardAllowed("interactive", serving = true, nothingConfigured = true, terminal = true) shouldBe false
+        wizardAllowed("interactive", serving = false, nothingConfigured = true, terminal = false) shouldBe false
+        // a selected setup (or flag, setting or profile) makes nothingConfigured false
+        wizardAllowed("interactive", serving = false, nothingConfigured = nothingConfigured("work", emptySet(), emptySet()), terminal = true) shouldBe false
     }
 })

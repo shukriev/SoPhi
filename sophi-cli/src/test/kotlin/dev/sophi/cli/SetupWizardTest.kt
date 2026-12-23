@@ -44,6 +44,7 @@ class SetupWizardTest : FunSpec({
         storeName: String? = "Test Store",
         discovered: LocalServer? = null,
         claudeModels: () -> List<String> = { listOf("claude-x", "claude-y") },
+        envKey: String? = null,
     ): SetupWizard {
         val secretIt = secrets.iterator()
         return SetupWizard(
@@ -52,7 +53,7 @@ class SetupWizardTest : FunSpec({
             echo = { out += it },
             fetch = { url, token -> fetched += url to token; fetch(url, token) },
             claudeModels = claudeModels, storeName = storeName, discovered = discovered,
-            setupLocal = { localRuns++ },
+            setupLocal = { localRuns++ }, envKey = envKey,
         )
     }
     fun echoed() = out.joinToString("\n")
@@ -113,6 +114,29 @@ class SetupWizardTest : FunSpec({
         saved shouldBe ModelSetup("lms", "local", "http://localhost:1234/v1", "qwen", hasToken = false)
     }
 
+    test("a discovered server that refuses or goes away on retry says so, not 'still no model'") {
+        val server = LocalServer(LocalServerKind.LM_STUDIO, "http://localhost:1234/v1", emptyList())
+        val answers = mutableListOf<ModelList>(ModelList.Refused, ModelList.Unreachable("Connection refused"))
+        wizard(script("", ""), secrets = emptyList(), discovered = server, fetch = { _, _ -> answers.removeAt(0) }).run() shouldBe null
+        echoed() shouldNotContain "Still no model"
+        echoed() shouldContain "now asks for a token"
+        echoed() shouldContain "No answer from http://localhost:1234/v1: Connection refused"
+    }
+
+    test("no secret store: the check sends SOPHI_API_KEY when it is set; nothing is stored") {
+        val saved = wizard(script("2", "https://w/v1", "1", "work"), secrets = emptyList(), storeName = null, envKey = "env-key-123").run()
+        fetched shouldBe listOf("https://w/v1" to "env-key-123")
+        saved?.hasToken shouldBe false
+        creds.map.keys.shouldBeEmpty()
+    }
+
+    test("saved setups with no default are named first") {
+        setups.save(ModelSetup("a", "local", null, "q"), null)
+        setups.save(ModelSetup("b", "local", null, "q"), null)
+        wizard(script(eofAt = 0)).run() shouldBe null
+        echoed() shouldContain "You have saved setups: a, b — `sophi setup default <name>` picks one."
+    }
+
     test("a second setup asks before becoming the default; n keeps the old one") {
         setups.save(ModelSetup("old", "local", null, "q"), null)
         settings.save("setup", "old")
@@ -163,6 +187,8 @@ class SetupWizardTest : FunSpec({
         SetupListCommand(sf, cf).test().stdout shouldBe
             "* work  openai-compat  https://w/v1  gpt  token:yes\n  lms  local  -  qwen  token:no\n"
         SetupDefaultCommand(sf, cf).test("nope").let { it.statusCode shouldBe 1; it.stderr shouldContain "No setup named nope" }
+        val broken = dir.resolve("broken.json").also { java.nio.file.Files.writeString(it, "{nope") }
+        SetupDefaultCommand(broken, cf).test("work").let { it.statusCode shouldBe 1; it.stderr shouldContain "isn't valid JSON" }
         SetupRemoveCommand(sf, cf) { creds }.test("nope").statusCode shouldBe 1
         SetupRemoveCommand(sf, cf) { creds }.test("work").statusCode shouldBe 0
         s.list().map { it.name } shouldBe listOf("lms")

@@ -50,6 +50,10 @@ internal fun pickProvider(
     return ProviderPick(t, url, m, key, s.name)
 }
 
-/** True when nothing says which model to use: no setup, and no provider, base URL or model flag or saved setting. */
-internal fun nothingConfigured(setupName: String?, flagged: Set<String>, legacySaved: Set<String>): Boolean =
-    setupName == null && (flagged + legacySaved).none { it in PROVIDER_KEYS }
+/** True when nothing says which model to use: no setup, no provider, base URL or model flag or saved setting, and no [profile] naming one. */
+internal fun nothingConfigured(setupName: String?, flagged: Set<String>, legacySaved: Set<String>, profile: AgentDefinition? = null): Boolean =
+    setupName == null && (flagged + legacySaved).none { it in PROVIDER_KEYS } && profile?.provider == null && profile?.model == null
+
+/** The first-run wizard runs only for an interactive terminal session that configured no model; anything else keeps the error. */
+internal fun wizardAllowed(mode: String, serving: Boolean, nothingConfigured: Boolean, terminal: Boolean): Boolean =
+    mode == "interactive" && !serving && nothingConfigured && terminal

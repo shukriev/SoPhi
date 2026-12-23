@@ -25,7 +25,7 @@ import java.nio.file.Path
 internal fun terminalSetupWizard(
     setupsFile: Path, settings: CliSettingsStore, discovered: LocalServer?, name: String? = null,
 ): SetupWizard? {
-    val console = System.console() ?: return null
+    val console = System.console()?.takeIf { hasTerminal(it) } ?: return null
     val credentials = osCredentialStore(MODEL_SETUPS_SERVICE)
     return SetupWizard(
         ModelSetups(setupsFile, credentials) { System.err.println(it) }, settings,
@@ -38,8 +38,16 @@ internal fun terminalSetupWizard(
         discovered = discovered,
         setupLocal = { SetupLocalCommand().parse(emptyList()) },
         name = name,
+        envKey = System.getenv("SOPHI_API_KEY"),
     )
 }
+
+/**
+ * True when stdin and stdout are a terminal. From JDK 22 `System.console()` is non-null even when redirected, so its
+ * `isTerminal()` (looked up by name: the build targets 21) must say so too.
+ */
+internal fun hasTerminal(console: java.io.Console? = System.console()): Boolean = console != null &&
+    runCatching { java.io.Console::class.java.getMethod("isTerminal").invoke(console) as Boolean }.getOrDefault(true)
 
 /** A local server that answers but lists no chat model, for the wizard to point at. */
 internal fun modelessLocalServer(): LocalServer? = discoverLocalServer()?.takeIf { s -> s.models.none(::isChatModel) }
@@ -99,6 +107,7 @@ class SetupDefaultCommand(
 
     override fun run() {
         val setups = ModelSetups(setupsFile, null) { echo(it, err = true) }
+        setups.cannotSave()?.let { fail(it) }
         if (setups.get(name) == null) fail("No setup named $name. Saved setups: ${setups.list().joinToString { it.name }.ifEmpty { "none" }}")
         CliSettingsStore(settingsFile) { echo(it, err = true) }.save("setup", name)?.let(::fail)
         echo("$name is the default.")

@@ -429,7 +429,7 @@ class SophiCli(
         var pick = pickFor(setup)
         val resolved = try { resolve(pick) } catch (e: com.github.ajalt.clikt.core.UsageError) {
             // Only when nothing at all is configured, at a terminal: a configured setup that fails stays an error.
-            val wizard = if (serve == null && mode == "interactive" && nothingConfigured(setup, flagged, legacySaved))
+            val wizard = if (wizardAllowed(mode, serve != null, nothingConfigured(setup, flagged, legacySaved, profile), hasTerminal()))
                 terminalSetupWizard(setupsFile, settings, modelessLocalServer()) else null
             val made = wizard?.run() ?: throw e
             pick = pickFor(made.name)
