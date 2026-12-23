@@ -28,7 +28,10 @@ private fun estimateTokens(r: CompletionRequest): Int =
  * catalog). [maxUsd] is the session budget; a host may change it at any time.
  */
 @ExperimentalSophiApi
-public class CostMeter(private val price: (model: String) -> ModelInfo?, @Volatile public var maxUsd: Double? = null) {
+public class CostMeter(price: (model: String) -> ModelInfo?, @Volatile public var maxUsd: Double? = null) {
+    /** Swapped by [MeteredProvider.switchProvider] when the session moves to another endpoint; total, budget and ledger carry over. */
+    @Volatile internal var price: (model: String) -> ModelInfo? = price
+
     private var total = 0.0
 
     public val totalUsd: Double @Synchronized get() = total
@@ -98,8 +101,21 @@ internal class FallbackTurn(val onSwitch: suspend (TurnEvent.ModelFallback) -> U
  * unavailable before it answered, the request goes to the next of [fallbacks] for the rest of the turn.
  */
 @ExperimentalSophiApi
-public class MeteredProvider(private val delegate: LLMProvider, public val meter: CostMeter, private val startModel: String) : LLMProvider {
+public class MeteredProvider(delegate: LLMProvider, public val meter: CostMeter, private val startModel: String) : LLMProvider {
+    @Volatile private var delegate: LLMProvider = delegate
+
     @Volatile public var activeModel: String = startModel
+
+    /**
+     * Moves the session to [provider] (another endpoint) running [model], priced by [price]. Requests for the
+     * start model go there as [model] from the next request on; the meter's total, budget and ledger are kept.
+     */
+    @ExperimentalSophiApi
+    public fun switchProvider(provider: LLMProvider, model: String, price: (String) -> ModelInfo?) {
+        meter.price = price
+        delegate = provider
+        activeModel = model
+    }
 
     /** Tried in order when the active model is unavailable. Empty: no fallback, an error fails the request. */
     @Volatile public var fallbacks: List<FallbackModel> = emptyList()

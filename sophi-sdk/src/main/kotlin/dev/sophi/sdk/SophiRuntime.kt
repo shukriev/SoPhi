@@ -142,6 +142,18 @@ public class SophiRuntime @InternalSophiApi internal constructor(
         this.contextWindowTokens = contextWindowTokens
     }
 
+    /**
+     * [switchModel] to [model] on another endpoint, [provider]; [price] prices it (null = not billed).
+     * The session's cost total and budget carry over. Needs the metered provider [RuntimeBuilder] wraps around the session's own.
+     */
+    @ExperimentalSophiApi
+    public fun switchProvider(provider: LLMProvider, model: String, contextWindowTokens: Int, price: (String) -> ModelInfo?) {
+        val m = checkNotNull(metered) { "this runtime has no metered provider" }
+        require(contextWindowTokens > 0) { "contextWindowTokens must be positive" }
+        m.switchProvider(provider, model, price)
+        switchModel(model, contextWindowTokens)
+    }
+
     /** Always present: with [RuntimeBuilder.checkpoints] off it still reverses recorded moves. */
     public val fileRestorer: FileRestorer = FileRestorer(checkpointStore)
     private val skillInstaller = SkillInstaller()
