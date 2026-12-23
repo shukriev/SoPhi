@@ -17,6 +17,12 @@ interface CredentialStore {
 /** The account a secret is stored under: local entries use the bare name, other actors get an `actor/` prefix. */
 internal fun account(name: String, actor: String) = if (actor == LOCAL_ACTOR) name else "$actor/$name"
 
+/** The names of [actor]'s entries among stored [accounts]: the inverse of [account], sorted. */
+internal fun namesOf(accounts: List<String>, actor: String): List<String> {
+    val prefix = if (actor == LOCAL_ACTOR) "" else "$actor/"
+    return accounts.filter { if (prefix.isEmpty()) '/' !in it else it.startsWith(prefix) }.map { it.removePrefix(prefix) }.sorted()
+}
+
 /**
  * The macOS Keychain through `security`. A value is written through `security -i` on stdin, so it never appears in a
  * process's arguments. Every value read or written joins [mask], so it can't leak into what Sophi records.
@@ -52,12 +58,8 @@ class KeychainCredentialStore(
     override fun names(actor: String): List<String> {
         val (code, out) = run(listOf("security", "dump-keychain"), "")
         if (code != 0) return emptyList()
-        val prefix = if (actor == LOCAL_ACTOR) "" else "$actor/"
         // Each entry starts at "keychain:"; its attributes hold "acct" and "svce" in any order.
-        return out.split("keychain:").mapNotNull { entry ->
-            val acct = attr("acct", entry)
-            acct?.takeIf { attr("svce", entry) == service }
-        }.filter { if (prefix.isEmpty()) '/' !in it else it.startsWith(prefix) }.map { it.removePrefix(prefix) }.sorted()
+        return namesOf(out.split("keychain:").mapNotNull { entry -> attr("acct", entry)?.takeIf { attr("svce", entry) == service } }, actor)
     }
 
     private companion object { const val MAX_LINE = 4_000 }

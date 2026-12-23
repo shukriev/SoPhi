@@ -26,10 +26,6 @@ fun osCredentialStore(
 ): CredentialStore? = when (os) {
     HostOs.MAC -> KeychainCredentialStore(service, mask)
     HostOs.WINDOWS -> WindowsCredentialStore(service, mask)
-    HostOs.LINUX -> {
-        // A lookup that finds nothing exits 1 with no output; a missing D-Bus or secret service says so on stderr.
-        val probe = if (onPath("secret-tool")) run(listOf("secret-tool", "lookup", "service", service, "account", "__sophi_probe__"), "") else null
-        if (probe != null && (probe.first == 0 || probe.first == 1 && probe.second.isBlank())) SecretToolCredentialStore(service, mask) else null
-    }
+    HostOs.LINUX -> if (onPath("secret-tool")) SecretToolCredentialStore(service, mask, run).takeIf { it.available() } else null
     HostOs.OTHER -> null
 }

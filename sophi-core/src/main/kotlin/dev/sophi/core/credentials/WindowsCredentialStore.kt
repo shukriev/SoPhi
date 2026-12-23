@@ -55,10 +55,9 @@ class WindowsCredentialStore(
         if (!api.CredEnumerateW(WString("$service/*"), 0, count, out)) return emptyList()
         val raw = out.value
         try {
-            val prefix = if (actor == LOCAL_ACTOR) "" else "$actor/"
-            return raw.getPointerArray(0, count.value).mapNotNull { p ->
+            return namesOf(raw.getPointerArray(0, count.value).mapNotNull { p ->
                 CredentialW(p).also { it.read() }.TargetName?.getWideString(0)?.removePrefix("$service/")
-            }.filter { if (prefix.isEmpty()) '/' !in it else it.startsWith(prefix) }.map { it.removePrefix(prefix) }.sorted()
+            }, actor)
         } finally { api.CredFree(raw) }
     }
 
