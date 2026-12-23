@@ -99,6 +99,10 @@ class SophiCli(
         help = "Session ID to resume (omit to start a new session)"
     )
     private val providerOptions by ProviderOptions()
+    private val setupName: String? by option(
+        "--setup",
+        help = "Saved model setup to start with (sophi setup list); default: the `setup` setting"
+    )
     private val maxTokens: Int by option(
         "--max-tokens",
         help = "Max completion tokens per turn. Raise this for local reasoning models — hidden " +
@@ -399,13 +403,28 @@ class SophiCli(
             found ?: throw com.github.ajalt.clikt.core.UsageError("No profile named $name — see sophi profile list")
         }
         profileNotes(profile, userMode(autoMode, godMode)).forEach { System.err.println(it) }
-        val resolved = profile?.let { p ->
-            val argv = currentContext.originalArgv
-            val flagged = listOf("provider", "model", "base-url").filter { origin(it, argv, settings) == "flag" }.toSet() +
-                setOfNotNull("model".takeIf { "-m" in argv })
-            val (type, url, model) = profileProvider(providerOptions.type, providerOptions.baseUrl, providerOptions.model, p, flagged)
-            resolveProvider(type, url, model, providerOptions.contextWindowTokens, catalog).also { r -> r.warnings.forEach { System.err.println(it) } }
-        } ?: providerOptions.resolveAndWarn(catalog)
+        val argv = currentContext.originalArgv
+        val flagged = listOf("provider", "model", "base-url").filter { origin(it, argv, settings) == "flag" }.toSet() +
+            setOfNotNull("model".takeIf { "-m" in argv })
+        val setup = setupName?.trim()?.takeIf { it.isNotEmpty() }
+        // Only a chosen setup opens the secret store, so a start without one never probes it.
+        val pick = pickProvider(
+            setup,
+            dev.sophi.sdk.ModelSetups(
+                credentials = setup?.let { dev.sophi.core.credentials.osCredentialStore(dev.sophi.sdk.MODEL_SETUPS_SERVICE) },
+                onWarning = { System.err.println(it) },
+            ),
+            providerOptions.type, providerOptions.baseUrl, providerOptions.model,
+            // With a setup only a real --api-key beats its stored token; SOPHI_API_KEY comes after it.
+            if (setup != null && origin("api-key", argv, settings) != "flag") null else providerOptions.apiKey,
+            flagged, settings.saved().keys intersect setOf("provider", "base-url", "model"),
+            warn = { System.err.println(it) },
+        )
+        val (startType, startUrl, startModel) = profileProvider(pick.type, pick.baseUrl, pick.model, profile, flagged)
+        // A profile that moves to another server never gets the setup's token.
+        val apiKey = if (pick.setup != null && (startType != pick.type || startUrl != pick.baseUrl)) providerOptions.apiKey else pick.apiKey
+        val resolved = resolveProvider(startType, startUrl, startModel, providerOptions.contextWindowTokens, catalog)
+            .also { r -> r.warnings.forEach { System.err.println(it) } }
         if (resolved.info?.tools == false) System.err.println(
             "${resolved.model}: the model catalog says it has no tool calling, so SoPhi's tools may not work with it"
         )
@@ -415,12 +434,12 @@ class SophiCli(
         // auto-mode classifier. So all of it counts toward --max-cost-usd and follows /model. The meter sits
         // under System 1, so a judgment the local student answers is never billed or refused.
         var metered: dev.sophi.sdk.MeteredProvider? = null
-        val provider = providerOptions.buildProvider(resolved) { plain ->
+        val provider = buildProvider(resolved, apiKey, providerOptions.timeoutSeconds, providerOptions.maxRetries) { plain ->
             dev.sophi.sdk.MeteredProvider.wrap(plain, model, catalog, resolved.cloud, resolved.catalogProvider).also { metered = it }
         }
         val fallbacks = fallbackChain(fallbackModels, resolved, catalog, { System.err.println(it) }, build = { type, url, m ->
             // The session's key goes only to the API it was given for, never to another server.
-            val key = if (type == "claude" && resolved.type == "claude") providerOptions.apiKey else null
+            val key = if (type == "claude" && resolved.type == "claude") apiKey else null
             dev.sophi.ai.providers.buildProviderFromType(
                 type, key, url, m, java.time.Duration.ofSeconds(providerOptions.timeoutSeconds), providerOptions.maxRetries,
             )

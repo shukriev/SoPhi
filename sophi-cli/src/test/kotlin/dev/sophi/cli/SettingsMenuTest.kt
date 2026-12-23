@@ -60,11 +60,12 @@ class SettingsMenuTest : FunSpec({
         lines[1] shouldBe ""
         lines[2] shouldBe "  MODEL"
         lines[3] shouldContain "  › Model"
-        lines.indexOf("  SAFETY") shouldBe lines.indexOfFirst { it.startsWith("    Sandbox") } - 1
         lines.last() shouldBe "↑↓ move · Enter change · d reset · Esc close · changes apply from the next turn"
         lines.single { "[default]" in it } shouldBe "  model · [default]"
         lines.filter { it.startsWith("    ") && "Provider" in it }.single().let { it.indexOf("Provider") shouldBe 4; it shouldContain "provider" }
         lines.none { it.length > 112 } shouldBe true
+        runBlocking { repeat(f.settings.indexOfFirst { it.key == "sandbox" }) { menu.onKey(TurnKey.Down) } }
+        menu.render().lines().let { l -> l.indexOf("  SAFETY") shouldBe l.indexOfFirst { "Sandbox" in it } - 1 }
     }
 
     test("the menu never throws or overflows at 1 to 40 columns, browsing or editing") {
@@ -439,7 +440,9 @@ class SettingsMenuTest : FunSpec({
     test("a live setting with an invalid saved value shows the saved value as ignored, not the running one") {
         val ctl = SettingsController(CliSettingsStore(tempdir().toPath().resolve("settings.json").also { it.toFile().writeText("""{"sandbox":"bogus"}""") }) {},
             emptyList(), emptyMap(), emptyMap(), BashSandbox(tempdir().toPath()), null)
-        val row = SettingsMenu(ctl).render().lines().first { it.startsWith("    Sandbox") || "Sandbox" in it }
+        val menu = SettingsMenu(ctl)
+        runBlocking { repeat(ctl.settings.indexOfFirst { it.key == "sandbox" }) { menu.onKey(TurnKey.Down) } }
+        val row = menu.render().lines().first { "Sandbox" in it }
         row shouldContain "bogus (ignored)"
         row shouldNotContain "off"
     }

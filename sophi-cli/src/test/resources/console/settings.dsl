@@ -2,6 +2,7 @@ p:Settings|t:  |f:~/.sophi/settings.json
 
 f:  MODEL
 t:    Model                   (unset)               |f:model
+t:    Setup                   (unset)               |f:setup
 t:    Provider                (unset)               |f:provider
 t:    Base URL                (unset)               |f:base-url
 t:    Fallback models         (unset)               |f:fallback-models
@@ -12,8 +13,6 @@ t:    LLM retries             (unset)               |f:llm-max-retries
 t:    System                  (unset)               |f:system
 t:    Goal escalation         qwen3-30b-a3b         |f:goal-escalation-model
 t:    Catalog refresh         (unset)               |f:catalog-refresh
-f:  SAFETY
-t:    Sandbox                 (unset)               |f:sandbox
 
 t:  context-window-tokens · [default]|f: (applies next start)
 f:↑↓ move · Enter change · d reset · Esc close · changes apply from the next turn
