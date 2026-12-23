@@ -1,8 +1,24 @@
 package dev.sophi.cli
 
 import com.github.ajalt.clikt.core.UsageError
+import dev.sophi.ai.api.LLMProvider
+import dev.sophi.ai.providers.LocalServer
+import dev.sophi.ai.providers.ModelList
+import dev.sophi.ai.providers.ProviderConfigException
+import dev.sophi.ai.providers.discoverLocalServer
+import dev.sophi.ai.providers.fetchModels
+import dev.sophi.ai.providers.isChatModel
 import dev.sophi.core.agent.AgentDefinition
+import dev.sophi.sdk.ModelCatalog
+import dev.sophi.sdk.ModelSetup
 import dev.sophi.sdk.ModelSetups
+import dev.sophi.sdk.SophiRuntime
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
+import java.time.Duration
 
 /** What a session starts with: provider, URL, model and key, and the setup they came from (null: flags and settings). */
 data class ProviderPick(val type: String, val baseUrl: String?, val model: String?, val apiKey: String?, val setup: String?)
@@ -57,3 +73,94 @@ internal fun nothingConfigured(setupName: String?, flagged: Set<String>, legacyS
 /** The first-run wizard runs only for an interactive terminal session that configured no model; anything else keeps the error. */
 internal fun wizardAllowed(mode: String, serving: Boolean, nothingConfigured: Boolean, terminal: Boolean): Boolean =
     mode == "interactive" && !serving && nothingConfigured && terminal
+
+private val PROBE = Duration.ofSeconds(2)
+
+/** [pickProvider] for setup [name] running [model], nothing flagged: its key is that setup's own token, else [envKey]. */
+private fun setupPick(name: String, setups: ModelSetups, model: String, envKey: String?) =
+    pickProvider(name, setups, "local", null, model, null, setOf("model"), emptySet(), {}, envKey)
+
+/**
+ * Every saved setup with the models its server lists now (asked in parallel, each with that setup's own key);
+ * claude setups list the catalog's Anthropic models. With none saved, one [THIS_SESSION] group for [session]'s server.
+ */
+internal suspend fun setupModels(
+    setups: ModelSetups,
+    catalog: ModelCatalog,
+    session: ResolvedProvider,
+    sessionKey: String?,
+    envKey: String? = System.getenv("SOPHI_API_KEY"),
+    fetch: (String, String?) -> ModelList = { url, key -> fetchModels(url, key, PROBE) },
+    discover: () -> LocalServer? = { discoverLocalServer() },
+): List<SetupModels> {
+    fun ask(g: SetupModels, type: String, url: String?, key: String?): SetupModels = when {
+        type == "claude" -> g.copy(models = catalog.search("").filter { it.provider == "anthropic" }.map { it.id })
+        url != null -> when (val l = fetch(url, key)) {
+            is ModelList.Models -> g.copy(models = l.ids)
+            ModelList.Refused -> g.copy(error = "token refused")
+            is ModelList.Unreachable -> g.copy(error = l.reason)
+        }
+        else -> discover()?.let { g.copy(models = it.models.filter(::isChatModel)) } ?: g.copy(error = "no local server found")
+    }
+    val saved = setups.list()
+    if (saved.isEmpty()) {
+        val g = SetupModels(ModelSetup(THIS_SESSION, session.type, session.baseUrl, session.model), emptyList(), null)
+        val server = session.server
+        return listOf(withContext(Dispatchers.IO) {
+            if (server != null) g.copy(models = server.models.filter(::isChatModel)) else ask(g, session.type, session.baseUrl, sessionKey)
+        })
+    }
+    return coroutineScope {
+        saved.map { s ->
+            async(Dispatchers.IO) {
+                val g = SetupModels(s, emptyList(), null)
+                val key = try { setupPick(s.name, setups, s.model, envKey).apiKey } catch (e: UsageError) { return@async g.copy(error = e.message) }
+                ask(g, s.provider, s.baseUrl, key)
+            }
+        }.awaitAll()
+    }
+}
+
+/**
+ * Switches [runtime] to [model] of setup [target]. On [current] (the session's setup; null: [THIS_SESSION]) it is
+ * [sameEndpoint]; another setup's provider is built by [build] with that setup's own key, never the session's,
+ * and only once its server answered. The model is saved into the setup; settings.json is never touched.
+ * Returns why it couldn't switch, and then nothing changed.
+ */
+internal suspend fun switchToSetup(
+    target: String,
+    model: String,
+    current: String?,
+    setups: ModelSetups,
+    runtime: SophiRuntime,
+    catalog: ModelCatalog,
+    sameEndpoint: suspend (String) -> String?,
+    resolve: (type: String, baseUrl: String?, model: String) -> ResolvedProvider,
+    build: (ResolvedProvider, key: String?) -> LLMProvider,
+    switched: (setup: String, ResolvedProvider, key: String?) -> Unit,
+    fetch: (String, String?) -> ModelList = { url, key -> fetchModels(url, key, PROBE) },
+    envKey: String? = System.getenv("SOPHI_API_KEY"),
+): String? {
+    fun save(name: String) = try { setups.setModel(name, model); null } catch (e: Exception) { "switched, but $name couldn't be saved: ${e.message}" }
+    if (target == (current ?: THIS_SESSION)) return sameEndpoint(model) ?: current?.let(::save)
+    val s = setups.get(target) ?: return "no setup named $target"
+    return try {
+        val pick = setupPick(s.name, setups, model, envKey)
+        val r = withContext(Dispatchers.IO) { resolve(pick.type, pick.baseUrl, model) }
+        r.server?.let { if (model !in it.models) return "$model isn't on the server at ${it.baseUrl}" }
+        val url = r.baseUrl
+        if (r.type == "openai-compat" && url != null) when (val l = withContext(Dispatchers.IO) { fetch(url, pick.apiKey) }) {
+            ModelList.Refused -> return "$url refused ${s.name}'s token"
+            is ModelList.Unreachable -> return "couldn't reach $url: ${l.reason}"
+            is ModelList.Models -> {}
+        }
+        val provider = build(r, pick.apiKey)
+        runtime.switchProvider(provider, r.model, r.contextWindowTokens) { m -> if (r.cloud) catalog.find(m, r.catalogProvider) else null }
+        switched(s.name, r, pick.apiKey)
+        save(s.name)
+    } catch (e: UsageError) {
+        e.message ?: "can't switch to $target"
+    } catch (e: ProviderConfigException) {
+        e.message ?: "can't switch to $target"
+    }
+}

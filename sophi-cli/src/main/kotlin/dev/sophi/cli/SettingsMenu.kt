@@ -47,6 +47,8 @@ class SettingsController(
     private val switchModel: (suspend (String) -> String?)? = null,
     /** The pinned status bar; `status-bar` turns it on or off. Null: this terminal has none. */
     private val statusBar: StatusBar? = null,
+    /** Saves a `model` choice into the session's setup instead of settings.json: true when it did (the session is on a setup). */
+    private val saveModelToSetup: (String) -> Boolean = { false },
 ) {
     /** Changed or reset in this session: their origin is no longer what the command line said. */
     private val touched = mutableSetOf<String>()
@@ -87,7 +89,9 @@ class SettingsController(
         store.cannotSave()?.let { return it }
         val value = store.normalise(s, raw)
         if (s.live) apply(s.key, value)?.let { return it }
-        store.save(s.key, value)?.let { return it }
+        // On a setup, settings.json's model would be ignored at every start (with a warning): the setup keeps it.
+        val inSetup = s.key == "model" && try { saveModelToSetup(value) } catch (e: Exception) { return e.message ?: "the setup couldn't be saved" }
+        if (!inSetup) store.save(s.key, value)?.let { return it }
         touched += s.key
         return null
     }
@@ -217,14 +221,12 @@ class SettingsMenu(private val ctl: SettingsController, private val width: () ->
         }
     }
 
-    private fun windowStart(count: Int) = (cursor - count / 2).coerceIn(0, settings.size - count)
-
     /** How many rows to show, and whether the two blank lines fit, so title + rows + headers + help + footer stay under the terminal's height (at least one row). */
     private fun fit(): Triple<Int, Boolean, Boolean> {
         val limit = height() - 1
         val chrome = 3 + if (message != null) 1 else 0 // title, help, footer, message
         for (blanks in listOf(true, false)) for (n in minOf(VISIBLE_ROWS, settings.size) downTo 1) {
-            val at = windowStart(n)
+            val at = windowStart(cursor, n, settings.size)
             val headers = settings.subList(at, at + n).map { it.group }.zipWithNext().count { (a, b) -> a != b } + 1
             if (n + headers + chrome + (if (blanks) 2 else 0) <= limit) return Triple(n, blanks, true)
         }
@@ -238,7 +240,7 @@ class SettingsMenu(private val ctl: SettingsController, private val width: () ->
         appendLine(paint(Role.P, cut("Settings", w)) + (if (w >= 11) "  " + paint(Role.F, cut(tilde(ctl.store.file.toString()), w - 10)) else ""))
         val (count, blanks, showHelp) = fit()
         if (blanks) appendLine()
-        val first = windowStart(count)
+        val first = windowStart(cursor, count, settings.size)
         var group: String? = null
         settings.subList(first, first + count).forEachIndexed { i, s ->
             if (s.group != group) { group = s.group; appendLine(paint(Role.F, cut("  ${s.group}", w))) }
@@ -269,6 +271,9 @@ class SettingsMenu(private val ctl: SettingsController, private val width: () ->
         append(listOfNotNull(help.takeIf { showHelp }, shownMessage, paint(Role.F, cut("↑↓ move · Enter change · d reset · Esc close · changes apply from the next turn", w))).joinToString("\n"))
     }
 }
+
+/** The first of [count] visible rows out of [size], keeping [cursor] near the middle. */
+internal fun windowStart(cursor: Int, count: Int, size: Int) = (cursor - count / 2).coerceIn(0, size - count)
 
 /** A full-screen menu driven by [runMenu]: keys in, text out. */
 interface MenuScreen {

@@ -427,7 +427,8 @@ class SophiCli(
         )
         fun resolve(p: ProviderPick) = resolveProvider(p.type, p.baseUrl, p.model, providerOptions.contextWindowTokens, catalog)
         var pick = pickFor(setup)
-        val resolved = try { resolve(pick) } catch (e: com.github.ajalt.clikt.core.UsageError) {
+        // A var: `/models` can move the session to another setup's server, and later `/model <id>` must use that one.
+        var resolved = try { resolve(pick) } catch (e: com.github.ajalt.clikt.core.UsageError) {
             // Only when nothing at all is configured, at a terminal: a configured setup that fails stays an error.
             val wizard = if (wizardAllowed(mode, serve != null, nothingConfigured(setup, flagged, legacySaved, profile), hasTerminal()))
                 terminalSetupWizard(setupsFile, settings, modelessLocalServer()) else null
@@ -609,6 +610,31 @@ class SophiCli(
             event.toHubEvent(session.id)?.let { hubClient?.publish(it) }
         }
         val switchModel: suspend (String) -> String? = { id -> switchModelTo(resolved, catalog, cli, id) }
+        var activeSetup = pick.setup
+        var sessionKey = apiKey
+        val setupStore by lazy {
+            dev.sophi.sdk.ModelSetups(setupsFile, dev.sophi.core.credentials.osCredentialStore(dev.sophi.sdk.MODEL_SETUPS_SERVICE)) { msg ->
+                mordantTerminal.println(paint(Role.M, msg))
+            }
+        }
+        val modelsHost = object : ModelsHost {
+            override suspend fun list() = setupModels(setupStore, catalog, resolved, sessionKey)
+            override fun current() = activeSetup to cli.runtime.config.model
+            override suspend fun switch(setup: String, model: String) = switchToSetup(
+                setup, model, activeSetup, setupStore, cli.runtime, catalog,
+                sameEndpoint = switchModel,
+                resolve = { t, url, m -> resolveProvider(t, url, m, null, catalog) },
+                build = { r, key ->
+                    dev.sophi.ai.providers.buildProviderFromType(
+                        r.type, key, r.baseUrl, r.model, java.time.Duration.ofSeconds(providerOptions.timeoutSeconds), providerOptions.maxRetries,
+                    )
+                },
+                switched = { name, r, key ->
+                    activeSetup = name; resolved = r; sessionKey = key
+                    r.warnings.forEach { mordantTerminal.println(paint(Role.M, it)) }
+                },
+            )
+        }
         val planFirstHost = cli.runtime.planFirst?.let { PlanFirstHost(cli.runtime, inputSource, bar) { mordantTerminal.println(it) } }
         val goalController = dev.sophi.cli.goal.GoalController(
             cli.runtime, cli.planLog,
@@ -649,6 +675,7 @@ class SophiCli(
                 registeredOptions().associate { o -> o.names.maxBy { it.length }.removePrefix("--") to o.optionHelp(currentContext) },
                 cli.runtime.bashSandbox, cli.autoModeToggle, interactive = sophiTerminal.isInteractive,
                 costMeter = cli.runtime.costMeter, currentModel = { cli.runtime.config.model }, switchModel = switchModel, statusBar = bar,
+                saveModelToSetup = { id -> activeSetup?.let { setupStore.setModel(it, id); true } ?: false },
             ),
             contextWindowTokens = contextWindowTokens,
             live = { cli.runtime.config to cli.runtime.contextWindowTokens },
@@ -662,6 +689,7 @@ class SophiCli(
                 val plans = runCatching { cli.runtime.plans() }.getOrElse { return@SlashHandler "Plan-first is off, so there are no approved plans to save." }
                 saveLastPlanAsFlow(plans, sessionId, dev.sophi.artifacts.ArtifactStore(), name)
             },
+            models = modelsHost,
         ) { mordantTerminal.println(it) }
         if (tokenViewKey.length != 1) {
             mordantTerminal.println(paint(Role.F,
@@ -671,7 +699,7 @@ class SophiCli(
             cli.runtime, inputSource, liveRegion, onEvent = onEvent,
             tokenViewKey = tokenViewKey.singleOrNull() ?: DEFAULT_TOKEN_VIEW_KEY,
             autoExitTokenView = autoExitTokenView,
-            usageLine = true, cloud = resolved.cloud,
+            usageLine = true, cloud = { resolved.cloud }, // /models can move to a cloud setup or off one
             planFirst = planFirstHost, statusBar = bar,
         ) {
             mordantTerminal.println(it)

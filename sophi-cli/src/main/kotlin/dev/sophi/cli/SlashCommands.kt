@@ -53,6 +53,7 @@ val SLASH_HELP: List<Pair<String, String>> = listOf(
     "/auto" to "toggle auto mode: low-risk tool calls run without asking",
     "/permissions [trust]" to "list permission rules; trust activates the project's allow rules",
     "/settings [key [value]]" to "open the settings menu, or show or set one setting",
+    "/models [n|setup/model]" to "list every setup's models and switch to one, on any server",
     "/model [id]" to "show the model and its window, or switch to another one",
     "/jobs [kill <id>]" to "list background bash jobs, or stop one",
     "/subagents [cancel <id>]" to "list background subagents, or cancel one",
@@ -123,6 +124,8 @@ class SlashHandler(
     private val day: (suspend () -> String)? = null,
     /** `/flow save [name]`: saves the chat's last approved plan as a flow, returns what to tell you; null = not available. */
     private val flowSave: ((sessionId: String, name: String?) -> String)? = null,
+    /** `/models`: every setup's models, and switching between them; null = not available. */
+    private val models: ModelsHost? = null,
     private val output: (String) -> Unit
 ) {
     private val startConfig = config
@@ -322,6 +325,7 @@ class SlashHandler(
             "permissions" -> { handlePermissions(arg); session }
             "settings" -> { handleSettings(arg); session }
             "model" -> { handleModel(arg); session }
+            "models" -> { handleModels(arg); session }
             "jobs" -> { handleJobs(arg); session }
             "flow" -> {
                 val words = arg.orEmpty().split(" ", limit = 2)
@@ -568,6 +572,22 @@ class SlashHandler(
         if (id.isEmpty()) return output("model: ${config.model}$window  —  /model <id> switches")
         if (settings == null) return output("The model can't change in this session.")
         handleSettings("model $id")
+    }
+
+    /** `/models` opens the picker (or lists, without a terminal menu); `/models <n>` or `<setup>/<model>` switches. */
+    private suspend fun handleModels(arg: String?) {
+        val host = models ?: return output("Switching between setups isn't available in this session.")
+        val groups = host.list()
+        val a = arg?.trim().orEmpty()
+        val pick = if (a.isNotEmpty()) parseModelsArg(a, groups)
+            ?: return output("No model $a listed — /models shows them; /models <n> or /models <setup>/<model> switches")
+        // the settings controller is what knows whether this terminal has a raw-mode menu
+        else if (settings?.interactive == true) ModelsPicker(groups, host.current(), { liveRegion.columns() }, { liveRegion.rows() })
+            .also { runMenu(it, input, liveRegion) }.chosen ?: return
+        else return output(modelsListText(groups, host.current()))
+        val (setup, model) = pick
+        val reason = host.switch(setup, model)
+        output(if (reason != null) paint(Role.DEL, "✗ $setup/$model: $reason") else "model: $setup/$model")
     }
 
     private fun handlePermissions(arg: String?) {
