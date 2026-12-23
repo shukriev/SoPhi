@@ -8,6 +8,7 @@ import io.kotest.core.test.TestScope
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
+import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import io.kotest.engine.spec.tempdir
 import java.nio.file.Files
@@ -75,7 +76,7 @@ class ModelSetupsTest : FunSpec({
         s.list() shouldBe emptyList()
         s.list()
         warnings shouldHaveSize 1
-        warnings[0] shouldBe warnings[0].takeIf { it.contains(s.file.toString()) }
+        warnings[0] shouldContain s.file.toString()
         s.cannotSave() shouldNotBe null
         shouldThrow<IllegalStateException> { s.save(work, null) }.message shouldBe s.cannotSave()
         Files.readString(s.file) shouldBe "{ nope"
@@ -89,6 +90,20 @@ class ModelSetupsTest : FunSpec({
             if (dir.toFile().canWrite()) return@test // running as root
             shouldThrow<Exception> { s.save(work, "tok-123456") }
             creds.map shouldBe emptyMap()
+        } finally { dir.toFile().setWritable(true) }
+    }
+
+    test("a failed write keeps the existing token") {
+        if (System.getProperty("os.name").startsWith("Windows")) return@test
+        val dir = tempdir().toPath(); val creds = MemoryCredentials(); val s = store(dir, creds)
+        s.save(work, "old")
+        dir.toFile().setWritable(false)
+        try {
+            if (dir.toFile().canWrite()) return@test // running as root
+            shouldThrow<Exception> { s.save(work, "new") }
+            s.token("work") shouldBe "old"
+            shouldThrow<Exception> { s.save(work, null) }
+            s.token("work") shouldBe "old"
         } finally { dir.toFile().setWritable(true) }
     }
 })

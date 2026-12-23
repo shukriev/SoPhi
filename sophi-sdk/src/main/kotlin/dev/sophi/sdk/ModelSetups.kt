@@ -5,6 +5,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import java.nio.file.Files
+import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 
@@ -48,8 +49,8 @@ public class ModelSetups(
     public fun get(name: String): ModelSetup? = list().firstOrNull { it.name == name }
 
     private fun parse(): Parsed {
-        if (!Files.exists(file)) return Parsed(0L to -1L, emptyList(), broken = false)
-        val stamp = Files.getLastModifiedTime(file).toMillis() to Files.size(file)
+        val stamp = try { Files.getLastModifiedTime(file).toMillis() to Files.size(file) }
+        catch (_: NoSuchFileException) { return Parsed(0L to -1L, emptyList(), broken = false) } // missing, or gone since we looked
         parsed?.takeIf { it.stamp == stamp }?.let { return it }
         return runCatching { Parsed(stamp, json.decodeFromString(serializer, Files.readString(file)), broken = false) }
             .getOrElse {
@@ -67,13 +68,15 @@ public class ModelSetups(
         cannotSave()?.let { throw IllegalStateException(it) }
         if (token != null) checkNotNull(credentials) { "No secret store to keep the token in" }
         val entry = setup.copy(hasToken = token != null)
-        if (token != null) credentials!!.set(setup.name, token) else credentials?.remove(setup.name)
+        val old = credentials?.get(setup.name)
+        if (token != null) credentials!!.set(setup.name, token)
         try {
             write(list().filterNot { it.name == setup.name } + entry)
         } catch (e: Exception) {
-            if (token != null) credentials!!.remove(setup.name)
+            if (token != null) (if (old != null) credentials!!.set(setup.name, old) else credentials!!.remove(setup.name))
             throw e
         }
+        if (token == null) credentials?.remove(setup.name) // only once the file no longer points at it
     }
 
     public fun setModel(name: String, model: String) {
@@ -85,7 +88,7 @@ public class ModelSetups(
     public fun remove(name: String) {
         cannotSave()?.let { throw IllegalStateException(it) }
         write(list().filterNot { it.name == name })
-        credentials?.remove(name)
+        credentials?.remove(name) // file first: an orphan token is safer than an entry pointing at no token
     }
 
     public fun token(name: String): String? = credentials?.get(name)
