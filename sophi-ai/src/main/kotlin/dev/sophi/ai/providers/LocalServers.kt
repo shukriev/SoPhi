@@ -54,6 +54,31 @@ fun discoverLocalServer(
     return noChatModel
 }
 
+/** What `GET {baseUrl}/models` said. */
+sealed interface ModelList {
+    data class Models(val ids: List<String>) : ModelList
+    object Refused : ModelList
+    data class Unreachable(val reason: String) : ModelList
+}
+
+/** The chat models [baseUrl] lists; [token] goes as a bearer only when non-null. 401/403 is [ModelList.Refused]. */
+fun fetchModels(baseUrl: String, token: String?, timeout: Duration = Duration.ofSeconds(5)): ModelList = try {
+    val req = HttpRequest.newBuilder(URI.create("${baseUrl.trimEnd('/')}/models")).timeout(timeout).GET()
+    if (token != null) req.header("Authorization", "Bearer $token")
+    val res = HttpClient.newBuilder().connectTimeout(timeout).build().send(req.build(), HttpResponse.BodyHandlers.ofString())
+    val data = if (res.statusCode() == 200) runCatching { mapper.readTree(res.body())?.get("data") }.getOrNull()?.takeIf { it.isArray } else null
+    when {
+        res.statusCode() == 401 || res.statusCode() == 403 -> ModelList.Refused
+        data == null -> ModelList.Unreachable("it answered ${res.statusCode()} without a model list")
+        else -> ModelList.Models(data.mapNotNull { it.get("id")?.asText() }.filter(::isChatModel))
+    }
+} catch (e: InterruptedException) {
+    Thread.currentThread().interrupt()
+    ModelList.Unreachable("interrupted")
+} catch (e: Exception) {
+    ModelList.Unreachable(e.message ?: e.javaClass.simpleName)
+}
+
 /**
  * Chat models [server] has in memory now. `/v1/models` lists every downloaded (LM Studio, with JIT loading)
  * or pulled (Ollama) model, so its first id may be one that takes minutes to load. Empty when unknown.

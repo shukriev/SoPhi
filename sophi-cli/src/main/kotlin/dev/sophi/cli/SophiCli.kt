@@ -409,8 +409,9 @@ class SophiCli(
         val flagged = listOf("provider", "model", "base-url").filter { origin(it, argv, settings) == "flag" }.toSet() +
             setOfNotNull("model".takeIf { "-m" in argv })
         val setup = setupName?.trim()?.takeIf { it.isNotEmpty() }
+        val legacySaved = settings.saved().keys intersect setOf("provider", "base-url", "model")
         // Only a chosen setup opens the secret store, so a start without one never probes it.
-        val pick = pickProvider(
+        fun pickFor(setup: String?) = pickProvider(
             setup,
             dev.sophi.sdk.ModelSetups(
                 setupsFile,
@@ -420,13 +421,21 @@ class SophiCli(
             providerOptions.type, providerOptions.baseUrl, providerOptions.model,
             // With a setup only a real --api-key beats its stored token; SOPHI_API_KEY comes after it.
             if (setup != null && origin("api-key", argv, settings) != "flag") null else providerOptions.apiKey,
-            flagged, settings.saved().keys intersect setOf("provider", "base-url", "model"),
+            flagged, legacySaved,
             warn = { System.err.println(it) },
             profile = profile,
         )
+        fun resolve(p: ProviderPick) = resolveProvider(p.type, p.baseUrl, p.model, providerOptions.contextWindowTokens, catalog)
+        var pick = pickFor(setup)
+        val resolved = try { resolve(pick) } catch (e: com.github.ajalt.clikt.core.UsageError) {
+            // Only when nothing at all is configured, at a terminal: a configured setup that fails stays an error.
+            val wizard = if (serve == null && mode == "interactive" && nothingConfigured(setup, flagged, legacySaved))
+                terminalSetupWizard(setupsFile, settings, modelessLocalServer()) else null
+            val made = wizard?.run() ?: throw e
+            pick = pickFor(made.name)
+            resolve(pick)
+        }.also { r -> r.warnings.forEach { System.err.println(it) } }
         val apiKey = pick.apiKey
-        val resolved = resolveProvider(pick.type, pick.baseUrl, pick.model, providerOptions.contextWindowTokens, catalog)
-            .also { r -> r.warnings.forEach { System.err.println(it) } }
         if (resolved.info?.tools == false) System.err.println(
             "${resolved.model}: the model catalog says it has no tool calling, so SoPhi's tools may not work with it"
         )

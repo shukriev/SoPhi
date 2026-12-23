@@ -52,7 +52,7 @@ fun main(args: Array<String>) {
             EvalsCommand().subcommands(EvalsRunCommand()),
             TournamentCommand().subcommands(TournamentRunCommand(), TournamentPromoteCommand(), TournamentStatusCommand()),
             ConfigCommand().subcommands(ConfigActivateCommand(), ConfigSeedCommand()),
-            SetupCommand().subcommands(SetupLocalCommand()),
+            SetupCommand().subcommands(SetupLocalCommand(), SetupAddCommand(), SetupListCommand(), SetupRemoveCommand(), SetupDefaultCommand()),
             ProfileCommand().subcommands(ProfileListCommand(), ProfileShowCommand(), ProfileCreateCommand(), ProfileEditCommand(), ProfileRemoveCommand()),
             DoctorCommand(),
             ResumeCommand(),
