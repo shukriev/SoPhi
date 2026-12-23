@@ -14,6 +14,9 @@ interface CredentialStore {
     fun names(actor: String = LOCAL_ACTOR): List<String>
 }
 
+/** The account a secret is stored under: local entries use the bare name, other actors get an `actor/` prefix. */
+internal fun account(name: String, actor: String) = if (actor == LOCAL_ACTOR) name else "$actor/$name"
+
 /**
  * The macOS Keychain through `security`. A value is written through `security -i` on stdin, so it never appears in a
  * process's arguments. Every value read or written joins [mask], so it can't leak into what Sophi records.
@@ -59,7 +62,6 @@ class KeychainCredentialStore(
 
     private companion object { const val MAX_LINE = 4_000 }
 
-    private fun account(name: String, actor: String) = if (actor == LOCAL_ACTOR) name else "$actor/$name"
     private fun quote(s: String) = "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
     private fun attr(name: String, entry: String) =
         Regex("\"$name\"<blob>=\"((?:[^\"\\\\]|\\\\.)*)\"").find(entry)?.groupValues?.get(1)
