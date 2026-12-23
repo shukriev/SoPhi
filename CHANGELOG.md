@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.1] - 2026-12-23
+
+### Fixed
+- Linux `bash` sandbox (bubblewrap): every sandboxed command failed with `Can't create file at /var/run/docker.sock` where `/var/run` is a symlink to `/run` (Debian, Ubuntu). Docker's and the name-lookup sockets are now covered only where they exist, at their real path.
+
 ## [1.3.0] - 2026-12-23
 
 ### Added
@@ -247,7 +252,8 @@ First release on Maven Central, as `com.sophiloop:sophi-sdk` and the modules it 
 - Contributing guidelines and governance documentation
 - Contributor Covenant Code of Conduct
 
-[Unreleased]: https://github.com/shukriev/SoPhi/compare/v1.3.0...HEAD
+[Unreleased]: https://github.com/shukriev/SoPhi/compare/v1.3.1...HEAD
+[1.3.1]: https://github.com/shukriev/SoPhi/compare/v1.3.0...v1.3.1
 [1.3.0]: https://github.com/shukriev/SoPhi/compare/v1.2.1...v1.3.0
 [1.2.1]: https://github.com/shukriev/SoPhi/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/shukriev/SoPhi/compare/cli-v1.1.1...v1.2.0

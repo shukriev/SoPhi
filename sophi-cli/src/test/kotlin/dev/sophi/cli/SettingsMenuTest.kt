@@ -5,6 +5,7 @@ import dev.sophi.core.session.AgentSession
 import dev.sophi.core.session.SessionManager
 import dev.sophi.core.tools.BashSandbox
 import dev.sophi.core.tools.ConfirmationPolicy
+import dev.sophi.core.tools.DockerSandbox
 import dev.sophi.core.tools.SandboxMode
 import dev.sophi.core.tools.ToggleableConfirmationPolicy
 import io.kotest.core.spec.style.FunSpec
@@ -378,14 +379,15 @@ class SettingsMenuTest : FunSpec({
         SettingsMenu(bare(), { 4 }).render().lines().filter { it.startsWith(" ") && !it.startsWith("  ›") && it.isNotBlank() }.none { "›" in it } shouldBe true
     }
 
-    test("d on network in Docker mode says a container starts, like Enter does") {
+    // set(DOCKER) refuses without a running Docker, so there is no Docker mode to test
+    test("d on network in Docker mode says a container starts, like Enter does").config(enabled = DockerSandbox.available) {
         val root = tempdir().toPath()
         val sb = BashSandbox(root)
         val store = CliSettingsStore(tempdir().toPath().resolve("settings.json")) {}
         val ctl = SettingsController(store, emptyList(), emptyMap(), emptyMap(), sb, null)
         val shown = mutableListOf<String>()
         val menu = SettingsMenu(ctl) { shown += it }
-        // Docker may be missing: only the message before the reset is under test
+        // only the message before the reset is under test
         runBlocking {
             repeat(CLI_SETTINGS.indexOfFirst { it.key == "network" }) { menu.onKey(TurnKey.Down) }
             sb.set(SandboxMode.DOCKER)
