@@ -403,7 +403,7 @@ class SettingsMenuTest : FunSpec({
         val region = LiveRegion(out, { 30 }) { width.get() }
         val input = ScriptedInputSource(emptyList())
         runBlocking {
-            val job = launch(kotlinx.coroutines.Dispatchers.Default) { runSettingsMenu(SettingsMenu(bare(), { region.columns() }, { region.rows() }), input, region) }
+            val job = launch(kotlinx.coroutines.Dispatchers.Default) { runMenu(SettingsMenu(bare(), { region.columns() }, { region.rows() }), input, region) }
             kotlinx.coroutines.withTimeout(5000) {
                 while ("Settings" !in out) kotlinx.coroutines.delay(20)
                 val before = out.split("Settings").size
@@ -413,6 +413,26 @@ class SettingsMenuTest : FunSpec({
             input.signalEsc()
             job.join()
         }
+    }
+
+    test("runMenu returns when the screen finishes after a key, without Esc") {
+        val out = StringBuffer()
+        val region = LiveRegion(out, { 30 }) { 60 }
+        val screen = object : MenuScreen {
+            var done = false
+            override suspend fun onKey(k: TurnKey) { if (k == TurnKey.Enter) done = true }
+            override fun onEsc() = true
+            override fun render() = "PICKER"
+            override fun finished() = done
+        }
+        val input = object : InputSource by ScriptedInputSource(emptyList()) {
+            override suspend fun awaitControlKeys(toggleKey: Char, onToggle: suspend () -> Unit, onKey: (suspend (TurnKey) -> Unit)?) {
+                onKey!!(TurnKey.Down); onKey(TurnKey.Enter)
+                kotlinx.coroutines.awaitCancellation()
+            }
+        }
+        runBlocking { kotlinx.coroutines.withTimeout(1000) { runMenu(screen, input, region) } }
+        ("PICKER" in out) shouldBe true
     }
 
     test("with a message showing, heights 3..24 still stay within the five-line floor") {

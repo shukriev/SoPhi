@@ -6,6 +6,7 @@ import dev.sophi.core.tools.DEFAULT_DOCKER_IMAGE
 import dev.sophi.core.tools.SandboxMode
 import dev.sophi.core.tools.ToggleableConfirmationPolicy
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -150,13 +151,13 @@ class SettingsController(
 }
 
 /** The `/settings` screen as a state machine: keys in, text out. [redraw] shows a status before a slow commit. */
-class SettingsMenu(private val ctl: SettingsController, private val width: () -> Int = { 112 }, private val height: () -> Int = { Int.MAX_VALUE }, private val home: String = System.getProperty("user.home").orEmpty(), private val redraw: (String) -> Unit = {}) {
+class SettingsMenu(private val ctl: SettingsController, private val width: () -> Int = { 112 }, private val height: () -> Int = { Int.MAX_VALUE }, private val home: String = System.getProperty("user.home").orEmpty(), private val redraw: (String) -> Unit = {}) : MenuScreen {
     private val settings = ctl.settings
     private var cursor = 0
     private var editing: StringBuilder? = null
     private var message: String? = null
 
-    suspend fun onKey(k: TurnKey) {
+    override suspend fun onKey(k: TurnKey) {
         val s = settings[cursor]
         val edit = editing
         if (edit != null) {
@@ -186,7 +187,7 @@ class SettingsMenu(private val ctl: SettingsController, private val width: () ->
     }
 
     /** Esc: cancels an edit (false, the menu stays) or closes the menu (true). */
-    fun onEsc(): Boolean {
+    override fun onEsc(): Boolean {
         if (editing == null) return true
         editing = null
         return false
@@ -230,7 +231,7 @@ class SettingsMenu(private val ctl: SettingsController, private val width: () ->
         return Triple(1, false, message == null) // too short for all of it: the message outranks the help line
     }
 
-    fun render(): String = buildString {
+    override fun render(): String = buildString {
         val w = minOf(width(), 112).coerceAtLeast(0)
         val indent = " ".repeat(minOf(2, w))
         val avail = (w - 2).coerceAtLeast(0)
@@ -269,10 +270,20 @@ class SettingsMenu(private val ctl: SettingsController, private val width: () ->
     }
 }
 
-/** Shows [menu] in [liveRegion] until Esc closes it; a resize redraws it without waiting for a key. */
-suspend fun runSettingsMenu(menu: SettingsMenu, input: InputSource, liveRegion: LiveRegion) = coroutineScope {
+/** A full-screen menu driven by [runMenu]: keys in, text out. */
+interface MenuScreen {
+    suspend fun onKey(k: TurnKey)
+    /** Esc: true closes the menu, false keeps it (an edit was cancelled). */
+    fun onEsc(): Boolean
+    fun render(): String
+    /** True once a key has completed the menu (a picker's Enter); [runMenu] closes without waiting for Esc. */
+    fun finished(): Boolean = false
+}
+
+/** Shows [screen] in [liveRegion] until Esc or [MenuScreen.finished] closes it; a resize redraws it without waiting for a key. */
+suspend fun runMenu(screen: MenuScreen, input: InputSource, liveRegion: LiveRegion) = coroutineScope {
     val lock = Mutex() // keys and the resize poll both draw
-    suspend fun draw() = lock.withLock { liveRegion.update(menu.render()) }
+    suspend fun draw() = lock.withLock { liveRegion.update(screen.render()) }
     draw()
     val poll = launch {
         var seen = liveRegion.columns() to liveRegion.rows()
@@ -283,8 +294,16 @@ suspend fun runSettingsMenu(menu: SettingsMenu, input: InputSource, liveRegion: 
         }
     }
     while (true) {
-        input.awaitControlKeys('\u0000', onToggle = {}) { k -> lock.withLock { menu.onKey(k); liveRegion.update(menu.render()) } }
-        if (menu.onEsc()) break
+        // cancelled from inside the key callback, so the reader's loop ends before its next read and restores the terminal
+        var reader: Job? = null
+        reader = launch {
+            input.awaitControlKeys('\u0000', onToggle = {}) { k ->
+                lock.withLock { screen.onKey(k); liveRegion.update(screen.render()) }
+                if (screen.finished()) reader?.cancel()
+            }
+        }
+        reader.join()
+        if (screen.finished() || screen.onEsc()) break
         draw()
     }
     poll.cancelAndJoin()
