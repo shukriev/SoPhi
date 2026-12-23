@@ -30,7 +30,7 @@ echo "Building sophi-cli..."
 mvn -pl sophi-cli -am package -DskipTests -q
 
 # ponytail: hard-coded version, bumped at each release; derive it from the pom if that keeps biting.
-jar_path="$repo_root/sophi-cli/target/sophi-cli-1.3.0-SNAPSHOT.jar"
+jar_path="$repo_root/sophi-cli/target/sophi-cli-1.4.0-SNAPSHOT.jar"
 if [ ! -f "$jar_path" ]; then
     echo "Error: expected jar not found at $jar_path" >&2
     exit 1

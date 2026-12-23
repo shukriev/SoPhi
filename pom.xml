@@ -6,7 +6,7 @@
 
     <groupId>com.sophiloop</groupId>
     <artifactId>sophi-parent</artifactId>
-    <version>1.3.0-SNAPSHOT</version>
+    <version>1.4.0-SNAPSHOT</version>
     <packaging>pom</packaging>
     <name>Sophi — Parent</name>
     <description>Parent POM for the Sophi agent harness modules.</description>

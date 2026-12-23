@@ -8,7 +8,7 @@ export PB="$(cd "$(dirname "$0")" && pwd)"
 source "$PB/cases.sh" || exit 2
 id="$1"; n="${2:-1}"; fn="${id//-/_}"
 declare -F "turns_$fn" >/dev/null || declare -F "fire_$fn" >/dev/null || { echo "unknown case: $id" >&2; exit 2; }
-JAR="${SOPHI_JAR:-$PB/../../sophi-cli/target/sophi-cli-1.3.0-SNAPSHOT.jar}"
+JAR="${SOPHI_JAR:-$PB/../../sophi-cli/target/sophi-cli-1.4.0-SNAPSHOT.jar}"
 [ -f "$JAR" ] || { echo "no jar at $JAR — build it: mvn -q -pl sophi-cli -am package -DskipTests" >&2; exit 2; }
 RESULTS="${RESULTS:-$PB/runs/results.tsv}"
 LMSTUDIO_URL="${LMSTUDIO_URL:-http://192.168.0.108:1234/v1}"

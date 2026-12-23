@@ -7,7 +7,7 @@
     <parent>
         <groupId>com.sophiloop</groupId>
         <artifactId>sophi-parent</artifactId>
-        <version>1.3.0-SNAPSHOT</version>
+        <version>1.4.0-SNAPSHOT</version>
     </parent>
 
     <artifactId>sophi-sdk</artifactId>
@@ -154,7 +154,7 @@
                         <dependency>
                             <groupId>${project.groupId}</groupId>
                             <artifactId>${project.artifactId}</artifactId>
-                            <version>1.2.0</version>
+                            <version>1.3.1</version>
                         </dependency>
                     </oldVersion>
                     <parameter>
@@ -181,9 +181,6 @@
                             <exclude>dev.sophi.sdk.*#*$sophi_sdk(*,*)</exclude>
                             <exclude>dev.sophi.sdk.*#*$sophi_sdk(*,*,*)</exclude>
                             <exclude>dev.sophi.sdk.*#*$sophi_sdk(*,*,*,*)</exclude>
-                            <!-- SophiRuntime's internal constructor as 1.2.0 shipped it, before it carried
-                                 @InternalSophiApi; drop this once the baseline moves past 1.2.0 -->
-                            <exclude>dev.sophi.sdk.SophiRuntime#SophiRuntime(*,*,*,*,*,*,*,*,*,*,*,*,*,*,*,*,*,*,*,*,*,*,*,*,*,*,*)</exclude>
                         </excludes>
                     </parameter>
                 </configuration>
