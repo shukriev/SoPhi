@@ -9,6 +9,8 @@ import io.kotest.matchers.ints.shouldBeGreaterThan
 import io.kotest.matchers.string.shouldContain
 import kotlinx.coroutines.runBlocking
 import java.nio.file.Path
+import kotlin.io.path.createFile
+import kotlin.io.path.createSymbolicLinkPointingTo
 import kotlin.io.path.createTempDirectory
 import kotlin.io.path.exists
 
@@ -18,8 +20,12 @@ private fun BashTool.run(command: String) = runBlocking {
 
 class BubblewrapSandboxTest : FunSpec({
     val ws = Path.of("/home/me/ws")
-    val sb = BubblewrapSandbox(listOf(ws, Path.of("/tmp")), blockedSockets = listOf(Path.of("/run/docker.sock")),
-        lookupSockets = listOf(Path.of("/run/nscd/socket")))
+    // real files at their real path (macOS's temp folder is under a symlink): wrap covers only sockets that exist
+    val run = createTempDirectory("run").toRealPath()
+    val docker = run.resolve("docker.sock").createFile().toString()
+    val nscd = run.resolve("nscd.socket").createFile().toString()
+    val sb = BubblewrapSandbox(listOf(ws, Path.of("/tmp")), blockedSockets = listOf(Path.of(docker)),
+        lookupSockets = listOf(Path.of(nscd)))
 
     test("everything read-only, /dev usable, writable places bound read-write, then the command") {
         val argv = sb.wrap(listOf("sh", "-c", "echo hi"), network = true)
@@ -33,15 +39,24 @@ class BubblewrapSandboxTest : FunSpec({
 
     test("Docker's socket is always covered; network on keeps name lookups and the network") {
         val argv = sb.wrap(listOf("true"), network = true)
-        argv shouldContainInOrder listOf("--ro-bind-try", "/dev/null", "/run/docker.sock")
+        argv shouldContainInOrder listOf("--ro-bind", "/dev/null", docker)
         argv shouldNotContain "--unshare-net"
-        argv shouldNotContain "/run/nscd/socket"
+        argv shouldNotContain nscd
     }
 
     test("network off unshares the network and covers the name-lookup sockets") {
         val argv = sb.wrap(listOf("true"), network = false)
         argv shouldContain "--unshare-net"
-        argv shouldContainInOrder listOf("--ro-bind-try", "/dev/null", "/run/nscd/socket")
+        argv shouldContainInOrder listOf("--ro-bind", "/dev/null", nscd)
+    }
+
+    test("a socket is covered at its real path, once; one that doesn't exist is skipped (bwrap can't make its mount point)") {
+        // as /var/run -> /run on Debian and Ubuntu: bwrap resolves that symlink outside the sandbox and fails
+        val varRun = createTempDirectory("var").resolve("run").createSymbolicLinkPointingTo(run)
+        val argv = BubblewrapSandbox(listOf(ws), listOf(varRun.resolve("docker.sock"), Path.of(docker), run.resolve("gone.sock")),
+            emptyList(), emptyList()).wrap(listOf("true"), network = true)
+        argv.windowed(3).count { it == listOf("--ro-bind", "/dev/null", docker) } shouldBe 1
+        argv.none { it.contains("gone.sock") || it.startsWith(varRun.toString()) } shouldBe true
     }
 
     test("own PID namespace and /proc: /proc/<pid>/root of a process outside can't reach the host's writable filesystem") {
@@ -97,8 +112,9 @@ class BubblewrapSandboxTest : FunSpec({
                 tool.run("touch inside && echo made") shouldContain "made"
                 tool.run("cat /etc/hostname /etc/passwd") shouldContain "root"
                 sandbox.set(SandboxMode.NATIVE, network = false) shouldBe null
-                // /proc/net follows the command's own network namespace: only loopback is left
-                tool.run("tail -n +3 /proc/net/dev | cut -d: -f1 | tr -d ' '") shouldBe "lo\n"
+                // /proc/net follows the command's own network namespace: no route out. Not "only lo": a kernel with
+                // tunnel modules loaded (Docker Desktop's) puts down, addressless tunl0/gre0/sit0 in every namespace
+                tool.run("tail -n +2 /proc/net/route | wc -l | tr -d ' '") shouldBe "0\n"
                 // its own PID namespace: SoPhi's JVM (and every other host process) isn't there to reach through /proc/<pid>/root
                 tool.run("test -e /proc/${ProcessHandle.current().pid()}/root$elsewhere && echo seen || echo hidden") shouldContain "hidden"
             } finally { elsewhere.toFile().deleteRecursively() }

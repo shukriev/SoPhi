@@ -47,8 +47,11 @@ class BubblewrapSandbox(
         writable.forEach { addAll(listOf("--bind-try", "$it", "$it")) }
         // after the binds, so /tmp/.X11-unix is hidden inside a writable /tmp
         hidden.forEach { addAll(listOf("--tmpfs", "$it")) }
-        (blockedSockets + if (network) emptyList() else lookupSockets).distinct()
-            .forEach { addAll(listOf("--ro-bind-try", "/dev/null", "$it")) }
+        // only those that exist, at their real path: bwrap can't make a mount point on the read-only root, and it
+        // resolves an absolute symlink (/var/run -> /run on Debian and Ubuntu) outside the sandbox, so that fails too
+        (blockedSockets + if (network) emptyList() else lookupSockets)
+            .mapNotNull { runCatching { it.toRealPath() }.getOrNull() }.distinct()
+            .forEach { addAll(listOf("--ro-bind", "/dev/null", "$it")) }
         if (!network) add("--unshare-net")
         // die with SoPhi (a timeout kill reaches the command); a new session so it can't type into a terminal
         addAll(listOf("--die-with-parent", "--new-session", "--"))
