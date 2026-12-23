@@ -6,7 +6,7 @@ import dev.sophi.core.tools.DEFAULT_DOCKER_IMAGE
 import dev.sophi.core.tools.SandboxMode
 import dev.sophi.core.tools.ToggleableConfirmationPolicy
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -294,12 +294,11 @@ suspend fun runMenu(screen: MenuScreen, input: InputSource, liveRegion: LiveRegi
         }
     }
     while (true) {
-        // cancelled from inside the key callback, so the reader's loop ends before its next read and restores the terminal
-        var reader: Job? = null
-        reader = launch {
+        // the reader cancels itself from inside the key callback, so its loop ends before its next read and restores the terminal
+        val reader = launch reader@{
             input.awaitControlKeys('\u0000', onToggle = {}) { k ->
                 lock.withLock { screen.onKey(k); liveRegion.update(screen.render()) }
-                if (screen.finished()) reader?.cancel()
+                if (screen.finished()) this@reader.cancel()
             }
         }
         reader.join()

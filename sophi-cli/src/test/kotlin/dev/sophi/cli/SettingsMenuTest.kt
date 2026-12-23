@@ -421,18 +421,25 @@ class SettingsMenuTest : FunSpec({
         val screen = object : MenuScreen {
             var done = false
             override suspend fun onKey(k: TurnKey) { if (k == TurnKey.Enter) done = true }
-            override fun onEsc() = true
+            var escAsked = false
+            override fun onEsc(): Boolean { escAsked = true; return true }
             override fun render() = "PICKER"
             override fun finished() = done
         }
+        var cancelled = false
         val input = object : InputSource by ScriptedInputSource(emptyList()) {
             override suspend fun awaitControlKeys(toggleKey: Char, onToggle: suspend () -> Unit, onKey: (suspend (TurnKey) -> Unit)?) {
-                onKey!!(TurnKey.Down); onKey(TurnKey.Enter)
-                kotlinx.coroutines.awaitCancellation()
+                try {
+                    onKey!!(TurnKey.Down); onKey(TurnKey.Enter)
+                    kotlinx.coroutines.awaitCancellation()
+                } finally { cancelled = true }
             }
         }
         runBlocking { kotlinx.coroutines.withTimeout(1000) { runMenu(screen, input, region) } }
         ("PICKER" in out) shouldBe true
+        out.toString().endsWith("PICKER\r\u001b[2K") shouldBe true // cleared last
+        screen.escAsked shouldBe false
+        cancelled shouldBe true
     }
 
     test("with a message showing, heights 3..24 still stay within the five-line floor") {
