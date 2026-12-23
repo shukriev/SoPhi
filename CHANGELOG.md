@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Model setups: with no model set up, `sophi` in a terminal asks for an endpoint (an OpenAI-compatible URL or `claude`), a token (hidden), a model (listed from the endpoint) and a name. Setups are saved in `~/.sophi/setups.json` without secrets. `sophi setup add|list|remove|default <name>`, `--setup <name>` for one run, and `setup` in `/settings` (Model) for the default. `rpc`, `acp`, `serve` and piped input keep the error, which now ends with "Run `sophi setup add` to set one up."
+- `/models` lists every setup with its models fetched live and switches the session, to another endpoint if needed; the picked model is saved into that setup. Without a full terminal, `/models <n>` or `/models <setup>/<model>`. `/model <id>` still works.
+- Tokens are kept in the OS secret store: macOS Keychain, Linux Secret Service (`secret-tool`) and Windows Credential Manager; without one, `SOPHI_API_KEY`.
+
+### Changed
+- `sophi secret` and MCP `${secret:...}` now work on Linux and Windows too.
+
 ### Fixed
 - Calendar events on macOS: listing, reading and creating events failed since 1.2 (a handler parameter named `full` clashed with a Calendar dictionary word), and the error read as an empty calendar, so `my_day`, `sophi day`, the briefing's Today section and `list_calendar_events` showed no events. A failing `osascript` now reports its error ("calendar unavailable" in the day view).
 - `my_day`, `sophi day`, the briefing and `/calendar list` read every calendar, not only the first one.
