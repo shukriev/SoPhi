@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Calendar events on macOS: listing, reading and creating events failed since 1.2 (a handler parameter named `full` clashed with a Calendar dictionary word), and the error read as an empty calendar, so `my_day`, `sophi day`, the briefing's Today section and `list_calendar_events` showed no events. A failing `osascript` now reports its error ("calendar unavailable" in the day view).
+- `my_day`, `sophi day`, the briefing and `/calendar list` read every calendar, not only the first one.
+
 ## [1.3.1] - 2026-12-23
 
 ### Fixed
