@@ -102,7 +102,13 @@ internal class FallbackTurn(val onSwitch: suspend (TurnEvent.ModelFallback) -> U
  */
 @ExperimentalSophiApi
 public class MeteredProvider(delegate: LLMProvider, public val meter: CostMeter, private val startModel: String) : LLMProvider {
-    @Volatile private var delegate: LLMProvider = delegate
+    /** The endpoint and its price lookup, swapped as one so a request never sees one without the other. */
+    private class Target(val provider: LLMProvider, val price: (String) -> ModelInfo?)
+
+    @Volatile private var current = Target(delegate, meter.price)
+
+    /** What one request attempt runs against, read once at its start so a switch mid-flight can't change how it is priced or named. */
+    private class Attempt(val provider: LLMProvider, val request: CompletionRequest, val fallback: FallbackModel?, val price: (String) -> ModelInfo?)
 
     @Volatile public var activeModel: String = startModel
 
@@ -110,10 +116,11 @@ public class MeteredProvider(delegate: LLMProvider, public val meter: CostMeter,
      * Moves the session to [provider] (another endpoint) running [model], priced by [price]. Requests for the
      * start model go there as [model] from the next request on; the meter's total, budget and ledger are kept.
      */
-    @ExperimentalSophiApi
     public fun switchProvider(provider: LLMProvider, model: String, price: (String) -> ModelInfo?) {
+        current = Target(provider, price)
         meter.price = price
-        delegate = provider
+        // A fallback without its own provider meant another model on the old server; it must not go to the new endpoint.
+        fallbacks = fallbacks.filter { it.provider != null }
         activeModel = model
     }
 
@@ -123,7 +130,7 @@ public class MeteredProvider(delegate: LLMProvider, public val meter: CostMeter,
     /** Where each request's usage is also written; null = nowhere. [RuntimeBuilder.usageLedger] sets it. */
     @Volatile public var ledger: UsageLedger? = null
 
-    override val name: String get() = delegate.name
+    override val name: String get() = current.provider.name
 
     /** The model a request naming [model] is billed as: the start model is sent to [activeModel] (`/model`). */
     internal fun billedAs(model: String): String = if (model == startModel) activeModel else model
@@ -134,25 +141,27 @@ public class MeteredProvider(delegate: LLMProvider, public val meter: CostMeter,
     }
 
     /** Where chain position [at] sends [sent]; past 0 only for the session's model, which [chain] reports. */
-    private fun target(at: Int, sent: CompletionRequest): Pair<LLMProvider, CompletionRequest> {
-        if (at == 0) return delegate to sent
-        val f = fallbacks[at - 1]
+    private fun target(at: Int, sent: CompletionRequest): Attempt {
+        val t = current
+        if (at == 0) return Attempt(t.provider, sent, null, t.price)
+        val f = fallbacks.getOrNull(at - 1) ?: return Attempt(t.provider, sent, null, t.price) // a switch dropped it
         val need = estimateTokens(sent)
         check(need <= f.contextWindowTokens) {
             "${sent.model} is unavailable and the fallback ${f.model} has a ${f.contextWindowTokens}-token window, " +
                 "too small for this conversation (about $need tokens). Switch to ${f.model} so it is compacted to fit, or start ${sent.model}'s server again."
         }
-        return (f.provider ?: delegate) to sent.copy(model = f.model)
+        return Attempt(f.provider ?: t.provider, sent.copy(model = f.model), f, t.price)
     }
 
-    private suspend fun record(at: Int, model: String, usage: TokenUsage, startMs: Long) {
-        val f = fallbacks.getOrNull(at - 1)
-        val usd = if (f?.provider != null) meter.record(f.price, usage) else meter.record(model, usage)
+    private suspend fun record(a: Attempt, usage: TokenUsage, startMs: Long) {
+        val model = a.request.model
+        val f = a.fallback
+        val usd = meter.record(if (f?.provider != null) f.price else a.price(model), usage)
         val ledger = ledger ?: return
         val ctx = currentCoroutineContext()
         val now = System.currentTimeMillis()
         ledger.append(UsageRecord(
-            now, ctx[SessionIdContext]?.sessionId, model, (f?.provider ?: delegate).name,
+            now, ctx[SessionIdContext]?.sessionId, model, a.provider.name,
             usage.inputTokens, usage.outputTokens, usage.cacheReadTokens, usd, now - startMs, UsageSource.of(ctx),
         ))
     }
@@ -174,12 +183,13 @@ public class MeteredProvider(delegate: LLMProvider, public val meter: CostMeter,
         val turn = turnOf(sent)
         while (true) {
             val at = turn?.at ?: 0
-            val (p, r) = target(at, sent)
+            val a = target(at, sent)
+            val r = a.request
             val startMs = System.currentTimeMillis()
-            val response = p.complete(r)
+            val response = a.provider.complete(r)
             when (response) {
-                is LLMResponse.Text -> record(at, r.model, response.usage, startMs)
-                is LLMResponse.ToolUse -> record(at, r.model, response.usage, startMs)
+                is LLMResponse.Text -> record(a, response.usage, startMs)
+                is LLMResponse.ToolUse -> record(a, response.usage, startMs)
                 is LLMResponse.Error -> {
                     val reason = response.cause?.let(::unavailableReason)
                     if (turn != null && reason != null && next(turn, sent.model, reason)) continue
@@ -194,12 +204,13 @@ public class MeteredProvider(delegate: LLMProvider, public val meter: CostMeter,
         val turn = turnOf(sent)
         while (true) {
             val at = turn?.at ?: 0
-            val (p, r) = target(at, sent)
+            val a = target(at, sent)
+            val r = a.request
             var usage: TokenUsage? = null
             var started = false
             val startMs = System.currentTimeMillis()
             try {
-                p.stream(r).collect { e ->
+                a.provider.stream(r).collect { e ->
                     started = true
                     if (e is StreamEvent.Usage) usage = e.usage // cumulative: the last one is the request's total
                     emit(e)
@@ -210,7 +221,7 @@ public class MeteredProvider(delegate: LLMProvider, public val meter: CostMeter,
                 val reason = if (started || e is CancellationException) null else unavailableReason(e)
                 if (turn == null || reason == null || !next(turn, sent.model, reason)) throw e
             } finally {
-                usage?.let { record(at, r.model, it, startMs) }
+                usage?.let { record(a, it, startMs) }
             }
         }
     }
