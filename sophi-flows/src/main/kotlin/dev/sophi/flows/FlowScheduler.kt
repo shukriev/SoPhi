@@ -4,10 +4,12 @@ import dev.sophi.artifacts.ArtifactStore
 import dev.sophi.artifacts.Kind
 import dev.sophi.artifacts.kinds.Flow
 import dev.sophi.artifacts.kinds.Kinds
+import dev.sophi.schedule.engine.ScheduleEngine
 import dev.sophi.schedule.model.ScheduledTask
 import dev.sophi.schedule.model.TaskMode
 import dev.sophi.schedule.model.Trigger
 import dev.sophi.schedule.store.TaskStore
+import kotlinx.coroutines.CancellationException
 
 /** How often a watch start fetches its page. */
 const val WATCH_EVERY_SECONDS = 3600L
@@ -29,7 +31,14 @@ fun describe(run: FlowRun, name: String): String {
     return "Flow $name: run ${run.id} $what"
 }
 
-/** Starts flows (by hand or on their trigger) and keeps each approved flow's schedule task in step with its start. */
+/**
+ * Starts flows (by hand or on their trigger) and keeps each approved flow's schedule task in step with its start.
+ *
+ * Flow timers fire once whichever hosts run: give [schedule] the shared [flowTimerStore], and each round call
+ * [tickTimers] with a [FlowTimerLease] and a ScheduleEngine on that same store whose `runFlow` is [fireScheduled].
+ * The host holding the lease ticks; the others skip. An app keeps its lease while open; the CLI closes its lease after
+ * each round. At startup, [adopt] moves flow tasks out of a host's own schedule from before timers were shared.
+ */
 class FlowScheduler(private val engine: Engine, private val store: ArtifactStore, private val approvals: Approvals, private val schedule: TaskStore) {
 
     /** The approved version and its flow; throws with what to do when there's none to run. */
@@ -75,6 +84,27 @@ class FlowScheduler(private val engine: Engine, private val store: ArtifactStore
         val line = describe(run, flowsFrom(store)(run.flowId, run.version).name)
         check(run.status != RunStatus.FAILED) { line }
         return line
+    }
+
+    /**
+     * One round of flow timers, only while [lease] is (or can now be) held: [timers]' due timer and watch tasks fire,
+     * runs a stopped process left are picked up ([Engine.resumeAll]), and runs whose wait is over carry on ([tick]).
+     * [timers] is a ScheduleEngine on this scheduler's store with `runFlow` = [fireScheduled]. Returns false, doing
+     * nothing, when another process holds the lease. A failing part doesn't stop the others.
+     */
+    suspend fun tickTimers(lease: FlowTimerLease, timers: ScheduleEngine): Boolean {
+        if (!lease.tryAcquire()) return false
+        for (part in listOf<suspend () -> Unit>({ timers.tickOnce() }, { engine.resumeAll() }, ::tick)) {
+            try { part() } catch (e: CancellationException) { throw e } catch (e: Exception) { }
+        }
+        return true
+    }
+
+    /** Moves the flow tasks in [legacy] (a host's own schedule) into this scheduler's store, as each flow's approval stands; returns how many. */
+    fun adopt(legacy: TaskStore): Int {
+        val flows = legacy.list().filter { it.mode is TaskMode.Flow }
+        for (t in flows) { legacy.remove(t.id); sync((t.mode as TaskMode.Flow).flowId) }
+        return flows.size
     }
 
     /** Carries on every run waiting for a time that has come. */

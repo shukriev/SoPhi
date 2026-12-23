@@ -69,6 +69,15 @@ class FlowCommandTest : FunSpec({
         {"id":"w","type":"tool","label":"Write the note","tool":"write_file","args":{"path":"a.txt","content":"hi"}},
         {"id":"e","type":"end","label":"Done"}],"links":[{"from":"w","to":"e"}]}"""
 
+    test("approving a timer flow puts its timer in the flows' shared task list, not the CLI's schedule") {
+        val r = Rig()
+        val id = r.created(r.run("from-template morning-check").output)
+        r.run("approve $id --yes").output shouldContain "Approved version 1."
+        val task = dev.sophi.flows.flowTimerStore(r.home.resolve("flows")).list().single()
+        (task.mode as dev.sophi.schedule.model.TaskMode.Flow).flowId shouldBe id
+        dev.sophi.schedule.store.TaskStore(r.home.resolve("schedule").resolve("tasks.json")).list() shouldBe emptyList()
+    }
+
     test("approve prints every tool step with its arguments, then asks") {
         val r = Rig()
         val id = r.store.create(Kind.FLOW, "Write it", null, toolFlow, Author.YOU).id

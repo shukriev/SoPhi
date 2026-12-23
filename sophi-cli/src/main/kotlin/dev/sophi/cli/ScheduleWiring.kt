@@ -41,11 +41,15 @@ internal data class ScheduleRuntime(
     /** Flow runs: the scheduler fires flow tasks through it; call [flowTick] each round for waits and restarts. */
     val flows: dev.sophi.flows.FlowScheduler,
     val flowEngine: dev.sophi.flows.Engine,
+    /** The timers and watches of every approved flow ([dev.sophi.flows.flowTimerStore]), shared with the app. */
+    val flowTimers: ScheduleEngine,
 ) {
-    /** Picks up runs a stopped process left (restart rules), then runs whose wait is over. */
+    /**
+     * Flow timers and watches, runs a stopped process left, and runs whose wait is over — only when no other process
+     * (the app, while it is open) holds the flow timer lease. Held for this round only, so an app that opens takes over.
+     */
     suspend fun flowTick() {
-        runCatching { flowEngine.resumeAll() }
-        runCatching { flows.tick() }
+        dev.sophi.flows.FlowTimerLease().use { flows.tickTimers(it, flowTimers) }
     }
 }
 
@@ -143,8 +147,9 @@ internal fun buildScheduleEngine(
     // Flows (artifacts of kind flow) run through this runtime; their tasks live in the same task list.
     val flowHome = FlowHome(FlowHome.DEFAULT)
     val flowEngine = flowHome.engine(dev.sophi.flows.RuntimeEffects(runtime, flowHome.flows))
-    val flows = dev.sophi.flows.FlowScheduler(flowEngine, flowHome.artifacts, flowHome.approvals,
-        dev.sophi.schedule.store.TaskStore(scheduleDir.resolve("tasks.json")))
+    val flows = flowHome.scheduler(flowEngine)
+    // Flow tasks this schedule held from before flow timers were shared move to the flows' own store.
+    flows.adopt(dev.sophi.schedule.store.TaskStore(scheduleDir.resolve("tasks.json")))
     val engine = runtime.scheduleEngine(
         taskStore = dev.sophi.schedule.store.TaskStore(scheduleDir.resolve("tasks.json")),
         runLog = dev.sophi.schedule.store.RunLog(scheduleDir.resolve("runs.jsonl")),
@@ -157,7 +162,18 @@ internal fun buildScheduleEngine(
         runFlow = flows::fireScheduled,
         providerName = resolved.type,
     )
-    return ScheduleRuntime(engine, runtime.memoryPlugin, runtime, flows, flowEngine)
+    val flowTimers = runtime.scheduleEngine(
+        taskStore = flowHome.tasks,
+        runLog = dev.sophi.flows.flowTimerLog(flowHome.root),
+        notifier = if (alertChannels.isEmpty()) HubFallbackNotifier() else alertFallback,
+        alertChannels = alertChannels,
+        onAlertError = onWarning,
+        taskTimeoutMs = taskTimeoutSeconds * 1000,
+        maxTokens = maxTokens,
+        runFlow = flows::fireScheduled,
+        providerName = resolved.type,
+    )
+    return ScheduleRuntime(engine, runtime.memoryPlugin, runtime, flows, flowEngine, flowTimers)
 }
 
 /** Scheduled runs start from launchd, not a project directory: their MCP servers are the user-wide ones. */
