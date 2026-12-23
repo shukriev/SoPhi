@@ -1,13 +1,13 @@
 package dev.sophi.sdk
 
 import dev.sophi.core.credentials.CredentialStore
+import dev.sophi.core.credentials.osCredentialStore
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
-import java.nio.file.StandardCopyOption
 
 /** The service name a host passes to `osCredentialStore` for setup tokens. */
 @ExperimentalSophiApi
@@ -98,13 +98,15 @@ public class ModelSetups(
     /** False when this machine has no secret store, so no token can be read or saved. */
     public val hasSecretStore: Boolean get() = credentials != null
 
+    public companion object {
+        /** Setups in [file] with their tokens in this machine's secret store (none: [hasSecretStore] is false). */
+        @ExperimentalSophiApi
+        public fun default(file: Path = DEFAULT_SETUPS_FILE, onWarning: (String) -> Unit): ModelSetups =
+            ModelSetups(file, osCredentialStore(MODEL_SETUPS_SERVICE), onWarning)
+    }
+
     private fun write(setups: List<ModelSetup>) {
         parsed = null // never serve the old parse, even if time and size happen to match
-        Files.createDirectories(file.parent)
-        val tmp = Files.createTempFile(file.parent, "setups", ".json")
-        try {
-            Files.writeString(tmp, json.encodeToString(serializer, setups))
-            Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
-        } finally { Files.deleteIfExists(tmp) }
+        ModelCatalog.writeAtomically(file, json.encodeToString(serializer, setups).toByteArray())
     }
 }
