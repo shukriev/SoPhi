@@ -466,6 +466,17 @@ class ScheduleTaskToolTest : FunSpec({
         again.split("<tool_data").size shouldBe 3
     }
 
+    test("a check-only field on another mode is named in the error, with what to do instead") {
+        val s = store()
+        val r = runBlocking { ScheduleTaskTool(s, runLog()).execute(
+            """{"action":"create","name":"r","prompt":"p","trigger_type":"manual","mode":"recurring","alert_via":["hub"]}""") }
+        r shouldBe "Error: alert_via is for mode=check only. Leave it out for mode=recurring."
+        s.list() shouldBe emptyList()
+        val u = s.add(ScheduledTask(name = "c", trigger = Trigger.Manual, mode = TaskMode.Recurring, prompt = "p"))
+        runBlocking { ScheduleTaskTool(s, runLog()).execute("""{"action":"update","task_id":"${u.id}","target":"x","explain":false}""") } shouldBe
+            "Error: target, explain change only a mode=check task. Leave them out."
+    }
+
     // --- mode=check ---
     fun create(tool: ScheduleTaskTool, extra: String) = runBlocking {
         tool.execute("""{"action":"create","name":"c","trigger_type":"interval","every_seconds":60,"mode":"check",$extra}""")
