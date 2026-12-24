@@ -16,8 +16,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - `sophi schedule list` no longer shows flow timers: they are in `~/.sophi/flows/tasks.json` (see `sophi flow list`).
-
-### Changed
 - `sophi secret` and MCP `${secret:...}` now work on Linux and Windows too.
 
 ### Fixed
