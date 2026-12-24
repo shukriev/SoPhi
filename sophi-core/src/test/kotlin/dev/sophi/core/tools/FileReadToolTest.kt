@@ -34,6 +34,16 @@ class FileReadToolTest : FunSpec({
         }
     }
 
+    test("a missing file names what the nearest existing folder holds, so the model can pick the right one") {
+        root.resolve("docs").createDirectories()
+        root.resolve("docs/ops.md").writeText("x")
+        root.resolve("docs/guides").createDirectories()
+        val e = shouldThrow<FileNotFoundException> { runBlocking { tool.execute("""{"path":"docs/runbooks/ops.md"}""") } }
+        e.message shouldBe "File not found: docs/runbooks/ops.md. docs/ holds: guides/, ops.md"
+        val top = shouldThrow<FileNotFoundException> { runBlocking { tool.execute("""{"path":"nope/x.md"}""") } }
+        top.message shouldBe "File not found: nope/x.md. The working directory holds: docs/"
+    }
+
     test("execute() throws FileNotFoundException when path is a directory") {
         root.resolve("subdir").createDirectory()
         shouldThrow<FileNotFoundException> {

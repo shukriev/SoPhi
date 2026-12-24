@@ -6,6 +6,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.Json
 import java.io.FileNotFoundException
+import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
 import kotlin.io.path.fileSize
@@ -48,7 +49,7 @@ class FileReadTool(
         require(inReadRoot || resolved.startsWith(root.toAbsolutePath().normalize())) { "Path escapes working directory: ${args.path}" }
 
         if (!resolved.isRegularFile()) {
-            throw FileNotFoundException("File not found: ${args.path}")
+            throw FileNotFoundException("File not found: ${args.path}" + nearestListing(resolved, inReadRoot))
         }
 
         require(resolved.fileSize() <= MAX_FILE_BYTES) {
@@ -58,5 +59,17 @@ class FileReadTool(
         // a report was written by a model from pages it fetched: outside text, fenced like a fetched page, also when the
         // workspace holds the read root (sophi started in ~)
         return if (inReadRoot) fenceAsData("read_file", resolved.readText()) else resolved.readText()
+    }
+
+    /** ". docs/ holds: a/, b.md" for the closest existing folder above [missing], inside the root it was allowed in. */
+    private fun nearestListing(missing: Path, inReadRoot: Boolean): String {
+        val base = if (inReadRoot) readRoots.first { missing.startsWith(it) } else root.toAbsolutePath().normalize()
+        val dir = generateSequence(missing.parent) { it.parent }.takeWhile { it.startsWith(base) }.firstOrNull { Files.isDirectory(it) } ?: return ""
+        val names = Files.list(dir).use { s -> s.filter { !it.fileName.toString().startsWith(".") }
+            .map { it.fileName.toString() + if (Files.isDirectory(it)) "/" else "" }.sorted().toList() }
+        if (names.isEmpty()) return ""
+        val where = if (inReadRoot) "$dir/" else base.relativize(dir).toString().let { if (it.isEmpty()) "The working directory" else "$it/" }
+        // ponytail: first 30 names; a huge folder says so rather than listing everything
+        return ". $where holds: " + names.take(30).joinToString(", ") + if (names.size > 30) ", … (${names.size} in all)" else ""
     }
 }
