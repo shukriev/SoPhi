@@ -44,7 +44,6 @@ import dev.sophi.flows.flowFromPlan
 import dev.sophi.flows.flowHash
 import dev.sophi.flows.flowsFrom
 import dev.sophi.flows.pendingQuestion
-import dev.sophi.schedule.store.TaskStore
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import java.nio.file.Files
@@ -53,12 +52,13 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
-/** Where flows live under a SoPhi home (`~/.sophi`): the artifacts, runs, approvals and the schedule's tasks. */
+/** Where flows live under a SoPhi home (`~/.sophi`): the artifacts, runs, approvals and the flows' timer tasks (shared with the app). */
 internal class FlowHome(home: Path) {
+    val root: Path = home.resolve("flows")
     val artifacts = ArtifactStore(home.resolve("artifacts"))
-    val runs = RunStore(home.resolve("flows").resolve("runs"))
-    val approvals = Approvals(home.resolve("flows"))
-    val tasks = TaskStore(home.resolve("schedule").resolve("tasks.json"))
+    val runs = RunStore(root.resolve("runs"))
+    val approvals = Approvals(root)
+    val tasks = dev.sophi.flows.flowTimerStore(root)
     val flows = flowsFrom(artifacts)
     fun engine(effects: FlowEffects) = Engine(runs, flows, effects)
     fun scheduler(engine: Engine) = FlowScheduler(engine, artifacts, approvals, tasks)

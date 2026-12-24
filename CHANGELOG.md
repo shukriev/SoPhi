@@ -11,6 +11,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Model setups: with no model set up, `sophi` in a terminal asks for an endpoint (an OpenAI-compatible URL or `claude`), a token (hidden), a model (listed from the endpoint) and a name. Setups are saved in `~/.sophi/setups.json` without secrets. `sophi setup add|list|remove|default <name>`, `--setup <name>` for one run, and `setup` in `/settings` (Model) for the default. `rpc`, `acp`, `serve` and piped input keep the error, which now ends with "Run `sophi setup add` to set one up."
 - `/models` lists every setup with its models fetched live and switches the session, to another endpoint if needed; the picked model is saved into that setup. Without a full terminal, `/models <n>` or `/models <setup>/<model>`. `/model <id>` still works.
 - Tokens are kept in the OS secret store: macOS Keychain, Linux Secret Service (`secret-tool`) and Windows Credential Manager; without one, `SOPHI_API_KEY`.
+- An approved plan whose replay changes local files keeps the file checkpoint it took: `ChangePlan.checkpoint`, and `checkpoint` metadata on the replay note, so `/undo` and `SophiRuntime.fileRestorer` undo the whole replay as one step.
+- Flow timers and watches fire once whether the app, the CLI scheduler or both are running. They live in one shared list, `~/.sophi/flows/tasks.json` (`flowTimerStore`, run log `flowTimerLog`), and only the process holding the flow timer lease (`FlowTimerLease`, an OS file lock on `~/.sophi/flows/timers.lock`, freed when the process ends) ticks them, through `FlowScheduler.tickTimers`. The app keeps the lease while it is open; the CLI takes it one round at a time. `FlowScheduler.adopt` moves flow tasks out of a host's own schedule; the CLI does so for `~/.sophi/schedule/tasks.json` when its scheduler starts.
+
+### Changed
+- `sophi schedule list` no longer shows flow timers: they are in `~/.sophi/flows/tasks.json` (see `sophi flow list`).
 
 ### Changed
 - `sophi secret` and MCP `${secret:...}` now work on Linux and Windows too.

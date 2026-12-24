@@ -25,8 +25,11 @@ class PlanReplayer(
     private val registry: ToolRegistry,
     private val store: ChangePlanStore,
     private val audit: AuditSink? = null,
-    /** Called once before the first step whose tool has reach LOCAL (EVERY mode), so /undo covers replayed local edits. */
-    private val checkpoint: (suspend () -> Unit)? = null,
+    /**
+     * Called once before the first step whose tool has reach LOCAL (EVERY mode), so /undo covers replayed local edits.
+     * Returns the checkpoint id (or null when none was taken), kept on the plan as [ChangePlan.checkpoint].
+     */
+    private val checkpoint: (suspend () -> String?)? = null,
     /** Judges a runbook step's args once {{sN}} values are filled in. Null = no rules configured: the re-check is skipped (fails open). */
     private val rules: PermissionRules? = null,
 ) {
@@ -44,7 +47,7 @@ class PlanReplayer(
             steps.map { it.tool }.distinct().filter { registry.getOrNull(it) == null }.takeIf { it.isNotEmpty() }?.let {
                 throw PlanNotRunnableException("This plan needs tools that aren't connected here: ${it.joinToString(", ")}")
             }
-            plan.copy(status = PlanStatus.RUNNING, results = emptyList()).also(store::save)
+            plan.copy(status = PlanStatus.RUNNING, results = emptyList(), checkpoint = null).also(store::save)
         }
         fun finish(status: PlanStatus): ChangePlan {
             val rest = steps.drop(results.size).map { StepResult(it.n, "not-run", "") }
@@ -59,7 +62,8 @@ class PlanReplayer(
                 val (step, failure, outcome) = if (plan.runbook != null && "{{" in planned.args) fillAndJudge(planned, tool, okResults)
                     else Triple(planned, null, "error")
                 if (!checkpointed && failure == null && tool?.reach(step.args) == Reach.LOCAL && checkpoint != null) {
-                    checkpoint.invoke(); checkpointed = true
+                    checkpointed = true
+                    checkpoint.invoke()?.let { state = state.copy(checkpoint = it).also(store::save) }
                 }
                 val start = System.currentTimeMillis()
                 val result = if (failure != null) failure else if (tool == null) "Error: Tool '${step.tool}' not found" else try {

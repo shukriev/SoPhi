@@ -51,6 +51,8 @@ data class ChangePlan(
     val runbook: String? = null,
     /** Lines about how the plan was made (a runbook's lookups, for one); shown with the plan. */
     val notes: List<String> = emptyList(),
+    /** The file checkpoint the replay took before its first local step; null when none was taken. Restoring it undoes the whole replay. */
+    val checkpoint: String? = null,
 )
 
 fun ChangePlan.approvedSteps(): List<PlanStep> = steps.filter { it.n !in dropped }.sortedBy { it.n }

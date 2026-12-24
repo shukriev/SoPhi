@@ -39,7 +39,7 @@ class ScheduleRunDueCommand(
             dev.sophi.schedule.store.trimToTail(defaultScheduleDir().resolve(SCHEDULER_LOG), 1_000_000)
             // launchd calls this every minute: only probe for a model server when a task is actually due.
             val now = System.currentTimeMillis()
-            val due = TaskStore(Path.of(options.scheduleDirStr).resolve("tasks.json")).list()
+            val due = (TaskStore(Path.of(options.scheduleDirStr).resolve("tasks.json")).list() + dev.sophi.flows.flowTimerStore().list())
                 .any { it.enabled && (it.nextRunAtMs ?: Long.MAX_VALUE) <= now }
             // A flow run waiting for a time that has come, or left mid-step by a stopped process, needs a runtime too.
             val flowsDue = FlowHome(FlowHome.DEFAULT).runs.unfinished().any { it.needsRuntime(now) }
