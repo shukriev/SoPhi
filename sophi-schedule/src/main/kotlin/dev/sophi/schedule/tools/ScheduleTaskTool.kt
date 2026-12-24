@@ -243,7 +243,15 @@ class ScheduleTaskTool(
                 require(target.startsWith("http://") || target.startsWith("https://")) { "'target' must be an http(s) URL" }
                 if (keep) (cur as Probe.Http).copy(url = target, contains = pattern) else Probe.Http(target, contains = pattern)
             }
-            "command" -> Probe.Command(target)
+            "command" -> {
+                // A data file run as a command exits 126 on every run; the model meant to read it.
+                val asFile = runCatching { Path.of(resolvePath(target.trim(), cwd?.let { Path.of(it) } ?: workingDir)) }.getOrNull()
+                require(asFile == null || !Files.isRegularFile(asFile) || Files.isExecutable(asFile)) {
+                    val t = target.trim().let { if (it.any(Char::isWhitespace)) "'$it'" else it }
+                    "'target' is a file, not a command. To check the number in it, use \"cat ${oneLine(t).take(1000)}\"."
+                }
+                Probe.Command(target)
+            }
             "log" -> {
                 require(!pattern.isNullOrBlank()) { "'pattern' (a regex) is required for check_type=log" }
                 runCatching { Regex(pattern) }.onFailure { throw IllegalArgumentException("invalid regex '${oneLine(pattern).take(80)}': ${oneLine(it.message ?: "")}") }

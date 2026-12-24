@@ -504,6 +504,19 @@ class ScheduleTaskToolTest : FunSpec({
         s.list().size shouldBe 0
     }
 
+    test("a command check whose target is a plain file is refused with the cat that reads it; a script still runs") {
+        val s = store()
+        val dir = tempdir().toPath()
+        val file = dir.resolve("disk-usage.txt").also { java.nio.file.Files.writeString(it, "72") }
+        create(ScheduleTaskTool(s, runLog()), """"check_type":"command","target":"$file"""") shouldBe
+            "Error: 'target' is a file, not a command. To check the number in it, use \"cat $file\"."
+        create(ScheduleTaskTool(s, runLog(), workingDir = dir), """"check_type":"command","target":"disk-usage.txt"""") shouldContain "cat "
+        s.list().size shouldBe 0
+        val script = dir.resolve("usage.sh").also { java.nio.file.Files.writeString(it, "echo 5"); it.toFile().setExecutable(true) }
+        create(ScheduleTaskTool(s, runLog()), """"check_type":"command","target":"$script"""")
+        s.list().size shouldBe 1
+    }
+
     test("mode=check log defaults to > 0 and needs a pattern") {
         val s = store()
         val tool = ScheduleTaskTool(s, runLog())
