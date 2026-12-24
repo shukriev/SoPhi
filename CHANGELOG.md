@@ -10,6 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - Calendar events on macOS: listing, reading and creating events failed since 1.2 (a handler parameter named `full` clashed with a Calendar dictionary word), and the error read as an empty calendar, so `my_day`, `sophi day`, the briefing's Today section and `list_calendar_events` showed no events. A failing `osascript` now reports its error ("calendar unavailable" in the day view).
 - `my_day`, `sophi day`, the briefing and `/calendar list` read every calendar, not only the first one.
+- `manage_scheduled_task`: a check-only field (such as `alert_via`) sent on a recurring or goal task is named in the error, instead of a list of all nine.
+- A command check whose target is a plain file (it would exit 126 on every run) is refused, with the `cat` command that reads it.
+- `read_file` on a missing path names what the nearest existing folder holds.
 
 ## [1.3.1] - 2026-12-23
 
