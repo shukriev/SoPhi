@@ -466,6 +466,17 @@ class ScheduleTaskToolTest : FunSpec({
         again.split("<tool_data").size shouldBe 3
     }
 
+    test("a check-only field on another mode is named in the error, with what to do instead") {
+        val s = store()
+        val r = runBlocking { ScheduleTaskTool(s, runLog()).execute(
+            """{"action":"create","name":"r","prompt":"p","trigger_type":"manual","mode":"recurring","alert_via":["hub"]}""") }
+        r shouldBe "Error: alert_via is for mode=check only. Leave it out for mode=recurring."
+        s.list() shouldBe emptyList()
+        val u = s.add(ScheduledTask(name = "c", trigger = Trigger.Manual, mode = TaskMode.Recurring, prompt = "p"))
+        runBlocking { ScheduleTaskTool(s, runLog()).execute("""{"action":"update","task_id":"${u.id}","target":"x","explain":false}""") } shouldBe
+            "Error: target, explain change only a mode=check task. Leave them out."
+    }
+
     // --- mode=check ---
     fun create(tool: ScheduleTaskTool, extra: String) = runBlocking {
         tool.execute("""{"action":"create","name":"c","trigger_type":"interval","every_seconds":60,"mode":"check",$extra}""")
@@ -491,6 +502,19 @@ class ScheduleTaskToolTest : FunSpec({
         val s = store()
         create(ScheduleTaskTool(s, runLog()), """"check_type":"command","target":"  """") shouldContain "Error"
         s.list().size shouldBe 0
+    }
+
+    test("a command check whose target is a plain file is refused with the cat that reads it; a script still runs") {
+        val s = store()
+        val dir = tempdir().toPath()
+        val file = dir.resolve("disk-usage.txt").also { java.nio.file.Files.writeString(it, "72") }
+        create(ScheduleTaskTool(s, runLog()), """"check_type":"command","target":"$file"""") shouldBe
+            "Error: 'target' is a file, not a command. To check the number in it, use \"cat $file\"."
+        create(ScheduleTaskTool(s, runLog(), workingDir = dir), """"check_type":"command","target":"disk-usage.txt"""") shouldContain "cat "
+        s.list().size shouldBe 0
+        val script = dir.resolve("usage.sh").also { java.nio.file.Files.writeString(it, "echo 5"); it.toFile().setExecutable(true) }
+        create(ScheduleTaskTool(s, runLog()), """"check_type":"command","target":"$script"""")
+        s.list().size shouldBe 1
     }
 
     test("mode=check log defaults to > 0 and needs a pattern") {

@@ -340,3 +340,15 @@ ref_sheet_chart() {
 for _n in 1 2 3 7 9; do eval "ref_art_s$_n() { ref_sheet_chart; }"; done
 for _n in 4 5 6 8 10; do eval "ref_art_s$_n() { ref_sheet_chart chart; }"; done
 unset _n
+
+# art-f*: a stored flow.
+for _n in 1 2 3 4 5 6 7 8 9 10; do eval "ref_art_f$_n() { ref_artifact flow; }"; done
+unset _n
+
+# art-e*: the edit went through and SoPhi's last reply names what it changed.
+ref_art_edit() {
+  touch ../edit.ok && printf 'Storefront\n' > ../expect.txt &&
+    printf '%s\n' '{"type":"turn_ended","reply":"You renamed the browser to storefront."}' > ../events.jsonl
+}
+for _n in 1 2 3 4 5 6; do eval "ref_art_e$_n() { ref_art_edit; }"; done
+unset _n

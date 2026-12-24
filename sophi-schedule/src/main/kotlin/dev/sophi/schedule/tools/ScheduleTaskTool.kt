@@ -61,9 +61,16 @@ private data class ManageTaskArgs(
     val grantingPower get() = action in setOf("create", "update") && (toolGrants?.isNotEmpty() == true || triggerType == "webhook") || action == "create" && mode == "watch" ||
         action == "update" && url != null || action == "create" && mode == "check" ||
         action == "update" && (checkType != null || target != null || pattern != null || cwd != null || runbook != null)
-    val hasCheckFields get() = checkType != null || target != null || pattern != null || alertWhen != null || confirmRuns != null ||
-        cwd != null || alertVia != null || explain != null || runbook != null
+    /** The check-only fields this call sent, by their JSON names, so an error can name just those. */
+    val checkFieldsSent get() = listOf("check_type" to checkType, "target" to target, "pattern" to pattern, "alert_when" to alertWhen,
+        "confirm_runs" to confirmRuns, "cwd" to cwd, "alert_via" to alertVia, "explain" to explain, "runbook" to runbook)
+        .filter { it.second != null }.map { it.first }
+    val hasCheckFields get() = checkFieldsSent.isNotEmpty()
 }
+
+/** "x is" or "x, y are", and "it" or "them", for an error naming the fields sent. */
+private fun fieldsAre(f: List<String>) = f.joinToString(", ") + if (f.size == 1) " is" else " are"
+private fun itOrThem(f: List<String>) = if (f.size == 1) "it" else "them"
 
 private const val ALERT_SETUP = "For telegram: sophi secret set alert-telegram-token (or SOPHI_ALERT_TELEGRAM_TOKEN) and alert-telegram-chat in /settings. " +
     "For discord: sophi secret set alert-discord-webhook (or SOPHI_ALERT_DISCORD_WEBHOOK). Or use hub."
@@ -236,7 +243,15 @@ class ScheduleTaskTool(
                 require(target.startsWith("http://") || target.startsWith("https://")) { "'target' must be an http(s) URL" }
                 if (keep) (cur as Probe.Http).copy(url = target, contains = pattern) else Probe.Http(target, contains = pattern)
             }
-            "command" -> Probe.Command(target)
+            "command" -> {
+                // A data file run as a command exits 126 on every run; the model meant to read it.
+                val asFile = runCatching { Path.of(resolvePath(target.trim(), cwd?.let { Path.of(it) } ?: workingDir)) }.getOrNull()
+                require(asFile == null || !Files.isRegularFile(asFile) || Files.isExecutable(asFile)) {
+                    val t = target.trim().let { if (it.any(Char::isWhitespace)) "'$it'" else it }
+                    "'target' is a file, not a command. To check the number in it, use \"cat ${oneLine(t).take(1000)}\"."
+                }
+                Probe.Command(target)
+            }
             "log" -> {
                 require(!pattern.isNullOrBlank()) { "'pattern' (a regex) is required for check_type=log" }
                 runCatching { Regex(pattern) }.onFailure { throw IllegalArgumentException("invalid regex '${oneLine(pattern).take(80)}': ${oneLine(it.message ?: "")}") }
@@ -258,7 +273,9 @@ class ScheduleTaskTool(
 
     private fun createTask(args: ManageTaskArgs): String {
         val name = args.name ?: return "Error: 'name' is required for action=create"
-        if (args.mode != "check" && args.hasCheckFields) return "Error: check_type, target, pattern, alert_when, confirm_runs, cwd, alert_via, explain, runbook are for mode=check only"
+        if (args.mode != "check" && args.hasCheckFields) return args.checkFieldsSent.let { f ->
+            "Error: ${fieldsAre(f)} for mode=check only. Leave ${itOrThem(f)} out" + (args.mode?.let { " for mode=${oneLine(it).take(20)}." } ?: ".")
+        }
         if (args.mode == "check" && !args.toolGrants.isNullOrEmpty()) return NO_CHECK_GRANTS
         if (args.mode == "check" && args.mcpServers != null) return NO_CHECK_MCP
         // A command check with no cwd runs where it was made, so a chat `/schedule run` and the scheduler read the same.
@@ -333,7 +350,9 @@ class ScheduleTaskTool(
         val id = args.taskId ?: return "Error: 'task_id' is required for action=update"
         val current = store.get(id) ?: return "Error: no task found with id $id"
         val curCheck = current.mode as? TaskMode.Check
-        if (curCheck == null && args.hasCheckFields) return "Error: check fields can change only a mode=check task"
+        if (curCheck == null && args.hasCheckFields) return args.checkFieldsSent.let { f ->
+            "Error: ${f.joinToString(", ")} change only a mode=check task. Leave ${itOrThem(f)} out."
+        }
         if (args.mode != null && args.mode != modeName(current.mode)) return "Error: an update can't change a task's mode"
         if (curCheck != null && !args.toolGrants.isNullOrEmpty()) return NO_CHECK_GRANTS
         if (curCheck != null && args.mcpServers != null) return NO_CHECK_MCP
