@@ -60,11 +60,12 @@ class SettingsMenuTest : FunSpec({
         lines[1] shouldBe ""
         lines[2] shouldBe "  MODEL"
         lines[3] shouldContain "  › Model"
-        lines.indexOf("  SAFETY") shouldBe lines.indexOfFirst { it.startsWith("    Sandbox") } - 1
         lines.last() shouldBe "↑↓ move · Enter change · d reset · Esc close · changes apply from the next turn"
         lines.single { "[default]" in it } shouldBe "  model · [default]"
         lines.filter { it.startsWith("    ") && "Provider" in it }.single().let { it.indexOf("Provider") shouldBe 4; it shouldContain "provider" }
         lines.none { it.length > 112 } shouldBe true
+        runBlocking { repeat(f.settings.indexOfFirst { it.key == "sandbox" }) { menu.onKey(TurnKey.Down) } }
+        menu.render().lines().let { l -> l.indexOf("  SAFETY") shouldBe l.indexOfFirst { "Sandbox" in it } - 1 }
     }
 
     test("the menu never throws or overflows at 1 to 40 columns, browsing or editing") {
@@ -402,7 +403,7 @@ class SettingsMenuTest : FunSpec({
         val region = LiveRegion(out, { 30 }) { width.get() }
         val input = ScriptedInputSource(emptyList())
         runBlocking {
-            val job = launch(kotlinx.coroutines.Dispatchers.Default) { runSettingsMenu(SettingsMenu(bare(), { region.columns() }, { region.rows() }), input, region) }
+            val job = launch(kotlinx.coroutines.Dispatchers.Default) { runMenu(SettingsMenu(bare(), { region.columns() }, { region.rows() }), input, region) }
             kotlinx.coroutines.withTimeout(5000) {
                 while ("Settings" !in out) kotlinx.coroutines.delay(20)
                 val before = out.split("Settings").size
@@ -412,6 +413,33 @@ class SettingsMenuTest : FunSpec({
             input.signalEsc()
             job.join()
         }
+    }
+
+    test("runMenu returns when the screen finishes after a key, without Esc") {
+        val out = StringBuffer()
+        val region = LiveRegion(out, { 30 }) { 60 }
+        val screen = object : MenuScreen {
+            var done = false
+            override suspend fun onKey(k: TurnKey) { if (k == TurnKey.Enter) done = true }
+            var escAsked = false
+            override fun onEsc(): Boolean { escAsked = true; return true }
+            override fun render() = "PICKER"
+            override fun finished() = done
+        }
+        var cancelled = false
+        val input = object : InputSource by ScriptedInputSource(emptyList()) {
+            override suspend fun awaitControlKeys(toggleKey: Char, onToggle: suspend () -> Unit, onKey: (suspend (TurnKey) -> Unit)?) {
+                try {
+                    onKey!!(TurnKey.Down); onKey(TurnKey.Enter)
+                    kotlinx.coroutines.awaitCancellation()
+                } finally { cancelled = true }
+            }
+        }
+        runBlocking { kotlinx.coroutines.withTimeout(1000) { runMenu(screen, input, region) } }
+        ("PICKER" in out) shouldBe true
+        out.toString().endsWith("PICKER\r\u001b[2K") shouldBe true // cleared last
+        screen.escAsked shouldBe false
+        cancelled shouldBe true
     }
 
     test("with a message showing, heights 3..24 still stay within the five-line floor") {
@@ -439,7 +467,9 @@ class SettingsMenuTest : FunSpec({
     test("a live setting with an invalid saved value shows the saved value as ignored, not the running one") {
         val ctl = SettingsController(CliSettingsStore(tempdir().toPath().resolve("settings.json").also { it.toFile().writeText("""{"sandbox":"bogus"}""") }) {},
             emptyList(), emptyMap(), emptyMap(), BashSandbox(tempdir().toPath()), null)
-        val row = SettingsMenu(ctl).render().lines().first { it.startsWith("    Sandbox") || "Sandbox" in it }
+        val menu = SettingsMenu(ctl)
+        runBlocking { repeat(ctl.settings.indexOfFirst { it.key == "sandbox" }) { menu.onKey(TurnKey.Down) } }
+        val row = menu.render().lines().first { "Sandbox" in it }
         row shouldContain "bogus (ignored)"
         row shouldNotContain "off"
     }

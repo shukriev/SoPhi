@@ -4,7 +4,6 @@ import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.parameters.arguments.argument
 import com.github.ajalt.clikt.parameters.options.default
 import com.github.ajalt.clikt.parameters.options.option
-import dev.sophi.core.credentials.KeychainCredentialStore
 import dev.sophi.core.credentials.OAuthFlow
 import dev.sophi.core.credentials.SecretMask
 import dev.sophi.core.tools.SystemDesktop
@@ -47,7 +46,7 @@ class McpLoginCommand : CliktCommand(name = "login", help = "Sign in to a remote
     private val mcpConfig by option("--mcp-config", help = "Path to the MCP server config (default: .sophi/mcp.json)").default(".sophi/mcp.json")
     override fun run() {
         val mask = SecretMask()
-        val store = KeychainCredentialStore(mask = mask)
+        val store = requireSecretStore(mask)
         val oauth = McpOAuth(store, mask, OAuthFlow(openBrowser = openInBrowser))
         echo(runBlocking {
             mcpAuth("login", server, Path.of(mcpConfig), login = { c -> oauth.login(resolveSecrets(c, store, mask)).map { emptyList() } }, logout = {})
@@ -59,7 +58,7 @@ class McpLogoutCommand : CliktCommand(name = "logout", help = "Forget a remote M
     private val server by argument()
     private val mcpConfig by option("--mcp-config", help = "Path to the MCP server config (default: .sophi/mcp.json)").default(".sophi/mcp.json")
     override fun run() {
-        val store = KeychainCredentialStore()
+        val store = requireSecretStore()
         echo(runBlocking {
             mcpAuth("logout", server, Path.of(mcpConfig), login = { error("unused") },
                 logout = { McpOAuth(store, SecretMask(), OAuthFlow(openBrowser = {})).logout(it) })

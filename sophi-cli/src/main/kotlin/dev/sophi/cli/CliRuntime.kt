@@ -12,6 +12,7 @@ import dev.sophi.core.tools.SystemDesktop
 import dev.sophi.office.officeTools
 import dev.sophi.context.ContextEngine
 import dev.sophi.core.agent.AgentLoop
+import dev.sophi.core.credentials.osCredentialStore
 import dev.sophi.core.agent.LoopGuardPolicy
 import dev.sophi.core.agent.plan.PlanLog
 import dev.sophi.core.session.AgentSession
@@ -118,7 +119,9 @@ class CliRuntime(
     val calendarProvider: CalendarProvider,
     val session: AgentSession,
     val hubClient: HubClient?,
-    private val contextEngine: ContextEngine
+    private val contextEngine: ContextEngine,
+    /** The OS secret store probed once at build (null: none), for whatever else in the session reads secrets. */
+    val secretStore: dev.sophi.core.credentials.CredentialStore? = null,
 ) : AutoCloseable {
     /** Stops the context index host (tests; the CLI process exits instead). */
     override fun close() = contextEngine.close()
@@ -222,6 +225,7 @@ internal suspend fun buildCliRuntime(
         } to stores
     }
 
+    val secretStore = osCredentialStore() // probed once, shared by the alert check, the MCP secrets and the chat alerts
     val runtime = try { Sophi.runtime {
         this.provider = provider
         this.metered = metered
@@ -259,10 +263,10 @@ internal suspend fun buildCliRuntime(
         schedule(Path.of(opts.scheduleDir))
         reports(reportsDirOf(opts.reportsDir).also { d -> reportsDirWarning(d)?.let(onWarning) }, { from, to -> calendarDayEvents(calendarProvider, from, to) })
         // ponytail: SophiRuntime has no public secret mask to join; the secret is only checked for presence here, never shown.
-        alertChannels(alertChannelConfigured(listOfNotNull(opts.alertTelegramChat?.let { "alert-telegram-chat" to it }).toMap(), alertCredentialStore()), opts.alertChannels)
+        alertChannels(alertChannelConfigured(listOfNotNull(opts.alertTelegramChat?.let { "alert-telegram-chat" to it }).toMap(), secretStore), opts.alertChannels)
         // mcpConfig throws on a missing file; sophi-web guards identically today.
-        // ${secret:name} in mcp.json from the Keychain; remote servers sign in with `sophi mcp login` or /mcp login.
-        credentials()
+        // ${secret:name} in mcp.json from the OS secret store; remote servers sign in with `sophi mcp login` or /mcp login.
+        secretStore?.let { credentials(it) }
         onMcpSignInNeeded { server -> onWarning(dev.sophi.mcp.auth.signInNotice(server)) }
         if (mcpConfigPath.exists()) mcpConfig(mcpConfigPath)
         planFirst(opts.planFirst, opts.trustReadOnlyHints)
@@ -312,6 +316,7 @@ internal suspend fun buildCliRuntime(
         calendarProvider = calendarProvider,
         session = currentSession,
         hubClient = hubClient,
-        contextEngine = contextEngine
+        contextEngine = contextEngine,
+        secretStore = secretStore,
     )
 }

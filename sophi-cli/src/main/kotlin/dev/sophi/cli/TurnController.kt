@@ -33,7 +33,7 @@ class TurnController(
     private val autoExitTokenView: Boolean = true,
     /** After each reply, a gray line with its tokens and cost (or tok/s when local); [cloud] picks which. */
     private val usageLine: Boolean = false,
-    private val cloud: Boolean = false,
+    private val cloud: () -> Boolean = { false },
     /** Reviews the plan a turn recorded, after its reply is shown; null = plan-first isn't shown here. */
     private val planFirst: PlanFirstHost? = null,
     private val statusBar: StatusBar? = null,
@@ -43,7 +43,7 @@ class TurnController(
         if (!usageLine) return
         val meter = runtime.costMeter
         val line = turnUsageLine(
-            runtime.config.model, rounds, cloud,
+            runtime.config.model, rounds, cloud(),
             turnUsd = if (meter.priced(runtime.config.model)) meter.totalUsd - usdBefore else null,
             sessionUsd = meter.totalUsd, maxUsd = meter.maxUsd,
         )

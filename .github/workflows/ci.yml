@@ -51,9 +51,9 @@ jobs:
           distribution: temurin
           cache: maven
 
-      - name: Run TerminalToolsTest
+      - name: Run TerminalToolsTest and WindowsCredentialStoreTest
         shell: bash
-        run: mvn test -B -DskipITs=true -pl sophi-core -am -Dtest=TerminalToolsTest -Dsurefire.failIfNoSpecifiedTests=false
+        run: mvn test -B -DskipITs=true -pl sophi-core -am -Dtest=TerminalToolsTest,WindowsCredentialStoreTest -Dsurefire.failIfNoSpecifiedTests=false
 
       - name: Upload test reports on failure
         if: failure()

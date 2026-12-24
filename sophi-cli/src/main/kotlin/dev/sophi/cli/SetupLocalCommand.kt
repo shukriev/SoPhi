@@ -17,6 +17,13 @@ private fun size(bytes: Long): String =
     if (bytes < 1L shl 30) "${Math.round(bytes.toDouble() / (1L shl 20))} MB"
     else String.format(Locale.ROOT, "%.1f GB", bytes.toDouble() / (1L shl 30))
 
+internal fun serverName(kind: LocalServerKind?): String = when (kind) {
+    LocalServerKind.LLAMA_CPP -> "llama.cpp"
+    LocalServerKind.LM_STUDIO -> "LM Studio"
+    LocalServerKind.OLLAMA -> "Ollama"
+    null -> "A model server"
+}
+
 /** `sophi setup local`: installs llama.cpp and the reference model after the user says yes. [engine] is null on an unsupported platform. */
 class SetupLocal(
     private val discover: () -> LocalServer?,
@@ -28,13 +35,7 @@ class SetupLocal(
 ) {
     fun run() {
         if (!force) discover()?.let { server ->
-            val name = when (server.kind) {
-                LocalServerKind.LLAMA_CPP -> "llama.cpp"
-                LocalServerKind.LM_STUDIO -> "LM Studio"
-                LocalServerKind.OLLAMA -> "Ollama"
-                null -> "A model server"
-            }
-            echo("$name is already running at ${server.baseUrl}; `sophi` uses it as is, nothing to install.")
+            echo("${serverName(server.kind)} is already running at ${server.baseUrl}; `sophi` uses it as is, nothing to install.")
             echo("Pass --force to install llama.cpp and the reference model anyway.")
             return
         }
@@ -60,7 +61,7 @@ class SetupLocal(
     }
 }
 
-class SetupCommand : CliktCommand(name = "setup", help = "Optional one-time setup helpers") {
+class SetupCommand : CliktCommand(name = "setup", help = "Saved model setups (add, list, remove, default) and one-time setup helpers") {
     override fun run() = Unit
 }
 

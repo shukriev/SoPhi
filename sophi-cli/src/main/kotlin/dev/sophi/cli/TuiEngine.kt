@@ -6,6 +6,8 @@ import dev.sophi.artifacts.askComposerText
 import dev.sophi.artifacts.fenceAsks
 import dev.sophi.core.reports.researchPrompt
 import dev.sophi.core.session.AgentSession
+import dev.sophi.core.tools.oneLine
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -65,7 +67,10 @@ class TuiEngine(
                 if (question.isEmpty()) current.also { slashHandler.say("Usage: /side <question>") }
                 else turnController.runSide(current, question)
             } else if (trimmed.startsWith("/")) {
-                slashHandler.handle(trimmed, current)
+                // no slash command may end the session: what one throws is an error line, and the prompt comes back
+                try { slashHandler.handle(trimmed, current) } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                    current.also { slashHandler.say("✗ $word failed: ${oneLine(e.message ?: e.javaClass.simpleName)}") }
+                }
             } else {
                 turnController.runTurn(current, fenceAsks(trimmed))
             }

@@ -142,6 +142,18 @@ public class SophiRuntime @InternalSophiApi internal constructor(
         this.contextWindowTokens = contextWindowTokens
     }
 
+    /**
+     * [switchModel] to [model] on another endpoint, [provider]; [price] prices it (null = not billed).
+     * The session's cost total and budget carry over. Needs the metered provider [RuntimeBuilder] wraps around the session's own.
+     */
+    @ExperimentalSophiApi
+    public fun switchProvider(provider: LLMProvider, model: String, contextWindowTokens: Int, price: (String) -> ModelInfo?) {
+        val m = checkNotNull(metered) { "this runtime has no metered provider" }
+        require(contextWindowTokens > 0) { "contextWindowTokens must be positive" }
+        m.switchProvider(provider, model, price)
+        switchModel(model, contextWindowTokens)
+    }
+
     /** Always present: with [RuntimeBuilder.checkpoints] off it still reverses recorded moves. */
     public val fileRestorer: FileRestorer = FileRestorer(checkpointStore)
     private val skillInstaller = SkillInstaller()
@@ -653,7 +665,7 @@ public class SophiRuntime @InternalSophiApi internal constructor(
      * returning its tool names. The only path in Sophi that opens a browser for a sign-in.
      */
     public suspend fun mcpLogin(config: McpServerConfig, openBrowser: (java.net.URI) -> Unit): Result<List<String>> = runCatching {
-        val oauth = requireNotNull(mcpOAuth) { "MCP sign-in needs credentials() on the RuntimeBuilder" }
+        val oauth = requireNotNull(mcpOAuth) { "MCP sign-in needs credentials() on the RuntimeBuilder, and a secret store on this machine" }
         val manager = requireNotNull(mcpClientManager) { "MCP not configured for this runtime" }
         val resolved = dev.sophi.mcp.config.resolveSecrets(config, credentials, manager.mask)
         oauth.login(resolved, dev.sophi.core.credentials.OAuthFlow(openBrowser = openBrowser)).getOrThrow()

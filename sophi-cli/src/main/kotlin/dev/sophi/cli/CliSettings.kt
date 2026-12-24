@@ -46,6 +46,7 @@ private fun next(key: String, kind: SettingKind, group: String, label: String = 
 /** Every `sophi` start flag, in menu order: by group, the ones that change the running session first within it. */
 val CLI_SETTINGS: List<Setting> = listOf(
     live("model", SettingKind.Text, "MODEL"),
+    next("setup", SettingKind.Text, "MODEL", "Setup"),
     next("provider", SettingKind.Choice(listOf("local", "openai-compat", "claude")), "MODEL"),
     next("base-url", SettingKind.Text, "MODEL", "Base URL"),
     next("fallback-models", SettingKind.Text, "MODEL"),

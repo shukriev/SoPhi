@@ -234,7 +234,7 @@ class ScheduleManageCommandsTest : FunSpec({
         val runtime = chatRuntime()
         runtime.maskSecrets(secret) shouldBe secret
         val fallback = mutableListOf<String>()
-        val alerts = chatAlertNotifiers(emptyMap(), runtime, os = "Linux", getenv = { if (it == "SOPHI_ALERT_DISCORD_WEBHOOK") secret else null }) +
+        val alerts = chatAlertNotifiers(emptyMap(), runtime, store = null, getenv = { if (it == "SOPHI_ALERT_DISCORD_WEBHOOK") secret else null }) +
             ("desktop" to Notifier { _, r -> fallback += r.summary })
         val out = mutableListOf<String>()
         val handler = SlashHandler(mockk<SessionManager>(relaxed = true), runtime, AgentConfig(model = "test-model"), scheduleDir = home,
@@ -244,6 +244,23 @@ class ScheduleManageCommandsTest : FunSpec({
         out shouldBe listOf("alert via discord failed for disk: discord send failed: ConnectException", "disk  Succeeded  Alert firing: disk · 95 (breached > 90)")
         fallback.single() shouldContain "Alert firing: disk"
         out.joinToString("\n") shouldNotContain "s3cret"
+        runtime.maskSecrets("posted to $secret") shouldNotContain secret
+    }
+
+    test("a secret chat alerts read from the session's secret store is masked from then on") {
+        val home = tempdir().toPath()
+        TaskStore(home.resolve("tasks.json")).add(check("disk"))
+        val secret = "http://127.0.0.1:1/api/webhooks/42/st0red-webhook-token"
+        val runtime = chatRuntime()
+        val store = object : dev.sophi.core.credentials.CredentialStore {
+            override fun get(name: String, actor: String) = secret
+            override fun set(name: String, value: String, actor: String) {}
+            override fun remove(name: String, actor: String) {}
+            override fun names(actor: String) = emptyList<String>()
+        }
+        val alerts = chatAlertNotifiers(emptyMap(), runtime, store, getenv = { null }) + ("desktop" to Notifier { _, _ -> })
+        SlashHandler(mockk<SessionManager>(relaxed = true), runtime, AgentConfig(model = "test-model"), scheduleDir = home,
+            scheduleAlerts = alerts) { }.handle("/schedule run disk", AgentSession(id = "s1"))
         runtime.maskSecrets("posted to $secret") shouldNotContain secret
     }
 

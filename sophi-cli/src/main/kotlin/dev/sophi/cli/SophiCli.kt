@@ -90,6 +90,8 @@ class SophiCli(
     private val settingsFile: Path = DEFAULT_SETTINGS_FILE,
     /** Sent as the first turn of an interactive chat (`sophi artifacts build`). */
     private val firstMessage: String? = null,
+    /** `~/.sophi/setups.json` unless a test points elsewhere. */
+    private val setupsFile: Path = dev.sophi.sdk.DEFAULT_SETUPS_FILE,
 ) : CliktCommand(name = "sophi", help = "SoPhi — your AI agent, on your machine", invokeWithoutSubcommand = true) {
     private val settings = CliSettingsStore(settingsFile) { System.err.println(TextColors.yellow(it)) }
     init { readSettingsFrom(settings); versionOption(sophiVersion()) }
@@ -99,6 +101,10 @@ class SophiCli(
         help = "Session ID to resume (omit to start a new session)"
     )
     private val providerOptions by ProviderOptions()
+    private val setupName: String? by option(
+        "--setup",
+        help = "Saved model setup to start with (sophi setup list); default: the `setup` setting"
+    )
     private val maxTokens: Int by option(
         "--max-tokens",
         help = "Max completion tokens per turn. Raise this for local reasoning models — hidden " +
@@ -399,13 +405,38 @@ class SophiCli(
             found ?: throw com.github.ajalt.clikt.core.UsageError("No profile named $name — see sophi profile list")
         }
         profileNotes(profile, userMode(autoMode, godMode)).forEach { System.err.println(it) }
-        val resolved = profile?.let { p ->
-            val argv = currentContext.originalArgv
-            val flagged = listOf("provider", "model", "base-url").filter { origin(it, argv, settings) == "flag" }.toSet() +
-                setOfNotNull("model".takeIf { "-m" in argv })
-            val (type, url, model) = profileProvider(providerOptions.type, providerOptions.baseUrl, providerOptions.model, p, flagged)
-            resolveProvider(type, url, model, providerOptions.contextWindowTokens, catalog).also { r -> r.warnings.forEach { System.err.println(it) } }
-        } ?: providerOptions.resolveAndWarn(catalog)
+        val argv = currentContext.originalArgv
+        val flagged = listOf("provider", "model", "base-url").filter { origin(it, argv, settings) == "flag" }.toSet() +
+            setOfNotNull("model".takeIf { "-m" in argv })
+        val setup = setupName?.trim()?.takeIf { it.isNotEmpty() }
+        val legacySaved = settings.saved().keys intersect setOf("provider", "base-url", "model")
+        // Only a chosen setup opens the secret store, so a start without one never probes it.
+        fun pickFor(setup: String?) = pickProvider(
+            setup,
+            dev.sophi.sdk.ModelSetups(
+                setupsFile,
+                credentials = setup?.let { dev.sophi.core.credentials.osCredentialStore(dev.sophi.sdk.MODEL_SETUPS_SERVICE) },
+                onWarning = { System.err.println(it) },
+            ),
+            providerOptions.type, providerOptions.baseUrl, providerOptions.model,
+            // With a setup only a real --api-key beats its stored token; SOPHI_API_KEY comes after it.
+            if (setup != null && origin("api-key", argv, settings) != "flag") null else providerOptions.apiKey,
+            flagged, legacySaved,
+            warn = { System.err.println(it) },
+            profile = profile,
+        )
+        fun resolve(p: ProviderPick) = resolveProvider(p.type, p.baseUrl, p.model, providerOptions.contextWindowTokens, catalog)
+        var pick = pickFor(setup)
+        // A var: `/models` can move the session to another setup's server, and later `/model <id>` must use that one.
+        var resolved = try { resolve(pick) } catch (e: com.github.ajalt.clikt.core.UsageError) {
+            // Only when nothing at all is configured, at a terminal: a configured setup that fails stays an error.
+            val wizard = if (wizardAllowed(mode, serve != null, nothingConfigured(setup, flagged, legacySaved, profile), consoleIsTerminal(System.console())))
+                terminalSetupWizard(setupsFile, settings) else null
+            val made = wizard?.run() ?: throw withSetupHint(e, pick.setup)
+            pick = pickFor(made.name)
+            resolve(pick)
+        }.also { r -> r.warnings.forEach { System.err.println(it) } }
+        val apiKey = pick.apiKey
         if (resolved.info?.tools == false) System.err.println(
             "${resolved.model}: the model catalog says it has no tool calling, so SoPhi's tools may not work with it"
         )
@@ -415,12 +446,12 @@ class SophiCli(
         // auto-mode classifier. So all of it counts toward --max-cost-usd and follows /model. The meter sits
         // under System 1, so a judgment the local student answers is never billed or refused.
         var metered: dev.sophi.sdk.MeteredProvider? = null
-        val provider = providerOptions.buildProvider(resolved) { plain ->
+        val provider = buildProvider(resolved, apiKey, providerOptions.timeoutSeconds, providerOptions.maxRetries) { plain ->
             dev.sophi.sdk.MeteredProvider.wrap(plain, model, catalog, resolved.cloud, resolved.catalogProvider).also { metered = it }
         }
         val fallbacks = fallbackChain(fallbackModels, resolved, catalog, { System.err.println(it) }, build = { type, url, m ->
             // The session's key goes only to the API it was given for, never to another server.
-            val key = if (type == "claude" && resolved.type == "claude") providerOptions.apiKey else null
+            val key = if (type == "claude" && resolved.type == "claude") apiKey else null
             dev.sophi.ai.providers.buildProviderFromType(
                 type, key, url, m, java.time.Duration.ofSeconds(providerOptions.timeoutSeconds), providerOptions.maxRetries,
             )
@@ -579,6 +610,42 @@ class SophiCli(
             event.toHubEvent(session.id)?.let { hubClient?.publish(it) }
         }
         val switchModel: suspend (String) -> String? = { id -> switchModelTo(resolved, catalog, cli, id) }
+        var activeSetup = pick.setup
+        var sessionKey = apiKey
+        val setupStore by lazy {
+            dev.sophi.sdk.ModelSetups.default(setupsFile) { msg ->
+                mordantTerminal.println(paint(Role.M, msg))
+            }
+        }
+        val settingsCtl = SettingsController(
+            settings, currentContext.originalArgv, effectiveValues(),
+            registeredOptions().associate { o -> o.names.maxBy { it.length }.removePrefix("--") to o.optionHelp(currentContext) },
+            cli.runtime.bashSandbox, cli.autoModeToggle, interactive = sophiTerminal.isInteractive,
+            costMeter = cli.runtime.costMeter, currentModel = { cli.runtime.config.model }, switchModel = switchModel, statusBar = bar,
+            modelSetup = { activeSetup }, saveModelToSetup = { name, id -> setupStore.setModel(name, id) },
+            warn = { mordantTerminal.println(paint(Role.M, it)) },
+            setupNames = { setupStore.list().map { it.name } },
+        )
+        val modelsHost = object : ModelsHost {
+            override suspend fun list() = setupModels(setupStore, catalog, resolved, sessionKey, current = activeSetup)
+            override fun current() = activeSetup to cli.runtime.config.model
+            override suspend fun switch(setup: String, model: String) = switchToSetup(
+                setup, model, activeSetup, setupStore, cli.runtime, catalog,
+                sameEndpoint = switchModel,
+                asModelCommand = { id -> settingsCtl.commit(CLI_SETTINGS.single { it.key == "model" }, id) },
+                resolve = { t, url, m -> resolveProvider(t, url, m, null, catalog) },
+                build = { r, key ->
+                    dev.sophi.ai.providers.buildProviderFromType(
+                        r.type, key, r.baseUrl, r.model, java.time.Duration.ofSeconds(providerOptions.timeoutSeconds), providerOptions.maxRetries,
+                    )
+                },
+                switched = { name, r, key ->
+                    activeSetup = name; resolved = r; sessionKey = key
+                    r.warnings.forEach { mordantTerminal.println(paint(Role.M, it)) }
+                },
+                warn = { mordantTerminal.println(paint(Role.M, it)) },
+            )
+        }
         val planFirstHost = cli.runtime.planFirst?.let { PlanFirstHost(cli.runtime, inputSource, bar) { mordantTerminal.println(it) } }
         val goalController = dev.sophi.cli.goal.GoalController(
             cli.runtime, cli.planLog,
@@ -614,12 +681,7 @@ class SophiCli(
                 mcpAuth(action, server, Path.of(mcpConfigPathStr),
                     login = { c -> cli.runtime.mcpLogin(c, openInBrowser) }, logout = { cli.runtime.mcpLogout(it) })
             },
-            settings = SettingsController(
-                settings, currentContext.originalArgv, effectiveValues(),
-                registeredOptions().associate { o -> o.names.maxBy { it.length }.removePrefix("--") to o.optionHelp(currentContext) },
-                cli.runtime.bashSandbox, cli.autoModeToggle, interactive = sophiTerminal.isInteractive,
-                costMeter = cli.runtime.costMeter, currentModel = { cli.runtime.config.model }, switchModel = switchModel, statusBar = bar,
-            ),
+            settings = settingsCtl,
             contextWindowTokens = contextWindowTokens,
             live = { cli.runtime.config to cli.runtime.contextWindowTokens },
             liveRegion = liveRegion,
@@ -627,11 +689,12 @@ class SophiCli(
             input = inputSource,
             goalController = goalController,
             planFirst = planFirstHost,
-            scheduleAlerts = chatAlertNotifiers(settings.saved(), cli.runtime),
+            scheduleAlerts = chatAlertNotifiers(settings.saved(), cli.runtime, cli.secretStore),
             flowSave = { sessionId, name ->
                 val plans = runCatching { cli.runtime.plans() }.getOrElse { return@SlashHandler "Plan-first is off, so there are no approved plans to save." }
                 saveLastPlanAsFlow(plans, sessionId, dev.sophi.artifacts.ArtifactStore(), name)
             },
+            models = modelsHost,
         ) { mordantTerminal.println(it) }
         if (tokenViewKey.length != 1) {
             mordantTerminal.println(paint(Role.F,
@@ -641,7 +704,7 @@ class SophiCli(
             cli.runtime, inputSource, liveRegion, onEvent = onEvent,
             tokenViewKey = tokenViewKey.singleOrNull() ?: DEFAULT_TOKEN_VIEW_KEY,
             autoExitTokenView = autoExitTokenView,
-            usageLine = true, cloud = resolved.cloud,
+            usageLine = true, cloud = { resolved.cloud }, // /models can move to a cloud setup or off one
             planFirst = planFirstHost, statusBar = bar,
         ) {
             mordantTerminal.println(it)

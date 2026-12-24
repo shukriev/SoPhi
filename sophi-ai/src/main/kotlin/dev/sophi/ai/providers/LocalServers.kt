@@ -18,7 +18,8 @@ data class LocalServer(val kind: LocalServerKind?, val baseUrl: String, val mode
 const val NO_LOCAL_SERVER_MESSAGE: String =
     "No local model server found on :8080 (llama.cpp), :1234 (LM Studio) or :11434 (Ollama). " +
         "Start one (e.g. `OLLAMA_CONTEXT_LENGTH=16384 ollama serve` then `ollama pull qwen3:8b`, or `sophi setup local`), pass --base-url, " +
-        "or use --provider claude --model <name> with ANTHROPIC_API_KEY set."
+        "or use --provider claude --model <name> with ANTHROPIC_API_KEY set.\n" +
+        "Run `sophi setup add` to set one up."
 
 fun defaultLocalCandidates(host: String = "127.0.0.1"): List<Pair<LocalServerKind, String>> =
     LocalServerKind.entries.map { it to "http://$host:${it.defaultPort}/v1" }
@@ -51,6 +52,31 @@ fun discoverLocalServer(
         } catch (_: Exception) { /* not listening, or not an OpenAI-compatible server */ }
     }
     return noChatModel
+}
+
+/** What `GET {baseUrl}/models` said. */
+sealed interface ModelList {
+    data class Models(val ids: List<String>) : ModelList
+    object Refused : ModelList
+    data class Unreachable(val reason: String) : ModelList
+}
+
+/** The chat models [baseUrl] lists; [token] goes as a bearer only when non-null. 401/403 is [ModelList.Refused]. */
+fun fetchModels(baseUrl: String, token: String?, timeout: Duration = Duration.ofSeconds(5)): ModelList = try {
+    val req = HttpRequest.newBuilder(URI.create("${baseUrl.trimEnd('/')}/models")).timeout(timeout).GET()
+    if (token != null) req.header("Authorization", "Bearer $token")
+    val res = HttpClient.newBuilder().connectTimeout(timeout).build().send(req.build(), HttpResponse.BodyHandlers.ofString())
+    val data = if (res.statusCode() == 200) runCatching { mapper.readTree(res.body())?.get("data") }.getOrNull()?.takeIf { it.isArray } else null
+    when {
+        res.statusCode() == 401 || res.statusCode() == 403 -> ModelList.Refused
+        data == null -> ModelList.Unreachable("it answered ${res.statusCode()} without a model list")
+        else -> ModelList.Models(data.mapNotNull { it.get("id")?.asText() }.filter(::isChatModel))
+    }
+} catch (e: InterruptedException) {
+    Thread.currentThread().interrupt()
+    ModelList.Unreachable("interrupted")
+} catch (e: Exception) {
+    ModelList.Unreachable(e.message ?: e.javaClass.simpleName)
 }
 
 /**

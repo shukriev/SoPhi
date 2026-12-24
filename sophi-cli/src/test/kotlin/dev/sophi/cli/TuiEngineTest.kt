@@ -157,6 +157,13 @@ class TuiEngineTest : FunSpec({
         slashOutput shouldBe listOf("No saved sessions.")
     }
 
+    test("a slash command that throws prints an error line and the session goes on") {
+        every { sessionManager.list() } throws IllegalStateException("sessions dir unreadable")
+        buildEngine(listOf("/list", "hello", "exit")).run(AgentSession(id = "s1"))
+        slashOutput.single() shouldContain "sessions dir unreadable"
+        verify(exactly = 1) { provider.stream(any()) }
+    }
+
     test("run() stops on 'exit' before any provider call") {
         buildEngine(listOf("exit", "unreachable")).run(AgentSession(id = "s1"))
         verify(exactly = 0) { provider.stream(any()) }

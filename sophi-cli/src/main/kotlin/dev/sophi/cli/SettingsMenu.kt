@@ -6,6 +6,7 @@ import dev.sophi.core.tools.DEFAULT_DOCKER_IMAGE
 import dev.sophi.core.tools.SandboxMode
 import dev.sophi.core.tools.ToggleableConfirmationPolicy
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -46,6 +47,13 @@ class SettingsController(
     private val switchModel: (suspend (String) -> String?)? = null,
     /** The pinned status bar; `status-bar` turns it on or off. Null: this terminal has none. */
     private val statusBar: StatusBar? = null,
+    /** The setup the session is on (null: none): a `model` choice is saved into it, not settings.json, and shown as its origin. */
+    private val modelSetup: () -> String? = { null },
+    private val saveModelToSetup: (setup: String, model: String) -> Unit = { _, _ -> },
+    /** A change that applied but couldn't be saved: said, not failed. */
+    private val warn: (String) -> Unit = {},
+    /** The saved setups' names: `setup` takes only one of them. Null: not checked. */
+    private val setupNames: (() -> List<String>)? = null,
 ) {
     /** Changed or reset in this session: their origin is no longer what the command line said. */
     private val touched = mutableSetOf<String>()
@@ -70,6 +78,7 @@ class SettingsController(
     fun originText(s: Setting): String = ignoredReason(s)?.let { "saved, ignored: $it" } ?: origin(s)
 
     fun origin(s: Setting): String = when {
+        s.key == "model" && modelSetup() != null && (s.key in touched || origin(s.key, argv, store) != "flag") -> "setup ${modelSetup()}"
         s.key !in touched -> origin(s.key, argv, store)
         s.key in store.saved() -> "saved"
         else -> "default"
@@ -83,10 +92,15 @@ class SettingsController(
         val raw = rawInput.trim()
         if (s.kind !is SettingKind.Choice && s.kind != SettingKind.Bool && raw.isEmpty()) return reset(s)
         store.validate(s, raw)?.let { return it }
+        if (s.key == "setup") setupNames?.invoke()?.let { names -> if (raw !in names) return noSuchSetup(raw, names) }
         store.cannotSave()?.let { return it }
         val value = store.normalise(s, raw)
         if (s.live) apply(s.key, value)?.let { return it }
-        store.save(s.key, value)?.let { return it }
+        // On a setup, settings.json's model would be ignored at every start (with a warning): the setup keeps it.
+        val setup = if (s.key == "model") modelSetup() else null
+        // the model is already switched (apply above): a failed save doesn't undo that, so it is a warning
+        if (setup != null) try { saveModelToSetup(setup, value) } catch (e: Exception) { warn("switched to $value; couldn't save it to setup $setup: ${e.message}") }
+        else store.save(s.key, value)?.let { return it }
         touched += s.key
         return null
     }
@@ -150,13 +164,13 @@ class SettingsController(
 }
 
 /** The `/settings` screen as a state machine: keys in, text out. [redraw] shows a status before a slow commit. */
-class SettingsMenu(private val ctl: SettingsController, private val width: () -> Int = { 112 }, private val height: () -> Int = { Int.MAX_VALUE }, private val home: String = System.getProperty("user.home").orEmpty(), private val redraw: (String) -> Unit = {}) {
+class SettingsMenu(private val ctl: SettingsController, private val width: () -> Int = { 112 }, private val height: () -> Int = { Int.MAX_VALUE }, private val home: String = System.getProperty("user.home").orEmpty(), private val redraw: (String) -> Unit = {}) : MenuScreen {
     private val settings = ctl.settings
     private var cursor = 0
     private var editing: StringBuilder? = null
     private var message: String? = null
 
-    suspend fun onKey(k: TurnKey) {
+    override suspend fun onKey(k: TurnKey) {
         val s = settings[cursor]
         val edit = editing
         if (edit != null) {
@@ -186,7 +200,7 @@ class SettingsMenu(private val ctl: SettingsController, private val width: () ->
     }
 
     /** Esc: cancels an edit (false, the menu stays) or closes the menu (true). */
-    fun onEsc(): Boolean {
+    override fun onEsc(): Boolean {
         if (editing == null) return true
         editing = null
         return false
@@ -216,28 +230,26 @@ class SettingsMenu(private val ctl: SettingsController, private val width: () ->
         }
     }
 
-    private fun windowStart(count: Int) = (cursor - count / 2).coerceIn(0, settings.size - count)
-
     /** How many rows to show, and whether the two blank lines fit, so title + rows + headers + help + footer stay under the terminal's height (at least one row). */
     private fun fit(): Triple<Int, Boolean, Boolean> {
         val limit = height() - 1
         val chrome = 3 + if (message != null) 1 else 0 // title, help, footer, message
         for (blanks in listOf(true, false)) for (n in minOf(VISIBLE_ROWS, settings.size) downTo 1) {
-            val at = windowStart(n)
+            val at = windowStart(cursor, n, settings.size)
             val headers = settings.subList(at, at + n).map { it.group }.zipWithNext().count { (a, b) -> a != b } + 1
             if (n + headers + chrome + (if (blanks) 2 else 0) <= limit) return Triple(n, blanks, true)
         }
         return Triple(1, false, message == null) // too short for all of it: the message outranks the help line
     }
 
-    fun render(): String = buildString {
+    override fun render(): String = buildString {
         val w = minOf(width(), 112).coerceAtLeast(0)
         val indent = " ".repeat(minOf(2, w))
         val avail = (w - 2).coerceAtLeast(0)
         appendLine(paint(Role.P, cut("Settings", w)) + (if (w >= 11) "  " + paint(Role.F, cut(tilde(ctl.store.file.toString()), w - 10)) else ""))
         val (count, blanks, showHelp) = fit()
         if (blanks) appendLine()
-        val first = windowStart(count)
+        val first = windowStart(cursor, count, settings.size)
         var group: String? = null
         settings.subList(first, first + count).forEachIndexed { i, s ->
             if (s.group != group) { group = s.group; appendLine(paint(Role.F, cut("  ${s.group}", w))) }
@@ -269,10 +281,23 @@ class SettingsMenu(private val ctl: SettingsController, private val width: () ->
     }
 }
 
-/** Shows [menu] in [liveRegion] until Esc closes it; a resize redraws it without waiting for a key. */
-suspend fun runSettingsMenu(menu: SettingsMenu, input: InputSource, liveRegion: LiveRegion) = coroutineScope {
+/** The first of [count] visible rows out of [size], keeping [cursor] near the middle. */
+internal fun windowStart(cursor: Int, count: Int, size: Int) = (cursor - count / 2).coerceIn(0, size - count)
+
+/** A full-screen menu driven by [runMenu]: keys in, text out. */
+interface MenuScreen {
+    suspend fun onKey(k: TurnKey)
+    /** Esc: true closes the menu, false keeps it (an edit was cancelled). */
+    fun onEsc(): Boolean
+    fun render(): String
+    /** True once a key has completed the menu (a picker's Enter); [runMenu] closes without waiting for Esc. */
+    fun finished(): Boolean = false
+}
+
+/** Shows [screen] in [liveRegion] until Esc or [MenuScreen.finished] closes it; a resize redraws it without waiting for a key. */
+suspend fun runMenu(screen: MenuScreen, input: InputSource, liveRegion: LiveRegion) = coroutineScope {
     val lock = Mutex() // keys and the resize poll both draw
-    suspend fun draw() = lock.withLock { liveRegion.update(menu.render()) }
+    suspend fun draw() = lock.withLock { liveRegion.update(screen.render()) }
     draw()
     val poll = launch {
         var seen = liveRegion.columns() to liveRegion.rows()
@@ -283,8 +308,15 @@ suspend fun runSettingsMenu(menu: SettingsMenu, input: InputSource, liveRegion: 
         }
     }
     while (true) {
-        input.awaitControlKeys('\u0000', onToggle = {}) { k -> lock.withLock { menu.onKey(k); liveRegion.update(menu.render()) } }
-        if (menu.onEsc()) break
+        // the reader cancels itself from inside the key callback, so its loop ends before its next read and restores the terminal
+        val reader = launch reader@{
+            input.awaitControlKeys('\u0000', onToggle = {}) { k ->
+                lock.withLock { screen.onKey(k); liveRegion.update(screen.render()) }
+                if (screen.finished()) this@reader.cancel()
+            }
+        }
+        reader.join()
+        if (screen.finished() || screen.onEsc()) break
         draw()
     }
     poll.cancelAndJoin()

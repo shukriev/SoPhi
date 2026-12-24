@@ -174,6 +174,8 @@ Installers (no Java needed), the one-liner for Windows, pinning a version, and `
 see [docs/install.md](docs/install.md). Then run `sophi doctor` to check the model server, settings, MCP
 servers and skills, with one fix line per problem.
 
+First run: type `sophi`. With no model set up it asks for an endpoint (an OpenAI-compatible URL, or `claude`), a token, a model and a name, and saves them as a setup. Tokens go in the OS secret store (macOS Keychain, Linux Secret Service, Windows Credential Manager), never in `setups.json`. Manage setups with `sophi setup add|list|remove|default`, and pick any model of any setup in a session with `/models`. `/models` moves only the chat model to the other endpoint: `--guardian-model` and `--goal-escalation-model` ids stay as they are, so set them again if the new endpoint lacks them.
+
 </details>
 
 ---
@@ -244,7 +246,7 @@ snapshot is the [`companion-last-oss`](https://github.com/shukriev/SoPhi/tree/co
 | 🔐 **Who may do what** | Allow / ask / deny rules per tool, command and path, global and per project; project rules from a cloned repo are inactive until trusted |
 | 📦 **Containment** | Commands can run in the macOS sandbox or a Docker container, with the network off |
 | 📜 **Evidence** | Append-only audit log of every tool call with secret redaction; plan replays are logged step by step |
-| 🔑 **Secrets** | OS keychain, referenced as `${secret:name}`; masked in MCP results the model sees; OAuth sign-in for MCP servers |
+| 🔑 **Secrets** | OS keychain (macOS, Linux, Windows), referenced as `${secret:name}`; masked in MCP results the model sees; OAuth sign-in for MCP servers |
 | 🧾 **Supply chain** | Skills and plugins pinned to a commit (plugins also to a SHA-256) and shown before install |
 | 🧪 **Untrusted input** | Optional model checks: `read-check` reviews web and MCP results for injected instructions (record only, or hold them); `guardian` reviews destructive calls before they run |
 
