@@ -16,7 +16,7 @@ private const val FIELD_SEP = "::SOPHI_FIELD::"
 private const val ATTENDEE_SEP = "<<SOPHI_ATTS>>"   // between attendees
 private const val ATTENDEE_FIELD_SEP = "<<SOPHI_ATT>>" // name / email within one attendee
 
-private val HANDLERS_PRELUDE = """
+internal val HANDLERS_PRELUDE = """
     on clean(t)
         if t is missing value then return ""
         set t to t as text
@@ -43,10 +43,11 @@ private val HANDLERS_PRELUDE = """
             return out
         end formatAttendees
 
-        on formatEvent(e, full)
+        -- not `full`: inside Calendar's terms that is a dictionary word, never a boolean, and every call failed
+        on formatEvent(e, withDetails)
             set u to ""
             set att to ""
-            if full then
+            if withDetails then
                 try
                     set u to my clean(url of e)
                 end try
@@ -62,13 +63,16 @@ private val HANDLERS_PRELUDE = """
     end using terms from
 """.trimIndent()
 
+/** Runs [script]; a non-zero exit throws with osascript's message, so a broken script never reads as "no events". */
+internal fun osascript(script: String): String {
+    val process = ProcessBuilder("osascript", "-e", script).redirectErrorStream(true).start()
+    val output = process.inputStream.bufferedReader().readText()
+    check(process.waitFor() == 0) { "osascript failed: ${output.trim()}" }
+    return output
+}
+
 class MacCalendarProvider(
-    private val runScript: (String) -> String = { script ->
-        val process = ProcessBuilder("osascript", "-e", script).redirectErrorStream(true).start()
-        val output = process.inputStream.bufferedReader().readText()
-        process.waitFor()
-        output
-    }
+    private val runScript: (String) -> String = ::osascript
 ) : CalendarProvider {
 
     override fun listCalendars(): List<CalendarInfo> {

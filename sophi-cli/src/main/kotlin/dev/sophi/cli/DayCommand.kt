@@ -16,12 +16,12 @@ import java.time.LocalDate
 import java.time.ZoneId
 
 /**
- * [calendar]'s events in `[fromMs, toMs)` as the day's events. An all-day event starts at local midnight of its
+ * [calendar]'s events in `[fromMs, toMs)`, from every calendar, as the day's events. An all-day event starts at local midnight of its
  * `startDate` (the Mac provider leaves the dates null and fills `start`/`end` instead) and runs to its `endDate`, else a day.
  */
 internal fun calendarDayEvents(calendar: CalendarProvider, fromMs: Long, toMs: Long, zone: ZoneId = ZoneId.systemDefault()): List<DayEvent> {
     fun midnight(date: String) = LocalDate.parse(date).atStartOfDay(zone).toInstant().toEpochMilli()
-    return calendar.list(null, fromMs, toMs).map { e ->
+    return calendar.listAll(fromMs, toMs).map { e ->
         val startMs = e.startDate?.let(::midnight) ?: e.start
         val endMs = e.endDate?.let(::midnight) ?: e.end.takeIf { it > e.start } ?: (startMs + 86_400_000)
         DayEvent(e.title, startMs, endMs, e.allDay, e.location)

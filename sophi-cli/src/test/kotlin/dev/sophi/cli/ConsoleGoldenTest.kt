@@ -76,7 +76,8 @@ class ConsoleGoldenTest : FunSpec({
                 save("Postgres 17 upgrade notes", "research", "Upgrade in place [1].", listOf(dev.sophi.core.reports.ReportSource(1, "https://postgresql.org/docs", null)), null, "m", nowMs = at(7, 40))
             }
             val calendar = io.mockk.mockk<dev.sophi.calendar.provider.CalendarProvider>().also {
-                io.mockk.every { it.list(null, any(), any()) } returns listOf(
+                io.mockk.every { it.listCalendars() } returns listOf(dev.sophi.calendar.model.CalendarInfo("Home", "Home", isDefault = true))
+                io.mockk.every { it.list("Home", any(), any()) } returns listOf(
                     dev.sophi.calendar.model.CalendarEvent(title = "Team offsite", allDay = true, startDate = "2026-12-17", endDate = "2026-12-18"),
                     dev.sophi.calendar.model.CalendarEvent(title = "Standup", start = at(8), end = at(8, 30)),
                     dev.sophi.calendar.model.CalendarEvent(title = "Dentist", start = at(14), end = at(15), location = "Riverside Dental"))
