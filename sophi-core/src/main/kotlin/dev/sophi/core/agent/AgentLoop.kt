@@ -720,6 +720,7 @@ class AgentLoop(
         val loopGuardState = LoopGuardState(config.maxToolRounds)
         var nudged = false
         var callNudged = false
+        var stallNudged = false
         val hooks = currentCoroutineContext()[HookScope]?.hooks
 
         while (true) {
@@ -767,6 +768,13 @@ class AgentLoop(
                 // Idle with nothing shown, which reads as "it just stopped working".
                 if (contentBuf.isBlank()) {
                     val truncated = finishReason.equals(FINISH_REASON_LENGTH, ignoreCase = true)
+                    // Mid-task silence is often a stall, not an ending. One nudge per turn.
+                    if (!stallNudged && toolRound > 0 && !truncated) {
+                        stallNudged = true
+                        messages.add(Message(MessageRole.ASSISTANT, contentBuf.toString()))
+                        messages.add(Message(MessageRole.USER, STALL_NUDGE))
+                        continue
+                    }
                     return finishEarly(
                         session, userInput, turn,
                         if (truncated)
@@ -934,6 +942,9 @@ const val STOPPED_BY_USER = "[Stopped by the user]"
 
 internal const val ACT_NUDGE = "You said what you'd do next but didn't call a tool. If you meant to act, " +
     "call the tool now. If you're done or need something from me, say so."
+
+internal const val STALL_NUDGE = "You stopped without answering or calling a tool. Continue the task with your next " +
+    "tool call, or tell the user what is blocking you."
 
 internal const val UNRUN_CALL_NUDGE = "Your tool call was not run: text came after it. To call a tool, send only " +
     "the call, with nothing after it. Don't write results or a summary before the tool has run."
