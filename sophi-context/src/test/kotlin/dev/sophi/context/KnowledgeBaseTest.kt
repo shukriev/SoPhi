@@ -134,4 +134,20 @@ class KnowledgeBaseTest : FunSpec({
         mode shouldBe SearchMode(ours = "model-b", stored = "model-a", embedded = 1, total = 1, vectors = false)
         other.calls.get() shouldBe 0
     }
+
+    test("right after an add, the search mode already knows which model the index is embedded with") {
+        val d = tempdir().toPath(); d.write("notes.md", "the walrus\n")
+        // prepare() reads dimensions first: a slow first read keeps the index's model unrecorded for a while.
+        class SlowStart : dev.sophi.ai.api.EmbeddingProvider {
+            private val first = java.util.concurrent.atomic.AtomicBoolean(true)
+            override val dimensions: Int get() { if (first.getAndSet(false)) Thread.sleep(800); return 3 }
+            override suspend fun embed(texts: List<String>) = texts.map { floatArrayOf(1f, 0f, 0f) }
+        }
+        val k = autoClose(KnowledgeBase(tempdir().toPath(), testReader, embedder = { ChunkEmbedder(SlowStart(), "model-a") },
+            drainEveryMillis = 50, staleMillis = 60_000).start())
+        k.awaitReady(10_000) shouldBe true
+        k.add("s", d).shouldBeInstanceOf<AddResult.Added>()
+        k.refresh(listOf("s"), 10_000) shouldBe true
+        k.mode(listOf("s"))!!.stored shouldBe "model-a"
+    }
 })

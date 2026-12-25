@@ -262,6 +262,9 @@ class ContextEngine(
             h.withStore(database) { s ->
             val indexer = newIndexer(s) { closed }
             if (!hostTermPrepared) { indexer.rebuildIfStale(SCHEMA_VERSION); hostTermPrepared = true }
+            // Before the scans: a search right after an add must already see which model the index is embedded with,
+            // or it reads as another SoPhi keeping the index without one. A failure is retried, and logged, below.
+            embedder?.let { e -> if (!embedPrepared) runCatching { e.prepare(s); embedPrepared = true } }
             s.documents(ContextSchema.REQUEST).sortedBy { (it["requestedAt"] as Number?)?.toLong() ?: 0L }.forEach { req ->
                 if (closed) return@withStore
                 val id = req["id"] as String
