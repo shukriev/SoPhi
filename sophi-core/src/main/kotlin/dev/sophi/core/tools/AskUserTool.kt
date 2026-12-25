@@ -54,10 +54,10 @@ class AskUserTool(
     override val name = "ask_user"
 
     override val description = """
-        Ask the user a question and wait for the answer. Use ONLY when you are genuinely blocked on
-        a decision that belongs to the user — a preference, a choice between approaches, missing
-        information you cannot find yourself. Do not use it to confirm things you can decide, or
-        to report progress.
+        Ask the user a question and wait for the answer. Use it for what only the user knows — a
+        preference, a choice between approaches, details you cannot find yourself. Do not use it
+        to confirm things you can decide, or to report progress. The task brief already asked the
+        basics; ask again only about a new gap.
         Give 2-4 options when the answer is a choice; put your recommended option first. The user
         can also reply in free text unless allow_free_text is false.
     """.trimIndent()
