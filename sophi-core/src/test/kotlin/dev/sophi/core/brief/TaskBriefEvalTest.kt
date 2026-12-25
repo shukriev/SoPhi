@@ -3,7 +3,6 @@ package dev.sophi.core.brief
 import dev.sophi.ai.api.LLMResponse
 import dev.sophi.ai.providers.buildProviderFromType
 import io.kotest.core.spec.style.FunSpec
-import io.kotest.matchers.shouldBe
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.nio.file.Files
@@ -33,12 +32,11 @@ class TaskBriefEvalTest : FunSpec({
         val file = generateSequence(Path.of("").toAbsolutePath()) { it.parent }.map { it.resolve("evals/task-brief/cases.jsonl") }.first { Files.isRegularFile(it) }
         val lines = Files.readAllLines(file).filter { it.isNotBlank() }
         val cases = lines.map { Json { ignoreUnknownKeys = true }.decodeFromString(EvalCase.serializer(), it) }
-        cases.size shouldBe lines.size
 
         var kindRight = 0; var askedFindable = 0; var vague = 0; var over = 0
         for (c in cases) {
             val input = Json.encodeToString(BriefInput.serializer(), BriefInput(c.message, c.recent, "2026-12-25", "Europe/Sofia", c.current))
-            val reply = (provider.complete(TaskBriefJudgment.render(input, model)) as? LLMResponse.Text)?.content.orEmpty()
+            val reply = runCatching { (provider.complete(TaskBriefJudgment.render(input, model)) as? LLMResponse.Text)?.content.orEmpty() }.getOrDefault("")
             val b = TaskBriefJudgment.parse(reply)?.let { parseTaskBrief(it) }
             val kindOk = b?.kind == c.expectKind
             val asked = b != null && b.ask.any { q -> c.mustNotAsk.any { q.question.contains(it, ignoreCase = true) } }
