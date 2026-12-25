@@ -37,6 +37,15 @@ class ModelSetupsTest : FunSpec({
         s.file.toFile().readText() shouldNotContain "tok-123456"
     }
 
+    test("a token read or saved joins the mask, so it can't show in output") {
+        val dir = tempdir().toPath(); val creds = MemoryCredentials().apply { map["home"] = "tok-home-7890" }
+        val mask = dev.sophi.core.credentials.SecretMask()
+        val s = ModelSetups(dir.resolve("setups.json"), creds, mask) {}
+        s.save(work, "tok-123456")
+        s.token("home")
+        mask.mask("keys tok-123456 and tok-home-7890") shouldBe "keys [REDACTED:secret] and [REDACTED:secret]"
+    }
+
     test("saving again under a name replaces it and a null token clears the stored one") {
         val dir = tempdir().toPath(); val creds = MemoryCredentials(); val s = store(dir, creds)
         s.save(work, "tok-123456"); s.save(work.copy(model = "m2"), null)

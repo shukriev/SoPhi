@@ -460,13 +460,15 @@ class SophiCli(
         // Picking it silently can move an existing palace to another model (a full re-embed): say which.
         if (embeddingModel == null && embedding.model != null)
             System.err.println("Memory uses ${embedding.model} (${embedding.dimensions} dims) from the local server.")
+        // The key was read before any runtime existed, so it joins each runtime's mask once built; later setup tokens join as they're read.
+        fun CliRuntime.maskingKey() = also { c -> apiKey?.let { c.runtime.secretMask?.add(it) } }
         if (serve != null) return@runBlocking serveOpenAi(exitOnBadPermissionRules { buildCliRuntime(
             // Nobody sits at a terminal for API calls: a call that needs a yes is refused, and stdin is never read.
             opts = cliOptions(model, contextWindowTokens, embedding, resolved).copy(noRemote = true),
             provider = provider, metered = metered, fallbacks = fallbacks,
             terminal = Terminal(), input = NoOpInputSource, onWarning = { System.err.println(it) },
             manualConfirmation = dev.sophi.core.tools.ConfirmationPolicy.DENY_ALL,
-        ) }, serve)
+        ).maskingKey() }, serve)
         if (mode != "interactive") return@runBlocking runRpc(
             build = { manual, onWarning, input ->
                 exitOnBadPermissionRules { buildCliRuntime(
@@ -474,7 +476,7 @@ class SophiCli(
                     opts = cliOptions(model, contextWindowTokens, embedding, resolved).copy(noRemote = true),
                     provider = provider, metered = metered, fallbacks = fallbacks,
                     terminal = Terminal(), input = input, onWarning = onWarning, manualConfirmation = manual,
-                ) }
+                ).maskingKey() }
             },
             switchModel = { cli, id -> switchModelTo(resolved, catalog, cli, id) },
             stdin = System.`in`, stdout = protocolOut, acp = mode == "acp",
@@ -508,7 +510,7 @@ class SophiCli(
                 if (sophiTerminal.isInteractive) sophiTerminal.printAbove(paint(Role.M, msg))
                 else mordantTerminal.println(paint(Role.M, msg))
             }
-        ) }
+        ).maskingKey() }
         cliRef = cli
         val session = cli.session
         val hubClient = cli.hubClient
@@ -613,7 +615,7 @@ class SophiCli(
         var activeSetup = pick.setup
         var sessionKey = apiKey
         val setupStore by lazy {
-            dev.sophi.sdk.ModelSetups.default(setupsFile) { msg ->
+            dev.sophi.sdk.ModelSetups.default(setupsFile, cli.runtime.secretMask) { msg ->
                 mordantTerminal.println(paint(Role.M, msg))
             }
         }
@@ -720,7 +722,7 @@ class SophiCli(
         }
         val engine = TuiEngine(
             turnController, slashHandler, inputSource, hubMessages.takeIf { hubClient != null }, bar,
-            asks = Asks(ArtifactStore.DEFAULT_ROOT),
+            asks = Asks(ArtifactStore.DEFAULT_ROOT), mask = cli.runtime::maskSecrets,
         )
 
         try {

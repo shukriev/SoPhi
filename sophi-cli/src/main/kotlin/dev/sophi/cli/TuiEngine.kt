@@ -29,6 +29,8 @@ class TuiEngine(
     private val statusBar: StatusBar? = null,
     // Questions asked from an artifact page: they land in the composer, and you press Enter to send them.
     private val asks: Asks? = null,
+    // Secrets out of the error line a failed slash command prints (its message can carry a token).
+    private val mask: (String) -> String = { it },
 ) {
     // Asks that came while you were typing; they join the next prompt instead of replacing your text.
     private val held = ConcurrentLinkedQueue<String>()
@@ -69,7 +71,7 @@ class TuiEngine(
             } else if (trimmed.startsWith("/")) {
                 // no slash command may end the session: what one throws is an error line, and the prompt comes back
                 try { slashHandler.handle(trimmed, current) } catch (e: CancellationException) { throw e } catch (e: Exception) {
-                    current.also { slashHandler.say("✗ $word failed: ${oneLine(e.message ?: e.javaClass.simpleName)}") }
+                    current.also { slashHandler.say("✗ $word failed: ${mask(oneLine(e.message ?: e.javaClass.simpleName))}") }
                 }
             } else {
                 turnController.runTurn(current, fenceAsks(trimmed))
