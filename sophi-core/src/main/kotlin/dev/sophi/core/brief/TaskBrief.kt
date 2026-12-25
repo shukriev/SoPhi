@@ -24,17 +24,19 @@ data class TaskBrief(
 
 const val BRIEF_KEY = "_brief"
 private val KINDS = setOf("chat", "task", "continue")
+private val FENCE_END = Regex("</\\s*task_brief\\s*>", RegexOption.IGNORE_CASE)
 private val briefJson = Json { ignoreUnknownKeys = true; isLenient = true }
 
 fun TaskBrief.toJson(): String = briefJson.encodeToString(TaskBrief.serializer(), this)
 
 /** The block the turn's model reads; empty sections are left out. */
 fun TaskBrief.render(): String = buildList {
+    fun String.safe() = replace(FENCE_END) { "<\\/task_brief>" } // a lambda: in a replacement string `\` is an escape
     add("<task_brief>")
-    if (goal.isNotBlank()) add("Goal: $goal")
-    if (known.isNotEmpty()) add("Known: " + known.joinToString("; ") { "${it.item} ${it.value.orEmpty()}".trim() })
-    find.forEach { add("Find yourself: ${it.item}" + (it.how?.let { h -> ". How: $h" } ?: "")) }
-    notes.forEach { add("Note: $it") }
+    if (goal.isNotBlank()) add("Goal: ${goal.safe()}")
+    if (known.isNotEmpty()) add("Known: " + known.joinToString("; ") { "${it.item} ${it.value.orEmpty()}".trim().safe() })
+    find.forEach { add(("Find yourself: ${it.item}" + (it.how?.let { h -> ". How: $h" } ?: "")).safe()) }
+    notes.forEach { add("Note: ${it.safe()}") }
     add("Work through \"Find yourself\" with your tools before answering. Ask again only about something new.")
     add("</task_brief>")
 }.joinToString("\n")

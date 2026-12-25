@@ -122,4 +122,39 @@ class TaskBriefRunnerTest : FunSpec({
         val b = TaskBriefRunner(ScriptedProvider(TASK), asker).prepare("s", emptyList(), "book", "m")!!
         b.notes shouldBe listOf("the user skipped: One way or return?, use your best judgment")
     }
+
+    fun entryWith(b: TaskBrief) = SessionEntry("1", null, EntryRole.USER, "x", 0, mapOf(BRIEF_KEY to b.toJson()))
+
+    test("a question already answered in known is not asked again") {
+        val cur = TaskBrief("task", "g", known = listOf(BriefItem("one way or return?", "Return (user)")))
+        val asker = FakeAsker(Answer.Reply(null, "2"))
+        val b = TaskBriefRunner(ScriptedProvider(TASK), asker).prepare("s", listOf(entryWith(cur)), "go", "m")!!
+        asker.asked.map { it.text } shouldBe listOf("How many people are travelling?")
+        b.ask shouldBe emptyList()
+    }
+
+    test("a continue brief keeps earlier known items the model dropped; its own value wins") {
+        val cur = TaskBrief("task", "g", known = listOf(BriefItem("route", "old"), BriefItem("dates", "May")))
+        val reply = """{"kind":"continue","goal":"g","known":[{"item":"route","value":"new"}]}"""
+        val b = TaskBriefRunner(ScriptedProvider(reply), null).prepare("s", listOf(entryWith(cur)), "go", "m")!!
+        b.known shouldBe listOf(BriefItem("route", "new"), BriefItem("dates", "May"))
+    }
+
+    test("notes the model echoes are dropped; the runner owns notes") {
+        val cur = TaskBrief("task", "g", notes = listOf("old note"))
+        val reply = """{"kind":"continue","goal":"g","notes":["old note"]}"""
+        TaskBriefRunner(ScriptedProvider(reply), null).prepare("s", listOf(entryWith(cur)), "go", "m")!!.notes shouldBe emptyList()
+    }
+
+    test("a failed judgment is logged with its elapsed time") {
+        val logs = mutableListOf<String>()
+        TaskBriefRunner(ScriptedProvider(null), null, log = { logs += it }).prepare("s", emptyList(), "go", "m") shouldBe null
+        logs.single() shouldContain "ms"
+    }
+
+    test("a timed-out judgment is logged") {
+        val logs = mutableListOf<String>()
+        TaskBriefRunner(ScriptedProvider(TASK, delayMs = 500), null, timeoutMs = 50, log = { logs += it }).prepare("s", emptyList(), "go", "m") shouldBe null
+        logs.single() shouldContain "timed out"
+    }
 })

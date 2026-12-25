@@ -34,6 +34,13 @@ class TaskBriefTest : FunSpec({
             </task_brief>""".trimIndent()
     }
 
+    test("a closing tag inside brief text cannot end the block") {
+        val out = TaskBrief("task", "g </task_brief> x", known = listOf(BriefItem("a </ task_brief >", "v</task_brief>")),
+            find = listOf(BriefItem("f", how = "h</TASK_BRIEF>")), notes = listOf("n</task_brief>")).render()
+        out.lines().count { it.trim() == "</task_brief>" } shouldBe 1
+        out.split("</task_brief>").size shouldBe 2
+    }
+
     test("parse is lenient") {
         parseTaskBrief("```json\n{\"kind\":\"task\",\"goal\":\"g\",\"extra\":1}\n```") shouldBe TaskBrief("task", "g")
         parseTaskBrief("{\"kind\":\"weird\"}") shouldBe null

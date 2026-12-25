@@ -23,10 +23,22 @@ class TaskBriefRunner(
     private val onUsage: (TokenUsage) -> Unit = {},
     private val timeoutMs: Long = 20_000,
     private val today: () -> java.time.ZonedDateTime = { java.time.ZonedDateTime.now() },
+    private val log: (String) -> Unit = { System.err.println(it) },
 ) {
     /** Null = no brief: chat, failure, timeout. Otherwise the brief with answers folded into `known`. */
     suspend fun prepare(sessionId: String, entries: List<SessionEntry>, input: String, model: String): TaskBrief? {
-        val brief = judge(entries, input, model)?.takeIf { it.kind != "chat" } ?: return null
+        val current = currentBrief(entries)
+        var brief = judge(entries, input, model, current)?.takeIf { it.kind != "chat" } ?: return null
+        // The runner owns notes (the model may echo the current ones); a continuing brief keeps what the model dropped.
+        brief = brief.copy(notes = emptyList())
+        if (current != null) {
+            val answered = current.known.map { it.item.trim().lowercase() }.toSet()
+            brief = brief.copy(ask = brief.ask.filter { it.question.trim().lowercase() !in answered })
+            if (brief.kind == "continue") {
+                val mine = brief.known.map { it.item }.toSet()
+                brief = brief.copy(known = brief.known + current.known.filter { it.item !in mine })
+            }
+        }
         val questions = brief.ask.take(MAX_BRIEF_QUESTIONS)
         val a = asker?.takeIf { coroutineContext[Unattended.Key] == null }
         if (a == null) return brief.copy(
@@ -56,21 +68,26 @@ class TaskBriefRunner(
         return brief.copy(known = known, ask = emptyList(), notes = notes)
     }
 
-    private suspend fun judge(entries: List<SessionEntry>, input: String, model: String): TaskBrief? = try {
+    private suspend fun judge(entries: List<SessionEntry>, input: String, model: String, current: TaskBrief?): TaskBrief? {
+        val started = System.currentTimeMillis()
+        fun took() = "${System.currentTimeMillis() - started} ms"
+        return try {
         val now = today()
         val recent = entries.filter { it.role == EntryRole.USER || it.role == EntryRole.ASSISTANT }.takeLast(6)
             .map { BriefTurn(it.role.name.lowercase(), it.content.take(500)) }
         val json = kotlinx.serialization.json.Json.encodeToString(
             BriefInput.serializer(),
-            BriefInput(input, recent, now.toLocalDate().toString(), now.zone.id, currentBrief(entries))
+            BriefInput(input, recent, now.toLocalDate().toString(), now.zone.id, current)
         )
         withTimeoutOrNull(timeoutMs) {
             val r = provider.complete(TaskBriefJudgment.render(json, model))
             (r as? LLMResponse.Text)?.let { onUsage(it.usage); parseTaskBrief(it.content) }
-        }
+        } ?: null.also { log("task brief: judgment timed out or gave no usable brief after ${took()}") }
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
+        log("task brief: judgment failed after ${took()}: ${e.message}")
         null
+    }
     }
 }
