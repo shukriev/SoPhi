@@ -45,6 +45,7 @@ class AgentLoopStallNudgeTest : FunSpec({
         val s = run(listOf(call, empty, text), captured)
         captured.size shouldBe 3
         captured[2].messages.last { it.role == MessageRole.USER }.content shouldBe NUDGE
+        captured[2].messages.none { it.role == MessageRole.ASSISTANT && it.content.isBlank() && it.toolCalls.isNullOrEmpty() } shouldBe true
         s.branch().last().content shouldBe "all done"
     }
 

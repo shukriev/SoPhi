@@ -770,8 +770,7 @@ class AgentLoop(
                     val truncated = finishReason.equals(FINISH_REASON_LENGTH, ignoreCase = true)
                     // Mid-task silence is often a stall, not an ending. One nudge per turn.
                     if (!stallNudged && toolRound > 0 && !truncated) {
-                        stallNudged = true
-                        messages.add(Message(MessageRole.ASSISTANT, contentBuf.toString()))
+                        stallNudged = true // no empty assistant message: providers reject blank content
                         messages.add(Message(MessageRole.USER, STALL_NUDGE))
                         continue
                     }
