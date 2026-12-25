@@ -261,6 +261,10 @@ class SophiCli(
         help = "Offer code_mode: the model may run a sandboxed JavaScript snippet that chains tool calls in one step; " +
             "every call it makes is checked, confirmed and audited like a direct one (default off)."
     ).flag("--no-code-mode", default = false)
+    private val taskBrief: Boolean by option(
+        "--task-brief",
+        help = "Before a task, SoPhi judges what it still needs: it asks you (in a terminal) or notes its assumptions (default on)."
+    ).flag("--no-task-brief", default = true)
     private val resultPageChars: Int by option(
         "--result-page-chars",
         help = "The most of one tool result the model sees at once (default 8000, at most 20% of the context window); " +
@@ -355,6 +359,7 @@ class SophiCli(
             hookDirs = if (otherAgentHooks) HookDirs.default(otherAgentUserHooks) else null,
             subagentWorktrees = subagentWorktrees,
             codeMode = codeMode,
+            taskBrief = taskBrief,
             resultPageChars = resultPageChars,
             braveApiKey = braveApiKeyOption,
             autoMode = effectiveAuto,
