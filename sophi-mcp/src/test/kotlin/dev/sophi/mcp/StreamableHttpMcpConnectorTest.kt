@@ -9,10 +9,10 @@ import kotlinx.coroutines.runBlocking
 class StreamableHttpMcpConnectorTest : FunSpec({
 
     test("connect discovers and calls a tool over Streamable HTTP") {
-        val server = startTestMcpHttpServer(port = 18181)
+        val server = startTestMcpHttpServer()
         try {
             val connector = StreamableHttpMcpConnector()
-            val config = McpServerConfig(name = "test", transport = McpTransport.HTTP, url = "http://localhost:18181/mcp")
+            val config = McpServerConfig(name = "test", transport = McpTransport.HTTP, url = "http://127.0.0.1:${server.boundPort()}/mcp")
 
             val (toolNames, reply) = runBlocking {
                 val session = connector.connect(config)

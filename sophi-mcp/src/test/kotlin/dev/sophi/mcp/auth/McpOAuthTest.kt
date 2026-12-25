@@ -6,6 +6,7 @@ import dev.sophi.core.credentials.OAuthFlow
 import dev.sophi.core.credentials.SecretMask
 import dev.sophi.mcp.McpClientManager
 import dev.sophi.mcp.StreamableHttpMcpConnector
+import dev.sophi.mcp.boundPort
 import dev.sophi.mcp.config.McpOAuthConfig
 import dev.sophi.mcp.config.McpServerConfig
 import dev.sophi.mcp.config.McpTransport
@@ -60,8 +61,6 @@ private class MemoryStore : CredentialStore {
 private fun form(body: String) = body.split("&").filter { '=' in it }
     .associate { it.substringBefore("=") to URLDecoder.decode(it.substringAfter("="), Charsets.UTF_8) }
 
-private fun freePort() = ServerSocket(0).use { it.localPort }
-
 /**
  * One process playing both sides: an MCP server at /mcp that wants a bearer token, and its authorization server.
  * Refresh tokens rotate: each one works once.
@@ -72,9 +71,10 @@ private class AuthedMcpServer(
     val metadataUrl: String? = null,
     val registrationUrl: String? = null,
 ) : AutoCloseable {
-    val port = freePort()
-    val base = "http://127.0.0.1:$port"
-    val url = "$base/mcp"
+    // Port 0 on loopback, read back once bound: a port picked ahead could be taken, or shared, by another test run.
+    val port by lazy { server.boundPort() }
+    val base by lazy { "http://127.0.0.1:$port" }
+    val url by lazy { "$base/mcp" }
     val registrations = AtomicInteger()
     val tokenRequests = mutableListOf<Map<String, String>>()
     val validAccess = ConcurrentHashMap.newKeySet<String>()
@@ -85,7 +85,7 @@ private class AuthedMcpServer(
     fun revokeRefresh() = validRefresh.clear()
     var echo = "pong"
 
-    private val server: EmbeddedServer<*, *> = embeddedServer(CIO, port = port) {
+    private val server: EmbeddedServer<*, *> = embeddedServer(CIO, port = 0, host = "127.0.0.1") {
         install(createApplicationPlugin("bearer") {
             onCall { call ->
                 val token = call.request.headers["Authorization"]?.removePrefix("Bearer ")
@@ -304,8 +304,8 @@ class McpOAuthTest : FunSpec({
     }
 
     test("a remote server that needs no sign-in costs no Keychain read per request") {
-        val port = freePort()
-        val plain = dev.sophi.mcp.startTestMcpHttpServer(port)
+        val plain = dev.sophi.mcp.startTestMcpHttpServer()
+        val port = plain.boundPort()
         try {
             val rig = Rig()
             val tool = rig.connect(McpServerConfig("plain", McpTransport.HTTP, url = "http://127.0.0.1:$port/mcp")).single()
