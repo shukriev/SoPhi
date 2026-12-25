@@ -1,6 +1,7 @@
 package dev.sophi.sdk
 
 import dev.sophi.core.credentials.CredentialStore
+import dev.sophi.core.credentials.SecretMask
 import dev.sophi.core.credentials.osCredentialStore
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
@@ -34,11 +35,12 @@ private val NAME = Regex("[a-z0-9-]{1,32}")
 @ExperimentalSophiApi
 public val DEFAULT_SETUPS_FILE: Path = Path.of(System.getProperty("user.home"), ".sophi", "setups.json")
 
-/** `~/.sophi/setups.json`: a list of [ModelSetup]. Tokens go to [credentials], never the file. */
+/** `~/.sophi/setups.json`: a list of [ModelSetup]. Tokens go to [credentials], never the file; each one read or saved joins [mask]. */
 @ExperimentalSophiApi
 public class ModelSetups(
     public val file: Path = DEFAULT_SETUPS_FILE,
     private val credentials: CredentialStore?,
+    private val mask: SecretMask? = null,
     private val onWarning: (String) -> Unit,
 ) {
     /** The last parse, kept while the file's time and size are unchanged. */
@@ -71,7 +73,7 @@ public class ModelSetups(
         if (token != null) checkNotNull(credentials) { "No secret store to keep the token in" }
         val entry = setup.copy(hasToken = token != null)
         val old = credentials?.get(setup.name)
-        if (token != null) credentials!!.set(setup.name, token)
+        if (token != null) { mask?.add(token); credentials!!.set(setup.name, token) }
         try {
             write(list().filterNot { it.name == setup.name } + entry)
         } catch (e: Exception) {
@@ -93,7 +95,7 @@ public class ModelSetups(
         credentials?.remove(name) // file first: an orphan token is safer than an entry pointing at no token
     }
 
-    public fun token(name: String): String? = credentials?.get(name)
+    public fun token(name: String): String? = credentials?.get(name)?.also { mask?.add(it) }
 
     /** False when this machine has no secret store, so no token can be read or saved. */
     public val hasSecretStore: Boolean get() = credentials != null
@@ -101,8 +103,8 @@ public class ModelSetups(
     public companion object {
         /** Setups in [file] with their tokens in this machine's secret store (none: [hasSecretStore] is false). */
         @ExperimentalSophiApi
-        public fun default(file: Path = DEFAULT_SETUPS_FILE, onWarning: (String) -> Unit): ModelSetups =
-            ModelSetups(file, osCredentialStore(MODEL_SETUPS_SERVICE), onWarning)
+        public fun default(file: Path = DEFAULT_SETUPS_FILE, mask: SecretMask? = null, onWarning: (String) -> Unit): ModelSetups =
+            ModelSetups(file, osCredentialStore(MODEL_SETUPS_SERVICE), mask, onWarning)
     }
 
     private fun write(setups: List<ModelSetup>) {

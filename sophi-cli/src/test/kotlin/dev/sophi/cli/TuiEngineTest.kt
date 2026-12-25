@@ -49,10 +49,10 @@ class TuiEngineTest : FunSpec({
         every { provider.stream(any()) } returns flowOf(StreamEvent.Content("response"))
     }
 
-    fun buildEngine(lines: List<String>): TuiEngine {
+    fun buildEngine(lines: List<String>, mask: (String) -> String = { it }): TuiEngine {
         val input = ScriptedInputSource(lines)
         val turnController = TurnController(runtime, input, LiveRegion(StringBuilder()) { 80 }) {}
-        return TuiEngine(turnController, slashHandler, input)
+        return TuiEngine(turnController, slashHandler, input, mask = mask)
     }
 
     // ---- End-to-end: the real migrated stack, assembled by buildCliRuntime ----
@@ -162,6 +162,12 @@ class TuiEngineTest : FunSpec({
         buildEngine(listOf("/list", "hello", "exit")).run(AgentSession(id = "s1"))
         slashOutput.single() shouldContain "sessions dir unreadable"
         verify(exactly = 1) { provider.stream(any()) }
+    }
+
+    test("a slash command's error line is masked") {
+        every { sessionManager.list() } throws IllegalStateException("bad key sk-secret-value-123")
+        buildEngine(listOf("/list", "exit")) { it.replace("sk-secret-value-123", "[REDACTED:secret]") }.run(AgentSession(id = "s1"))
+        slashOutput.single() shouldBe "✗ /list failed: bad key [REDACTED:secret]"
     }
 
     test("run() stops on 'exit' before any provider call") {
