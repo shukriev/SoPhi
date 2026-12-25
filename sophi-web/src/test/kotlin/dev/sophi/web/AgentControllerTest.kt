@@ -161,7 +161,7 @@ class AgentControllerTest : FunSpec({
     test("streamTurn returns non-null SseEmitter for valid session") {
         val session = AgentSession("s1")
         every { sessionManager.load("s1") } returns session
-        coEvery { agentLoop.streamTurn(any(), any(), any(), any(), any(), any(), any()) } returns session
+        coEvery { agentLoop.streamTurn(any(), any(), any(), any(), any(), any(), any(), any()) } returns session
 
         controller.streamTurn("s1", "hello").shouldNotBeNull()
     }

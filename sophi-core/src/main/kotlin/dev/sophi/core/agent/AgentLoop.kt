@@ -90,7 +90,9 @@ internal data class PendingEntry(
 
 /** One turn's rounds so far, and whether they were already written to the session. */
 /** [images]: the turn's input images, saved on its USER entry whatever the model can see. */
-private class TurnProgress(val images: List<dev.sophi.ai.api.ImageRef> = emptyList()) {
+private class TurnProgress(val images: List<dev.sophi.ai.api.ImageRef> = emptyList(), val userMetadata: Map<String, String> = emptyMap()) {
+    /** What the turn's USER entry is saved with, wherever the turn ends. */
+    val userEntryMetadata get() = dev.sophi.core.session.imagesMetadata(images) + userMetadata
     val pendingRounds = mutableListOf<PendingEntry>()
     var persisted = false
 }
@@ -227,7 +229,7 @@ class AgentLoop(
         val stopMessage = if (note == null) "[Stopped early: $reason]" else "[Paused: $reason]\n\n$note"
         onEvent(TurnEvent.Token(stopMessage))
         turn.persisted = true
-        session.append(EntryRole.USER, userInput, dev.sophi.core.session.imagesMetadata(turn.images))
+        session.append(EntryRole.USER, userInput, turn.userEntryMetadata)
         turn.pendingRounds.forEach { session.append(it.role, it.content, it.metadata) }
         val metadata = mapOf("stopReason" to stopReason.name)
         session.append(EntryRole.ASSISTANT, stopMessage, if (note == null) metadata else metadata + ("paused" to "true"))
@@ -299,8 +301,9 @@ class AgentLoop(
         turnPreamble: String? = null,
         inbox: TurnInbox? = null,
         images: List<dev.sophi.ai.api.ImageRef> = emptyList(),
+        userMetadata: Map<String, String> = emptyMap(),
         onEvent: suspend (TurnEvent) -> Unit = {}
-    ): AgentSession = streamTurn(session, userInput, config, turnPreamble, inbox, images, onEvent)
+    ): AgentSession = streamTurn(session, userInput, config, turnPreamble, inbox, images, userMetadata, onEvent)
 
     suspend fun streamTurn(
         session: AgentSession,
@@ -309,9 +312,10 @@ class AgentLoop(
         turnPreamble: String? = null,
         inbox: TurnInbox? = null,
         images: List<dev.sophi.ai.api.ImageRef> = emptyList(),
+        userMetadata: Map<String, String> = emptyMap(),
         onEvent: suspend (TurnEvent) -> Unit
     ): AgentSession {
-        val turn = TurnProgress(images)
+        val turn = TurnProgress(images, userMetadata)
         return try {
             withContext(turnScope(userInput) + TurnEvidence(session.id) { session.entries + turn.pendingRounds.toList().mapIndexed(::pendingEntry) }) {
                 runTurn(session, userInput, config, onEvent, turn, turnPreamble, inbox)
@@ -350,7 +354,7 @@ class AgentLoop(
         by: String = "the user", stopMessage: String = STOPPED_BY_USER, reason: TurnStopReason = TurnStopReason.UserStopped,
     ) {
         turn.persisted = true
-        session.append(EntryRole.USER, userInput, dev.sophi.core.session.imagesMetadata(turn.images))
+        session.append(EntryRole.USER, userInput, turn.userEntryMetadata)
         turn.pendingRounds.forEach { session.append(it.role, it.content, it.metadata) }
         val last = turn.pendingRounds.lastOrNull()
         if (last?.role == EntryRole.ASSISTANT) {
@@ -802,7 +806,7 @@ class AgentLoop(
                 // The prompt actually sent (hooks may have added to it), checked against the whole reply. Warn only.
                 val leak = request.systemPrompt?.let { promptLeak(it, contentBuf.toString()) }
                 turn.persisted = true
-                session.append(EntryRole.USER, userInput, dev.sophi.core.session.imagesMetadata(turn.images))
+                session.append(EntryRole.USER, userInput, turn.userEntryMetadata)
                 pendingRounds.forEach { session.append(it.role, it.content, it.metadata) }
                 session.append(EntryRole.ASSISTANT, contentBuf.toString(), leak?.let { mapOf("promptLeak" to "$it") }.orEmpty())
                 sessionManager.save(session)
