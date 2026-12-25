@@ -112,7 +112,7 @@ class Indexer(
         store.query("SELECT id FROM ${ContextSchema.FILE} WHERE projectId = ?", projectId).forEach { removeFile(it["id"] as String) }
         store.command("DELETE FROM ${ContextSchema.SYMBOL} WHERE projectId = ?", projectId)
         store.command("DELETE FROM ${ContextSchema.RELATION} WHERE projectId = ?", projectId)
-        store.deleteDocument(ContextSchema.PROJECT, projectId)
+        // The project record isn't ours: remove() already deleted it, and a register since then owns it again.
     }
 
     private fun replaceFile(projectId: String, f: FileEntry, text: String, hash: String, paths: Relations.PathIndex) {
