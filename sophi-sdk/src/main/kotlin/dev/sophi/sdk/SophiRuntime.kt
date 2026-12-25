@@ -243,10 +243,11 @@ public class SophiRuntime @InternalSophiApi internal constructor(
         runCatching { pluginRegistry.dispatch(HookPoint.ON_SESSION_START, HookContext(sessionId)) }
     }
 
-    public suspend fun turn(sessionId: String, input: String): String = streamTurn(sessionId, input) { }
+    /** [brief]: false for a program-written [input] (a flow's prompt): no task brief is made for it. */
+    public suspend fun turn(sessionId: String, input: String, brief: Boolean = true): String = streamTurn(sessionId, input, brief) { }
 
-    public suspend fun streamTurn(sessionId: String, input: String, onEvent: suspend (TurnEvent) -> Unit): String =
-        streamTurn(sessionManager.load(sessionId), input, onEvent = onEvent).lastAssistantReply()
+    public suspend fun streamTurn(sessionId: String, input: String, brief: Boolean = true, onEvent: suspend (TurnEvent) -> Unit): String =
+        streamTurn(sessionManager.load(sessionId), input, brief = brief, onEvent = onEvent).lastAssistantReply()
 
     /**
      * Runs a turn against an already-loaded [session] and returns the updated one. Prefer this

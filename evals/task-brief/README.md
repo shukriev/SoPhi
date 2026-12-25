@@ -10,12 +10,18 @@ Run (an OpenAI-compatible local server, e.g. llama.cpp):
     SOPHI_TASK_BRIEF_BASE_URL=http://localhost:8080/v1 SOPHI_TASK_BRIEF_MODEL=<model> \
       mvn -q -Dmaven.repo.local=<scratch m2> -pl sophi-core -am test -Dtest=TaskBriefEvalTest -Dsurefire.failIfNoSpecifiedTests=false
 
+PowerShell:
+
+    $env:SOPHI_TASK_BRIEF_BASE_URL = "http://localhost:8080/v1"; $env:SOPHI_TASK_BRIEF_MODEL = "<model>"
+    mvn -q "-Dmaven.repo.local=<scratch m2>" -pl sophi-core -am test -Dtest=TaskBriefEvalTest -Dsurefire.failIfNoSpecifiedTests=false
+
 Without the two variables the test is skipped. It prints one line per case and the four totals; it asserts nothing about them.
 
 Scores: kind right = parsed kind equals `expectKind` (an unparseable reply counts as wrong); asked findable = a question
 contains a `mustNotAsk` substring; vague under find = a `mustFind` substring is missing from `find`; over 3 questions = `ask` has more than 3.
 `table-friday` has `mustFind` restaurant (SoPhi should look for the place or availability).
 A failed model call counts as an unparsed reply.
+In SHADOW/SYSTEM1 modes the System-1 sink records each user message, as it does for other judgments.
 Bar: kind right at least 17/20.
 
 | Date | Commit | Model | n | kind right | asked findable | vague under find | over 3 questions |

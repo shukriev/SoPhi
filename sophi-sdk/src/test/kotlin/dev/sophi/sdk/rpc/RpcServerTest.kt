@@ -485,6 +485,30 @@ class RpcServerTest : FunSpec({
         }
     }
 
+    test("rpc mode runs no task brief; acp mode does") {
+        for ((brief, expected) in listOf(false to 0, true to 1)) {
+            var judgments = 0
+            val llm = mockk<LLMProvider>().also {
+                every { it.name } returns "fake"
+                coEvery { it.complete(any()) } answers { judgments++; LLMResponse.Text("""{"kind":"chat"}""", TokenUsage(0, 0)) }
+                every { it.stream(any()) } returns flowOf(StreamEvent.Content("hi"))
+            }
+            val dir = tempdir().toPath()
+            val confirmations = RpcConfirmations {}
+            val runtime = RuntimeBuilder().apply { provider = llm; sessionsDir = dir; model = "m"; usageLogPath = null; taskBrief() }
+                .contextWindowTokens(100_000).build()
+            val lines = Collections.synchronizedList(mutableListOf<String>())
+            val server = RpcServer(runtime, runtime.sessionManager.create(), confirmations, MemoryStatus(false), { null }, { lines.add(it) }, brief = brief)
+            val input = Channel<String>(Channel.UNLIMITED)
+            val job = launch { server.run(input) }
+            input.send("""{"type":"prompt","text":"hello"}""")
+            withTimeout(10_000) { while (synchronized(lines) { lines.none { type(it) == "turn_ended" } }) delay(5) }
+            input.close()
+            job.join()
+            judgments shouldBe expected
+        }
+    }
+
     test("confirmation_requested masks stored secrets") {
         val mask = SecretMask().apply { add("sk-supersecret") }
         val runtime = mockk<SophiRuntime> { every { maskSecrets(any()) } answers { mask.mask(firstArg()) } }

@@ -359,7 +359,8 @@ public class RuntimeBuilder {
 
     /**
      * Before a task turn, judges the message (one extra model request, on the turn's model), asks the user what is missing
-     * through [askUser]'s asker (at most 3 questions), and puts the brief in the turn. Off unless called; a turn can skip it
+     * through [askUser]'s asker (at most 3 questions), and puts the brief in the turn. Without [askUser] nobody can be asked:
+     * its questions become assumptions the turn states in its reply. Off unless called; a turn can skip it
      * with `streamTurn(brief = false)`.
      */
     public fun taskBrief(enabled: Boolean = true): RuntimeBuilder = apply { taskBrief = enabled }

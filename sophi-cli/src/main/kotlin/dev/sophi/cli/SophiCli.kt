@@ -732,7 +732,7 @@ class SophiCli(
 
         try {
             bar?.update { it }
-            engine.run(session, resumeMessage ?: firstMessage)
+            engine.run(session, resumeMessage ?: firstMessage, firstBrief = resumeMessage == null)
         } finally {
             // TuiEngine.run returns on both exit paths (exit/quit and EOF); record the outcome once.
             endSession(cli) { mordantTerminal.println(it) }
@@ -832,7 +832,7 @@ internal suspend fun runRpc(
     server = dev.sophi.sdk.rpc.RpcServer(
         cli.runtime, cli.session, confirmations,
         dev.sophi.sdk.rpc.MemoryStatus(memoryOn, memoryWarning.get().takeUnless { memoryOn }),
-        { switchModel(cli, it) }, if (acp) { line -> acpServer.relay(line) } else write, cli.planLog,
+        { switchModel(cli, it) }, if (acp) { line -> acpServer.relay(line) } else write, cli.planLog, brief = acp,
     )
     if (acp) acpServer = dev.sophi.sdk.acp.AcpServer(server, { System.err.println(it) }, write)
     val lines = kotlinx.coroutines.channels.Channel<String>(kotlinx.coroutines.channels.Channel.UNLIMITED)

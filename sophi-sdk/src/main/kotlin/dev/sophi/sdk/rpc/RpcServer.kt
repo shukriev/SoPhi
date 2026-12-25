@@ -83,6 +83,8 @@ public class RpcServer(
     private val switchModel: suspend (String) -> String?,
     private val out: (String) -> Unit,
     private val planLog: PlanLog? = null,
+    /** False for `--mode rpc` (programs drive it, no task brief); true for ACP, where a person types. */
+    private val brief: Boolean = true,
 ) {
     private val writes = Mutex()
     private val inbox = TurnInbox()
@@ -249,7 +251,7 @@ public class RpcServer(
     }
 
     private suspend fun turnOnce(input: String) = announced(input, goal = false) { relay ->
-        session = runtime.streamTurn(session, input, inbox, onEvent = relay)
+        session = runtime.streamTurn(session, input, inbox, brief = brief, onEvent = relay)
         val last = session.branch().lastOrNull { it.role == EntryRole.ASSISTANT }
         RpcEvent.TurnEnded(last?.content.orEmpty(), last?.metadata?.get("stopReason") ?: "Completed")
     }
