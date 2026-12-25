@@ -366,10 +366,11 @@ public class SophiRuntime @InternalSophiApi internal constructor(
         val volatile = placed.filter { it.placement == Placement.VOLATILE }.map { it.text }
         val turnConfig = if (stable.isEmpty()) config
             else config.copy(systemPrompt = listOfNotNull(config.systemPrompt, stable.joinToString("\n\n")).joinToString("\n\n"))
+        // Before the takes below and before the turn's marker: a stop while a question waits loses and saves nothing.
+        // Null = chat, failure, or off.
+        val taskBriefResult = taskBrief?.takeIf { brief }?.prepare(session.id, session.branch(), input, config.model)
         val announced = subagents?.takeFinished(session.id).orEmpty()
         val released = takeReleased(session.id)
-        // Before the turn's marker and loop: a stop while a question waits leaves nothing saved. Null = chat, failure, or off.
-        val taskBriefResult = taskBrief?.takeIf { brief }?.prepare(session.id, session.branch(), input, config.model)
         val preamble = listOfNotNull(
             backgroundResults(announced),
             releasedText(released),

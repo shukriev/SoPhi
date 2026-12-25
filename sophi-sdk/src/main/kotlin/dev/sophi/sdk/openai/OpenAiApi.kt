@@ -157,7 +157,7 @@ public class OpenAiApi(private val runtime: SophiRuntime) {
             try {
                 coroutineScope {
                     withContext(Unattended + DenialLimit(coroutineContext.job).also { limit = it }) {
-                        val updated = if (agent == null) runtime.streamTurn(session, input, onEvent = onEvent)
+                        val updated = if (agent == null) runtime.streamTurn(session, input, brief = false, onEvent = onEvent)
                             else runtime.agentTurn(session, agent, input, onEvent)
                         updated.lastReply()
                     }
