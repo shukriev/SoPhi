@@ -16,11 +16,12 @@ object Judgments {
     const val CONSOLIDATOR_CHAIN_SUMMARY = "consolidator-chain-summary"
     const val CONTEXT_SUMMARY = "context-summary"
     const val OUTSIDE_READ = "outside-read"
+    const val TASK_BRIEF = "task-brief"
 
     val ALL: Set<String> = setOf(
         RISK, SKILL_SECURITY, STEP_CRITIC, PLAN_CRITIC, GOAL_JUDGE, EVALUATOR, ENCODER,
         CONSOLIDATOR_PATTERNS, WORKFLOW_REFLECTOR, COMPACTOR, LOOP_SUMMARISE, CONSOLIDATOR_CHAIN_SUMMARY,
-        CONTEXT_SUMMARY, OUTSIDE_READ
+        CONTEXT_SUMMARY, OUTSIDE_READ, TASK_BRIEF
     )
 
     /** A "safe" verdict on these must come from System 2, so they can never be SYSTEM1. */
