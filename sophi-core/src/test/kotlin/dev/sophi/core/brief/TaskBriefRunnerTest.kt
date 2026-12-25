@@ -116,4 +116,10 @@ class TaskBriefRunnerTest : FunSpec({
         asker.asked.single().choices shouldBe listOf(Choice("One way"), Choice("Return"))
         asker.asked.single().allowFreeText shouldBe true
     }
+
+    test("an asker error is treated as a dismissal") {
+        val asker = UserAsker { _, _ -> throw IllegalStateException("boom") }
+        val b = TaskBriefRunner(ScriptedProvider(TASK), asker).prepare("s", emptyList(), "book", "m")!!
+        b.notes shouldBe listOf("the user skipped: One way or return?, use your best judgment")
+    }
 })

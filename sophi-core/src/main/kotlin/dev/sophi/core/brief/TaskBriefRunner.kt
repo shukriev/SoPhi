@@ -28,18 +28,24 @@ class TaskBriefRunner(
     suspend fun prepare(sessionId: String, entries: List<SessionEntry>, input: String, model: String): TaskBrief? {
         val brief = judge(entries, input, model)?.takeIf { it.kind != "chat" } ?: return null
         val questions = brief.ask.take(MAX_BRIEF_QUESTIONS)
-        val attended = asker != null && coroutineContext[Unattended.Key] == null
-        if (!attended) return brief.copy(
+        val a = asker?.takeIf { coroutineContext[Unattended.Key] == null }
+        if (a == null) return brief.copy(
             ask = emptyList(),
             notes = brief.notes + questions.map { "Assume conservatively and say so in your reply: ${it.question}" }
         )
         val known = brief.known.toMutableList()
         var notes = brief.notes
         for (q in questions) {
-            val answer = asker!!.ask(
-                UserQuestion(sessionId, q.question, q.options.map { Choice(it) }, allowFreeText = true, unattended = false, deadlineMs = null),
-                null
-            )
+            val answer = try {
+                a.ask(
+                    UserQuestion(sessionId, q.question, q.options.map { Choice(it) }, allowFreeText = true, unattended = false, deadlineMs = null),
+                    null
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Answer.Dismissed // fail open: an asker error ends the asking like a dismissal
+            }
             if (answer !is Answer.Reply) {
                 notes = notes + "the user skipped: ${q.question}, use your best judgment"
                 break
