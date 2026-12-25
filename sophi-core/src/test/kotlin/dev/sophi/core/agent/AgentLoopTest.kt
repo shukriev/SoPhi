@@ -729,7 +729,8 @@ class AgentLoopTest : FunSpec({
         val events = mutableListOf<TurnEvent>()
         loopWithTool.turn(session, "What is 6 times 7?", config) { if (it !is TurnEvent.RoundUsage) events.add(it) }
 
-        events shouldBe listOf(
+        // durationMillis is wall-clock, so it's zeroed before comparing.
+        events.map { if (it is TurnEvent.ToolCallFinished) it.copy(durationMillis = 0) else it } shouldBe listOf(
             TurnEvent.ToolCallStarted("calculator", "{}", "call-1"),
             TurnEvent.ToolCallFinished("calculator", "42", argsJson = "{}", callId = "call-1"),
             TurnEvent.Token("The answer is 42")
