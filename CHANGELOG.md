@@ -19,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `sophi secret` and MCP `${secret:...}` now work on Linux and Windows too.
 
 ### Fixed
+- Re-adding a project or knowledge source right after removing it could leave it unregistered: a removal still being processed deleted the new entry.
+- `sophi kb search` right after `sophi kb add` could say another SoPhi may be keeping the index without an embedding model; the index now records its model before indexing.
 - A model setup's token, and the session's API key, are now masked like other secrets wherever Sophi masks them (plan arguments, replay reports, alerts, RPC events), and so is the error line a failed slash command prints.
 - Calendar events on macOS: listing, reading and creating events failed since 1.2 (a handler parameter named `full` clashed with a Calendar dictionary word), and the error read as an empty calendar, so `my_day`, `sophi day`, the briefing's Today section and `list_calendar_events` showed no events. A failing `osascript` now reports its error ("calendar unavailable" in the day view).
 - `my_day`, `sophi day`, the briefing and `/calendar list` read every calendar, not only the first one.
@@ -29,6 +31,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.3.1] - 2026-12-23
 
 ### Fixed
+- Re-adding a project or knowledge source right after removing it could leave it unregistered: a removal still being processed deleted the new entry.
+- `sophi kb search` right after `sophi kb add` could say another SoPhi may be keeping the index without an embedding model; the index now records its model before indexing.
 - Linux `bash` sandbox (bubblewrap): every sandboxed command failed with `Can't create file at /var/run/docker.sock` where `/var/run` is a symlink to `/run` (Debian, Ubuntu). Docker's and the name-lookup sockets are now covered only where they exist, at their real path.
 
 ## [1.3.0] - 2026-12-23
@@ -77,6 +81,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Windows: opening a link or file in the browser works (`rundll32`).
 
 ### Fixed
+- Re-adding a project or knowledge source right after removing it could leave it unregistered: a removal still being processed deleted the new entry.
+- `sophi kb search` right after `sophi kb add` could say another SoPhi may be keeping the index without an embedding model; the index now records its model before indexing.
 - Switching the memory embedding model no longer drops the stored vectors unless the new model answers at the configured size. Otherwise memory keeps the old embeddings and warns.
 - A `/goal` replan that reused a finished step's id no longer clashes with it; duplicates are renamed.
 - `sophi proposal implement` and `cleanup` accept a relative `--worktrees-parent`.
@@ -110,6 +116,8 @@ First release on Maven Central, as `com.sophiloop:sophi-sdk` and the modules it 
 - `sophi-infra` (`MetricsPlugin`), which no module used and which counted turns per session id. OpenTelemetry export is on the roadmap instead.
 
 ### Fixed
+- Re-adding a project or knowledge source right after removing it could leave it unregistered: a removal still being processed deleted the new entry.
+- `sophi kb search` right after `sophi kb add` could say another SoPhi may be keeping the index without an embedding model; the index now records its model before indexing.
 - Scheduled runs are undoable when the scheduler starts in a project folder: `ScheduleEngine` takes the runtime's checkpoint store (`SophiRuntime.scheduleEngine` passes it), and the CLI scheduler registers its builtin tools through `RuntimeBuilder.builtinTools` with `checkpoints()`, as an interactive session does (its runs also get background `bash` jobs and `session_search`). `launchd` starts `sophi schedule run-due` in `/` and cron in the home folder, both too broad to snapshot, so those runs are still not undoable; the scheduler now says so when it starts instead of staying silent.
 - Owner-only secret and host files work on Windows.
 
@@ -143,6 +151,8 @@ First release on Maven Central, as `com.sophiloop:sophi-sdk` and the modules it 
 - One sign-in notice per MCP server that needs OAuth sign-in.
 
 ### Fixed
+- Re-adding a project or knowledge source right after removing it could leave it unregistered: a removal still being processed deleted the new entry.
+- `sophi kb search` right after `sophi kb add` could say another SoPhi may be keeping the index without an embedding model; the index now records its model before indexing.
 - Subagents stay inside a narrowed tool registry.
 - The goal judge sees every step's result, not only the last step's.
 - RPC/ACP: `approve_plan` replays as a turn, so abort stops it; no orphaned held plans in ACP; a new session's first turn waits for its start hook; session-end bookkeeping for new RPC sessions.
@@ -184,6 +194,8 @@ First release on Maven Central, as `com.sophiloop:sophi-sdk` and the modules it 
 - `BudgetTracker` (sophi-infra), a token counter nothing used; `RuntimeBuilder.budget(maxUsd)` replaces it
 
 ### Fixed
+- Re-adding a project or knowledge source right after removing it could leave it unregistered: a removal still being processed deleted the new entry.
+- `sophi kb search` right after `sophi kb add` could say another SoPhi may be keeping the index without an embedding model; the index now records its model before indexing.
 - Steering: a confirmation now waits until you stop typing for half a second, not just half a second after it appeared, so a steer typed past that point can't answer it
 - Steering: several steers queued in one round go to the model as one user message; strict chat templates such as Gemma's rejected the request before
 - Learning: a look-back at the same session no longer re-records a correction it already recorded, so one correction can't corroborate a preference lesson on its own
@@ -243,6 +255,8 @@ First release on Maven Central, as `com.sophiloop:sophi-sdk` and the modules it 
 - `sophi-companion` is no longer part of this repo — it's moved to a private repo as a commercial, direct-sale product. The engine it's built on (`sophi-sdk`, `sophi-hub`, `sophi-core`, etc.) is unaffected and stays open. Last open-source snapshot: tag `companion-last-oss`.
 
 ### Fixed
+- Re-adding a project or knowledge source right after removing it could leave it unregistered: a removal still being processed deleted the new entry.
+- `sophi kb search` right after `sophi kb add` could say another SoPhi may be keeping the index without an embedding model; the index now records its model before indexing.
 - `sophi-cli`: a session started before `sophi-companion` never appeared in the companion's Sessions tab, even after the companion started — `HubClient.connect()` was only attempted once, at CLI startup. The CLI now retries the hub connection on a timer for the life of the session (ADR-023)
 - Ambient listening could write overheard speech down as facts about the user. Provenance left unstated by the encoder defaulted to `USER_DIRECT` — the one value that opens the ADR-035 commitment gate — so an omitted field became a user commitment; it now resolves to `THIRD_PARTY` on ambient turns. Profile evidence was written from ambient turns unconditionally, so a guest's remark could become one of the user's stable traits; ambient turns now write none. The ambient encoder prompt also rejects broadcast media (TV, podcasts, lyrics, ads), which a microphone cannot distinguish from people in the room (ADR-037)
 

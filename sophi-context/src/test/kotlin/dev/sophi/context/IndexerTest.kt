@@ -113,6 +113,15 @@ class IndexerTest : FunSpec({
         df(s, "alpha") shouldBe 0
     }
 
+    test("dropProject leaves the project record: a drop handled after a re-register must not unregister it") {
+        val (s, ix, root) = setup()
+        root.write("a.kt", "class Alpha")
+        ix.scan("p1"); ix.dropProject("p1")
+        s.documents(ContextSchema.PROJECT).map { it["id"] } shouldBe listOf("p1")
+        ix.scan("p1")
+        df(s, "alpha") shouldBe 1
+    }
+
     test("a file whose analysis throws is skipped; the rest of the scan completes") {
         val (s, ix, root) = setup { Indexer(it, GitProbe.none, analyze = { p, r, l, t -> if (p == "bad.kt") error("boom") else Analyzers.analyze(p, r, l, t) }) }
         root.write("a.kt", "class Alpha"); root.write("b.kt", "class Beta")
