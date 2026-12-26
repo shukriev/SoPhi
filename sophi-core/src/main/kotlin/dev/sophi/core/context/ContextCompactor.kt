@@ -2,6 +2,7 @@ package dev.sophi.core.context
 
 import dev.sophi.ai.api.LLMProvider
 import dev.sophi.core.agent.AgentConfig
+import dev.sophi.core.brief.toJson
 import dev.sophi.core.session.AgentSession
 import dev.sophi.core.session.EntryRole
 import dev.sophi.core.session.SessionEntry
@@ -66,6 +67,7 @@ class ContextCompactor(
         val summary = summariser.summarise(transcript, workingSet, config.model, onUsage)
         // Carried in the summary itself, so the system prompt (and a local server's KV cache) never changes per update.
         val todos = dev.sophi.core.tools.currentTodos(session)?.takeIf { it.isNotEmpty() }
+        val brief = dev.sophi.core.brief.currentBrief(session.branch())
 
         // Replace only the compacted prefix of the active branch: the summary pair becomes a new
         // root and the first kept entry is re-parented onto it. Entries on other branches
@@ -79,7 +81,8 @@ class ContextCompactor(
                 (todos?.let { "\n\nCurrent todo list:\n" + dev.sophi.core.tools.renderTodos(it) } ?: ""),
             timestamp = now,
             metadata = mapOf("_compacted" to "true", "_workingSet" to Json.encodeToString(workingSet)) +
-                (todos?.let { mapOf("_todo" to Json.encodeToString(it)) } ?: emptyMap())
+                (todos?.let { mapOf("_todo" to Json.encodeToString(it)) } ?: emptyMap()) +
+                (brief?.let { mapOf(dev.sophi.core.brief.BRIEF_KEY to it.toJson()) } ?: emptyMap())
         )
         val ackEntry = SessionEntry(
             id = UUID.randomUUID().toString(),

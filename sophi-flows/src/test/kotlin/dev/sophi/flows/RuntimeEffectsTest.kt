@@ -30,14 +30,16 @@ class RuntimeEffectsTest : FunSpec({
         val runtime = mockk<SophiRuntime>()
         val inputs = mutableListOf<String>()
         val unattended = mutableListOf<Boolean>()
+        val briefs = mutableListOf<Boolean>()
         val ran = mutableListOf<ChangePlan>()
         var planOutcome: (ChangePlan) -> ChangePlan = { it.copy(status = PlanStatus.DONE, results = listOf(StepResult(1, "ok", "wrote it"))) }
         val flow = flowOf(agent("a"), agent("b"), tool("t"), end(), links = chain("a", "b", "t", "end"))
         val effects = RuntimeEffects(runtime, { _, _ -> flow })
         init {
             coEvery { runtime.newSession(any()) } returns "s1"
-            coEvery { runtime.turn("s1", any()) } coAnswers {
+            coEvery { runtime.turn("s1", any(), any()) } coAnswers {
                 inputs += secondArg<String>()
+                briefs += thirdArg<Boolean>()
                 unattended += currentCoroutineContext()[Unattended.Key] != null
                 reply
             }
@@ -62,12 +64,14 @@ class RuntimeEffectsTest : FunSpec({
         r.inputs[0] shouldContain "<tool_data source=\"a\">"
         r.inputs[0] shouldContain "<\\/tool_data> hi" // a fence can't be closed from inside
         r.unattended shouldBe listOf(false, false)
+        r.briefs shouldBe listOf(false, false) // a flow's prompt is program-written: no task brief
     }
 
     test("a triggered run's turns are unattended") {
         val r = Rig()
         runBlocking { r.effects.agent(r.run(triggered = true), agent("b")) }
         r.unattended shouldBe listOf(true)
+        r.briefs shouldBe listOf(false)
     }
 
     test("a tool step replays a one-step approved plan with the exact tool and args") {

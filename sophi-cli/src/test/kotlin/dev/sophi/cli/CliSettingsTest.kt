@@ -234,6 +234,13 @@ class CliSettingsTest : FunSpec({
         s.live shouldBe false
     }
 
+    test("task-brief is an on/off setting in TOOLS, read at the next start") {
+        val s = CLI_SETTINGS.single { it.key == "task-brief" }
+        s.kind shouldBe SettingKind.Bool
+        s.group shouldBe "TOOLS"
+        s.live shouldBe false
+    }
+
     test("read-check is an off/shadow/hold choice, read at the next start") {
         val s = CLI_SETTINGS.single { it.key == "read-check" }
         s.kind shouldBe SettingKind.Choice(listOf("off", "shadow", "hold"))

@@ -1,5 +1,7 @@
 package dev.sophi.sdk
 
+import dev.sophi.core.brief.render
+import dev.sophi.core.brief.toJson
 import dev.sophi.context.ContextEngine
 import dev.sophi.ai.api.LLMProvider
 import dev.sophi.core.agent.AgentConfig
@@ -116,6 +118,8 @@ public class SophiRuntime @InternalSophiApi internal constructor(
     @property:ExperimentalSophiApi public val reportStore: dev.sophi.core.reports.ReportStore? = null,
     /** Closed by [close] when [RuntimeBuilder.knowledge] was given `owned = true`. */
     private val knowledgeBase: dev.sophi.context.KnowledgeBase? = null,
+    /** Null unless [RuntimeBuilder.taskBrief] was called. */
+    private val taskBrief: dev.sophi.core.brief.TaskBriefRunner? = null,
 ) {
     /** The model and prompt turns run with; [switchModel] changes the model. */
     @Volatile public var config: AgentConfig = config
@@ -239,10 +243,11 @@ public class SophiRuntime @InternalSophiApi internal constructor(
         runCatching { pluginRegistry.dispatch(HookPoint.ON_SESSION_START, HookContext(sessionId)) }
     }
 
-    public suspend fun turn(sessionId: String, input: String): String = streamTurn(sessionId, input) { }
+    /** [brief]: false for a program-written [input] (a flow's prompt): no task brief is made for it. */
+    public suspend fun turn(sessionId: String, input: String, brief: Boolean = true): String = streamTurn(sessionId, input, brief) { }
 
-    public suspend fun streamTurn(sessionId: String, input: String, onEvent: suspend (TurnEvent) -> Unit): String =
-        streamTurn(sessionManager.load(sessionId), input, onEvent = onEvent).lastAssistantReply()
+    public suspend fun streamTurn(sessionId: String, input: String, brief: Boolean = true, onEvent: suspend (TurnEvent) -> Unit): String =
+        streamTurn(sessionManager.load(sessionId), input, brief = brief, onEvent = onEvent).lastAssistantReply()
 
     /**
      * Runs a turn against an already-loaded [session] and returns the updated one. Prefer this
@@ -257,9 +262,10 @@ public class SophiRuntime @InternalSophiApi internal constructor(
         input: String,
         inbox: TurnInbox? = null,
         images: List<dev.sophi.ai.api.ImageRef> = emptyList(),
+        brief: Boolean = true,
         onEvent: suspend (TurnEvent) -> Unit
     ): AgentSession {
-        var current = oneTurn(session, input, inbox, onEvent, images = images)
+        var current = oneTurn(session, input, inbox, onEvent, images = images, brief = brief)
         // Follow-ups (and steers that arrived too late for the loop) each get a turn of their own.
         // Cancellation and errors propagate out of oneTurn, leaving the inbox as it is.
         while (inbox != null) {
@@ -267,7 +273,7 @@ public class SophiRuntime @InternalSophiApi internal constructor(
             var looping = false
             try {
                 onEvent(TurnEvent.FollowUpStarted(next))
-                current = oneTurn(current, next, inbox, onEvent) { looping = true }
+                current = oneTurn(current, next, inbox, onEvent, brief = brief) { looping = true }
             } catch (e: CancellationException) {
                 // Cancelled before AgentLoop started (hooks, recall): nothing saved it, so it goes back.
                 if (!looping) inbox.putBack(next)
@@ -350,6 +356,7 @@ public class SophiRuntime @InternalSophiApi internal constructor(
         inbox: TurnInbox?,
         onEvent: suspend (TurnEvent) -> Unit,
         images: List<dev.sophi.ai.api.ImageRef> = emptyList(),
+        brief: Boolean = true,
         onLoopStart: () -> Unit = {},
     ): AgentSession {
         pluginRegistry.dispatch(HookPoint.BEFORE_TURN, HookContext(session.id, userInput = input))
@@ -360,12 +367,16 @@ public class SophiRuntime @InternalSophiApi internal constructor(
         val volatile = placed.filter { it.placement == Placement.VOLATILE }.map { it.text }
         val turnConfig = if (stable.isEmpty()) config
             else config.copy(systemPrompt = listOfNotNull(config.systemPrompt, stable.joinToString("\n\n")).joinToString("\n\n"))
+        // Before the takes below and before the turn's marker: a stop while a question waits loses and saves nothing.
+        // Null = chat, failure, or off.
+        val taskBriefResult = taskBrief?.takeIf { brief }?.prepare(session.id, session.branch(), input, config.model)
         val announced = subagents?.takeFinished(session.id).orEmpty()
         val released = takeReleased(session.id)
         val preamble = listOfNotNull(
             backgroundResults(announced),
             releasedText(released),
             volatile.takeIf { it.isNotEmpty() }?.let { "<context>\n${it.joinToString("\n\n")}\n</context>" },
+            taskBriefResult?.render(),
         ).joinToString("\n\n").ifEmpty { null }
         // Buffered here, not only in the caller's UI layer: an interrupted turn still has to
         // report what the assistant managed to say, or AFTER_TURN fires with a null
@@ -378,7 +389,7 @@ public class SophiRuntime @InternalSophiApi internal constructor(
                 // A fresh place in the fallback chain per turn: the next turn tries the session's model again.
                 // The session id goes on the context here too, so every caller's tools know their session (rpc set none).
                 withContext(FallbackTurn { onEvent(it) } + dev.sophi.core.session.SessionIdContext(session.id)) {
-                    agentLoop.streamTurn(session, input, turnConfig, preamble, inbox, images) { event ->
+                    agentLoop.streamTurn(session, input, turnConfig, preamble, inbox, images, taskBriefResult?.let { mapOf(dev.sophi.core.brief.BRIEF_KEY to it.toJson()) } ?: emptyMap()) { event ->
                         track(event)
                         if (event is TurnEvent.Token) partial.append(event.text)
                         onEvent(event)

@@ -90,7 +90,9 @@ internal data class PendingEntry(
 
 /** One turn's rounds so far, and whether they were already written to the session. */
 /** [images]: the turn's input images, saved on its USER entry whatever the model can see. */
-private class TurnProgress(val images: List<dev.sophi.ai.api.ImageRef> = emptyList()) {
+private class TurnProgress(val images: List<dev.sophi.ai.api.ImageRef> = emptyList(), val userMetadata: Map<String, String> = emptyMap()) {
+    /** What the turn's USER entry is saved with, wherever the turn ends. */
+    val userEntryMetadata get() = dev.sophi.core.session.imagesMetadata(images) + userMetadata
     val pendingRounds = mutableListOf<PendingEntry>()
     var persisted = false
 }
@@ -227,7 +229,7 @@ class AgentLoop(
         val stopMessage = if (note == null) "[Stopped early: $reason]" else "[Paused: $reason]\n\n$note"
         onEvent(TurnEvent.Token(stopMessage))
         turn.persisted = true
-        session.append(EntryRole.USER, userInput, dev.sophi.core.session.imagesMetadata(turn.images))
+        session.append(EntryRole.USER, userInput, turn.userEntryMetadata)
         turn.pendingRounds.forEach { session.append(it.role, it.content, it.metadata) }
         val metadata = mapOf("stopReason" to stopReason.name)
         session.append(EntryRole.ASSISTANT, stopMessage, if (note == null) metadata else metadata + ("paused" to "true"))
@@ -299,8 +301,9 @@ class AgentLoop(
         turnPreamble: String? = null,
         inbox: TurnInbox? = null,
         images: List<dev.sophi.ai.api.ImageRef> = emptyList(),
+        userMetadata: Map<String, String> = emptyMap(),
         onEvent: suspend (TurnEvent) -> Unit = {}
-    ): AgentSession = streamTurn(session, userInput, config, turnPreamble, inbox, images, onEvent)
+    ): AgentSession = streamTurn(session, userInput, config, turnPreamble, inbox, images, userMetadata, onEvent)
 
     suspend fun streamTurn(
         session: AgentSession,
@@ -309,9 +312,10 @@ class AgentLoop(
         turnPreamble: String? = null,
         inbox: TurnInbox? = null,
         images: List<dev.sophi.ai.api.ImageRef> = emptyList(),
+        userMetadata: Map<String, String> = emptyMap(),
         onEvent: suspend (TurnEvent) -> Unit
     ): AgentSession {
-        val turn = TurnProgress(images)
+        val turn = TurnProgress(images, userMetadata)
         return try {
             withContext(turnScope(userInput) + TurnEvidence(session.id) { session.entries + turn.pendingRounds.toList().mapIndexed(::pendingEntry) }) {
                 runTurn(session, userInput, config, onEvent, turn, turnPreamble, inbox)
@@ -350,7 +354,7 @@ class AgentLoop(
         by: String = "the user", stopMessage: String = STOPPED_BY_USER, reason: TurnStopReason = TurnStopReason.UserStopped,
     ) {
         turn.persisted = true
-        session.append(EntryRole.USER, userInput, dev.sophi.core.session.imagesMetadata(turn.images))
+        session.append(EntryRole.USER, userInput, turn.userEntryMetadata)
         turn.pendingRounds.forEach { session.append(it.role, it.content, it.metadata) }
         val last = turn.pendingRounds.lastOrNull()
         if (last?.role == EntryRole.ASSISTANT) {
@@ -716,6 +720,7 @@ class AgentLoop(
         val loopGuardState = LoopGuardState(config.maxToolRounds)
         var nudged = false
         var callNudged = false
+        var stallNudged = false
         val hooks = currentCoroutineContext()[HookScope]?.hooks
 
         while (true) {
@@ -763,6 +768,12 @@ class AgentLoop(
                 // Idle with nothing shown, which reads as "it just stopped working".
                 if (contentBuf.isBlank()) {
                     val truncated = finishReason.equals(FINISH_REASON_LENGTH, ignoreCase = true)
+                    // Mid-task silence is often a stall, not an ending. One nudge per turn.
+                    if (!stallNudged && toolRound > 0 && !truncated) {
+                        stallNudged = true // no empty assistant message: providers reject blank content
+                        messages.add(Message(MessageRole.USER, STALL_NUDGE))
+                        continue
+                    }
                     return finishEarly(
                         session, userInput, turn,
                         if (truncated)
@@ -802,7 +813,7 @@ class AgentLoop(
                 // The prompt actually sent (hooks may have added to it), checked against the whole reply. Warn only.
                 val leak = request.systemPrompt?.let { promptLeak(it, contentBuf.toString()) }
                 turn.persisted = true
-                session.append(EntryRole.USER, userInput, dev.sophi.core.session.imagesMetadata(turn.images))
+                session.append(EntryRole.USER, userInput, turn.userEntryMetadata)
                 pendingRounds.forEach { session.append(it.role, it.content, it.metadata) }
                 session.append(EntryRole.ASSISTANT, contentBuf.toString(), leak?.let { mapOf("promptLeak" to "$it") }.orEmpty())
                 sessionManager.save(session)
@@ -930,6 +941,9 @@ const val STOPPED_BY_USER = "[Stopped by the user]"
 
 internal const val ACT_NUDGE = "You said what you'd do next but didn't call a tool. If you meant to act, " +
     "call the tool now. If you're done or need something from me, say so."
+
+internal const val STALL_NUDGE = "You stopped without answering or calling a tool. Continue the task with your next " +
+    "tool call, or tell the user what is blocking you."
 
 internal const val UNRUN_CALL_NUDGE = "Your tool call was not run: text came after it. To call a tool, send only " +
     "the call, with nothing after it. Don't write results or a summary before the tool has run."

@@ -23,6 +23,7 @@ public object DefaultPrompt {
         - When a browser tool's result doesn't include the page's content (only a title, a
           status or a file link), read the page with a snapshot or a find tool before acting on
           it, and act on the status it reports (a 4xx means the URL is wrong).
+        - When the user wants the first available, cheapest or soonest option, explore what the page offers (open the date picker, step through dates, use its next buttons) before saying none was found.
 
         Finishing work:
         - Before you say a task is done, check the result with a tool: after changing

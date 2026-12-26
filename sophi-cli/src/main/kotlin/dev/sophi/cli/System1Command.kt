@@ -13,6 +13,7 @@ import dev.sophi.core.context.LoopSummariseJudgment
 import dev.sophi.core.tools.OutsideReadJudgment
 import dev.sophi.core.tools.RiskJudgment
 import dev.sophi.memory.jane.EncoderJudgment
+import dev.sophi.core.brief.TaskBriefJudgment
 import dev.sophi.sdk.SkillSecurityJudgment
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
@@ -28,7 +29,7 @@ import kotlinx.serialization.json.putJsonArray
 /** Every judgment that has a spec; add one here as its seeds land (ADR-042 addendum). */
 internal val judgmentSpecs: List<JudgmentSpec> = listOf(
     EncoderJudgment, CompactorJudgment, LoopSummariseJudgment, ContextSummaryJudgment,
-    RiskJudgment, OutsideReadJudgment, SkillSecurityJudgment,
+    RiskJudgment, OutsideReadJudgment, SkillSecurityJudgment, TaskBriefJudgment,
 )
 
 private val lineJson = Json { ignoreUnknownKeys = true }

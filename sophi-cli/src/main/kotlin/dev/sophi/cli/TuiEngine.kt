@@ -47,11 +47,11 @@ class TuiEngine(
     }
 
     /** [first]: a message to send before the first prompt, as is (a build from an artifact, already fenced; or a resume message). */
-    suspend fun run(session: AgentSession, first: String? = null) {
+    suspend fun run(session: AgentSession, first: String? = null, firstBrief: Boolean = true) {
         var current = session
         if (first != null) {
             statusBar?.update { it.copy(activity = Activity.Running(null)) }
-            current = turnController.runTurn(current, first)
+            current = turnController.runTurn(current, first, brief = firstBrief)
         }
         while (true) {
             statusBar?.update { it.copy(activity = Activity.Idle) }

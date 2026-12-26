@@ -83,7 +83,7 @@ class TurnController(
         return main
     }
 
-    suspend fun runTurn(session: AgentSession, userInput: String, showChanged: Boolean = true): AgentSession {
+    suspend fun runTurn(session: AgentSession, userInput: String, showChanged: Boolean = true, brief: Boolean = true): AgentSession {
         val inbox = TurnInbox()
         val editor = SteerEditor(inbox)
         // The draft is taken once coroutineScope returns, i.e. after a cancelled turn has settled:
@@ -134,7 +134,7 @@ class TurnController(
             // animationJob never touch it.
             val turnDeferred = async(SessionIdContext(session.id)) {
                 try {
-                    runtime.streamTurn(session, userInput, inbox) { event ->
+                    runtime.streamTurn(session, userInput, inbox, brief = brief) { event ->
                         onEvent(event)
                         statusBar?.let { bar ->
                             when (event) {

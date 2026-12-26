@@ -33,7 +33,8 @@ internal fun optionsFor(
     dir: Path,
     autoMode: Boolean = false,
     godMode: Boolean = false,
-    mcpConfigPath: Path = dir.resolve("mcp.json")
+    mcpConfigPath: Path = dir.resolve("mcp.json"),
+    taskBrief: Boolean = true,
 ) = CliOptions(
     model = "test-model",
     maxTokens = 4096,
@@ -55,6 +56,7 @@ internal fun optionsFor(
     braveApiKey = null,
     autoMode = autoMode,
     godMode = godMode,
+    taskBrief = taskBrief,
     // The hub is a live socket; these tests are about wiring, so stay local.
     noRemote = true
 )
@@ -71,12 +73,13 @@ class BuildCliRuntimeTest : FunSpec({
         godMode: Boolean = false,
         writeMcpConfig: Boolean = false,
         interactive: Boolean = false,
+        taskBrief: Boolean = true,
     ): CliRuntime {
         val dir = tempdir().toPath()
         val mcpPath = dir.resolve("mcp.json")
         if (writeMcpConfig) mcpPath.writeText("""{"servers":[]}""")
         return autoClose(buildCliRuntime(
-            opts = optionsFor(dir, autoMode = autoMode, godMode = godMode),
+            opts = optionsFor(dir, autoMode = autoMode, godMode = godMode, taskBrief = taskBrief),
             provider = mockk<LLMProvider>(relaxed = true),
             terminal = Terminal(),
             input = ScriptedInputSource(emptyList()),
@@ -117,6 +120,20 @@ class BuildCliRuntimeTest : FunSpec({
     test("ask_user is registered only in an interactive terminal") {
         build(interactive = true).registry.names() shouldContain "ask_user"
         build(interactive = false).registry.names() shouldNotContain "ask_user"
+    }
+
+    fun briefRunner(cli: CliRuntime): Any? = cli.runtime.javaClass.getDeclaredField("taskBrief").also { it.isAccessible = true }.get(cli.runtime)
+
+    test("the task brief is on by default and off when the option is false") {
+        briefRunner(build()).shouldNotBeNull()
+        briefRunner(build(taskBrief = false)) shouldBe null
+    }
+
+    test("with no terminal, the brief runs but asks nothing") {
+        val runner = briefRunner(build(interactive = false)).shouldNotBeNull()
+        runner.javaClass.getDeclaredField("asker").also { it.isAccessible = true }.get(runner) shouldBe null
+        val asked = briefRunner(build(interactive = true)).shouldNotBeNull()
+        asked.javaClass.getDeclaredField("asker").also { it.isAccessible = true }.get(asked).shouldNotBeNull()
     }
 
     test("desktop tools are registered only in an interactive terminal") {

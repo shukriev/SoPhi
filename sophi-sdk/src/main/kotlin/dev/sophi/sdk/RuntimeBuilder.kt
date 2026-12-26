@@ -355,6 +355,15 @@ public class RuntimeBuilder {
         apply { readCheckConfig = Triple(mode, model, timeout) }
 
     private var userAsker: dev.sophi.core.tools.UserAsker? = null
+    private var taskBrief = false
+
+    /**
+     * Before a task turn, judges the message (one extra model request, on the turn's model), asks the user what is missing
+     * through [askUser]'s asker (at most 3 questions), and puts the brief in the turn. Without [askUser] nobody can be asked:
+     * its questions become assumptions the turn states in its reply. Off unless called; a turn can skip it
+     * with `streamTurn(brief = false)`.
+     */
+    public fun taskBrief(enabled: Boolean = true): RuntimeBuilder = apply { taskBrief = enabled }
 
     /**
      * Registers `ask_user`, answered through [asker] (the CLI's terminal, the companion's bubble). Without it the tool
@@ -599,19 +608,20 @@ public class RuntimeBuilder {
             p, readCheckConfig?.second ?: guardianConfig?.first ?: model, readCheckConfig?.third ?: guardianConfig?.second ?: 30.seconds,
             builtinToolsConfig?.root ?: Path.of("").toAbsolutePath(), reviewCalls = guardianConfig != null, reads = reads,
         )
+        val reportUsage: (dev.sophi.ai.api.TokenUsage, String) -> Unit = usageLogPath?.let { path ->
+            { u: dev.sophi.ai.api.TokenUsage, kind: String ->
+                val line = """{"ts":${System.currentTimeMillis()},"model":${Json.encodeToString(metered.activeModel)},"kind":"$kind","input":${u.inputTokens},"output":${u.outputTokens},"cacheRead":${u.cacheReadTokens}}"""
+                path.parent?.let { java.nio.file.Files.createDirectories(it) }
+                java.nio.file.Files.writeString(path, line + "\n", java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND)
+            }
+        } ?: { _, _ -> }
         val loop = AgentLoop(
             p, registry, sm,
             compactor = ContextCompactor(p, Summariser(p, compactionMode, window, dev.sophi.ai.system1.Judgments.COMPACTOR)), compaction = compactionMode,
             confirmationPolicy = confirmationPolicy, grants = grants,
             loopGuard = loopGuardPolicy,
             contextWindowTokens = window,
-            onUsage = usageLogPath?.let { path ->
-                { u: dev.sophi.ai.api.TokenUsage, kind: String ->
-                    val line = """{"ts":${System.currentTimeMillis()},"model":${Json.encodeToString(metered.activeModel)},"kind":"$kind","input":${u.inputTokens},"output":${u.outputTokens},"cacheRead":${u.cacheReadTokens}}"""
-                    path.parent?.let { java.nio.file.Files.createDirectories(it) }
-                    java.nio.file.Files.writeString(path, line + "\n", java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND)
-                }
-            } ?: { _, _ -> },
+            onUsage = reportUsage,
             checkpoints = checkpointStore,
             audit = auditSink, permissions = permissionRules,
             supportsImages = {
@@ -751,6 +761,7 @@ public class RuntimeBuilder {
             credentialStore.takeIf { mcpClientManager == null }, oauth, planFirstSettings, subagents, guardian,
             runbookService, reportStore,
             knowledgeConfig?.takeIf { it.third }?.first,
+            taskBrief = if (taskBrief) dev.sophi.core.brief.TaskBriefRunner(p, userAsker, onUsage = { reportUsage(it, "task-brief") }) else null,
         ).also { built = it }
     }
 }

@@ -29,10 +29,13 @@ class OpenAiApiTest : FunSpec({
     lateinit var requests: MutableList<CompletionRequest>
     lateinit var replies: ArrayDeque<Flow<StreamEvent>>
 
+    var briefJudgments = 0
     fun runtime(): SophiRuntime {
+        briefJudgments = 0
         requests = mutableListOf()
         replies = ArrayDeque()
         val provider = mockk<LLMProvider>(relaxed = true)
+        io.mockk.coEvery { provider.complete(any()) } answers { briefJudgments++; dev.sophi.ai.api.LLMResponse.Text("""{"kind":"chat"}""", usage = dev.sophi.ai.api.TokenUsage(0, 0)) }
         every { provider.stream(capture(requests)) } answers { replies.removeFirstOrNull() ?: flowOf(StreamEvent.Content("ok")) }
         val agents = tempdir().toPath()
         agents.resolve("reader.md").writeText("---\nname: reader\ndescription: reads files\nallowedTools: [read_file, write_file]\n---\nYou only read.")
@@ -41,6 +44,7 @@ class OpenAiApiTest : FunSpec({
             sessionsDir = tempdir().toPath()
             model = "base-model"
             systemPrompt = "You are SoPhi."
+            taskBrief()
         }.contextWindowTokens(100_000).builtinTools(root = tempdir().toPath()).agentsDir(agents).build()
     }
 
@@ -70,6 +74,7 @@ class OpenAiApiTest : FunSpec({
         choice["finish_reason"]!!.jsonPrimitive.content shouldBe "stop"
         rt.sessionManager.load(chat.sessionId).entries.size shouldBe 2
         requests.single().systemPrompt!! shouldContain "You are SoPhi."
+        briefJudgments shouldBe 0 // programs call this API, not a person: no task brief
     }
 
     test("a stateless request carries earlier messages as a transcript; the last user message is the request") {

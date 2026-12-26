@@ -33,4 +33,8 @@ class DefaultPromptTest : FunSpec({
     test("the base prompt says to read a page when a browser result doesn't include its content") {
         DefaultPrompt.BASE shouldContain "doesn't include the page"
     }
+
+    test("base prompt tells SoPhi to explore for the first available option") {
+        DefaultPrompt.BASE shouldContain "step through dates"
+    }
 })

@@ -93,6 +93,8 @@ data class CliOptions(
     val subagentWorktrees: Boolean = false,
     /** Offer `code_mode`: scripts that chain tool calls, each checked like a direct call. */
     val codeMode: Boolean = false,
+    /** Before a task, judge it, ask what is missing (only with a terminal) or note assumptions. */
+    val taskBrief: Boolean = true,
     /** The most of one tool result the model sees at once; `result_read` pages the rest. */
     val resultPageChars: Int = dev.sophi.core.tools.DEFAULT_RESULT_PAGE_CHARS,
     /** Where a new check alerts when it names no channel (`--alert-channels`). */
@@ -254,6 +256,7 @@ internal suspend fun buildCliRuntime(
         // nobody can answer for a background subagent: only --god-mode lets its calls through
         subagentDelegation(worktrees = opts.subagentWorktrees, backgroundPolicy = if (opts.godMode) confirmationPolicy else ConfirmationPolicy.DENY_ALL)
         if (opts.codeMode) codeMode()
+        taskBrief(opts.taskBrief)
         goalDecomposition(Path.of(opts.plansDir))
         skillTools(foreignSkillDirs = foreignSkillDirs)
         loopGuard(loopGuardPolicy)

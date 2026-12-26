@@ -286,7 +286,7 @@ class AcpServerTest : FunSpec({
 
     test("a turn that stops early still asks about the plan it held, as the REPL does") {
         val okta = Outside()
-        val r = Rig(streaming(call("c1", okta.name), text("")), tempdir().toPath(), okta)
+        val r = Rig(streaming(call("c1", okta.name), text(""), text("")), tempdir().toPath(), okta)
         val job = launch { r.acp.run(r.input) }
         r.prompt(2, r.open(), "offboard jane")
         val ask = r.await { it.str("method") == "session/request_permission" }
