@@ -620,6 +620,31 @@ class ChatGatewayTest : FunSpec({
         r.close()
     }
 
+    test("a member's question answered elsewhere ends with the member's copy") {
+        val r = Rig(); val alex = r.pairAlex()
+        runBlocking {
+            r.host.out.emit(GatewayOut.Question("question:s1:q", "Which?", listOf("A", "B"), allowFreeText = false, 0, personId = alex.id))
+            waitFor { r.port.sent.isNotEmpty() }
+            r.host.out.emit(GatewayOut.Resolved("question:s1:q", Resolution.ELSEWHERE, 1_000_000L))
+            waitFor { r.port.edits.isNotEmpty() }
+        }
+        r.port.edits.single().third.content shouldEndWith "\n$QUESTION_ENDED_MEMBER"
+        r.close()
+    }
+
+    test("a member's click on an already-answered question gets the member's copy") {
+        val r = Rig(); val alex = r.pairAlex()
+        runBlocking {
+            r.host.out.emit(GatewayOut.Question("question:s1:q", "Which?", listOf("A", "B"), allowFreeText = false, 0, personId = alex.id))
+            waitFor { r.port.sent.isNotEmpty() }
+        }
+        r.host.result = { GatewayResult.AlreadyAnswered }
+        r.click("q:question:s1:q:0", user = "u2")
+        runBlocking { waitFor { r.port.answers.isNotEmpty() } }
+        r.port.answers.single().content shouldEndWith "\n$QUESTION_ENDED_MEMBER"
+        r.close()
+    }
+
     test("a notice for a member goes to the member's DM") {
         val r = Rig(); val alex = r.pairAlex()
         runBlocking { r.host.out.emit(GatewayOut.Notice("Reminder", "Bins out", 0, personId = alex.id)); waitFor { r.port.sent.isNotEmpty() } }

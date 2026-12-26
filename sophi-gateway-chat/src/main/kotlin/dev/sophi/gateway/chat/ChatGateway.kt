@@ -355,7 +355,9 @@ class ChatGateway(
             else -> return client.answerInteraction(id, token, OutgoingMessage(original))
         }
         if (result == GatewayResult.NotAllowed && card != null) cards[key] = card   // still waiting on the Mac
-        client.answerInteraction(id, token, OutgoingMessage("$original\n" + clickText(result, label, nowMs(), zone, plan = kind == "pl")))
+        val text = if (result == GatewayResult.AlreadyAnswered && !ownerCard(shown)) QUESTION_ENDED_MEMBER
+            else clickText(result, label, nowMs(), zone, plan = kind == "pl")
+        client.answerInteraction(id, token, OutgoingMessage("$original\n$text"))
     }
 
     private suspend fun receive(m: GatewayIn): GatewayResult? {
@@ -370,7 +372,7 @@ class ChatGateway(
                 if (out.key in queuedKeys) resolvedEarly += out.key
                 val card = cards.remove(out.key) ?: return
                 if (out.how != Resolution.ELSEWHERE) return
-                runCatching { client.edit(card.channelId, card.messageId, OutgoingMessage(card.content + "\nAnswered on the Mac")) }
+                runCatching { client.edit(card.channelId, card.messageId, OutgoingMessage(card.content + "\n" + if (ownerCard(card.channelId)) "Answered on the Mac" else QUESTION_ENDED_MEMBER)) }
             }
             is GatewayOut.Reply -> {
                 val prefix = heard.remove(out.sessionId)?.let { "*Heard: $it*\n" }.orEmpty()
@@ -397,8 +399,9 @@ class ChatGateway(
     private fun memberIn(m: Pairing): String? = m.personId?.takeIf { people.get(it) != null }
 
     /** How a card that ended reads: a member has no Mac to go to. */
-    private fun endedText(channelId: String?): String =
-        if (channelId == null || channelId == state.pairing?.dmChannelId) ENDED_ON_MAC else QUESTION_ENDED_MEMBER
+    private fun endedText(channelId: String?): String = if (ownerCard(channelId)) ENDED_ON_MAC else QUESTION_ENDED_MEMBER
+
+    private fun ownerCard(channelId: String?): Boolean = channelId == null || channelId == state.pairing?.dmChannelId
 
     /** The owner's DM for null or the owner's id, else that member's; null when they have no door. */
     private fun channelFor(personId: String?): String? =
