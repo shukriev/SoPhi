@@ -85,6 +85,22 @@ class RuntimeBuilderTaskBriefTest : FunSpec({
         a.close(); b.close()
     }
 
+    test("a brief-only asker answers the brief and registers no ask_user") {
+        val p = BriefProvider("""{"kind":"task","goal":"g","known":[],"ask":[{"question":"When?"}]}""")
+        val asked = mutableListOf<String>()
+        val rt = RuntimeBuilder().apply {
+            provider = p; contextWindowTokens(32_000); model = "test-model"; sessionsDir = tempdir().toPath()
+            taskBrief(asker = object : UserAsker {
+                override suspend fun ask(question: UserQuestion, timeoutMs: Long?): Answer { asked += question.text; return Answer.Reply(null, "Friday") }
+            })
+        }.build()
+        runBlocking { rt.streamTurn(rt.sessionManager.create(), "book a flight") {} }
+        asked shouldBe listOf("When?")
+        p.turns.single().messages.last().content shouldContain "Friday"
+        p.turns.single().tools.any { it.name == "ask_user" } shouldBe false
+        rt.close()
+    }
+
     test("stopping while a brief question waits saves nothing") {
         val p = BriefProvider("""{"kind":"task","goal":"g","known":[],"ask":[{"question":"When?"}]}""")
         val asked = CompletableDeferred<Unit>()
