@@ -67,6 +67,7 @@ class TaskBriefTest : FunSpec({
         req.judgment shouldBe Judgments.TASK_BRIEF
         req.temperature shouldBe 0.0
         req.maxTokens shouldBe 400
+        req.reasoningEffort shouldBe "none" // a thinking model would spend the 400 tokens thinking
         val text = req.messages.joinToString("\n") { it.content }
         text shouldContain "fly asap"
         text shouldContain "2026-12-25"

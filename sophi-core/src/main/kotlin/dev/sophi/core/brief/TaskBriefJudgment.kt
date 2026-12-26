@@ -53,7 +53,8 @@ object TaskBriefJudgment : JudgmentSpec {
         }
         return CompletionRequest(
             messages = listOf(Message(MessageRole.SYSTEM, SYSTEM), Message(MessageRole.USER, user)),
-            model = model, maxTokens = 400, temperature = 0.0, judgment = name
+            model = model, maxTokens = 400, temperature = 0.0, judgment = name,
+            reasoningEffort = "none", // as Summariser: no thinking, or a thinking model spends the budget before the JSON
         )
     }
 

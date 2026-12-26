@@ -26,4 +26,5 @@ Bar: kind right at least 17/20.
 
 | Date | Commit | Model | n | kind right | asked findable | vague under find | over 3 questions |
 |---|---|---|---|---|---|---|---|
-| (no runs yet) | | | | | | | |
+| 2026-12-26 | thinking off (reasoningEffort none) | Qwen3.5-9B Q4_K_M (built-in, llama.cpp b11717, Apple Silicon) | 20 | 19 | 1 (invoice-bob) | 2 missed (email-ann, invoice-bob) | 0 |
+| 2026-12-26 | thinking on (before the fix) | same | 20 | 3 (17 unparsed: thinking used the 400 tokens) | 0 | — | 0 |
