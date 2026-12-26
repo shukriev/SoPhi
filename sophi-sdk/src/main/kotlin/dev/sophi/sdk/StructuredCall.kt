@@ -27,7 +27,19 @@ public fun interface StructuredAudit {
  * The model's answer still did not match the schema after the retry. [lastOutput] is its final answer:
  * raw model text, so it must never be logged. The exception message holds no model text.
  */
-public class StructuredOutputException(message: String, public val lastOutput: String) : RuntimeException(message)
+public open class StructuredOutputException(message: String, public val lastOutput: String) : RuntimeException(message)
+
+/**
+ * The provider call itself failed (connection refused, TLS handshake, HTTP error), so there was no answer
+ * to validate. [cause] is the provider's exception when it gave one. The message names the cause's type
+ * only: provider messages can echo request text. Not retried: a retry note about the schema would be
+ * meaningless, and the failure is usually not transient within one call.
+ */
+public class StructuredProviderException(message: String, cause: Throwable?) : StructuredOutputException(message, "") {
+    init {
+        if (cause != null) initCause(cause)
+    }
+}
 
 /**
  * One-shot, schema-validated JSON completion straight against an [LLMProvider]: no session, no
@@ -40,7 +52,10 @@ public class StructuredCall @JvmOverloads constructor(
     private val temperature: Double = 0.2,
     private val maxTokens: Int = 4096,
 ) {
-    /** Returns schema-valid JSON text, or throws [StructuredOutputException]. */
+    /**
+     * Returns schema-valid JSON text, or throws [StructuredOutputException]: [StructuredProviderException]
+     * when the provider call failed, without a retry.
+     */
     public suspend fun call(system: String, user: String, schemaJson: String): String {
         val schema = JsonSchemaFactory.getInstance(SpecVersion.VersionFlag.V202012).getSchema(schemaJson)
         val started = System.nanoTime()
@@ -61,9 +76,12 @@ public class StructuredCall @JvmOverloads constructor(
                     validate(schema, last)
                 }
                 is LLMResponse.Error -> {
-                    last = ""
+                    finish(inTokens, outTokens, started, attempt, false)
                     // type name only: the message may echo request or model text
-                    "the provider returned an error (${(response.cause ?: response)::class.java.simpleName})"
+                    throw StructuredProviderException(
+                        "The provider call failed (${(response.cause ?: response)::class.java.simpleName})",
+                        response.cause,
+                    )
                 }
                 else -> {
                     last = ""

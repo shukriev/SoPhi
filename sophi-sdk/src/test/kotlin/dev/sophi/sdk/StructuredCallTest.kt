@@ -65,7 +65,7 @@ class StructuredCallTest : FunSpec({
 
     test("non-text responses are invalid attempts: no empty assistant message, lastOutput is the last answer") {
         val replies = ArrayDeque<LLMResponse>(
-            listOf(LLMResponse.Error("boom"), LLMResponse.ToolUse(emptyList(), TokenUsage(0, 0))),
+            listOf(LLMResponse.ToolUse(emptyList(), TokenUsage(0, 0)), LLMResponse.ToolUse(emptyList(), TokenUsage(0, 0))),
         )
         val requests = mutableListOf<CompletionRequest>()
         val p = object : LLMProvider {
@@ -89,16 +89,40 @@ class StructuredCallTest : FunSpec({
         p.requests[1].messages.last().content.contains("SECRETTOKEN") shouldBe false
     }
 
-    test("a provider error names its type, not its message, in the exception") {
+    test("a provider error fails at once with the cause attached, its type named, its message left out") {
+        var calls = 0
+        val cause = javax.net.ssl.SSLHandshakeException("PKIX path building failed")
         val p = object : LLMProvider {
             override val name = "fake"
-            override suspend fun complete(request: CompletionRequest): LLMResponse =
-                LLMResponse.Error("secret detail", java.net.ConnectException("refused"))
+            override suspend fun complete(request: CompletionRequest): LLMResponse {
+                calls++
+                return LLMResponse.Error("secret detail", cause)
+            }
             override fun stream(request: CompletionRequest): Flow<StreamEvent> = emptyFlow()
         }
-        val e = shouldThrow<StructuredOutputException> { runBlocking { StructuredCall(p, "m").call("s", "u", schema) } }
-        e.message!! shouldContain "ConnectException"
-        e.message!!.contains("secret detail") shouldBe false
+        val records = mutableListOf<StructuredCallRecord>()
+        val e = shouldThrow<StructuredProviderException> {
+            runBlocking { StructuredCall(p, "m", { records += it }).call("s", "u", schema) }
+        }
+        e.message shouldBe "The provider call failed (SSLHandshakeException)"
+        e.cause shouldBe cause
+        e.lastOutput shouldBe ""
+        calls shouldBe 1
+        records.single().attempts shouldBe 1
+        records.single().valid shouldBe false
+    }
+
+    test("a provider error without a cause names the error response type") {
+        val p = ScriptedProvider()
+        val e = shouldThrow<StructuredProviderException> {
+            runBlocking {
+                StructuredCall(object : LLMProvider by p {
+                    override suspend fun complete(request: CompletionRequest): LLMResponse = LLMResponse.Error("secret")
+                }, "m").call("s", "u", schema)
+            }
+        }
+        e.message shouldBe "The provider call failed (Error)"
+        e.cause shouldBe null
     }
 
     test("Java callers can omit the defaulted constructor parameters") {
