@@ -157,4 +157,10 @@ class TaskBriefRunnerTest : FunSpec({
         TaskBriefRunner(ScriptedProvider(TASK, delayMs = 500), null, timeoutMs = 50, log = { logs += it }).prepare("s", emptyList(), "go", "m") shouldBe null
         logs.single() shouldContain "timed out"
     }
+    test("the judgment gets the current date and time, not just the date") {
+        val p = ScriptedProvider("""{"kind":"chat"}""")
+        val at = java.time.ZonedDateTime.of(2026, 12, 26, 19, 17, 0, 0, java.time.ZoneId.of("Europe/Sofia"))
+        TaskBriefRunner(p, null, today = { at }).prepare("s", emptyList(), "next flight", "m")
+        p.requests.single().messages.last().content shouldContain "Now: 2026-12-26 19:17 Saturday, Europe/Sofia"
+    }
 })

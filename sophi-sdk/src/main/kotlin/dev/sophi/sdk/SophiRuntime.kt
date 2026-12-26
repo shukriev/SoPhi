@@ -393,7 +393,7 @@ public class SophiRuntime @InternalSophiApi internal constructor(
             backgroundResults(announced),
             releasedText(released),
             volatile.takeIf { it.isNotEmpty() }?.let { "<context>\n${it.joinToString("\n\n")}\n</context>" },
-            taskBriefResult?.render(),
+            taskBriefResult?.render(now = dev.sophi.core.brief.briefNow(java.time.ZonedDateTime.now())),
         ).joinToString("\n\n").ifEmpty { null }
         // Buffered here, not only in the caller's UI layer: an interrupted turn still has to
         // report what the assistant managed to say, or AFTER_TURN fires with a null

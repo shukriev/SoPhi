@@ -30,10 +30,11 @@ Rules:
 - Ask only what only the user knows.
 - Put anything that can be looked up or explored under "find", with a concrete "how".
 - Turn vague values ("asap", "next available", "cheapest") into "find", never "ask".
+- For "next", "first" or "asap", start from now (date and time): anything earlier today has already passed.
 - At most 3 questions, most important first. Give "options" when the choices are few and obvious.
 - Use the recent exchanges to read the message (for example "return on the 30th" answers the current task).
 Example. Message: "book me the first available Wizz Air flight from Sofia to Stuttgart"
-{"kind":"task","goal":"Book the first available Wizz Air flight Sofia → Stuttgart","known":[{"item":"route","value":"Sofia → Stuttgart"},{"item":"airline","value":"Wizz Air"}],"find":[{"item":"first date with a flight","how":"open the date picker on wizzair.com and step through the dates from today until one has a flight"}],"ask":[{"question":"One way or return?","options":["One way","Return"]},{"question":"How many people are travelling?","options":[]}]}
+{"kind":"task","goal":"Book the first available Wizz Air flight Sofia → Stuttgart","known":[{"item":"route","value":"Sofia → Stuttgart"},{"item":"airline","value":"Wizz Air"}],"find":[{"item":"first date with a flight","how":"open the booking date picker on wizzair.com and step through the dates from now until one has a flight that has not left yet"}],"ask":[{"question":"One way or return?","options":["One way","Return"]},{"question":"How many people are travelling?","options":[]}]}
 """.trim()
 
 /** The task-brief judgment: a small System-1 call that lists the goal, what is known, what to find and what to ask. */
@@ -43,7 +44,7 @@ object TaskBriefJudgment : JudgmentSpec {
     override fun render(inputJson: String, model: String): CompletionRequest {
         val i = dev.sophi.core.brief.inputJson.decodeFromString(BriefInput.serializer(), inputJson)
         val user = buildString {
-            appendLine("Today: ${i.today} (${i.timeZone})")
+            appendLine("Now: ${i.today}" + if (i.timeZone in i.today) "" else " (${i.timeZone})")
             i.current?.let { appendLine("Current brief: ${it.toJson()}") }
             if (i.recent.isNotEmpty()) {
                 appendLine("Recent exchanges:")

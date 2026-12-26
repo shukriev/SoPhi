@@ -25,6 +25,20 @@ class TaskBriefTest : FunSpec({
             </task_brief>""".trimIndent()
     }
 
+    test("render with now puts the clock first and says earlier times have passed") {
+        TaskBrief("task", "Do it").render(now = "2026-12-26 19:17 Saturday, Europe/Sofia") shouldBe """
+            <task_brief>
+            Now: 2026-12-26 19:17 Saturday, Europe/Sofia. Anything earlier than this has already passed.
+            Goal: Do it
+            Work through "Find yourself" with your tools before answering. Ask again only about something new.
+            </task_brief>""".trimIndent()
+    }
+
+    test("briefNow gives date, time, weekday and zone") {
+        briefNow(java.time.ZonedDateTime.of(2026, 12, 26, 19, 17, 45, 0, java.time.ZoneId.of("Europe/Sofia"))) shouldBe
+            "2026-12-26 19:17 Saturday, Europe/Sofia"
+    }
+
     test("notes render before the last line and empty sections are left out") {
         TaskBrief("task", "Do it", notes = listOf("the user skipped: dates")).render() shouldBe """
             <task_brief>
@@ -70,7 +84,8 @@ class TaskBriefTest : FunSpec({
         req.reasoningEffort shouldBe "none" // a thinking model would spend the 400 tokens thinking
         val text = req.messages.joinToString("\n") { it.content }
         text shouldContain "fly asap"
-        text shouldContain "2026-12-25"
+        text shouldContain "Now: 2026-12-25"
+        text shouldContain "start from now"
         text shouldContain wizz.goal
         req.messages.first().role shouldBe MessageRole.SYSTEM
         TaskBriefJudgment.parse(wizz.toJson()) shouldBe wizz.toJson()

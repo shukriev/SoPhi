@@ -77,7 +77,7 @@ class TaskBriefRunner(
             .map { BriefTurn(it.role.name.lowercase(), it.content.take(500)) }
         val json = kotlinx.serialization.json.Json.encodeToString(
             BriefInput.serializer(),
-            BriefInput(input, recent, now.toLocalDate().toString(), now.zone.id, current)
+            BriefInput(input, recent, briefNow(now), now.zone.id, current)
         )
         withTimeoutOrNull(timeoutMs) {
             val r = provider.complete(TaskBriefJudgment.render(json, model))
