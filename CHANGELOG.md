@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.4.0] - 2026-12-27
 
 ### Added
+- Task brief: before a task, SoPhi judges what it still needs from you. In a terminal it asks (at most 3 questions); where nobody can be asked, it states its assumptions in the reply. It costs one extra model request per task turn, logged as `task-brief` in the usage log. On by default in the CLI: `task-brief` in `/settings` (Tools), `--no-task-brief` for one run. SDK: `RuntimeBuilder.taskBrief(enabled, asker)`, off unless called; `turn` and `streamTurn` take `brief = false` for program-written input such as a flow's prompt.
 - Model setups: with no model set up, `sophi` in a terminal asks for an endpoint (an OpenAI-compatible URL or `claude`), a token (hidden), a model (listed from the endpoint) and a name. Setups are saved in `~/.sophi/setups.json` without secrets. `sophi setup add|list|remove|default <name>`, `--setup <name>` for one run, and `setup` in `/settings` (Model) for the default. `rpc`, `acp`, `serve` and piped input keep the error, which now ends with "Run `sophi setup add` to set one up."
 - `/models` lists every setup with its models fetched live and switches the session, to another endpoint if needed; the picked model is saved into that setup. Without a full terminal, `/models <n>` or `/models <setup>/<model>`. `/model <id>` still works.
 - Tokens are kept in the OS secret store: macOS Keychain, Linux Secret Service (`secret-tool`) and Windows Credential Manager; without one, `SOPHI_API_KEY`.
@@ -21,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `sophi secret` and MCP `${secret:...}` now work on Linux and Windows too.
 
 ### Fixed
+- Chat gateway: a member's question that was answered elsewhere, or clicked after it was answered, now reads "This question ended. Ask again if you still need it." instead of "Answered on the Mac".
 - Re-adding a project or knowledge source right after removing it could leave it unregistered: a removal still being processed deleted the new entry.
 - `sophi kb search` right after `sophi kb add` could say another SoPhi may be keeping the index without an embedding model; the index now records its model before indexing.
 - A model setup's token, and the session's API key, are now masked like other secrets wherever Sophi masks them (plan arguments, replay reports, alerts, RPC events), and so is the error line a failed slash command prints.
