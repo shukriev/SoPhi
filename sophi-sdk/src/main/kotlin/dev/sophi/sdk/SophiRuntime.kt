@@ -260,6 +260,17 @@ public class SophiRuntime @InternalSophiApi internal constructor(
         onEvent: suspend (TurnEvent) -> Unit
     ): AgentSession = streamTurn(session, input, inbox, images, brief = true, onEvent = onEvent)
 
+    /** The 1.4.0 form, before [followUpBrief]; kept for binary compatibility. */
+    @Deprecated("Use the overload with followUpBrief", ReplaceWith("streamTurn(session, input, inbox, images, brief, onEvent = onEvent)"), level = DeprecationLevel.HIDDEN)
+    public suspend fun streamTurn(
+        session: AgentSession,
+        input: String,
+        inbox: TurnInbox?,
+        images: List<dev.sophi.ai.api.ImageRef>,
+        brief: Boolean,
+        onEvent: suspend (TurnEvent) -> Unit
+    ): AgentSession = streamTurn(session, input, inbox, images, brief, followUpBrief = brief, onEvent = onEvent)
+
     /** [brief]: false for a program-written [input] (a flow's prompt): no task brief is made for it. */
     public suspend fun turn(sessionId: String, input: String, brief: Boolean = true): String = streamTurn(sessionId, input, brief) { }
 
