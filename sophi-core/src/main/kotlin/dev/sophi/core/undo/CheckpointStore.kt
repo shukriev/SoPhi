@@ -26,8 +26,11 @@ private fun anchored(path: String) = "/" + path.replace(Regex("""([\\*?\[!#\s])"
 
 private fun nulSplit(out: String) = out.split('\u0000').filter { it.isNotEmpty() }
 
-/** One file's change between two snapshots. [kind]: "new" for added, "deleted" for removed, null for edits and type changes. Binary files count 0/0. */
-data class FileStat(val path: String, val added: Int, val removed: Int, val kind: String?)
+/** Whether a file was added or removed between two snapshots; shown as its lowercase name. */
+enum class FileKind { NEW, DELETED }
+
+/** One file's change between two snapshots. [kind] is null for edits and type changes. Binary files count 0/0. */
+data class FileStat(val path: String, val added: Int, val removed: Int, val kind: FileKind?)
 
 /**
  * Snapshots the workspace into a shadow git repo (outside the project) so file changes can be undone.
@@ -192,7 +195,7 @@ class CheckpointStore(
         val stat = run("diff", "--numstat", "-z", "--no-renames", from, now).takeIf { it.ok } ?: return emptyList()
         val status = run("diff", "--name-status", "-z", "--no-renames", from, now).takeIf { it.ok } ?: return emptyList()
         val kinds = nulSplit(status.out)
-            .chunked(2).filter { it.size == 2 }.associate { (s, p) -> p to if (s == "A") "new" else if (s == "D") "deleted" else null }
+            .chunked(2).filter { it.size == 2 }.associate { (s, p) -> p to if (s == "A") FileKind.NEW else if (s == "D") FileKind.DELETED else null }
         return nulSplit(stat.out).mapNotNull {
             val (a, r, path) = it.split('\t', limit = 3).takeIf { p -> p.size == 3 } ?: return@mapNotNull null
             FileStat(path, a.toIntOrNull() ?: 0, r.toIntOrNull() ?: 0, kinds[path])

@@ -233,7 +233,7 @@ internal fun changedFiles(all: List<dev.sophi.core.undo.FileStat>, hint: String,
     val w = consoleWidth(width).coerceAtLeast(1)
     val stats = all.take(CHANGED_ROWS).map { it.copy(path = modelLine(it.path)) }
     // a mode-only change or a modified binary has no counts and no kind
-    val counts = stats.map { st -> listOfNotNull(st.added.takeIf { it > 0 }?.let { "+$it" }, st.removed.takeIf { it > 0 }?.let { "-$it" }, st.kind).ifEmpty { listOf("changed") } }
+    val counts = stats.map { st -> listOfNotNull(st.added.takeIf { it > 0 }?.let { "+$it" }, st.removed.takeIf { it > 0 }?.let { "-$it" }, st.kind?.name?.lowercase()).ifEmpty { listOf("changed") } }
     val statW = counts.maxOf { it.joinToString(" ").length }
     val pathW = minOf(stats.maxOf { it.path.length }, maxOf(1, w - 4 - statW))
     fun left(p: String) = if (p.length <= pathW) p else "…" + p.takeLast(pathW - 1)
@@ -244,7 +244,7 @@ internal fun changedFiles(all: List<dev.sophi.core.undo.FileStat>, hint: String,
         else paint(Role.F, "  $path  ") + listOfNotNull(
             st.added.takeIf { it > 0 }?.let { paint(Role.ADD, "+$it") },
             st.removed.takeIf { it > 0 }?.let { paint(Role.RM, "-$it") },
-            st.kind?.let { paint(Role.F, it) },
+            st.kind?.let { paint(Role.F, it.name.lowercase()) },
         ).ifEmpty { listOf(paint(Role.F, "changed")) }.joinToString(" ")
     }
     val more = if (all.size > CHANGED_ROWS) listOf(paint(Role.F, cut("  … ${all.size - CHANGED_ROWS} more", w))) else emptyList()
