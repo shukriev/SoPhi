@@ -258,7 +258,7 @@ public class SophiRuntime @InternalSophiApi internal constructor(
         inbox: TurnInbox?,
         images: List<dev.sophi.ai.api.ImageRef>,
         onEvent: suspend (TurnEvent) -> Unit
-    ): AgentSession = streamTurn(session, input, inbox, images, true, onEvent)
+    ): AgentSession = streamTurn(session, input, inbox, images, brief = true, onEvent = onEvent)
 
     /** [brief]: false for a program-written [input] (a flow's prompt): no task brief is made for it. */
     public suspend fun turn(sessionId: String, input: String, brief: Boolean = true): String = streamTurn(sessionId, input, brief) { }
@@ -273,6 +273,8 @@ public class SophiRuntime @InternalSophiApi internal constructor(
      *
      * [images] go with [input] to a model that can see images (see [RuntimeBuilder.supportsImages]);
      * steers and follow-ups from [inbox] are text only. Plugins and hooks see only the text.
+     * [brief] is for [input]; [followUpBrief] for the turns [inbox]'s late steers and follow-ups get. A person typed
+     * those, so a host whose [input] is its own prompt (brief = false) passes true; rpc leaves both false.
      */
     public suspend fun streamTurn(
         session: AgentSession,
@@ -280,6 +282,7 @@ public class SophiRuntime @InternalSophiApi internal constructor(
         inbox: TurnInbox? = null,
         images: List<dev.sophi.ai.api.ImageRef> = emptyList(),
         brief: Boolean = true,
+        followUpBrief: Boolean = brief,
         onEvent: suspend (TurnEvent) -> Unit
     ): AgentSession {
         var current = oneTurn(session, input, inbox, onEvent, images = images, brief = brief)
@@ -290,7 +293,7 @@ public class SophiRuntime @InternalSophiApi internal constructor(
             var looping = false
             try {
                 onEvent(TurnEvent.FollowUpStarted(next))
-                current = oneTurn(current, next, inbox, onEvent, brief = brief) { looping = true }
+                current = oneTurn(current, next, inbox, onEvent, brief = followUpBrief) { looping = true }
             } catch (e: CancellationException) {
                 // Cancelled before AgentLoop started (hooks, recall): nothing saved it, so it goes back.
                 if (!looping) inbox.putBack(next)

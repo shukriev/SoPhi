@@ -66,6 +66,41 @@ class RuntimeBuilderTaskBriefTest : FunSpec({
         rt.close()
     }
 
+    /** The first turn queues [next] as a follow-up, as a person typing while SoPhi works. */
+    fun followUpProvider(next: String, inbox: dev.sophi.core.agent.TurnInbox) = object : LLMProvider {
+        val judgments = mutableListOf<CompletionRequest>()
+        val turns = mutableListOf<CompletionRequest>()
+        override val name = "follow-up"
+        override suspend fun complete(request: CompletionRequest): LLMResponse { judgments += request; return LLMResponse.Text(TASK, usage = TokenUsage(0, 0)) }
+        override fun stream(request: CompletionRequest): Flow<StreamEvent> {
+            turns += request
+            if (turns.size == 1) inbox.followUp(next)
+            return flowOf(StreamEvent.Content("ok"))
+        }
+    }
+
+    test("followUpBrief: a person's follow-up to an app prompt gets a brief; the prompt itself doesn't") {
+        val inbox = dev.sophi.core.agent.TurnInbox()
+        val p = followUpProvider("also book a hotel", inbox)
+        val rt = runtime(p, on = true)
+        runBlocking { rt.streamTurn(rt.sessionManager.create(), "do the to-do", inbox, brief = false, followUpBrief = true) {} }
+        p.turns.size shouldBe 2
+        p.judgments.size shouldBe 1
+        p.turns[0].messages.last().content shouldNotContain "<task_brief>"
+        p.turns[1].messages.last().content shouldContain "<task_brief>"
+        rt.close()
+    }
+
+    test("followUpBrief defaults to brief: rpc's brief = false keeps its follow-ups briefless") {
+        val inbox = dev.sophi.core.agent.TurnInbox()
+        val p = followUpProvider("and then", inbox)
+        val rt = runtime(p, on = true)
+        runBlocking { rt.streamTurn(rt.sessionManager.create(), "go", inbox, brief = false) {} }
+        p.turns.size shouldBe 2
+        p.judgments.size shouldBe 0
+        rt.close()
+    }
+
     test("brief = false skips it") {
         val p = BriefProvider(TASK)
         val rt = runtime(p, on = true)
