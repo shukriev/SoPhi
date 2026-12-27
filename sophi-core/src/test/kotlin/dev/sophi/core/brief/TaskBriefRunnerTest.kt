@@ -163,4 +163,7 @@ class TaskBriefRunnerTest : FunSpec({
         TaskBriefRunner(p, null, today = { at }).prepare("s", emptyList(), "next flight", "m")
         p.requests.single().messages.last().content shouldContain "Now: 2026-12-26 19:17 Saturday, Europe/Sofia"
     }
+    test("the brief waits 45 s, long enough for a sleeping local model to load again") {
+        BRIEF_TIMEOUT_MS shouldBe 45_000L
+    }
 })

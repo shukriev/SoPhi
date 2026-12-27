@@ -16,12 +16,15 @@ import kotlin.coroutines.coroutineContext
 
 const val MAX_BRIEF_QUESTIONS = 3
 
+/** Long enough for a local model that slept while idle to load again; the turn would wait for that load anyway. */
+const val BRIEF_TIMEOUT_MS = 45_000L
+
 /** Before SoPhi acts on a task: judge the brief, ask its questions, fold the answers in. Fails open (null). */
 class TaskBriefRunner(
     private val provider: LLMProvider,
     private val asker: UserAsker?,
     private val onUsage: (TokenUsage) -> Unit = {},
-    private val timeoutMs: Long = 20_000,
+    private val timeoutMs: Long = BRIEF_TIMEOUT_MS,
     private val today: () -> java.time.ZonedDateTime = { java.time.ZonedDateTime.now() },
     private val log: (String) -> Unit = { System.err.println(it) },
 ) {
