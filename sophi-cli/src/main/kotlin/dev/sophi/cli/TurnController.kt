@@ -134,7 +134,8 @@ class TurnController(
             // animationJob never touch it.
             val turnDeferred = async(SessionIdContext(session.id)) {
                 try {
-                    runtime.streamTurn(session, userInput, inbox, brief = brief) { event ->
+                    // What the user types while it runs is theirs, even when the first message (a resume) is not.
+                    runtime.streamTurn(session, userInput, inbox, brief = brief, followUpBrief = true) { event ->
                         onEvent(event)
                         statusBar?.let { bar ->
                             when (event) {
