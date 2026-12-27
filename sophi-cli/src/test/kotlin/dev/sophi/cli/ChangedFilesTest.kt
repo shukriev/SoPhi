@@ -1,5 +1,6 @@
 package dev.sophi.cli
 
+import dev.sophi.core.undo.FileKind
 import dev.sophi.core.undo.FileStat
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.ints.shouldBeLessThanOrEqual
@@ -15,13 +16,13 @@ class ChangedFilesTest : FunSpec({
 
     test("changedFiles: a Changed line, one row per file, then the hint") {
         changedFiles(
-            listOf(FileStat("api/LoginRateLimiter.kt", 40, 0, "new"), FileStat("api/LoginController.kt", 3, 1, null)),
+            listOf(FileStat("api/LoginRateLimiter.kt", 40, 0, FileKind.NEW), FileStat("api/LoginController.kt", 3, 1, null)),
             "/undo reverts all two", 112
         ).lines() shouldBe listOf("Changed", "  api/LoginRateLimiter.kt  +40 new", "  api/LoginController.kt   +3 -1", "  /undo reverts all two")
     }
 
     test("changedFiles: a long path is cut on its left; no line is wider than the width, nothing throws at 1..40") {
-        val stats = listOf(FileStat("api/src/main/kotlin/acme/auth/LoginRateLimiter.kt", 40, 2, "new"), FileStat("a.kt", 0, 5, "deleted"))
+        val stats = listOf(FileStat("api/src/main/kotlin/acme/auth/LoginRateLimiter.kt", 40, 2, FileKind.NEW), FileStat("a.kt", 0, 5, FileKind.DELETED))
         for (w in 1..40) changedFiles(stats, "/revert e1 reverts all 12", w).lines().forEach { plainWidth(it) shouldBeLessThanOrEqual w }
         changedFiles(stats, "/undo reverts all two", 30).lines()[1].startsWith("  …") shouldBe true
     }

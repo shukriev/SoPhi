@@ -260,9 +260,9 @@ class ConsoleGoldenTest : FunSpec({
     test("changed-files") {
         withDslPalette {
             val stats = listOf(
-                dev.sophi.core.undo.FileStat("api/src/main/kotlin/acme/auth/LoginRateLimiter.kt", 40, 0, "new"),
+                dev.sophi.core.undo.FileStat("api/src/main/kotlin/acme/auth/LoginRateLimiter.kt", 40, 0, dev.sophi.core.undo.FileKind.NEW),
                 dev.sophi.core.undo.FileStat("api/src/main/kotlin/acme/auth/LoginController.kt", 3, 1, null),
-                dev.sophi.core.undo.FileStat("api/src/test/kotlin/acme/auth/LoginRateLimiterTest.kt", 52, 0, "new"),
+                dev.sophi.core.undo.FileStat("api/src/test/kotlin/acme/auth/LoginRateLimiterTest.kt", 52, 0, dev.sophi.core.undo.FileKind.NEW),
             )
             assertGolden("changed-files", changedFiles(stats, undoHint(listOf("e1"), 3), 112))
         }

@@ -37,8 +37,8 @@ class CheckpointStoreTest : FunSpec({
         root.resolve("new file.txt").writeText("n\n"); root.resolve("b.bin").writeBytes(byteArrayOf(0, 1, 2, 0))
         root.resolve("old name.txt").toFile().renameTo(root.resolve("renamed.txt").toFile())
         store.numstat(from).sortedBy { it.path } shouldBe listOf(
-            FileStat("a.txt", 2, 1, null), FileStat("b.bin", 0, 0, "new"), FileStat("gone.txt", 0, 1, "deleted"),
-            FileStat("new file.txt", 1, 0, "new"), FileStat("old name.txt", 0, 1, "deleted"), FileStat("renamed.txt", 1, 0, "new"),
+            FileStat("a.txt", 2, 1, null), FileStat("b.bin", 0, 0, FileKind.NEW), FileStat("gone.txt", 0, 1, FileKind.DELETED),
+            FileStat("new file.txt", 1, 0, FileKind.NEW), FileStat("old name.txt", 0, 1, FileKind.DELETED), FileStat("renamed.txt", 1, 0, FileKind.NEW),
         )
     }
 
@@ -46,7 +46,7 @@ class CheckpointStoreTest : FunSpec({
         val (root, store) = fixture()
         val from = store.snapshot()!!
         root.resolve("ü.txt").writeText("n\n")
-        store.numstat(from) shouldBe listOf(FileStat("ü.txt", 1, 0, "new"))
+        store.numstat(from) shouldBe listOf(FileStat("ü.txt", 1, 0, FileKind.NEW))
     }
 
     test("numstat is empty when nothing changed or the sha is unknown") {
