@@ -356,14 +356,21 @@ public class RuntimeBuilder {
 
     private var userAsker: dev.sophi.core.tools.UserAsker? = null
     private var taskBrief = false
+    private var briefAsker: dev.sophi.core.tools.UserAsker? = null
 
     /**
      * Before a task turn, judges the message (one extra model request, on the turn's model), asks the user what is missing
      * through [askUser]'s asker (at most 3 questions), and puts the brief in the turn. Without [askUser] nobody can be asked:
      * its questions become assumptions the turn states in its reply. Off unless called; a turn can skip it
-     * with `streamTurn(brief = false)`.
+     * with `streamTurn(brief = false)`. [asker], when given, asks the brief's questions instead of [askUser]'s, and
+     * registers no `ask_user` tool (a host whose turns may not ask mid-task, but whose user can answer the brief).
      */
-    public fun taskBrief(enabled: Boolean = true): RuntimeBuilder = apply { taskBrief = enabled }
+    public fun taskBrief(enabled: Boolean = true, asker: dev.sophi.core.tools.UserAsker? = null): RuntimeBuilder =
+        apply { taskBrief = enabled; briefAsker = asker }
+
+    /** The form before the brief-only asker, kept for binary compatibility. */
+    @Deprecated("Use the overload with asker", ReplaceWith("taskBrief(enabled)"), level = DeprecationLevel.HIDDEN)
+    public fun taskBrief(enabled: Boolean): RuntimeBuilder = taskBrief(enabled, null)
 
     /**
      * Registers `ask_user`, answered through [asker] (the CLI's terminal, the companion's bubble). Without it the tool
@@ -761,7 +768,7 @@ public class RuntimeBuilder {
             credentialStore.takeIf { mcpClientManager == null }, oauth, planFirstSettings, subagents, guardian,
             runbookService, reportStore,
             knowledgeConfig?.takeIf { it.third }?.first,
-            taskBrief = if (taskBrief) dev.sophi.core.brief.TaskBriefRunner(p, userAsker, onUsage = { reportUsage(it, "task-brief") }) else null,
+            taskBrief = if (taskBrief) dev.sophi.core.brief.TaskBriefRunner(p, briefAsker ?: userAsker, onUsage = { reportUsage(it, "task-brief") }) else null,
         ).also { built = it }
     }
 }

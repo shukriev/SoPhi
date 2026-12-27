@@ -243,6 +243,23 @@ public class SophiRuntime @InternalSophiApi internal constructor(
         runCatching { pluginRegistry.dispatch(HookPoint.ON_SESSION_START, HookContext(sessionId)) }
     }
 
+    /** The forms before the task brief, kept for binary compatibility. */
+    @Deprecated("Use the overload with brief", ReplaceWith("turn(sessionId, input)"), level = DeprecationLevel.HIDDEN)
+    public suspend fun turn(sessionId: String, input: String): String = turn(sessionId, input, true)
+
+    @Deprecated("Use the overload with brief", ReplaceWith("streamTurn(sessionId, input, onEvent = onEvent)"), level = DeprecationLevel.HIDDEN)
+    public suspend fun streamTurn(sessionId: String, input: String, onEvent: suspend (TurnEvent) -> Unit): String =
+        streamTurn(sessionId, input, true, onEvent)
+
+    @Deprecated("Use the overload with brief", ReplaceWith("streamTurn(session, input, inbox, images, onEvent = onEvent)"), level = DeprecationLevel.HIDDEN)
+    public suspend fun streamTurn(
+        session: AgentSession,
+        input: String,
+        inbox: TurnInbox?,
+        images: List<dev.sophi.ai.api.ImageRef>,
+        onEvent: suspend (TurnEvent) -> Unit
+    ): AgentSession = streamTurn(session, input, inbox, images, true, onEvent)
+
     /** [brief]: false for a program-written [input] (a flow's prompt): no task brief is made for it. */
     public suspend fun turn(sessionId: String, input: String, brief: Boolean = true): String = streamTurn(sessionId, input, brief) { }
 
@@ -376,7 +393,7 @@ public class SophiRuntime @InternalSophiApi internal constructor(
             backgroundResults(announced),
             releasedText(released),
             volatile.takeIf { it.isNotEmpty() }?.let { "<context>\n${it.joinToString("\n\n")}\n</context>" },
-            taskBriefResult?.render(),
+            taskBriefResult?.render(now = dev.sophi.core.brief.briefNow(java.time.ZonedDateTime.now())),
         ).joinToString("\n\n").ifEmpty { null }
         // Buffered here, not only in the caller's UI layer: an interrupted turn still has to
         // report what the assistant managed to say, or AFTER_TURN fires with a null

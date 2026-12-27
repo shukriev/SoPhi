@@ -29,10 +29,15 @@ private val briefJson = Json { ignoreUnknownKeys = true; isLenient = true }
 
 fun TaskBrief.toJson(): String = briefJson.encodeToString(TaskBrief.serializer(), this)
 
-/** The block the turn's model reads; empty sections are left out. */
-fun TaskBrief.render(): String = buildList {
+/** "2026-12-26 19:17 Saturday, Europe/Sofia": the clock the brief and the turn read. */
+fun briefNow(now: java.time.ZonedDateTime): String =
+    now.format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm EEEE", java.util.Locale.ENGLISH)) + ", ${now.zone.id}"
+
+/** The block the turn's model reads; empty sections are left out. [now] comes from the computer's clock, never the model. */
+fun TaskBrief.render(now: String? = null): String = buildList {
     fun String.safe() = replace(FENCE_END) { "<\\/task_brief>" } // a lambda: in a replacement string `\` is an escape
     add("<task_brief>")
+    now?.let { add("Now: $it. Anything earlier than this has already passed.") }
     if (goal.isNotBlank()) add("Goal: ${goal.safe()}")
     if (known.isNotEmpty()) add("Known: " + known.joinToString("; ") { "${it.item} ${it.value.orEmpty()}".trim().safe() })
     find.forEach { add(("Find yourself: ${it.item}" + (it.how?.let { h -> ". How: $h" } ?: "")).safe()) }
