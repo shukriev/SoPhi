@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Task brief: a message you type while SoPhi works on a message it gets no brief for (the one a resumed session starts with) now gets a brief too. SDK: `SophiRuntime.streamTurn` takes `followUpBrief` (default: the `brief` value) for steers and follow-ups from the inbox.
+
 ## [1.4.0] - 2026-12-27
 
 ### Added
