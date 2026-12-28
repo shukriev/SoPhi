@@ -221,9 +221,9 @@ class ToolRegistryTest : FunSpec({
     test("a subset's tool_search only sees the subset's own deferred tools") {
         val search = deferredRegistry(withSearch = true)
             .subset(listOf("read_file", "tool_search", "gh__list_prs")).get("tool_search")
-        search.description shouldEndWith "Not loaded yet: gh__list_prs"
+        search.description shouldEndWith "- Other: gh__list_prs"
         kotlinx.coroutines.runBlocking { search.execute("""{"query":"create"}""") } shouldBe
-            "No deferred tool matches \"create\". Deferred tools: gh__list_prs"
+            "No tool matches \"create\". Try a word from: gh__list_prs"
     }
 
     test("deferredNames is sorted") {
