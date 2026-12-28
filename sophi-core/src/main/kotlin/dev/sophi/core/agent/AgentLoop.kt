@@ -731,7 +731,7 @@ class AgentLoop(
                 maxTokens = config.maxTokens,
                 temperature = config.temperature,
                 systemPrompt = config.systemPrompt,
-                tools = registry.definitions(currentCoroutineContext()[ActivatedTools]!!.names.toSet())
+                tools = registry.definitions(currentCoroutineContext()[ActivatedTools]!!.names.let { synchronized(it) { it.toList() } })
             )
             val request = hooks?.beforeRequest(session.id, built) ?: built
 

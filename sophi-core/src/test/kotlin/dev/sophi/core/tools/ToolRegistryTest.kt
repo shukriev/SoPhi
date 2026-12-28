@@ -201,8 +201,8 @@ class ToolRegistryTest : FunSpec({
     test("definitions hides deferred tools unless activated") {
         val registry = deferredRegistry(withSearch = true)
         registry.definitions().map { it.name } shouldBe listOf("read_file", "tool_search")
-        registry.definitions(setOf("gh__list_prs")).map { it.name } shouldBe
-            listOf("read_file", "gh__list_prs", "tool_search")
+        registry.definitions(listOf("gh__list_prs")).map { it.name } shouldBe
+            listOf("read_file", "tool_search", "gh__list_prs")
     }
 
     test("definitions sends deferred tools when tool_search is absent") {
@@ -247,7 +247,7 @@ class ToolRegistryTest : FunSpec({
             override val loadsOn = Regex("""\bflows?\b""", RegexOption.IGNORE_CASE)
         }
         val registry = ToolRegistry().register(flow).register(echoTool("plain"))
-        registry.loadedBy("Make a Flow that checks my calendar") shouldContainExactly setOf("flow_create")
+        registry.loadedBy("Make a Flow that checks my calendar") shouldContainExactly listOf("flow_create")
         registry.loadedBy("go with the overflow") .shouldBeEmpty()
         registry.loadedBy(null).shouldBeEmpty()
     }

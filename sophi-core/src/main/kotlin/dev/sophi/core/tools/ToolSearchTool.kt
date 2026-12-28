@@ -5,7 +5,6 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.coroutineContext
@@ -22,7 +21,8 @@ private const val MAX_RESULTS_LIMIT = 20
  * (outside a turn) a search still answers; it just activates nothing.
  */
 class ActivatedTools : AbstractCoroutineContextElement(ActivatedTools) {
-    val names: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    // Insertion-ordered: loaded tools are sent in load order. Iterate under synchronized(names).
+    val names: MutableSet<String> = java.util.Collections.synchronizedSet(LinkedHashSet())
 
     companion object Key : CoroutineContext.Key<ActivatedTools>
 }

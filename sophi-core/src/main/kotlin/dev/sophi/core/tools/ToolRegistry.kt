@@ -2,11 +2,27 @@ package dev.sophi.core.tools
 
 import dev.sophi.ai.api.ToolDefinition
 
+/** A set of rarely-used tools held back behind tool_search; a keyword in the user's message loads the whole group. */
+data class ToolGroup(val name: String, val about: String, val tools: List<String>, val keywords: List<String>)
+
 class ToolRegistry {
     // Replaced whole on each write, never mutated: an MCP server's list change registers from another thread
     // while a turn reads, and each read sees one consistent, ordered snapshot.
     @Volatile private var tools: Map<String, Tool> = emptyMap()
     private var allowed: (String) -> Boolean = { true }
+    @Volatile private var held: List<ToolGroup> = emptyList()
+
+    /** Replaces any earlier groups. Their tools count as deferred (see [isDeferred]). */
+    fun holdBack(groups: List<ToolGroup>) { held = groups }
+
+    fun isDeferred(name: String): Boolean =
+        tools[name]?.deferred == true || held.any { name in it.tools }
+
+    /** The held-back groups with unregistered tool names removed and empty groups dropped. */
+    fun groups(): List<ToolGroup> =
+        held.map { g -> g.copy(tools = g.tools.filter { it in tools }) }.filter { it.tools.isNotEmpty() }
+
+    fun groupOf(name: String): ToolGroup? = groups().firstOrNull { name in it.tools }
 
     @Synchronized
     fun register(tool: Tool): ToolRegistry {
@@ -35,22 +51,30 @@ class ToolRegistry {
     fun getOrNull(name: String): Tool? = tools[name]
 
     /**
-     * Every tool except deferred ones not in [activated]. Deferral only applies while
-     * [TOOL_SEARCH_NAME] is registered; without it the model could never load a hidden tool.
+     * Every tool except deferred ones not in [activated]; the activated ones follow in the given order. Deferral only
+     * applies while [TOOL_SEARCH_NAME] is registered; without it the model could never load a hidden tool.
      */
-    fun definitions(activated: Set<String> = emptySet()): List<ToolDefinition> {
+    fun definitions(activated: List<String> = emptyList()): List<ToolDefinition> {
         val tools = tools
         val hideDeferred = TOOL_SEARCH_NAME in tools
-        return tools.values
-            .filter { !(hideDeferred && it.deferred && it.name !in activated) }
-            .map { ToolDefinition(it.name, it.description, it.parametersJson) }
+        val shown = tools.values.filter { !(hideDeferred && isDeferred(it.name)) } +
+            if (hideDeferred) activated.distinct().mapNotNull { n -> tools[n]?.takeIf { isDeferred(n) } } else emptyList()
+        return shown.map { ToolDefinition(it.name, it.description, it.parametersJson) }
     }
 
-    /** The deferred tools whose [Tool.loadsOn] matches [userInput]: loaded for that turn as if found by tool_search. */
-    fun loadedBy(userInput: String?): Set<String> = if (userInput == null) emptySet() else
-        tools.values.filter { it.deferred && it.loadsOn?.containsMatchIn(userInput) == true }.map { it.name }.toSet()
+    /**
+     * Tools whose [Tool.loadsOn] matches [userInput], plus every tool of each group with a keyword among its words:
+     * loaded for that turn as if found by tool_search. Group order, then tool order.
+     */
+    fun loadedBy(userInput: String?): List<String> {
+        if (userInput == null) return emptyList()
+        val words = searchWords(userInput)
+        val byRegex = tools.values.filter { it.deferred && it.loadsOn?.containsMatchIn(userInput) == true }.map { it.name }
+        val byGroup = groups().filter { g -> g.keywords.any { stem(it.lowercase()) in words } }.flatMap { it.tools }
+        return (byRegex + byGroup).distinct()
+    }
 
-    fun deferredNames(): List<String> = tools.values.filter { it.deferred }.map { it.name }.sorted()
+    fun deferredNames(): List<String> = tools.keys.filter { isDeferred(it) }.sorted()
 
     /** Registers [ToolSearchTool] once there is a deferred tool and none registered yet. */
     @Synchronized
