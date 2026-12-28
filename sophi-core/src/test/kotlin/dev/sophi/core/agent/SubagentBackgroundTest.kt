@@ -132,6 +132,26 @@ class SubagentBackgroundTest : FunSpec({
         bg.close()
     }
 
+    test("a background subagent gets the tools this chat loaded") {
+        val bg = BackgroundSubagents()
+        val chart = object : Tool by readTool {
+            override val name = "chart_make"
+            override val deferred = true
+        }
+        val full = ToolRegistry().register(readTool).register(chart).registerToolSearchIfDeferred()
+        val charts = AgentDefinition("charts", "Charts", "You chart.", allowedTools = listOf("read_file", "chart_make", "tool_search"))
+        val sub = SubagentTool(
+            definitions = listOf(charts), provider = textProvider(), fullRegistry = full,
+            sessionManager = FileSessionManager(sessionsDir), parentConfig = AgentConfig(model = "m"),
+            contextWindowTokens = 100_000, background = bg,
+        )
+        val loaded = dev.sophi.core.tools.ActivatedTools().also { it.names += "chart_make" }
+        withContext(SessionIdContext("parent-1") + loaded) { sub.execute("""{"subagent_type":"charts","prompt":"look","background":true}""") }
+        inSession { SubagentResultTool(bg).execute("""{"id":"b1","wait_seconds":5}""") } shouldStartWith "done"
+        requests.single().tools.last().name shouldBe "chart_make"
+        bg.close()
+    }
+
     test("subagent_cancel stops one") {
         val bg = BackgroundSubagents()
         inSession { tool(textProvider(gate = CompletableDeferred()), bg).execute("""{"subagent_type":"explore","prompt":"look","background":true}""") }

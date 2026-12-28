@@ -187,6 +187,8 @@ class SubagentTool(
                 contextWindowTokens = currentWindow?.invoke() ?: contextWindowTokens,
                 // the loop adds these to the parent's rules (AgentLoop.turn): they only tighten
                 permissions = definition.rules.takeIf { it.isNotEmpty() }?.let { dev.sophi.core.permissions.PermissionRules.EMPTY.tightened(it) },
+                // the tools this chat loaded; a background run doesn't inherit the turn's scope, so pass them here
+                preloadTools = coroutineContext[dev.sophi.core.tools.ActivatedTools]?.names?.let { synchronized(it) { it.toList() } }.orEmpty(),
             )
             val config = AgentConfig(
                 model = definition.model ?: parentConfig.model,
