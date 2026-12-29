@@ -271,8 +271,16 @@ class ScheduleTaskTool(
         return TaskMode.Check(probe, threshold, confirm, args.explain ?: current?.explain ?: true, args.runbook ?: current?.runbook)
     }
 
+    /** An unknown [mode] named before anything else: a small model sends trigger words (once, interval) as a mode. */
+    private fun badMode(mode: String?): String? = when {
+        mode == null || mode in MODES -> null
+        mode in TRIGGER_TYPES -> "$MODE_ERROR. '$mode' is a trigger_type: set trigger_type=$mode and leave mode out."
+        else -> MODE_ERROR
+    }
+
     private fun createTask(args: ManageTaskArgs): String {
         val name = args.name ?: return "Error: 'name' is required for action=create"
+        badMode(args.mode)?.let { return it }
         if (args.mode != "check" && args.hasCheckFields) return args.checkFieldsSent.let { f ->
             "Error: ${fieldsAre(f)} for mode=check only. Leave ${itOrThem(f)} out" + (args.mode?.let { " for mode=${oneLine(it).take(20)}." } ?: ".")
         }
@@ -319,7 +327,7 @@ class ScheduleTaskTool(
                 TaskMode.Watch(url)
             }
             "check" -> buildCheck(args, null, cwd) ?: return "Error: 'check_type' must be http, command or log"
-            else -> return "Error: 'mode' must be recurring, goal, watch or check"
+            else -> return MODE_ERROR
         }
         val check = mode as? TaskMode.Check
         val via = if (check != null) checkAlertVia(args.alertVia ?: defaultAlertVia) else null
@@ -457,3 +465,7 @@ class ScheduleTaskTool(
         }
     }
 }
+
+private val MODES = setOf("recurring", "goal", "watch", "check")
+private val TRIGGER_TYPES = setOf("interval", "once", "cron", "manual", "webhook")
+private const val MODE_ERROR = "Error: 'mode' must be recurring, goal, watch or check"
