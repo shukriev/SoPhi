@@ -1,6 +1,9 @@
 package dev.sophi.cli.streaming
 
 import dev.sophi.cli.toolRow
+import dev.sophi.cli.withDslPalette
+import io.kotest.matchers.string.shouldNotContain
+import io.kotest.matchers.shouldNotBe
 import dev.sophi.core.agent.TurnEvent
 import java.time.Instant
 import io.kotest.core.spec.style.FunSpec
@@ -111,5 +114,59 @@ class StreamingTurnPresenterTest : FunSpec({
         presenter.toggleTokenView()
         val after = presenter.renderFrame()
         (before == after) shouldBe false
+    }
+
+    test("no octopus when off, in token view, or narrow") {
+        fun blocks(frame: String) = frame.any { it in "▀▄█" }
+        withDslPalette {
+            val off = StreamingTurnPresenter(width = { 112 })
+            off.feed(TurnEvent.ToolCallStarted("read_file", "{}"))
+            blocks(off.renderFrame()) shouldBe false
+            off.renderFrame().lines().size shouldBe 1
+
+            val on = StreamingTurnPresenter(width = { 112 }, octopus = true)
+            on.feed(TurnEvent.ToolCallStarted("read_file", "{}"))
+            blocks(on.renderFrame()) shouldBe true
+
+            val tokens = StreamingTurnPresenter(width = { 112 }, octopus = true)
+            tokens.feed(TurnEvent.Token("hi"))
+            tokens.toggleTokenView()
+            blocks(tokens.renderFrame()) shouldBe false
+
+            val narrow = StreamingTurnPresenter(width = { 50 }, octopus = true)
+            narrow.feed(TurnEvent.ToolCallStarted("read_file", "{}"))
+            blocks(narrow.renderFrame()) shouldBe false
+        }
+    }
+
+    test("the octopus follows the clock, not the redraws") {
+        withDslPalette {
+            var t = Instant.EPOCH
+            val p = StreamingTurnPresenter(now = { t }, width = { 112 }, octopus = true)
+            p.feed(TurnEvent.ToolCallStarted("bash", "{}"))
+            val octo = { p.renderFrame().lines().take(5).map { it.substringBefore("\uE002") } }
+            val a = octo()
+            octo() shouldBe a
+            t = t.plusMillis(100)
+            octo() shouldNotBe a
+        }
+    }
+
+    test("a long tool name never pushes a line past the window") {
+        withDslPalette {
+            val p = StreamingTurnPresenter(width = { 60 }, octopus = true)
+            p.feed(TurnEvent.ToolCallStarted("github__list_pull_request_review_comments_for_a_repository", """{"path":"a.kt"}"""))
+            val frame = p.renderFrame()
+            frame.any { it in "▀▄█" } shouldBe true
+            frame.lines().forEach { (dev.sophi.cli.plainWidth(it) <= 60) shouldBe true }
+        }
+    }
+
+    test("a short window leaves the octopus out") {
+        withDslPalette {
+            val p = StreamingTurnPresenter(width = { 112 }, height = { 10 }, octopus = true)
+            p.feed(TurnEvent.ToolCallStarted("read_file", "{}"))
+            p.renderFrame().any { it in "▀▄█" } shouldBe false
+        }
     }
 })

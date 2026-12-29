@@ -37,6 +37,7 @@ class TurnController(
     /** Reviews the plan a turn recorded, after its reply is shown; null = plan-first isn't shown here. */
     private val planFirst: PlanFirstHost? = null,
     private val statusBar: StatusBar? = null,
+    private val octopus: Boolean = false,
     private val output: (String) -> Unit
 ) {
     private fun printUsage(rounds: List<TurnEvent.RoundUsage>, usdBefore: Double, settled: AgentSession) {
@@ -92,7 +93,7 @@ class TurnController(
         var hinted: List<dev.sophi.core.dryrun.PlanRead> = emptyList()
         val thinking = mutableListOf<String>()
         return coroutineScope {
-            var presenter = StreamingTurnPresenter(autoExitTokenView, width = liveRegion::columns)
+            var presenter = StreamingTurnPresenter(autoExitTokenView, width = liveRegion::columns, height = liveRegion::rows, octopus = octopus)
             val rounds = mutableListOf<TurnEvent.RoundUsage>()
             val usdBefore = runtime.costMeter.totalUsd
             val todosBefore = currentTodos(session)
@@ -116,7 +117,7 @@ class TurnController(
                 outputReasoningIfAny()
                 presenter.finalText().takeIf { it.isNotEmpty() }?.let { output(ResponseRenderer.renderText(it)) }
                 texts.forEach { output(paint(Role.P, YOU_PROMPT) + " " + it) }
-                presenter = StreamingTurnPresenter(autoExitTokenView, thoughtHint = false, width = liveRegion::columns)
+                presenter = StreamingTurnPresenter(autoExitTokenView, thoughtHint = false, width = liveRegion::columns, height = liveRegion::rows, octopus = octopus)
                 render()
             }
 

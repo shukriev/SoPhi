@@ -6,8 +6,10 @@ The interactive console prints through one palette and a fixed set of screens. E
 
 | screen | artboard | golden | produced by |
 |---|---|---|---|
-| startup header | Settings (top) | `header.dsl` | `header()` |
+| startup header, with the octopus | Settings (top) | `header.dsl` | `header(octopus = true)` |
+| startup header, `--no-octopus` or too narrow | none | `header-plain.dsl` | `header()` |
 | tool rows + result | Main, Coding | `tool-rows.dsl` | `toolRow()` |
+| working: small octopus + spinner | Coding | `working.dsl` | `StreamingTurnPresenter.renderFrame` (octopus on) |
 | permission, single | Permission | `permission-single.dsl` | `TerminalConfirmationPolicy` |
 | permission, batch with diff | Coding (start) | `permission-batch.dsl` | `TerminalConfirmationPolicy` |
 | plan-first review + results | PlanFirst | `plan-first.dsl` | `PlanReview` (playbook `console-2`) |
@@ -50,7 +52,7 @@ Roles are the `Role` enum in `Console.kt`. Colours are tuned for a dark backgrou
 | `key` | `#e8d4f8` bold on `#3b3b8f` | reverse | reverse | in brackets |
 | `keyon` | `#14144a` bold on `#c9a0e8` | reverse bold | reverse bold | in brackets |
 
-Glyphs are single-width and none is an emoji. The set is `✓ ✗ → ← ● ┃ ◇ ◉ ○ ↻ ↑ ↓ ⤷ ↪ ▰ ▱ › ─`, the `·` separator, the `…` that marks every cut, and the braille spinner (the `—` and `–` in some messages are punctuation, not glyphs); `ConsoleGoldenTest` fails on any other.
+Glyphs are single-width and none is an emoji. The set is `✓ ✗ → ← ● ┃ ◇ ◉ ○ ↻ ↑ ↓ ⤷ ↪ ▰ ▱ › ─`, the `·` separator, the `…` that marks every cut, the braille spinner, and the half blocks `▀ ▄ █` the octopus is drawn with (role `oct` in goldens, shape only) (the `—` and `–` in some messages are punctuation, not glyphs); `ConsoleGoldenTest` fails on any other.
 
 ## Prompt grammar
 

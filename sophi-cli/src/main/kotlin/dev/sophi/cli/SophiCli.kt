@@ -189,6 +189,10 @@ class SophiCli(
         "--auto-exit-token-view",
         help = "Automatically exit token view when LLM finishes (default: true)"
     ).flag("--no-auto-exit-token-view", default = true)
+    private val octopus: Boolean by option(
+        "--octopus",
+        help = "Show SoPhi's octopus beside the banner and while it works (default on)"
+    ).flag("--no-octopus", default = true)
     private val autoMode: Boolean by option(
         "--auto",
         help = "Start with auto mode enabled: low-risk tool calls (per rule + LLM classifier) run " +
@@ -557,7 +561,7 @@ class SophiCli(
         )
         mordantTerminal.println(header(
             sophiVersion(), providerLabel(resolved), session.title?.let { "Session · $it" } ?: "New session · $cwd",
-            counts, mordantTerminal.info.width,
+            counts, mordantTerminal.info.width, octopus,
         ))
         @OptIn(dev.sophi.sdk.ExperimentalSophiApi::class)
         val resumeMessage = resume?.let { cli.runtime.resumeMessage(it) }
@@ -718,7 +722,7 @@ class SophiCli(
             tokenViewKey = tokenViewKey.singleOrNull() ?: DEFAULT_TOKEN_VIEW_KEY,
             autoExitTokenView = autoExitTokenView,
             usageLine = true, cloud = { resolved.cloud }, // /models can move to a cloud setup or off one
-            planFirst = planFirstHost, statusBar = bar,
+            planFirst = planFirstHost, statusBar = bar, octopus = octopus,
         ) {
             mordantTerminal.println(it)
         }

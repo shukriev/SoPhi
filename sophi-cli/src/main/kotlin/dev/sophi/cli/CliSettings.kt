@@ -91,6 +91,7 @@ val CLI_SETTINGS: List<Setting> = listOf(
     next("token-view-key", SettingKind.Text, "DISPLAY"),
     next("auto-exit-token-view", SettingKind.Bool, "DISPLAY"),
     next("open-artifacts", SettingKind.Bool, "DISPLAY"),
+    next("octopus", SettingKind.Bool, "DISPLAY"),
     next("mcp-config", SettingKind.Text, "CONNECTIONS", "MCP config"),
     next("hub-port", SettingKind.Int, "CONNECTIONS"),
     next("no-remote", SettingKind.Bool, "CONNECTIONS"),
@@ -197,7 +198,7 @@ fun CliktCommand.effectiveValues(): Map<String, String> = registeredOptions()
 
 /** Where [key]'s value this run came from. */
 fun origin(key: String, argv: List<String>, store: CliSettingsStore): String = when {
-    argv.any { it == "--$key" || it.startsWith("--$key=") } -> "flag"
+    argv.any { it == "--$key" || it == "--no-$key" || it.startsWith("--$key=") } -> "flag"
     key in store.saved() -> "saved"
     else -> "default"
 }
