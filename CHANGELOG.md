@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- SoPhi's octopus in the terminal: a big one beside the start banner, and a small one beside the status line that blinks while SoPhi thinks, looks around while it reads, and paddles while it runs commands. `octopus` in `/settings` (Display) or `--no-octopus` turns it off; it never shows without colour or in a narrow window.
+
 ### Fixed
 - Task brief: a message you type while SoPhi works on a message it gets no brief for (the one a resumed session starts with) now gets a brief too. SDK: `SophiRuntime.streamTurn` takes `followUpBrief` (default: the `brief` value) for steers and follow-ups from the inbox.
 
