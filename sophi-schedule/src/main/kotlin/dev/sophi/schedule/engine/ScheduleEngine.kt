@@ -116,6 +116,7 @@ internal fun planSearchTemperatures(env: (String) -> String? = System::getenv): 
  * planner and critic call. A no-op that costs full price is the one outcome worth engineering
  * against.
  */
+private val NO_TOOL_MATCH = Regex("^No tool matches \"(.*?)\"")
 private val PLAN_CRITIC_TIMEOUT = 300.seconds
 
 /** How long a flow task may run (several steps, each a turn) before the scheduler gives up on it. */
@@ -465,10 +466,19 @@ class ScheduleEngine(
                         HookContext(sessionId = session.id, userInput = task.prompt, assistantReply = summary)
                     )
                 }
+                val entries = session.branch()
+                val searches = entries.filter { it.role == dev.sophi.core.session.EntryRole.TOOL_RESULT && it.metadata["toolName"] == dev.sophi.core.tools.TOOL_SEARCH_NAME }
+                val misses = searches.mapNotNull { NO_TOOL_MATCH.find(it.content)?.groupValues?.get(1) }
+                val lastTool = entries.lastOrNull { it.role == dev.sophi.core.session.EntryRole.TOOL_RESULT }?.metadata?.get("toolName")
+                if (outcome == RunOutcome.Succeeded || outcome == RunOutcome.GoalMet) {
+                    val loaded = dev.sophi.core.tools.loadedInHistory(entries, scopedRegistry)
+                    if (loaded != task.loadedTools) taskStore.update(task.id) { it.copy(loadedTools = loaded) }
+                }
                 RunRecord(
                     task.id, startedAtMs, System.currentTimeMillis(), outcome, summary,
                     replans = replans, decompositions = decompositions, sessionId = sessionId, planId = planId,
-                    pendingPlanId = pending?.id
+                    pendingPlanId = pending?.id, toolSearchMisses = misses,
+                    endedAfterSearch = lastTool == dev.sophi.core.tools.TOOL_SEARCH_NAME
                 )
             }
         } catch (e: TimeoutCancellationException) {
@@ -577,7 +587,8 @@ class ScheduleEngine(
         grants = task.toolGrants,
         contextWindowTokens = contextWindowTokens,
         audit = audit, permissions = taskRules(task, permissions, prof), hooks = pluginRegistry,
-        checkpoints = checkpoints
+        checkpoints = checkpoints,
+        preloadTools = task.loadedTools
     )
 
     /**

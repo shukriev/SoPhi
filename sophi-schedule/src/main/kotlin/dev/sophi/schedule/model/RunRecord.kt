@@ -41,4 +41,8 @@ data class RunRecord(
     val check: CheckReading? = null,
     val tokens: Long? = null,
     val costUsd: Double? = null,
+    /** The queries of this run's tool_search calls that found no tool. */
+    val toolSearchMisses: List<String> = emptyList(),
+    /** True when the run's last tool call was a tool_search: it stopped right after looking for a tool. */
+    val endedAfterSearch: Boolean = false,
 )
