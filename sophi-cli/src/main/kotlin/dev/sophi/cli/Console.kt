@@ -32,7 +32,8 @@ class Palette(val level: Level) {
         fun fg(hex: String) = TextColors.rgb(hex, lvl)
         // tinted backgrounds only at truecolor
         fun on(fgHex: String, bgHex: String, bold: Boolean = false): TextStyle {
-            val s = if (level == Level.TRUECOLOR) fg(fgHex) on TextColors.rgb(bgHex).bg else fg(fgHex)
+            // `fg on bg.bg` drops the background in this Mordant version; a TextStyle with both colours keeps it
+            val s = if (level == Level.TRUECOLOR) TextStyle(color = fg(fgHex).color, bgColor = TextColors.rgb(bgHex, lvl).color) else fg(fgHex)
             return if (bold) s + TextStyles.bold else s
         }
         if (level == Level.ANSI16) {

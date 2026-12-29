@@ -7,6 +7,7 @@ import com.github.ajalt.mordant.rendering.TextStyles
 import com.github.ajalt.mordant.terminal.TerminalInfo
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
 
 class PaletteTest : FunSpec({
     fun info(level: AnsiLevel, interactive: Boolean = true) =
@@ -36,11 +37,18 @@ class PaletteTest : FunSpec({
         Palette(Palette.Level.TRUECOLOR).paint(Role.M, "m") shouldBe TextColors.rgb("#a49fc3", AnsiLevel.TRUECOLOR)("m")
         Palette(Palette.Level.ANSI16).paint(Role.OK, "ok") shouldBe TextColors.green("ok")
     }
+    test("TRUECOLOR tints really reach the terminal: code, diff lines and keys carry a background") {
+        val p = Palette(Palette.Level.TRUECOLOR)
+        p.paint(Role.CODE, "c") shouldContain "48;2;42;35;74"
+        p.paint(Role.ADD, "a") shouldContain "48;2;27;36;61"
+        p.paint(Role.KEY, " A ") shouldContain "48;2;59;59;143"
+        p.paint(Role.CODE, "c") shouldContain "38;2;232;212;248"
+    }
     test("ANSI256 and TRUECOLOR carry bold and backgrounds where the palette says so") {
         Palette(Palette.Level.ANSI256).paint(Role.P, "p") shouldBe (TextColors.rgb("#c9a0e8", AnsiLevel.ANSI256) + TextStyles.bold)("p")
         Palette(Palette.Level.ANSI256).paint(Role.KEY, "k") shouldBe TextStyle(inverse = true)("k")
         Palette(Palette.Level.TRUECOLOR).paint(Role.WARN, "w") shouldBe
-            ((TextColors.rgb("#f5c26b", AnsiLevel.TRUECOLOR) on TextColors.rgb("#3a2f3a").bg) + TextStyles.bold)("w")
+            (TextStyle(color = TextColors.rgb("#f5c26b", AnsiLevel.TRUECOLOR).color, bgColor = TextColors.rgb("#3a2f3a", AnsiLevel.TRUECOLOR).color) + TextStyles.bold)("w")
     }
     test("DSL output normalises to the artboard form") {
         val raw = withDslPalette { paint(Role.OK, "✓") + " " + paint(Role.TOOL, "bash") + paint(Role.M, "  ls") + "   \n\n" + paint(Role.F, "a") + paint(Role.F, "b") }

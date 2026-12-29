@@ -197,7 +197,7 @@ fun CliktCommand.effectiveValues(): Map<String, String> = registeredOptions()
 
 /** Where [key]'s value this run came from. */
 fun origin(key: String, argv: List<String>, store: CliSettingsStore): String = when {
-    argv.any { it == "--$key" || it.startsWith("--$key=") } -> "flag"
+    argv.any { it == "--$key" || it == "--no-$key" || it.startsWith("--$key=") } -> "flag"
     key in store.saved() -> "saved"
     else -> "default"
 }

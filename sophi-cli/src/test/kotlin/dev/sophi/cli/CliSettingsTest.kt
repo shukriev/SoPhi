@@ -192,6 +192,8 @@ class CliSettingsTest : FunSpec({
         origin("model", listOf("--model=x"), s) shouldBe "flag"
         origin("model", emptyList(), s) shouldBe "saved"
         origin("max-tokens", emptyList(), s) shouldBe "default"
+        origin("octopus", listOf("--no-octopus"), s) shouldBe "flag"
+        origin("status-bar", listOf("--no-status-bar"), s) shouldBe "flag"
     }
 
     test("max-cost-usd takes a number >= 0") {
