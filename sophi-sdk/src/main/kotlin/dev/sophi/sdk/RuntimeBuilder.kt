@@ -555,7 +555,8 @@ public class RuntimeBuilder {
         if (skillToolsEnabled) {
             val loadSkills = skillRegistryLoader(skillsDir, Path.of(".sophi", "skills"), foreignSkillDirs,
                 only = profile?.skills?.takeIf { it.isNotEmpty() }?.toSet(), includeAutoSkills = includeAutoSkills)
-            registry.register(SkillTool(loadSkills, topK = harnessConfig?.topKSkills))
+            registry.register(SkillTool(loadSkills, topK = harnessConfig?.topKSkills, listInDescription = false))
+            plugins.add(SkillListPlugin(loadSkills, topK = harnessConfig?.topKSkills))
             registry.register(InstallSkillTool())
             registry.register(WriteSkillTool())
             // Recall is wired with the skill tools because it is useless without them: the pointer
