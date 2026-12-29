@@ -241,6 +241,29 @@ class AgentLoop(
         return session
     }
 
+    /** The one place a round's request is built: [warmUp] uses it too, so the two can't drift apart. */
+    private fun roundRequest(messages: List<Message>, config: AgentConfig, activated: List<String>) = CompletionRequest(
+        messages = dev.sophi.ai.api.prepareForModel(messages, canSee = supportsImages()),
+        model = config.model,
+        maxTokens = config.maxTokens,
+        temperature = config.temperature,
+        systemPrompt = config.systemPrompt,
+        tools = registry.definitions(activated)
+    )
+
+    /**
+     * Sends a new chat's opening (same system prompt and core tools as its first round) with one token to answer,
+     * so a local server caches it. No hooks, no session, no audit. False on any failure; never throws.
+     */
+    suspend fun warmUp(config: AgentConfig): Boolean = try {
+        provider.stream(roundRequest(listOf(Message(MessageRole.USER, "hi")), config.copy(maxTokens = 1), emptyList())).collect { }
+        true
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        false
+    }
+
     /** The paused turn's messages again, tools refused, asking for a handoff note. */
     private fun handoffRequest(messages: List<Message>, config: AgentConfig) = CompletionRequest(
         messages = dev.sophi.ai.api.prepareForModel(messages + Message(MessageRole.USER, HANDOFF_PROMPT), canSee = supportsImages()),
@@ -741,15 +764,8 @@ class AgentLoop(
         val hooks = currentCoroutineContext()[HookScope]?.hooks
 
         while (true) {
-            val built = CompletionRequest(
-                // Asked every round, so a mid-turn switch to a model that can't see sends it no images.
-                messages = dev.sophi.ai.api.prepareForModel(messages.toList(), canSee = supportsImages()),
-                model = config.model,
-                maxTokens = config.maxTokens,
-                temperature = config.temperature,
-                systemPrompt = config.systemPrompt,
-                tools = registry.definitions(currentCoroutineContext()[ActivatedTools]!!.names.let { synchronized(it) { it.toList() } })
-            )
+            // Asked every round, so a mid-turn switch to a model that can't see sends it no images.
+            val built = roundRequest(messages.toList(), config, currentCoroutineContext()[ActivatedTools]!!.names.let { synchronized(it) { it.toList() } })
             val request = hooks?.beforeRequest(session.id, built) ?: built
 
             val contentBuf = StringBuilder()

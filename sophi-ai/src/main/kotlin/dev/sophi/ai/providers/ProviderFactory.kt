@@ -40,6 +40,7 @@ fun buildClaudeProvider(apiKey: String, model: String): LLMProvider {
  * Lower it (e.g. to 0) for a slow model that's consistently near the timeout, so a caller
  * waits requestTimeout once rather than that multiple.
  */
+@JvmOverloads
 fun buildOpenAiCompatProvider(
     baseUrl: String,
     apiKey: String?,

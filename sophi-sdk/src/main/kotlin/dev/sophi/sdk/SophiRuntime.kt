@@ -190,6 +190,9 @@ public class SophiRuntime @InternalSophiApi internal constructor(
     public fun acceptProposal(id: String): Boolean = proposalStore.accept(id)
     public fun rejectProposal(id: String, reason: String): Boolean = proposalStore.reject(id, reason)
 
+    /** Call once when the local model server is ready: it caches a new chat's opening, so the first chat starts fast. */
+    public suspend fun warmUp(): Boolean = agentLoop.warmUp(config)
+
     public suspend fun newSession(title: String? = null): String = createSession(title).id.also { sessionStarted(it) }
 
     /** [newSession] without the [sessionStarted] hook, for a caller that cannot suspend; it fires that itself. */
