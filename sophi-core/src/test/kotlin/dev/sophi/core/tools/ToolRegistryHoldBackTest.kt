@@ -38,4 +38,34 @@ class ToolRegistryHoldBackTest : FunSpec({
         r.loadedBy("tidy the files in Downloads") shouldContainExactly listOf("read_file", "move_file")
         r.loadedBy("update my profile").shouldBeEmpty()
     }
+
+    test("a subset with tool_search keeps the groups: group tools stay hidden until activated") {
+        val r = registry("a", "b", "c")
+        r.holdBack(listOf(ToolGroup("G", "g", listOf("b", "c"), listOf("gee"))))
+        r.registerToolSearchIfDeferred()
+        val sub = r.subset(listOf("a", "b", "tool_search"))
+        sub.definitions().map { it.name } shouldBe listOf("a", "tool_search")
+        sub.definitions(listOf("b", "c")).map { it.name } shouldBe listOf("a", "tool_search", "b")
+        sub.groups().single().tools shouldBe listOf("b")
+    }
+
+    test("a subset without tool_search shows everything it has") {
+        val r = registry("a", "b")
+        r.holdBack(listOf(ToolGroup("G", "g", listOf("b"), listOf("gee"))))
+        r.registerToolSearchIfDeferred()
+        r.subset(listOf("a", "b")).definitions().map { it.name } shouldBe listOf("a", "b")
+    }
+
+    test("a group tool's loadsOn regex loads it") {
+        val t = object : Tool {
+            override val name = "g1"
+            override val description = "d"
+            override val parametersJson = "{}"
+            override val loadsOn = Regex("zebra")
+            override suspend fun execute(argumentsJson: String) = "ok"
+        }
+        val r = ToolRegistry().register(t)
+        r.holdBack(listOf(ToolGroup("G", "g", listOf("g1"), listOf("gee"))))
+        r.loadedBy("a zebra walks") shouldBe listOf("g1")
+    }
 })

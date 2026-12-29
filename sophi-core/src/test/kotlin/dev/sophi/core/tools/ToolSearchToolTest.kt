@@ -70,7 +70,7 @@ class ToolSearchToolTest : FunSpec({
     test("a query activates the matching tools in the current turn") {
         withContext(ActivatedTools()) {
             val out = search.execute("""{"query":"github issue"}""")
-            out shouldStartWith "Found 1 tool. It is now callable:"
+            out shouldStartWith "Found 1 tool: gh__create_issue. It is now callable:"
             out shouldContain "- gh__create_issue: Create a GitHub issue"
             coroutineContext[ActivatedTools]!!.names shouldBe setOf("gh__create_issue")
         }
@@ -83,8 +83,7 @@ class ToolSearchToolTest : FunSpec({
 
     test("one-letter query words are ignored") {
         val out = search.execute("""{"query":"create a github issue"}""")
-        out shouldStartWith "Found 1 tool. It is now callable:"
-        out shouldContain "gh__create_issue"
+        out shouldStartWith "Found 1 tool: gh__create_issue. It is now callable:"
     }
 
     test("direct tools are never returned") {
@@ -115,6 +114,6 @@ class ToolSearchToolTest : FunSpec({
     }
 
     test("outside a turn it still answers") {
-        search.execute("""{"query":"calendar"}""") shouldStartWith "Found 1 tool."
+        search.execute("""{"query":"calendar"}""") shouldStartWith "Found 1 tool: cal__add_event."
     }
 })

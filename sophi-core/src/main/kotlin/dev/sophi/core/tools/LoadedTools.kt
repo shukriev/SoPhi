@@ -9,6 +9,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
 private val FOUND_LINE = Regex("""^- (\S+):""", RegexOption.MULTILINE)
+private val FOUND_HEADER = Regex("""^Found \d+ tools?: (.+?)\. (?:It is|They are) now callable:""")
 private val lenient = Json { ignoreUnknownKeys = true }
 
 /**
@@ -26,7 +27,7 @@ fun loadedInHistory(entries: List<SessionEntry>, registry: ToolRegistry): List<S
             EntryRole.USER -> names += registry.loadedBy(e.content)
             EntryRole.TOOL_RESULT -> {
                 val tool = e.metadata["toolName"] ?: continue
-                if (tool == TOOL_SEARCH_NAME) FOUND_LINE.findAll(e.content).map { it.groupValues[1] }.filterTo(found, registry::isDeferred)
+                if (tool == TOOL_SEARCH_NAME) foundNames(e.content).filterTo(found, registry::isDeferred)
                 else if (registry.isDeferred(tool)) names += tool
             }
             else -> {}
@@ -34,6 +35,11 @@ fun loadedInHistory(entries: List<SessionEntry>, registry: ToolRegistry): List<S
     }
     return (names + found).toList()
 }
+
+/** Names from the header line; older results (no names there) fall back to their `- name:` lines. */
+private fun foundNames(content: String): List<String> =
+    FOUND_HEADER.find(content)?.groupValues?.get(1)?.split(", ")
+        ?: FOUND_LINE.findAll(content).map { it.groupValues[1] }.toList()
 
 /**
  * `"\nParameters: <schema>"` when [argumentsJson] isn't a JSON object or lacks a field [tool]'s schema

@@ -72,8 +72,10 @@ class ToolSearchTool(private val registry: ToolRegistry) : Tool {
             return "No tool matches \"$query\". Try a word from: $hint"
         }
         coroutineContext[ActivatedTools]?.names?.addAll(matches.map { it.name })
-        val header = if (matches.size == 1) "Found 1 tool. It is now callable:"
-        else "Found ${matches.size} tools. They are now callable:"
+        // Every name rides on the header: a result cut by the limiter still tells loadedInHistory what was found.
+        val found = matches.joinToString(", ") { it.name }
+        val header = if (matches.size == 1) "Found 1 tool: $found. It is now callable:"
+        else "Found ${matches.size} tools: $found. They are now callable:"
         return (listOf(header) + matches.map { "- ${it.name}: ${it.description}" }).joinToString("\n")
     }
 }

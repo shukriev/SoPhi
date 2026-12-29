@@ -69,7 +69,7 @@ class ToolRegistry {
     fun loadedBy(userInput: String?): List<String> {
         if (userInput == null) return emptyList()
         val words = searchWords(userInput)
-        val byRegex = tools.values.filter { it.deferred && it.loadsOn?.containsMatchIn(userInput) == true }.map { it.name }
+        val byRegex = tools.values.filter { isDeferred(it.name) && it.loadsOn?.containsMatchIn(userInput) == true }.map { it.name }
         val byGroup = groups().filter { g -> g.keywords.any { stem(it.lowercase()) in words } }.flatMap { it.tools }
         return (byRegex + byGroup).distinct()
     }
@@ -90,7 +90,7 @@ class ToolRegistry {
      * always kept: a long result in the subset's loop names it.
      */
     fun subset(names: List<String>): ToolRegistry {
-        val filtered = ToolRegistry()
+        val filtered = ToolRegistry().also { it.holdBack(held) } // groups() only lists tools the subset has
         (names + RESULT_READ_NAME).forEach { name ->
             tools[name]?.let {
                 filtered.register(when (it) {

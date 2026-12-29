@@ -24,7 +24,7 @@ class LoadedToolsTest : FunSpec({
 
         val history = listOf(
             e(EntryRole.USER, "make a chart"),
-            e(EntryRole.TOOL_RESULT, "Found 2 tools. They are now callable:\n- artifact_update: d\n- read_file: d", "tool_search"),
+            e(EntryRole.TOOL_RESULT, "Found 2 tools: artifact_update, read_file. They are now callable:\n- artifact_update: d\n- read_file: d", "tool_search"),
             e(EntryRole.TOOL_RESULT, "done", "artifact_create"),
             e(EntryRole.TOOL_RESULT, "text", "read_file"),
             e(EntryRole.USER, "now a table"),
@@ -38,6 +38,21 @@ class LoadedToolsTest : FunSpec({
         listOf(tool("x", isDeferred = true), tool("y", isDeferred = true)).forEach { r.register(it) }
         fun e(content: String, toolName: String) =
             SessionEntry(id = content, role = EntryRole.TOOL_RESULT, content = content, timestamp = 0, metadata = mapOf("toolName" to toolName))
-        loadedInHistory(listOf(e("Found 1 tool. It is now callable:\n- y: d", "tool_search"), e("ok", "x")), r) shouldBe listOf("x", "y")
+        loadedInHistory(listOf(e("Found 1 tool: y. It is now callable:\n- y: d", "tool_search"), e("ok", "x")), r) shouldBe listOf("x", "y")
+    }
+
+    test("a result cut after its header still yields every name, in order") {
+        val r = ToolRegistry()
+        listOf(tool("a", true), tool("b", true), tool("c", true)).forEach { r.register(it) }
+        fun e(content: String) =
+            SessionEntry(id = content, role = EntryRole.TOOL_RESULT, content = content, timestamp = 0, metadata = mapOf("toolName" to "tool_search"))
+        loadedInHistory(listOf(e("Found 3 tools: c, a, b. They are now callable:\n- c: d\n[cut]")), r) shouldBe listOf("c", "a", "b")
+    }
+
+    test("an old result without names on the header falls back to its lines") {
+        val r = ToolRegistry()
+        listOf(tool("a", true), tool("b", true)).forEach { r.register(it) }
+        val old = SessionEntry(id = "x", role = EntryRole.TOOL_RESULT, content = "Found 2 tools. They are now callable:\n- b: d\n- a: d", timestamp = 0, metadata = mapOf("toolName" to "tool_search"))
+        loadedInHistory(listOf(old), r) shouldBe listOf("b", "a")
     }
 })
