@@ -73,6 +73,35 @@ class AgentLoopStickyToolsTest : FunSpec({
         nestedCaptured[0].tools.map { it.name }.takeLast(3) shouldBe loaded
     }
 
+    test("a deferred tool called directly stays in the same place as live, also when the same round searches") {
+        val r = registry(listOf(tool("srv__weather").let { t -> object : Tool by t { override val deferred = true } }))
+        val captured = mutableListOf<CompletionRequest>()
+        val loop = AgentLoop(
+            provider(captured, listOf(
+                LLMResponse.ToolUse(listOf(ToolCall("c1", "tool_search", """{"query":"chart"}"""), ToolCall("c2", "srv__weather", "{}")), TokenUsage(1, 0)),
+                text("done"), text("ok"),
+            )),
+            r, sm, contextWindowTokens = 100_000,
+        )
+        val session = loop.turn(AgentSession(id = "s"), "hi", config)
+        loop.turn(session, "yes", config)
+        captured[2].tools.map { it.name } shouldBe captured[1].tools.map { it.name }
+        captured[1].tools.map { it.name }.takeLast(4).first() shouldBe "srv__weather"
+    }
+
+    test("a direct call, then a search in a later round: next turn's tool list matches the last round's") {
+        val r = registry(listOf(tool("srv__weather").let { t -> object : Tool by t { override val deferred = true } }))
+        val captured = mutableListOf<CompletionRequest>()
+        val loop = AgentLoop(
+            provider(captured, listOf(use("c1", "srv__weather", "{}"), use("c2", "tool_search", """{"query":"chart"}"""), text("done"), text("ok"))),
+            r, sm, contextWindowTokens = 100_000,
+        )
+        val session = loop.turn(AgentSession(id = "s"), "hi", config)
+        loop.turn(session, "yes", config)
+        captured[3].tools.map { it.name } shouldBe captured[2].tools.map { it.name }
+        captured[2].tools.map { it.name }.takeLast(4).first() shouldBe "srv__weather"
+    }
+
     test("preloadTools are in the first round") {
         val captured = mutableListOf<CompletionRequest>()
         val loop = AgentLoop(provider(captured, listOf(text("ok"))), registry(), sm, contextWindowTokens = 100_000, preloadTools = listOf("artifact_read"))

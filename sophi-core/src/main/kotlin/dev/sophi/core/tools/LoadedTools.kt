@@ -18,16 +18,21 @@ private val lenient = Json { ignoreUnknownKeys = true }
  */
 fun loadedInHistory(entries: List<SessionEntry>, registry: ToolRegistry): List<String> {
     val names = LinkedHashSet<String>()
-    for (e in entries) when (e.role) {
-        EntryRole.USER -> names += registry.loadedBy(e.content)
-        EntryRole.TOOL_RESULT -> {
-            val tool = e.metadata["toolName"] ?: continue
-            if (tool == TOOL_SEARCH_NAME) FOUND_LINE.findAll(e.content).map { it.groupValues[1] }.filterTo(names, registry::isDeferred)
-            else if (registry.isDeferred(tool)) names += tool
+    // One round's results: the loop adds directly called tools at dispatch, before any search in that round finds more.
+    val found = mutableListOf<String>()
+    for (e in entries) {
+        if (e.role != EntryRole.TOOL_RESULT) { names += found; found.clear() }
+        when (e.role) {
+            EntryRole.USER -> names += registry.loadedBy(e.content)
+            EntryRole.TOOL_RESULT -> {
+                val tool = e.metadata["toolName"] ?: continue
+                if (tool == TOOL_SEARCH_NAME) FOUND_LINE.findAll(e.content).map { it.groupValues[1] }.filterTo(found, registry::isDeferred)
+                else if (registry.isDeferred(tool)) names += tool
+            }
+            else -> {}
         }
-        else -> {}
     }
-    return names.toList()
+    return (names + found).toList()
 }
 
 /**

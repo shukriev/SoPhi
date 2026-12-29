@@ -389,6 +389,7 @@ class AgentLoop(
         val rules = if (permissions == null || outer == null || outer === permissions) permissions ?: outer else outer.tightened(permissions.active)
         val turnHooks = hooks ?: currentCoroutineContext()[HookScope]?.hooks
         val turnGuardian = guardian ?: currentCoroutineContext()[GuardianScope]?.guardian
+        // ponytail: rebuilds from the whole history each turn, O(history); cache per session if long chats get slow.
         val inherited = currentCoroutineContext()[ActivatedTools]?.names?.let { synchronized(it) { it.toList() } }.orEmpty()
         var scope: CoroutineContext = ActivatedTools().also {
             it.names += inherited + preloadTools + session?.branch()?.let { b -> loadedInHistory(b, registry) }.orEmpty() + registry.loadedBy(userInput)
@@ -439,6 +440,9 @@ class AgentLoop(
         session: AgentSession, userInput: String, calls: List<ToolCall>, vetoes: Map<String, String>, onEvent: suspend (TurnEvent) -> Unit,
         window: Int, takeCheckpoint: Boolean, policy: ConfirmationPolicy = confirmationPolicy, onUndo: (Map<String, String>) -> Unit,
     ): List<ToolCallOutcome> {
+        // A deferred tool called by name is loaded from here on, even if denied or stopped: its result in history loads it
+        // next turn (loadedInHistory), so adding it now keeps the tool list in the same order.
+        currentCoroutineContext()[ActivatedTools]?.names?.addAll(calls.map { it.name }.filter(registry::isDeferred))
         val hooks = currentCoroutineContext()[HookScope]?.hooks
         val rules = currentCoroutineContext()[PermissionScope]?.rules
         // Rules first: deny > ask > allow; no effect = no rule applies, the tier/grant/policy flow decides.

@@ -32,4 +32,12 @@ class LoadedToolsTest : FunSpec({
 
         loadedInHistory(history, r) shouldBe listOf("artifact_create", "artifact_update")
     }
+
+    test("in one round, a directly called tool comes before what a search in that round found, as at dispatch") {
+        val r = ToolRegistry()
+        listOf(tool("x", isDeferred = true), tool("y", isDeferred = true)).forEach { r.register(it) }
+        fun e(content: String, toolName: String) =
+            SessionEntry(id = content, role = EntryRole.TOOL_RESULT, content = content, timestamp = 0, metadata = mapOf("toolName" to toolName))
+        loadedInHistory(listOf(e("Found 1 tool. It is now callable:\n- y: d", "tool_search"), e("ok", "x")), r) shouldBe listOf("x", "y")
+    }
 })
