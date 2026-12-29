@@ -63,6 +63,8 @@ class ScheduleLoadedToolsTest : FunSpec({
         runBlocking { engine.runNow(t.id) }
         seen.first().tools.map { it.name } shouldContain "artifact_create"
         seen.first().tools.map { it.name } shouldNotContain "zip_files"
+        // run 2 never searched or called it, yet it stays remembered
+        store.get(t.id)!!.loadedTools shouldContain "artifact_create"
     }
 
     test("a search that finds nothing is logged, and a run ending on it says so") {
@@ -71,6 +73,13 @@ class ScheduleLoadedToolsTest : FunSpec({
         val rec = runBlocking { engine.runNow(t.id) }!!
         rec.toolSearchMisses shouldBe listOf("xyz")
         rec.endedAfterSearch shouldBe true
+    }
+
+    test("a remembered name the registry no longer holds back is pruned") {
+        val (engine, store, _) = rig(listOf(StreamEvent.Content("hi")))
+        val t = store.add(ScheduledTask(name = "t", trigger = Trigger.Manual, mode = TaskMode.Recurring, prompt = "go", loadedTools = listOf("artifact_create", "gone_tool")))
+        runBlocking { engine.runNow(t.id) }
+        store.get(t.id)!!.loadedTools shouldBe listOf("artifact_create")
     }
 
     test("a failed run leaves loadedTools alone") {
