@@ -61,6 +61,9 @@ class OpenAICompatSlotTest : FunSpec({
         return bodies.single()
     }
 
+    test("maxTokens goes out as max_completion_tokens") {
+        run(null, withTools = true, streaming = true) shouldContain "\"max_completion_tokens\":20"
+    }
     test("a streamed request with tools goes to slot 0") {
         run(4, withTools = true, streaming = true) shouldContain "\"id_slot\":0"
     }

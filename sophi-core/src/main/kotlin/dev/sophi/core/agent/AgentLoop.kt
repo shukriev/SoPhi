@@ -261,6 +261,7 @@ class AgentLoop(
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
+        java.util.logging.Logger.getLogger("dev.sophi.core.agent.AgentLoop").fine("warm-up failed: $e")
         false
     }
 
