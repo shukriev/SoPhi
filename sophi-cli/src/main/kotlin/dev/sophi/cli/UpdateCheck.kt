@@ -48,6 +48,10 @@ fun isNewer(latest: String, current: String): Boolean {
     return (0..2).firstOrNull { a[it] != b[it] }?.let { a[it] > b[it] } ?: false
 }
 
+/** Interactive starts of a released build, with the `update-check` setting on. */
+fun shouldCheckForUpdates(enabled: Boolean, mode: String, interactive: Boolean, version: String): Boolean =
+    enabled && mode == "interactive" && interactive && PLAIN.matches(version)
+
 internal val HTTP: HttpClient = HttpClient.newBuilder()
     .connectTimeout(Duration.ofSeconds(5)).followRedirects(HttpClient.Redirect.NORMAL).build()
 

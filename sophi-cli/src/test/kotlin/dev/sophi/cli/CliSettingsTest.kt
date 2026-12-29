@@ -85,6 +85,12 @@ class CliSettingsTest : FunSpec({
             .secondaryNames shouldBe setOf("--no-octopus")
     }
 
+    test("update-check is a Display setting with --no-update-check") {
+        CLI_SETTINGS.single { it.key == "update-check" } shouldBe Setting("update-check", SettingKind.Bool, group = "DISPLAY")
+        SophiCli(Path.of("/nonexistent/settings.json")).registeredOptions().single { "--update-check" in it.names }
+            .secondaryNames shouldBe setOf("--no-update-check")
+    }
+
     test("labels default from the key; every setting has a known group and the list is grouped") {
         defaultLabel("auto-exit-token-view") shouldBe "Auto exit token view"
         CLI_SETTINGS.all { it.group in SETTING_GROUPS } shouldBe true

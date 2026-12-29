@@ -193,6 +193,10 @@ class SophiCli(
         "--octopus",
         help = "Show SoPhi's octopus beside the banner and while it works (default on)"
     ).flag("--no-octopus", default = true)
+    private val updateCheck: Boolean by option(
+        "--update-check",
+        help = "Say when a newer SoPhi release is out (checks GitHub at most once a day; default on)"
+    ).flag("--no-update-check", default = true)
     private val autoMode: Boolean by option(
         "--auto",
         help = "Start with auto mode enabled: low-risk tool calls (per rule + LLM classifier) run " +
@@ -563,6 +567,12 @@ class SophiCli(
             sophiVersion(), providerLabel(resolved), session.title?.let { "Session · $it" } ?: "New session · $cwd",
             counts, mordantTerminal.info.width, octopus,
         ))
+        if (shouldCheckForUpdates(updateCheck, mode, sophiTerminal.isInteractive, sophiVersion())) {
+            val check = UpdateCheck()
+            check.notice(sophiVersion())?.let { mordantTerminal.println(it) }
+            // a virtual thread never keeps the JVM alive; the result shows from the next start
+            Thread.ofVirtual().start { check.refreshIfStale() }
+        }
         @OptIn(dev.sophi.sdk.ExperimentalSophiApi::class)
         val resumeMessage = resume?.let { cli.runtime.resumeMessage(it) }
         @OptIn(dev.sophi.sdk.ExperimentalSophiApi::class)

@@ -58,4 +58,13 @@ class UpdateCheckTest : FunSpec({
         UpdateCheck(f, fetch = { throw java.io.IOException("offline") }).refreshIfStale()
         UpdateCheck(f, fetch = { throw java.io.IOException("offline") }).fetchLatest() shouldBe null
     }
+
+    test("only an interactive start of a released build checks") {
+        shouldCheckForUpdates(true, "interactive", true, "1.5.0") shouldBe true
+        shouldCheckForUpdates(false, "interactive", true, "1.5.0") shouldBe false
+        shouldCheckForUpdates(true, "rpc", true, "1.5.0") shouldBe false
+        shouldCheckForUpdates(true, "interactive", false, "1.5.0") shouldBe false
+        shouldCheckForUpdates(true, "interactive", true, "dev") shouldBe false
+        shouldCheckForUpdates(true, "interactive", true, "1.5.0-SNAPSHOT") shouldBe false
+    }
 })
