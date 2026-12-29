@@ -93,7 +93,7 @@ class TurnController(
         var hinted: List<dev.sophi.core.dryrun.PlanRead> = emptyList()
         val thinking = mutableListOf<String>()
         return coroutineScope {
-            var presenter = StreamingTurnPresenter(autoExitTokenView, width = liveRegion::columns, octopus = octopus)
+            var presenter = StreamingTurnPresenter(autoExitTokenView, width = liveRegion::columns, height = liveRegion::rows, octopus = octopus)
             val rounds = mutableListOf<TurnEvent.RoundUsage>()
             val usdBefore = runtime.costMeter.totalUsd
             val todosBefore = currentTodos(session)
@@ -117,7 +117,7 @@ class TurnController(
                 outputReasoningIfAny()
                 presenter.finalText().takeIf { it.isNotEmpty() }?.let { output(ResponseRenderer.renderText(it)) }
                 texts.forEach { output(paint(Role.P, YOU_PROMPT) + " " + it) }
-                presenter = StreamingTurnPresenter(autoExitTokenView, thoughtHint = false, width = liveRegion::columns, octopus = octopus)
+                presenter = StreamingTurnPresenter(autoExitTokenView, thoughtHint = false, width = liveRegion::columns, height = liveRegion::rows, octopus = octopus)
                 render()
             }
 

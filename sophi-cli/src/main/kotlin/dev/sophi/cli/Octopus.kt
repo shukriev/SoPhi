@@ -17,11 +17,9 @@ object Octopus {
     const val BIG_WIDTH = 16
     const val SMALL_WIDTH = 10
 
-    // frames: 0 paddle A, 1 paddle B, 2 look left, 3 look right, 4 blink, 5 happy
-    private val big = listOf(BIG_HEAD + BIG_LEGS_A, BIG_HEAD + BIG_LEGS_B, BIG_LEFT + BIG_LEGS_A,
-        BIG_RIGHT + BIG_LEGS_B, BIG_BLINK + BIG_LEGS_A, BIG_HAPPY + BIG_LEGS_B)
+    // small frames: 0 paddle A, 1 paddle B, 2 look left, 3 look right, 4 blink
     private val small = listOf(SMALL_HEAD + SMALL_LEGS_A, SMALL_HEAD + SMALL_LEGS_B, SMALL_LEFT + SMALL_LEGS_A,
-        SMALL_RIGHT + SMALL_LEGS_B, SMALL_BLINK + SMALL_LEGS_A, SMALL_HAPPY + SMALL_LEGS_B)
+        SMALL_RIGHT + SMALL_LEGS_B, SMALL_BLINK + SMALL_LEGS_A)
 
     private val colours = mapOf(
         'o' to "#4a2c82", 's' to "#8c62c8", 'b' to "#b48ce4", 'l' to "#d0b0f4", 'w' to "#f0e2ff",
@@ -29,7 +27,7 @@ object Octopus {
     )
 
     /** The happy big octopus for the banner; empty without colour. */
-    fun big(): List<String> = render(big[5])
+    fun big(): List<String> = render(BIG_HAPPY + BIG_LEGS_B)
 
     /** The small octopus acting out [mood] at redraw [tick] (one tick per 100 ms); empty without colour. */
     fun small(mood: Mood, tick: Int): List<String> = render(small[frame(mood, tick)])
@@ -38,7 +36,7 @@ object Octopus {
         is StreamingPhase.Generating -> Mood.THINK
         is StreamingPhase.ExecutingTool -> when (phase.toolName) {
             "bash" -> Mood.RUN
-            "apply_patch", "write_file", "edit_file" -> Mood.EDIT
+            "apply_patch", "write_file", "edit_file", "delete_file", "move_file" -> Mood.EDIT
             else -> Mood.READ
         }
     }
@@ -53,8 +51,8 @@ object Octopus {
     private fun render(px: List<String>): List<String> {
         val level = palette.level
         if (level == Palette.Level.NONE) return emptyList()
-        // ANSI16 draws one magenta shape: the dark eye/mouth pixels become holes
-        fun colour(c: Char): String? = if (level == Palette.Level.ANSI16 && c in "eWm") null else colours[c]
+        // ANSI16 draws one solid magenta shape: every body shade is the same colour, the dark eye/mouth pixels are holes
+        fun colour(c: Char): String? = if (level != Palette.Level.ANSI16) colours[c] else if (c in "eWm") null else colours[c]?.let { "M" }
         return px.chunked(2).map { (top, bottom) ->
             val glyphs = StringBuilder()
             val out = StringBuilder()
@@ -70,7 +68,7 @@ object Octopus {
                 glyphs.append(g)
                 out.append(if (fg == null) g.toString() else style(level, fg, bg)(g.toString()))
             }
-            if (level == Palette.Level.DSL) "oct$glyphs" else out.toString()
+            if (level == Palette.Level.DSL) "\uE000oct\uE001$glyphs\uE002" else out.toString()
         }
     }
 
@@ -97,62 +95,6 @@ fun beside(art: List<String>, artWidth: Int, text: List<String>): List<String> {
 }
 
 // big (16 x 18 px), from docs/superpowers/specs/octopus-sprites/v3.py
-private val BIG_HEAD = listOf(
-    ".....oooooo.....",
-    "...oowwllbboo...",
-    "..owwlllbbbbbo..",
-    ".owllbbbbbbbbbo.",
-    ".olbbbbbbbbbbso.",
-    "oblbeebbbbeebbso",
-    "obbeWebbbbeWebso",
-    "obbeeebbbbeeebso",
-    "obcbbbmbbmbbbcso",
-    "obcbbbbmmbbbbcso",
-    ".osbbbbbbbbbbso.",
-    "..obbbbbbbbbbo..",
-)
-private val BIG_LEFT = listOf(
-    ".....oooooo.....",
-    "...oowwllbboo...",
-    "..owwlllbbbbbo..",
-    ".owllbbbbbbbbbo.",
-    ".olbbbbbbbbbbso.",
-    "obeebbbbbeebbbso",
-    "obWeebbbbWeebbso",
-    "obeeebbbbeeebbso",
-    "obcbbbmbbmbbbcso",
-    "obcbbbbmmbbbbcso",
-    ".osbbbbbbbbbbso.",
-    "..obbbbbbbbbbo..",
-)
-private val BIG_RIGHT = listOf(
-    ".....oooooo.....",
-    "...oowwllbboo...",
-    "..owwlllbbbbbo..",
-    ".owllbbbbbbbbbo.",
-    ".olbbbbbbbbbbso.",
-    "oblbeebbbbbeebso",
-    "obbbeWebbbbeWeso",
-    "obbbeeebbbbeeeso",
-    "obcbbbmbbmbbbcso",
-    "obcbbbbmmbbbbcso",
-    ".osbbbbbbbbbbso.",
-    "..obbbbbbbbbbo..",
-)
-private val BIG_BLINK = listOf(
-    ".....oooooo.....",
-    "...oowwllbboo...",
-    "..owwlllbbbbbo..",
-    ".owllbbbbbbbbbo.",
-    ".olbbbbbbbbbbso.",
-    "oblbbbbbbbbbbbso",
-    "obbbbbbbbbbbbbso",
-    "obbeeebbbbeeebso",
-    "obcbbbmbbmbbbcso",
-    "obcbbbbmmbbbbcso",
-    ".osbbbbbbbbbbso.",
-    "..obbbbbbbbbbo..",
-)
 private val BIG_HAPPY = listOf(
     ".....oooooo.....",
     "...oowwllbboo...",
@@ -166,14 +108,6 @@ private val BIG_HAPPY = listOf(
     "obcbbbbmmbbbbcso",
     ".osbbbbbbbbbbso.",
     "..obbbbbbbbbbo..",
-)
-private val BIG_LEGS_A = listOf(
-    ".obbsbbbbbbsbbo.",
-    "obbo.obbbbo.obbo",
-    "obo..obo.obo..bo",
-    "obo..obo.obo.obo",
-    "oobo.obo..obooo.",
-    ".oo...oo...oo...",
 )
 private val BIG_LEGS_B = listOf(
     ".obbsbbbbbbsbbo.",
@@ -217,15 +151,6 @@ private val SMALL_BLINK = listOf(
     "owwlbbbbso",
     "olbbbbbbso",
     "obeebbeeso",
-    "ocbbmmbcso",
-    ".obbbbbbo.",
-)
-private val SMALL_HAPPY = listOf(
-    "...oooo...",
-    ".oowwlbbo.",
-    "owwlbbbbso",
-    "olbebbebso",
-    "obebeebeso",
     "ocbbmmbcso",
     ".obbbbbbo.",
 )

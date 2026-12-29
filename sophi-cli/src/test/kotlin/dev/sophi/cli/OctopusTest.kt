@@ -50,6 +50,12 @@ class OctopusTest : FunSpec({
             all shouldNotContain "48;"
             all shouldContain "\u001b[35m"
         }
+        // one solid shape: every non-eye pixel is the same magenta, so two-shade cells are full blocks
+        val solid = listOf(
+            "   ▄▄██████▄▄   ", " ▄████████████▄ ", "▄███▀██████▀███▄", "███▄█▄████▄█▄███", "██████▄▀▀▄██████",
+            " ▀████████████▀ ", " ████▀████▀████ ", "  ███ ███ ▀██▄▀ ", " ▀██  ▀██▀  ██▀ ",
+        )
+        withPalette(Palette.Level.ANSI16) { Octopus.big() }.map { it.replace(Regex("\u001b\\[[0-9;]*m"), "") } shouldBe solid
         // the dark eye pixels are holes: in the happy frame, cell (row 3, col 3) is eye over body
         val plain = { s: String -> s.replace(Regex("\u001b\\[[0-9;]*m"), "") }
         plain(withPalette(Palette.Level.TRUECOLOR) { Octopus.big()[3] })[3] shouldBe '▀'
@@ -61,6 +67,8 @@ class OctopusTest : FunSpec({
         Octopus.moodFor(StreamingPhase.ExecutingTool("bash")) shouldBe Mood.RUN
         Octopus.moodFor(StreamingPhase.ExecutingTool("apply_patch")) shouldBe Mood.EDIT
         Octopus.moodFor(StreamingPhase.ExecutingTool("write_file")) shouldBe Mood.EDIT
+        Octopus.moodFor(StreamingPhase.ExecutingTool("delete_file")) shouldBe Mood.EDIT
+        Octopus.moodFor(StreamingPhase.ExecutingTool("move_file")) shouldBe Mood.EDIT
         Octopus.moodFor(StreamingPhase.ExecutingTool("read_file")) shouldBe Mood.READ
         Octopus.moodFor(StreamingPhase.ExecutingTool("mcp__sentry__list_issues")) shouldBe Mood.READ
     }

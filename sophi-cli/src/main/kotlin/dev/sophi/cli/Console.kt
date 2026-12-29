@@ -167,7 +167,7 @@ fun header(version: String, model: String, session: String, counts: List<String>
         if (counts.isNotEmpty()) add(paint(Role.F, counts.joinToString("   ")))
         add(paint(Role.F, "/help for commands · Esc stops a turn · Ctrl+T token view"))
     }
-    val fits = Octopus.BIG_WIDTH + 2 + text.maxOf { plainWidth(it) } <= minOf(width, MAX_WIDTH)
+    val fits = Octopus.BIG_WIDTH + 2 + text.maxOf { plainWidth(it) } <= consoleWidth(width)
     return (if (octopus && fits) beside(Octopus.big(), Octopus.BIG_WIDTH, text) else text).plus(rule(width)).joinToString("\n")
 }
 

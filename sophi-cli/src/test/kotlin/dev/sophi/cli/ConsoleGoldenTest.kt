@@ -146,6 +146,10 @@ class ConsoleGoldenTest : FunSpec({
         }
     }
 
+    test("an unknown width counts as 80 columns, as elsewhere in the console") {
+        withDslPalette { banner(0, octopus = true).lines().dropLast(1) shouldBe banner(80, octopus = true).lines().dropLast(1) }
+    }
+
     test("a narrow header leaves the octopus out") {
         withDslPalette { banner(60, octopus = true) shouldBe banner(60, octopus = false) }
     }

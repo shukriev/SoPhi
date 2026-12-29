@@ -21,8 +21,9 @@ object StreamingIndicator {
                 frame + " " + paint(Role.M, "Thinking · ${phase.tokenCount + phase.reasoningTokenCount} tokens · ${elapsed}s")
             is StreamingPhase.ExecutingTool -> {
                 val tail = "${elapsed}s"
-                val room = (width - 1 - 1 - phase.toolName.length - 2 - 3 - tail.length).coerceAtLeast(0)
-                frame + " " + paint(Role.TOOL, phase.toolName) + "  " + paint(Role.M, cutTo(argSummary(phase.argsJson), room)) + "   " + paint(Role.F, tail)
+                val name = cutTo(phase.toolName, (width - 1 - 1 - 2 - 3 - tail.length).coerceAtLeast(1))
+                val room = (width - 1 - 1 - name.length - 2 - 3 - tail.length).coerceAtLeast(0)
+                frame + " " + paint(Role.TOOL, name) + "  " + paint(Role.M, cutTo(argSummary(phase.argsJson), room)) + "   " + paint(Role.F, tail)
             }
         }
     }
