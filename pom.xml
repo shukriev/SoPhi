@@ -122,6 +122,12 @@
                 <artifactId>antlr4-runtime</artifactId>
                 <version>4.9.1</version>
             </dependency>
+            <!-- arcadedb-server 26.7.2 brings undertow 2.4.2 (GHSA-28vh-mg6p-gxg7, -f478-cwfc-jqh3, -fhmg-q5fc-2m8v). -->
+            <dependency>
+                <groupId>io.undertow</groupId>
+                <artifactId>undertow-core</artifactId>
+                <version>2.4.4.Final</version>
+            </dependency>
             <!-- Boot 4.0.x still manages HttpComponents 5.5.2/5.3.6 (CVE-2026-64607, -54399, -54428). -->
             <dependency>
                 <groupId>org.apache.httpcomponents.client5</groupId>
@@ -499,6 +505,26 @@ java.util.logging.FileHandler.formatter = com.arcadedb.log.LogFormatter
                                         <arg>loopback</arg>
                                     </gpgArguments>
                                 </configuration>
+                            </execution>
+                        </executions>
+                    </plugin>
+                    <!-- Published POMs list every dependency at the version this build resolved. A consumer's Maven ignores
+                         our <dependencyManagement> (the Spring Boot BOM, the httpcomponents pins), so without this 1.4.0
+                         handed users jackson 2.18.2, spring 7.0.7 and httpcore5 5.2.4 while our own build ran patched ones. -->
+                    <plugin>
+                        <groupId>org.codehaus.mojo</groupId>
+                        <artifactId>flatten-maven-plugin</artifactId>
+                        <version>1.10.2</version>
+                        <configuration>
+                            <flattenMode>ossrh</flattenMode>
+                            <flattenDependencyMode>all</flattenDependencyMode>
+                            <updatePomFile>true</updatePomFile>
+                        </configuration>
+                        <executions>
+                            <execution>
+                                <id>flatten</id>
+                                <phase>process-resources</phase>
+                                <goals><goal>flatten</goal></goals>
                             </execution>
                         </executions>
                     </plugin>
