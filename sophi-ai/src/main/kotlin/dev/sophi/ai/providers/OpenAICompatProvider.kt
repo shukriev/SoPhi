@@ -34,17 +34,28 @@ import org.springframework.ai.chat.messages.SystemMessage
 import org.springframework.ai.chat.prompt.Prompt
 import org.springframework.ai.openai.OpenAiChatModel
 import org.springframework.ai.openai.OpenAiChatOptions
+import java.util.concurrent.atomic.AtomicInteger
 
 private val reasoningFieldNames = listOf("reasoning", "reasoning_content")
 private val jsonMapper = ObjectMapper()
+
+/** llama-server slot for a request: tools (chats) keep slot 0 so their long cached opening survives; side jobs rotate over 1 until pinnedSlots-1. */
+internal fun slotFor(hasTools: Boolean, pinnedSlots: Int?, counter: AtomicInteger): Int? = when {
+    pinnedSlots == null -> null
+    hasTools || pinnedSlots <= 1 -> 0
+    else -> 1 + counter.getAndIncrement() % (pinnedSlots - 1)
+}
 
 class OpenAICompatProvider(
     private val chatModel: OpenAiChatModel,
     private val rawClient: OpenAIClient,
     override val name: String = "openai",
     /** Sent as `parallel_tool_calls` when a request has tools; null leaves the server's default. */
-    private val parallelToolCalls: Boolean? = null
+    private val parallelToolCalls: Boolean? = null,
+    /** The server's slot count when we own it (llama-server): tool requests pin to slot 0, side jobs spread over the rest. Null = off. */
+    private val pinnedSlots: Int? = null
 ) : LLMProvider {
+    private val sideJobCounter = AtomicInteger()
 
     override suspend fun complete(request: CompletionRequest): LLMResponse =
         withContext(Dispatchers.IO) {
@@ -144,8 +155,8 @@ class OpenAICompatProvider(
             .temperature(temperature)
             .toolCallbacks(tools.map { SophiToolCallback(it) })
             .reasoningEffort(reasoningEffort)
-            .build()
-        return Prompt(springMessages, options)
+        slotFor(tools.isNotEmpty(), pinnedSlots, sideJobCounter)?.let { options.extraBody(mapOf("id_slot" to it)) }
+        return Prompt(springMessages, options.build())
     }
 
     private fun CompletionRequest.toCreateParams(): ChatCompletionCreateParams {
@@ -172,6 +183,9 @@ class OpenAICompatProvider(
         }
         // Servers reject the flag on a request with no tools, so it rides along only with them.
         if (tools.isNotEmpty()) parallelToolCalls?.let { builder.parallelToolCalls(it) }
+        slotFor(tools.isNotEmpty(), pinnedSlots, sideJobCounter)?.let {
+            builder.putAdditionalBodyProperty("id_slot", JsonValue.from(it))
+        }
         return builder.build()
     }
 

@@ -190,6 +190,13 @@ public class SophiRuntime @InternalSophiApi internal constructor(
     public fun acceptProposal(id: String): Boolean = proposalStore.accept(id)
     public fun rejectProposal(id: String, reason: String): Boolean = proposalStore.reject(id, reason)
 
+    /**
+     * Call once when the local model server is ready: it caches a new chat's opening, so the first chat starts fast.
+     * beforeRequest hooks are skipped, so a plugin that rewrites the system prompt or tools there would break the match.
+     * ponytail: a STABLE contribution that depends on the session (e.g. Orientation's per-session project) can still differ.
+     */
+    public suspend fun warmUp(): Boolean = agentLoop.warmUp(stableConfig("warm-up", "hi").first)
+
     public suspend fun newSession(title: String? = null): String = createSession(title).id.also { sessionStarted(it) }
 
     /** [newSession] without the [sessionStarted] hook, for a caller that cannot suspend; it fires that itself. */
@@ -381,6 +388,16 @@ public class SophiRuntime @InternalSophiApi internal constructor(
             it.text.replace(RELEASED_END) { "<\\/released_read>" } + "\n</released_read>"
     }
 
+    /** [config] with every STABLE contribution merged into the system prompt, plus the VOLATILE texts for the turn's preamble. */
+    private suspend fun stableConfig(sessionId: String, input: String): Pair<AgentConfig, List<String>> {
+        val placed = pluginRegistry.collectPlacedContext(sessionId, input)
+        val stable = placed.filter { it.placement == Placement.STABLE }.map { it.text }
+        val volatile = placed.filter { it.placement == Placement.VOLATILE }.map { it.text }
+        val merged = if (stable.isEmpty()) config
+            else config.copy(systemPrompt = listOfNotNull(config.systemPrompt, stable.joinToString("\n\n")).joinToString("\n\n"))
+        return merged to volatile
+    }
+
     private suspend fun oneTurn(
         session: AgentSession,
         input: String,
@@ -393,11 +410,7 @@ public class SophiRuntime @InternalSophiApi internal constructor(
         pluginRegistry.dispatch(HookPoint.BEFORE_TURN, HookContext(session.id, userInput = input))
         // BEFORE_TURN fires first so a plugin can prime state that its own contribute() then reads.
         // The merged prompt is scoped to this call only — config stays the base prompt.
-        val placed = pluginRegistry.collectPlacedContext(session.id, input)
-        val stable = placed.filter { it.placement == Placement.STABLE }.map { it.text }
-        val volatile = placed.filter { it.placement == Placement.VOLATILE }.map { it.text }
-        val turnConfig = if (stable.isEmpty()) config
-            else config.copy(systemPrompt = listOfNotNull(config.systemPrompt, stable.joinToString("\n\n")).joinToString("\n\n"))
+        val (turnConfig, volatile) = stableConfig(session.id, input)
         // Before the takes below and before the turn's marker: a stop while a question waits loses and saves nothing.
         // Null = chat, failure, or off.
         val taskBriefResult = taskBrief?.takeIf { brief }?.prepare(session.id, session.branch(), input, config.model)

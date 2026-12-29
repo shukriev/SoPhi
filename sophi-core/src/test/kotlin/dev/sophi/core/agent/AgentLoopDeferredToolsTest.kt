@@ -75,7 +75,7 @@ class AgentLoopDeferredToolsTest : FunSpec({
         result.branch().last().content shouldBe "It is sunny."
     }
 
-    test("activations end with the turn") {
+    test("activations stay for the next turn of the chat") {
         val captured = mutableListOf<CompletionRequest>()
         val (provider, sm) = script(captured, weatherRounds)
         val loop = AgentLoop(provider, registryWithServer(), sm, contextWindowTokens = 100_000)
@@ -84,10 +84,10 @@ class AgentLoopDeferredToolsTest : FunSpec({
         loop.turn(session, "thanks", config)
 
         captured.size shouldBe 4
-        captured[3].tools.any { it.name == "srv__weather_forecast" } shouldBe false
+        captured[3].tools.last().name shouldBe "srv__weather_forecast"
     }
 
-    test("a deferred tool whose loadsOn matches the user's message is sent on the first round, for that turn only") {
+    test("a deferred tool whose loadsOn matches the user's message is sent on the first round and stays for the chat") {
         val registry = registryWithServer()
         registry.register(object : Tool by fakeTool("flow_create", "Makes a flow", isDeferred = true) {
             override val loadsOn = Regex("""\bflows?\b""", RegexOption.IGNORE_CASE)
@@ -98,7 +98,7 @@ class AgentLoopDeferredToolsTest : FunSpec({
         val session = loop.turn(AgentSession(id = "s"), "Make a flow that backs up my notes", config)
         captured[0].tools.any { it.name == "flow_create" } shouldBe true
         loop.turn(session, "thanks", config)
-        captured[1].tools.any { it.name == "flow_create" } shouldBe false
+        captured[1].tools.any { it.name == "flow_create" } shouldBe true
     }
 
     test("a deferred tool called by name without a search still runs") {

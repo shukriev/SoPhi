@@ -46,7 +46,10 @@ import dev.sophi.core.session.claimInterrupted
 import dev.sophi.core.session.ThisProcess
 import dev.sophi.core.session.interruptedTurns
 import dev.sophi.core.session.trackTurn
+import dev.sophi.core.session.EntryRole
+import dev.sophi.core.tools.TOOL_SEARCH_NAME
 import dev.sophi.core.tools.ToolRegistry
+import dev.sophi.core.tools.loadedInHistory
 import dev.sophi.core.tools.Unattended
 import dev.sophi.core.tools.oneLine
 import dev.sophi.extensions.HookContext
@@ -117,6 +120,8 @@ internal fun planSearchTemperatures(env: (String) -> String? = System::getenv): 
  * against.
  */
 private val PLAN_CRITIC_TIMEOUT = 300.seconds
+
+private val NO_TOOL_MATCH = Regex("^No tool matches \"(.*?)\"")
 
 /** How long a flow task may run (several steps, each a turn) before the scheduler gives up on it. */
 internal const val FLOW_TIMEOUT_MS = 1_800_000L
@@ -465,10 +470,20 @@ class ScheduleEngine(
                         HookContext(sessionId = session.id, userInput = task.prompt, assistantReply = summary)
                     )
                 }
+                val entries = session.branch()
+                val searches = entries.filter { it.role == EntryRole.TOOL_RESULT && it.metadata["toolName"] == TOOL_SEARCH_NAME }
+                val misses = searches.mapNotNull { NO_TOOL_MATCH.find(it.content)?.groupValues?.get(1) }
+                val lastTool = entries.lastOrNull { it.role == EntryRole.TOOL_RESULT }?.metadata?.get("toolName")
+                if (outcome == RunOutcome.Succeeded || outcome == RunOutcome.GoalMet) {
+                    // preloaded tools leave no trace in history, so keep them; drop names the registry no longer holds back
+                    val loaded = (task.loadedTools + loadedInHistory(entries, scopedRegistry)).distinct().filter(scopedRegistry::isDeferred)
+                    if (loaded != task.loadedTools) taskStore.update(task.id) { it.copy(loadedTools = loaded) }
+                }
                 RunRecord(
                     task.id, startedAtMs, System.currentTimeMillis(), outcome, summary,
                     replans = replans, decompositions = decompositions, sessionId = sessionId, planId = planId,
-                    pendingPlanId = pending?.id
+                    pendingPlanId = pending?.id, toolSearchMisses = misses,
+                    endedAfterSearch = lastTool == TOOL_SEARCH_NAME
                 )
             }
         } catch (e: TimeoutCancellationException) {
@@ -577,7 +592,8 @@ class ScheduleEngine(
         grants = task.toolGrants,
         contextWindowTokens = contextWindowTokens,
         audit = audit, permissions = taskRules(task, permissions, prof), hooks = pluginRegistry,
-        checkpoints = checkpoints
+        checkpoints = checkpoints,
+        preloadTools = task.loadedTools
     )
 
     /**

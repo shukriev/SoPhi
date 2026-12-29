@@ -40,6 +40,8 @@ import dev.sophi.core.tools.ConfirmationPolicy
 import dev.sophi.core.tools.DenialLimit
 import dev.sophi.core.tools.ConfirmationRequest
 import dev.sophi.core.tools.ActivatedTools
+import dev.sophi.core.tools.loadedInHistory
+import dev.sophi.core.tools.parametersHelp
 import dev.sophi.core.tools.Reach
 import dev.sophi.core.tools.RiskLevel
 import dev.sophi.core.tools.GateMode
@@ -176,6 +178,8 @@ class AgentLoop(
     private val hooks: LoopHooks? = null,
     /** Reviews DESTRUCTIVE calls about to run that no person approved. Null = the enclosing loop's (GuardianScope), if any. */
     private val guardian: LlmGuardian? = null,
+    /** Deferred tools sent from every turn's first round, as if already loaded (a scheduled job's tools). */
+    private val preloadTools: List<String> = emptyList(),
 ) {
     private val turnCompaction = TurnCompaction(
         compaction, Summariser(provider, compaction, contextWindowTokens, dev.sophi.ai.system1.Judgments.LOOP_SUMMARISE), onUsage
@@ -235,6 +239,30 @@ class AgentLoop(
         session.append(EntryRole.ASSISTANT, stopMessage, if (note == null) metadata else metadata + ("paused" to "true"))
         sessionManager.save(session)
         return session
+    }
+
+    /** The one place a round's request is built: [warmUp] uses it too, so the two can't drift apart. */
+    private fun roundRequest(messages: List<Message>, config: AgentConfig, activated: List<String>) = CompletionRequest(
+        messages = dev.sophi.ai.api.prepareForModel(messages, canSee = supportsImages()),
+        model = config.model,
+        maxTokens = config.maxTokens,
+        temperature = config.temperature,
+        systemPrompt = config.systemPrompt,
+        tools = registry.definitions(activated)
+    )
+
+    /**
+     * Sends a new chat's opening (same system prompt and core tools as its first round) with one token to answer,
+     * so a local server caches it. No hooks, no session, no audit. False on any failure; never throws.
+     */
+    suspend fun warmUp(config: AgentConfig): Boolean = try {
+        provider.stream(roundRequest(listOf(Message(MessageRole.USER, "hi")), config.copy(maxTokens = 1), emptyList())).collect { }
+        true
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        java.util.logging.Logger.getLogger("dev.sophi.core.agent.AgentLoop").fine("warm-up failed: $e")
+        false
     }
 
     /** The paused turn's messages again, tools refused, asking for a handoff note. */
@@ -317,7 +345,7 @@ class AgentLoop(
     ): AgentSession {
         val turn = TurnProgress(images, userMetadata)
         return try {
-            withContext(turnScope(userInput) + TurnEvidence(session.id) { session.entries + turn.pendingRounds.toList().mapIndexed(::pendingEntry) }) {
+            withContext(turnScope(userInput, session) + TurnEvidence(session.id) { session.entries + turn.pendingRounds.toList().mapIndexed(::pendingEntry) }) {
                 runTurn(session, userInput, config, onEvent, turn, turnPreamble, inbox)
             }
         } catch (e: CancellationException) {
@@ -372,9 +400,12 @@ class AgentLoop(
     private fun pendingEntry(index: Int, e: PendingEntry) =
         SessionEntry(id = "pending-$index", role = e.role, content = e.content, timestamp = e.timestamp, metadata = e.metadata)
 
-    /** The audit sink, rules, hooks and guardian a turn's tool calls answer to; fresh tool_search activations. */
-    private suspend fun turnScope(userInput: String? = null): CoroutineContext {
-        // Fresh per turn (and per nested AgentLoop): tool_search activations die with the turn.
+    /**
+     * The audit sink, rules, hooks and guardian a turn's tool calls answer to; this turn's loaded tools, seeded with
+     * the outer turn's (a subagent inherits), [preloadTools], those loaded earlier in [session], and [userInput]'s.
+     */
+    private suspend fun turnScope(userInput: String? = null, session: AgentSession? = null): CoroutineContext {
+        // Fresh per turn (and per nested AgentLoop), seeded so a tool loaded once stays for the chat.
         // A nested loop built without a sink audits to the outer loop's, and obeys its rules.
         val sink = audit ?: currentCoroutineContext()[AuditScope]?.sink
         // A loop built with its own rules inside another loop's turn only adds their deny and ask: it can't loosen the outer ones.
@@ -382,7 +413,11 @@ class AgentLoop(
         val rules = if (permissions == null || outer == null || outer === permissions) permissions ?: outer else outer.tightened(permissions.active)
         val turnHooks = hooks ?: currentCoroutineContext()[HookScope]?.hooks
         val turnGuardian = guardian ?: currentCoroutineContext()[GuardianScope]?.guardian
-        var scope: CoroutineContext = ActivatedTools().also { it.names += registry.loadedBy(userInput) }
+        // ponytail: rebuilds from the whole history each turn, O(history); cache per session if long chats get slow.
+        val inherited = currentCoroutineContext()[ActivatedTools]?.names?.let { synchronized(it) { it.toList() } }.orEmpty()
+        var scope: CoroutineContext = ActivatedTools().also {
+            it.names += inherited + preloadTools + session?.branch()?.let { b -> loadedInHistory(b, registry) }.orEmpty() + registry.loadedBy(userInput)
+        }
         if (sink != null) scope += AuditScope(sink)
         if (rules != null) scope += PermissionScope(rules)
         if (turnHooks != null) scope += HookScope(turnHooks)
@@ -429,6 +464,9 @@ class AgentLoop(
         session: AgentSession, userInput: String, calls: List<ToolCall>, vetoes: Map<String, String>, onEvent: suspend (TurnEvent) -> Unit,
         window: Int, takeCheckpoint: Boolean, policy: ConfirmationPolicy = confirmationPolicy, onUndo: (Map<String, String>) -> Unit,
     ): List<ToolCallOutcome> {
+        // A deferred tool called by name is loaded from here on, even if denied or stopped: its result in history loads it
+        // next turn (loadedInHistory), so adding it now keeps the tool list in the same order.
+        currentCoroutineContext()[ActivatedTools]?.names?.addAll(calls.map { it.name }.filter(registry::isDeferred))
         val hooks = currentCoroutineContext()[HookScope]?.hooks
         val rules = currentCoroutineContext()[PermissionScope]?.rules
         // Rules first: deny > ask > allow; no effect = no rule applies, the tier/grant/policy flow decides.
@@ -593,7 +631,7 @@ class AgentLoop(
                             verdict?.let { "${it.effect.name.lowercase()}: ${it.reason}" }, readCheck, readCheckMs, resultId)
                     }
                     var failed = false
-                    val result = if (step != null) {
+                    var result = if (step != null) {
                         planStepStub(step)
                     } else if (call.id in vetoes) {
                         failed = true
@@ -629,6 +667,9 @@ class AgentLoop(
                     // just as often as by throwing (every built-in tool's own validation follows
                     // this convention) — count both the same way for loop-guard/reliability purposes.
                     failed = failed || isToolError(result)
+                    // A deferred tool called with bad arguments: show its parameters, the model may never have seen them.
+                    if (allowed && step == null && isToolError(result) && registry.isDeferred(call.name))
+                        registry.getOrNull(call.name)?.let { parametersHelp(it, call.argumentsJson) }?.let { result += it }
                     val outcome = if (step != null) "recorded" else if (!allowed) "denied" else if (failed) "error" else "ok"
                     var text = result
                     var held: String? = null
@@ -724,15 +765,8 @@ class AgentLoop(
         val hooks = currentCoroutineContext()[HookScope]?.hooks
 
         while (true) {
-            val built = CompletionRequest(
-                // Asked every round, so a mid-turn switch to a model that can't see sends it no images.
-                messages = dev.sophi.ai.api.prepareForModel(messages.toList(), canSee = supportsImages()),
-                model = config.model,
-                maxTokens = config.maxTokens,
-                temperature = config.temperature,
-                systemPrompt = config.systemPrompt,
-                tools = registry.definitions(currentCoroutineContext()[ActivatedTools]!!.names.toSet())
-            )
+            // Asked every round, so a mid-turn switch to a model that can't see sends it no images.
+            val built = roundRequest(messages.toList(), config, currentCoroutineContext()[ActivatedTools]!!.names.let { synchronized(it) { it.toList() } })
             val request = hooks?.beforeRequest(session.id, built) ?: built
 
             val contentBuf = StringBuilder()

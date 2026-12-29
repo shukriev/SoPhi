@@ -40,6 +40,7 @@ fun buildClaudeProvider(apiKey: String, model: String): LLMProvider {
  * Lower it (e.g. to 0) for a slow model that's consistently near the timeout, so a caller
  * waits requestTimeout once rather than that multiple.
  */
+@JvmOverloads
 fun buildOpenAiCompatProvider(
     baseUrl: String,
     apiKey: String?,
@@ -47,7 +48,8 @@ fun buildOpenAiCompatProvider(
     name: String = "openai-compat",
     requestTimeout: Duration = Duration.ofSeconds(60),
     maxRetries: Int = 2,
-    parallelToolCalls: Boolean? = null
+    parallelToolCalls: Boolean? = null,
+    pinnedSlots: Int? = null
 ): LLMProvider {
     val effectiveApiKey = apiKey ?: ""
     val client = OpenAiSetup.setupSyncClient(
@@ -77,7 +79,7 @@ fun buildOpenAiCompatProvider(
         .openAiClient(client)
         .options(options)
         .build()
-    return OpenAICompatProvider(chatModel, client, name = name, parallelToolCalls = parallelToolCalls)
+    return OpenAICompatProvider(chatModel, client, name = name, parallelToolCalls = parallelToolCalls, pinnedSlots = pinnedSlots)
 }
 
 /** Ceiling on one whole call, however actively it streams — only so a server that trickles
@@ -98,6 +100,7 @@ fun buildProviderFromType(
     model: String,
     requestTimeout: Duration = Duration.ofSeconds(60),
     maxRetries: Int = 2,
+    pinnedSlots: Int? = null,
     missingApiKeyMessage: String = "API key required for provider type 'claude' (pass apiKey or set ANTHROPIC_API_KEY)",
     missingBaseUrlMessage: String = "baseUrl is required for provider type '$type'",
     unknownTypeMessage: String = "Unknown provider type: $type (expected 'local', 'openai-compat' or 'claude')"
@@ -112,7 +115,8 @@ fun buildProviderFromType(
         // Local models tend to garble several tool calls in one turn, so ask for one at a time.
         buildOpenAiCompatProvider(
             url, apiKey, model, requestTimeout = requestTimeout, maxRetries = maxRetries,
-            parallelToolCalls = if (type.lowercase() == "local") false else null
+            parallelToolCalls = if (type.lowercase() == "local") false else null,
+            pinnedSlots = pinnedSlots
         )
     }
     else -> throw ProviderConfigException(unknownTypeMessage)

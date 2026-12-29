@@ -112,6 +112,10 @@ public class RuntimeBuilder {
      * provider and each fallback's own; with [metered] set the host wraps its own provider in `MaskingProvider` instead.
      */
     public fun maskPersonalData(isCloud: (model: String) -> Boolean): RuntimeBuilder = apply { maskForCloud = isCloud }
+    private var heldBack: List<dev.sophi.core.tools.ToolGroup> = emptyList()
+
+    /** Holds these tool groups back behind tool_search; a keyword in the user's message loads a whole group. */
+    public fun holdBack(groups: List<dev.sophi.core.tools.ToolGroup>): RuntimeBuilder = apply { heldBack = groups }
     public var maxTokens: Int = 4096
     public var temperature: Double = 0.7
     public var systemPrompt: String? = null
@@ -587,6 +591,7 @@ public class RuntimeBuilder {
             registry.registerToolSearchIfDeferred()
         }
         runBlocking { manager.connect(mcpServers, deferOver) }.forEach { registry.register(it) }
+        registry.holdBack(heldBack)
         registry.registerToolSearchIfDeferred()
         val sm = FileSessionManager(sessionsDir)
         registry.register(dev.sophi.core.tools.ResultReadTool(dev.sophi.core.tools.ResultStore(sessionsDir, resultPageChars)))

@@ -44,6 +44,8 @@ data class ScheduledTask(
     val maxUsdPerWindow: Double? = null,
     /** Keep each model run's answer as a report (`sophi reports show <id>`); ignored by watches, checks, runbook tasks and plan replays. */
     val saveReport: Boolean = false,
+    /** Held-back tools (tool_search) this task's last good run used; the next run starts with them loaded. */
+    val loadedTools: List<String> = emptyList(),
     val enabled: Boolean = true,
     /** Why the engine paused this task (the same failure several runs in a row); null = not paused by the engine. */
     val pausedReason: String? = null,
