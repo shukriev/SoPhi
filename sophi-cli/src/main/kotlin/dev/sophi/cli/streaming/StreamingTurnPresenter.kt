@@ -1,6 +1,8 @@
 package dev.sophi.cli.streaming
 
+import dev.sophi.cli.Octopus
 import dev.sophi.cli.Role
+import dev.sophi.cli.beside
 import dev.sophi.cli.paint
 import dev.sophi.cli.thoughtLine
 import dev.sophi.cli.toolRow
@@ -18,6 +20,8 @@ class StreamingTurnPresenter(
     private val thoughtHint: Boolean = true,
     private val now: () -> Instant = Instant::now,
     private val width: () -> Int = { 112 },
+    /** The small octopus left of the spinner, acting out the current phase. */
+    private val octopus: Boolean = false,
 ) {
     // A reasoning stretch runs from its first to its last reasoning token; it closes at the next
     // content token or tool call and prints one collapsed "Thought for" line.
@@ -32,7 +36,7 @@ class StreamingTurnPresenter(
     private val held = mutableListOf<String>()
     private var tokenCount = 0
     private var reasoningTokenCount = 0
-    private var currentPhase: StreamingPhase? = StreamingPhase.Generating()
+    private var currentPhase: StreamingPhase? = StreamingPhase.Generating(startTime = now())
     private var tokenViewState = TokenViewToggleState()
     private val animationTimer = AnimationTimer()
     var confirmationPending: Boolean = false; private set
@@ -68,7 +72,7 @@ class StreamingTurnPresenter(
             if (event.name == "ask_user") { confirmationPending = true; asking = true }
             val thought = flushThought()
             pendingArgs[event.name] = event.argsJson
-            currentPhase = StreamingPhase.ExecutingTool(event.name, event.argsJson)
+            currentPhase = StreamingPhase.ExecutingTool(event.name, event.argsJson, startTime = now())
             thought?.let { Rendered.ToolLine(it) } ?: Rendered.Cleared
         }
         is TurnEvent.ToolCallFinished -> {
@@ -77,7 +81,7 @@ class StreamingTurnPresenter(
             if (asking && event.name != "ask_user") { held += line; null } else {
                 if (event.name == "ask_user") { confirmationPending = false; asking = false }
                 if (autoExitTokenView) tokenViewState = TokenViewToggleState()
-                currentPhase = StreamingPhase.Generating(tokenCount = tokenCount, reasoningTokenCount = reasoningTokenCount)
+                currentPhase = StreamingPhase.Generating(tokenCount = tokenCount, reasoningTokenCount = reasoningTokenCount, startTime = now())
                 Rendered.ToolLine((held + line).joinToString("\n")).also { held.clear() }
             }
         }
@@ -87,7 +91,7 @@ class StreamingTurnPresenter(
     }
 
     private fun bumpGenerating() {
-        val startTime = (currentPhase as? StreamingPhase.Generating)?.startTime ?: Instant.now()
+        val startTime = (currentPhase as? StreamingPhase.Generating)?.startTime ?: now()
         currentPhase = StreamingPhase.Generating(
             tokenCount = tokenCount, reasoningTokenCount = reasoningTokenCount, startTime = startTime
         )
@@ -102,9 +106,15 @@ class StreamingTurnPresenter(
         return if (tokenViewState.isViewingTokens && phase is StreamingPhase.Generating) {
             TokenStreamFormatter.renderTokenStream(phase, reasoningBuffer.toString(), buffer.toString())
         } else {
-            StreamingIndicator.renderSpinner(phase, animationTimer.nextFrame(), width = width())
+            val w = width()
+            val art = if (octopus && Octopus.SMALL_WIDTH + 2 + 40 <= w) Octopus.small(Octopus.moodFor(phase), tick++) else emptyList()
+            if (art.isEmpty()) StreamingIndicator.renderSpinner(phase, animationTimer.nextFrame(), now(), width = w)
+            else beside(art, Octopus.SMALL_WIDTH, listOf(StreamingIndicator.renderSpinner(phase, animationTimer.nextFrame(), now(), width = w - Octopus.SMALL_WIDTH - 2)))
+                .joinToString("\n")
         }
     }
+
+    private var tick = 0
 
     fun finalText(): String = buffer.toString()
 

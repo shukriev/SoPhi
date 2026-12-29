@@ -136,6 +136,16 @@ class ConsoleGoldenTest : FunSpec({
         }
     }
 
+    test("working") {
+        withDslPalette {
+            var t = Instant.EPOCH
+            val p = StreamingTurnPresenter(now = { t }, width = { 112 }, octopus = true)
+            p.feed(TurnEvent.ToolCallStarted("read_file", """{"path":"LoginController.kt"}"""))
+            t = t.plusMillis(2_300)
+            assertGolden("working", p.renderFrame())
+        }
+    }
+
     test("a narrow header leaves the octopus out") {
         withDslPalette { banner(60, octopus = true) shouldBe banner(60, octopus = false) }
     }

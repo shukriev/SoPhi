@@ -716,7 +716,7 @@ class SophiCli(
             tokenViewKey = tokenViewKey.singleOrNull() ?: DEFAULT_TOKEN_VIEW_KEY,
             autoExitTokenView = autoExitTokenView,
             usageLine = true, cloud = { resolved.cloud }, // /models can move to a cloud setup or off one
-            planFirst = planFirstHost, statusBar = bar,
+            planFirst = planFirstHost, statusBar = bar, octopus = octopus,
         ) {
             mordantTerminal.println(it)
         }
