@@ -3,6 +3,7 @@ package dev.sophi.cli
 import com.github.ajalt.mordant.terminal.Terminal
 import dev.sophi.ai.api.LLMProvider
 import dev.sophi.calendar.provider.CalendarProvider
+import dev.sophi.calendar.provider.UnsupportedCalendarProvider
 import dev.sophi.calendar.tools.buildCalendarProvider
 import dev.sophi.calendar.tools.calendarTools
 import dev.sophi.artifacts.ArtifactEditsPlugin
@@ -67,6 +68,8 @@ data class CliOptions(
     val autoMode: Boolean = false,
     val godMode: Boolean = false,
     val memoryEnabled: Boolean = false,
+    /** false: no calendar tools and no OS calendar (Calendar.app on macOS), as on an OS without one. */
+    val osCalendar: Boolean = true,
     val embeddingModel: String? = null,
     val embeddingBaseUrl: String? = null,
     val embeddingDimensions: Int = 1536,
@@ -197,8 +200,8 @@ internal suspend fun buildCliRuntime(
 
     // The builtin file/shell/search/date tools and the schedule tool are both registered by the
     // builder below (builtinTools()/schedule()), into this same registry.
-    val calendarProvider = buildCalendarProvider()
-    calendarTools(calendarProvider).forEach { registry.register(it) }
+    val calendarProvider = if (opts.osCalendar) buildCalendarProvider() else UnsupportedCalendarProvider
+    if (opts.osCalendar) calendarTools(calendarProvider).forEach { registry.register(it) }
     // Cards print where warnings do (above the live region); the viewer server starts with the first artifact.
     val artifactStore = ArtifactStore()
     artifactTools(

@@ -73,6 +73,7 @@ val CLI_SETTINGS: List<Setting> = listOf(
     next("subagent-worktrees", SettingKind.Bool, "TOOLS"),
     next("code-mode", SettingKind.Bool, "TOOLS"),
     next("task-brief", SettingKind.Bool, "TOOLS"),
+    next("os-calendar", SettingKind.Bool, "TOOLS", "OS calendar"),
     next("result-page-chars", SettingKind.Int, "TOOLS", "Result page size"),
     next("agents-dir", SettingKind.Text, "TOOLS"),
     next("schedule-dir", SettingKind.Text, "TOOLS"),

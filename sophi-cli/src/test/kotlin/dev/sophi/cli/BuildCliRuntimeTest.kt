@@ -153,6 +153,13 @@ class BuildCliRuntimeTest : FunSpec({
         )
     }
 
+    test("osCalendar = false registers no calendar tools, so an eval never reaches the machine's own calendar") {
+        val dir = tempdir().toPath()
+        val cli = autoClose(buildCliRuntime(optionsFor(dir).copy(osCalendar = false), mockk<LLMProvider>(relaxed = true), Terminal(), ScriptedInputSource(emptyList())))
+        cli.registry.names().filter { "calendar" in it } shouldBe emptyList()
+        cli.calendarProvider shouldBe dev.sophi.calendar.provider.UnsupportedCalendarProvider
+    }
+
     test("registers the artifact tools") {
         build().registry.names() shouldContainAll listOf("artifact_create", "artifact_update", "artifact_read")
     }

@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `--no-os-calendar` leaves the calendar tools out and never opens this machine's calendar (Calendar.app on macOS), for runs such as evals that must not touch the user's own calendar. `os-calendar` in `/settings` (Tools); on by default. `CliOptions.osCalendar`.
+
 ### Fixed
 - Task brief: a message you type while SoPhi works on a message it gets no brief for (the one a resumed session starts with) now gets a brief too. SDK: `SophiRuntime.streamTurn` takes `followUpBrief` (default: the `brief` value) for steers and follow-ups from the inbox.
 
