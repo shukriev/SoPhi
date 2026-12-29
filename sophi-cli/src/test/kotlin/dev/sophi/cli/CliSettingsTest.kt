@@ -78,6 +78,13 @@ class CliSettingsTest : FunSpec({
             .secondaryNames shouldBe setOf("--no-status-bar")
     }
 
+    test("octopus is a Display setting with --no-octopus") {
+        CLI_SETTINGS.single { it.key == "octopus" } shouldBe Setting("octopus", SettingKind.Bool, group = "DISPLAY")
+        defaultLabel("octopus") shouldBe "Octopus"
+        SophiCli(Path.of("/nonexistent/settings.json")).registeredOptions().single { "--octopus" in it.names }
+            .secondaryNames shouldBe setOf("--no-octopus")
+    }
+
     test("labels default from the key; every setting has a known group and the list is grouped") {
         defaultLabel("auto-exit-token-view") shouldBe "Auto exit token view"
         CLI_SETTINGS.all { it.group in SETTING_GROUPS } shouldBe true
@@ -185,6 +192,8 @@ class CliSettingsTest : FunSpec({
         origin("model", listOf("--model=x"), s) shouldBe "flag"
         origin("model", emptyList(), s) shouldBe "saved"
         origin("max-tokens", emptyList(), s) shouldBe "default"
+        origin("octopus", listOf("--no-octopus"), s) shouldBe "flag"
+        origin("status-bar", listOf("--no-status-bar"), s) shouldBe "flag"
     }
 
     test("max-cost-usd takes a number >= 0") {

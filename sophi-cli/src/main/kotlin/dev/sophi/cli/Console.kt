@@ -32,7 +32,8 @@ class Palette(val level: Level) {
         fun fg(hex: String) = TextColors.rgb(hex, lvl)
         // tinted backgrounds only at truecolor
         fun on(fgHex: String, bgHex: String, bold: Boolean = false): TextStyle {
-            val s = if (level == Level.TRUECOLOR) fg(fgHex) on TextColors.rgb(bgHex).bg else fg(fgHex)
+            // `fg on bg.bg` drops the background in this Mordant version; a TextStyle with both colours keeps it
+            val s = if (level == Level.TRUECOLOR) TextStyle(color = fg(fgHex).color, bgColor = TextColors.rgb(bgHex, lvl).color) else fg(fgHex)
             return if (bold) s + TextStyles.bold else s
         }
         if (level == Level.ANSI16) {
@@ -156,14 +157,20 @@ fun formatDuration(ms: Long): String = when {
 
 fun rule(width: Int): String = paint(Role.RULE, "─".repeat(minOf(width, MAX_WIDTH).coerceAtLeast(0)))
 
-/** The startup banner: title, session, what is on, a key hint and a rule. Empty [counts] drops that line. */
-fun header(version: String, model: String, session: String, counts: List<String>, width: Int): String = buildList {
-    add(paint(Role.P, "SoPhi") + " " + paint(Role.F, version) + "   " + paint(Role.M, model))
-    add(paint(Role.M, session))
-    if (counts.isNotEmpty()) add(paint(Role.F, counts.joinToString("   ")))
-    add(paint(Role.F, "/help for commands · Esc stops a turn · Ctrl+T token view"))
-    add(rule(width))
-}.joinToString("\n")
+/**
+ * The startup banner: title, session, what is on, a key hint and a rule. Empty [counts] drops that line.
+ * With [octopus], the big octopus stands left of the text when the window fits both.
+ */
+fun header(version: String, model: String, session: String, counts: List<String>, width: Int, octopus: Boolean = false): String {
+    val text = buildList {
+        add(paint(Role.P, "SoPhi") + " " + paint(Role.F, version) + "   " + paint(Role.M, model))
+        add(paint(Role.M, session))
+        if (counts.isNotEmpty()) add(paint(Role.F, counts.joinToString("   ")))
+        add(paint(Role.F, "/help for commands · Esc stops a turn · Ctrl+T token view"))
+    }
+    val fits = Octopus.BIG_WIDTH + 2 + text.maxOf { plainWidth(it) } <= consoleWidth(width)
+    return (if (octopus && fits) beside(Octopus.big(), Octopus.BIG_WIDTH, text) else text).plus(rule(width)).joinToString("\n")
+}
 
 fun toolRow(name: String, argsJson: String, result: String, isError: Boolean, durationMillis: Long, note: String? = null, width: Int): String {
     val w = minOf(width, MAX_WIDTH).coerceAtLeast(0)

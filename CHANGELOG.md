@@ -7,7 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- SoPhi's octopus in the terminal: a big one beside the start banner, and a small one beside the status line that blinks while SoPhi thinks, looks around while it reads, and paddles while it runs commands. `octopus` in `/settings` (Display) or `--no-octopus` turns it off; it never shows without colour or in a narrow window.
+
 ### Fixed
+- In full-colour terminals, inline code, added and removed diff lines, warnings and key labels get their tinted backgrounds again; they had been drawn without one.
+- `/settings` says a setting comes from a flag when you turned it off with a `--no-…` flag (for example `--no-status-bar`), instead of "default" or "saved".
 - Task brief: a message you type while SoPhi works on a message it gets no brief for (the one a resumed session starts with) now gets a brief too. SDK: `SophiRuntime.streamTurn` takes `followUpBrief` (default: the `brief` value) for steers and follow-ups from the inbox.
 
 ## [1.4.0] - 2026-12-27
