@@ -2,6 +2,7 @@ package dev.sophi.cli
 
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldBeEmpty
+import io.kotest.matchers.shouldBe
 import dev.sophi.cli.streaming.StreamingTurnPresenter
 import dev.sophi.core.agent.TurnEvent
 import java.io.File
@@ -108,7 +109,7 @@ class ConsoleGoldenTest : FunSpec({
 
     test("every non-ASCII glyph in a golden is on the allowed list (docs/cli-console.md), and none is an emoji") {
         // The en and em dash are punctuation in what the SDK writes (`15:00–16:00`, `id — title`), not glyphs.
-        val allowed = "✓✗→←●┃◇◉○↻↑↓⤷↪▰▱›─…·–—".codePoints().toArray().toSet()
+        val allowed = "✓✗→←●┃◇◉○↻↑↓⤷↪▰▱›─…·–—▀▄█".codePoints().toArray().toSet()
         val bad = File("src/test/resources/console").listFiles { f -> f.extension == "dsl" }.orEmpty().flatMap { f ->
             f.readText().codePoints().toArray()
                 .filter { it > 127 && it !in allowed && it !in 0xE000..0xE002 && it !in 0x2800..0x28FF } // DSL markers, braille spinner
@@ -125,11 +126,18 @@ class ConsoleGoldenTest : FunSpec({
         }
     }
 
+    fun banner(width: Int, octopus: Boolean) = header("1.2.1", "local · qwen3-30b-a3b on LM Studio", "New session · ~/code/acme-api",
+        listOf("Memory · 412 facts", "Skills · 23", "MCP · 2 servers connected"), width, octopus)
+
     test("header") {
         withDslPalette {
-            assertGolden("header", header("1.2.1", "local · qwen3-30b-a3b on LM Studio", "New session · ~/code/acme-api",
-                listOf("Memory · 412 facts", "Skills · 23", "MCP · 2 servers connected"), 112))
+            assertGolden("header", banner(112, octopus = true))
+            assertGolden("header-plain", banner(112, octopus = false))
         }
+    }
+
+    test("a narrow header leaves the octopus out") {
+        withDslPalette { banner(60, octopus = true) shouldBe banner(60, octopus = false) }
     }
 
     fun promptOutput(requests: List<dev.sophi.core.tools.ConfirmationRequest>): String {

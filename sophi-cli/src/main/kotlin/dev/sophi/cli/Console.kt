@@ -156,14 +156,20 @@ fun formatDuration(ms: Long): String = when {
 
 fun rule(width: Int): String = paint(Role.RULE, "─".repeat(minOf(width, MAX_WIDTH).coerceAtLeast(0)))
 
-/** The startup banner: title, session, what is on, a key hint and a rule. Empty [counts] drops that line. */
-fun header(version: String, model: String, session: String, counts: List<String>, width: Int): String = buildList {
-    add(paint(Role.P, "SoPhi") + " " + paint(Role.F, version) + "   " + paint(Role.M, model))
-    add(paint(Role.M, session))
-    if (counts.isNotEmpty()) add(paint(Role.F, counts.joinToString("   ")))
-    add(paint(Role.F, "/help for commands · Esc stops a turn · Ctrl+T token view"))
-    add(rule(width))
-}.joinToString("\n")
+/**
+ * The startup banner: title, session, what is on, a key hint and a rule. Empty [counts] drops that line.
+ * With [octopus], the big octopus stands left of the text when the window fits both.
+ */
+fun header(version: String, model: String, session: String, counts: List<String>, width: Int, octopus: Boolean = false): String {
+    val text = buildList {
+        add(paint(Role.P, "SoPhi") + " " + paint(Role.F, version) + "   " + paint(Role.M, model))
+        add(paint(Role.M, session))
+        if (counts.isNotEmpty()) add(paint(Role.F, counts.joinToString("   ")))
+        add(paint(Role.F, "/help for commands · Esc stops a turn · Ctrl+T token view"))
+    }
+    val fits = Octopus.BIG_WIDTH + 2 + text.maxOf { plainWidth(it) } <= minOf(width, MAX_WIDTH)
+    return (if (octopus && fits) beside(Octopus.big(), Octopus.BIG_WIDTH, text) else text).plus(rule(width)).joinToString("\n")
+}
 
 fun toolRow(name: String, argsJson: String, result: String, isError: Boolean, durationMillis: Long, note: String? = null, width: Int): String {
     val w = minOf(width, MAX_WIDTH).coerceAtLeast(0)

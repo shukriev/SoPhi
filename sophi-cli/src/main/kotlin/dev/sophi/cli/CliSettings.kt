@@ -90,6 +90,7 @@ val CLI_SETTINGS: List<Setting> = listOf(
     next("token-view-key", SettingKind.Text, "DISPLAY"),
     next("auto-exit-token-view", SettingKind.Bool, "DISPLAY"),
     next("open-artifacts", SettingKind.Bool, "DISPLAY"),
+    next("octopus", SettingKind.Bool, "DISPLAY"),
     next("mcp-config", SettingKind.Text, "CONNECTIONS", "MCP config"),
     next("hub-port", SettingKind.Int, "CONNECTIONS"),
     next("no-remote", SettingKind.Bool, "CONNECTIONS"),
