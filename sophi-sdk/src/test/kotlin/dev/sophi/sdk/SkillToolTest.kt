@@ -27,6 +27,27 @@ class SkillToolTest : FunSpec({
         tool.description shouldContain "release-notes: Drafts release notes"
     }
 
+    test("listed per turn instead, the description is the same whatever skills exist, so a learned skill can't change the tool list") {
+        val none = SkillTool({ SkillRegistry(emptyMap()) }, listInDescription = false).description
+        val some = SkillTool({ SkillRegistry(mapOf("code-review" to skill("Code Review", "Reviews a diff", "b"))) }, listInDescription = false).description
+        some shouldBe none
+        some shouldNotContain "code-review"
+    }
+
+    test("the per-turn skill list names each skill once, capped by topK, and is empty with no skills") {
+        val registry = SkillRegistry(mapOf(
+            "code-review" to skill("Code Review", "Reviews a diff for issues", "b"),
+            "release-notes" to skill("Release Notes", "Drafts release notes", "b"),
+        ))
+        val all = runBlocking { SkillListPlugin({ registry }).contribute("s", "hi") }!!
+        all shouldContain "- code-review: Reviews a diff for issues"
+        all shouldContain "- release-notes: Drafts release notes"
+        all shouldContain "skill(name="
+        runBlocking { SkillListPlugin({ registry }, topK = 1).contribute("s", "hi") }!!.lines().count { it.startsWith("- ") } shouldBe 1
+        runBlocking { SkillListPlugin({ SkillRegistry(emptyMap()) }).contribute("s", "hi") } shouldBe null
+        SkillListPlugin({ registry }).placement shouldBe dev.sophi.extensions.Placement.VOLATILE
+    }
+
     test("execute returns the skill body for a known id") {
         val registry = SkillRegistry(mapOf("code-review" to skill("Code Review", "desc", "Follow these steps.")))
         val tool = SkillTool(registry)
