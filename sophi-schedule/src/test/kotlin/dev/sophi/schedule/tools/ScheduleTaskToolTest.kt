@@ -466,6 +466,16 @@ class ScheduleTaskToolTest : FunSpec({
         again.split("<tool_data").size shouldBe 3
     }
 
+    test("an unknown mode is named as such before any check-only field; a trigger word used as a mode says where it goes") {
+        val s = store()
+        runBlocking { ScheduleTaskTool(s, runLog()).execute(
+            """{"action":"create","name":"r","prompt":"p","mode":"once","at":"2027-01-01T09:00:00","alert_via":["hub"]}""") } shouldBe
+            "Error: 'mode' must be recurring, goal, watch or check. 'once' is a trigger_type: set trigger_type=once and leave mode out."
+        runBlocking { ScheduleTaskTool(s, runLog()).execute("""{"action":"create","name":"r","prompt":"p","mode":"daily"}""") } shouldBe
+            "Error: 'mode' must be recurring, goal, watch or check"
+        s.list() shouldBe emptyList()
+    }
+
     test("a check-only field on another mode is named in the error, with what to do instead") {
         val s = store()
         val r = runBlocking { ScheduleTaskTool(s, runLog()).execute(
