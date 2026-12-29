@@ -163,6 +163,11 @@ class SophiCli(
         help = "Enable Jane's Theory long-term memory (experimental). Requires --embedding-model " +
             "and an OpenAI-compatible embeddings endpoint (Ollama works: nomic-embed-text)."
     ).flag("--no-memory", default = false)
+    private val osCalendar: Boolean by option(
+        "--os-calendar",
+        help = "Give the agent this machine's calendar (Calendar.app on macOS). --no-os-calendar leaves the calendar " +
+            "tools out, for runs that must not touch the user's own calendar, such as evals."
+    ).flag("--no-os-calendar", default = true)
     private val embeddingModel: String? by option(
         "--embedding-model",
         help = "Embedding model name for --memory, e.g. nomic-embed-text (Ollama) or text-embedding-3-small"
@@ -369,6 +374,7 @@ class SophiCli(
             autoMode = effectiveAuto,
             godMode = effectiveGod,
             memoryEnabled = memoryEnabled,
+            osCalendar = osCalendar,
             embeddingModel = embedding.model,
             embeddingBaseUrl = embedding.baseUrl,
             embeddingDimensions = embedding.dimensions,
