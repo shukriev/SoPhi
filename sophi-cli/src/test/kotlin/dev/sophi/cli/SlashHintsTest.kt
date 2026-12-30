@@ -58,6 +58,12 @@ class SlashHintsTest : FunSpec({
         row.endsWith("\u2026") shouldBe true
     }
 
+    test("hintRows cuts by display width") {
+        val row = hintRows("/x", 10, 5, listOf("/x" to "\u65e5\u672c\u8a9e\u65e5\u672c\u8a9e\u65e5\u672c\u8a9e")).single()
+        (org.jline.utils.AttributedString(row).columnLength() <= 10) shouldBe true
+        row.endsWith("\u2026") shouldBe true
+    }
+
     test("hintRows is empty when there is nothing to hint") {
         hintRows("/help ", 80, 5).shouldBeEmpty()
         hintRows("x", 80, 5).shouldBeEmpty()
@@ -68,15 +74,21 @@ class SlashHintsTest : FunSpec({
         val sophi = SophiTerminal(org.jline.terminal.impl.DumbTerminal(java.io.PipedInputStream(input), java.io.ByteArrayOutputStream()))
         val reading = Thread { sophi.readLine("> ") }.apply { isDaemon = true; start() }
         fun type(s: String) { input.write(s.toByteArray()); input.flush() }
-        fun hint(): String? { Thread.sleep(300); return sophi.hintText() }
+        fun until(ok: (String?) -> Boolean): String? {
+            val deadline = System.currentTimeMillis() + 5000
+            while (!ok(sophi.hintText()) && System.currentTimeMillis() < deadline) Thread.sleep(20)
+            return sophi.hintText()
+        }
+        fun hint() = until { it != null }
+        fun noHint() = until { it == null }
         type("/rev")
         hint()!!.startsWith("/revert") shouldBe true
         sophi.callWidget("complete-word") // completes to "/revert ", which is no longer a lone word
-        hint() shouldBe null
+        noHint() shouldBe null
         sophi.callWidget("backward-delete-char")
         hint()!!.startsWith("/revert") shouldBe true
         sophi.callWidget("kill-whole-line") // empties the line
-        hint() shouldBe null
+        noHint() shouldBe null
         type("/\n")
         reading.join(5000)
         sophi.hintText() shouldBe null

@@ -4,6 +4,7 @@ import org.jline.reader.Candidate
 import org.jline.reader.Completer
 import org.jline.reader.LineReader
 import org.jline.reader.ParsedLine
+import org.jline.utils.AttributedString
 
 private val SLASH_WORD = Regex("^/\\S*$")
 
@@ -26,6 +27,6 @@ fun hintRows(buffer: String, width: Int, maxRows: Int, help: List<Pair<String, S
     val matches = slashMatches(buffer, help)
     val more = matches.size > maxRows
     val shown = if (more) matches.take(maxRows - 1) else matches
-    val rows = shown.map { (usage, descr) -> cut("$usage  $descr", width) }
+    val rows = shown.map { (usage, descr) -> "$usage  $descr".let { AttributedString(it).run { if (columnLength() > width) columnSubSequence(0, width - 1).toString() + "\u2026" else it } } }
     return if (more) rows + "\u2026 ${matches.size - shown.size} more \u2014 keep typing" else rows
 }
