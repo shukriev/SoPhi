@@ -54,6 +54,7 @@ import dev.sophi.skills.SkillRegistry
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
 import kotlin.io.path.exists
+import kotlin.system.exitProcess
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.filterIsInstance
@@ -754,21 +755,44 @@ class SophiCli(
                     .collect { hubMessages.trySend(it.text) }
             }
         }
+        val windows = dev.sophi.core.tools.HostOs.current == dev.sophi.core.tools.HostOs.WINDOWS
+        val appPath = System.getProperty("jpackage.app-path")?.takeIf { it.isNotBlank() }
+        val relaunch = {
+            relaunchCommand(
+                System.getenv("SOPHI_LAUNCHER")?.takeIf { it.isNotBlank() }, appPath,
+                ProcessHandle.current().info().command().orElse(null), runningJar(), currentContext.originalArgv, session.id,
+            )
+        }
         val engine = TuiEngine(
             turnController, slashHandler, inputSource, hubMessages.takeIf { hubClient != null }, bar,
             asks = Asks(ArtifactStore.DEFAULT_ROOT), mask = cli.runtime::maskSecrets,
+            restartAllowed = {
+                val now = System.currentTimeMillis()
+                val running = cli.runtime.jobs?.list().orEmpty().filter { it.status == "running" }.map { jobLine(it, now) } +
+                    cli.runtime.subagents?.list().orEmpty()
+                        .filter { it.status == dev.sophi.core.agent.BackgroundSubagents.Status.RUNNING }.map { subagentLine(it, now) }
+                running.isEmpty() || bar.asking("restart") {
+                    running.forEach { mordantTerminal.println(it) }
+                    mordantTerminal.println("Restart anyway? They stop. A) restart  B) stay")
+                    inputSource.awaitConfirmation(listOf(ConfirmAnswer.YES, ConfirmAnswer.NO)) == ConfirmAnswer.YES
+                }
+            },
+            canRestart = { (windows && PendingInstall.msi != null) || relaunch() != null },
         )
 
+        var exit = EngineExit.END
         try {
             bar?.update { it }
-            engine.run(session, resumeMessage ?: firstMessage, firstBrief = resumeMessage == null)
+            exit = engine.run(session, resumeMessage ?: firstMessage, firstBrief = resumeMessage == null)
         } finally {
             // TuiEngine.run returns on both exit paths (exit/quit and EOF); record the outcome once.
-            endSession(cli) { mordantTerminal.println(it) }
+            // A restart is not an end: the restarted SoPhi records it, so here only the hub lets go (no SessionClosed).
+            if (exit == EngineExit.RESTART) runCatching { cli.hubClient?.close() } else endSession(cli) { mordantTerminal.println(it) }
             bar?.close()
-            sophiTerminal.close()
-            cli.runtime.close()
+            sophiTerminal.close() // restores the terminal and leaves raw mode, for the SoPhi started next
+            cli.runtime.close() // memory, background jobs and subagents: the next SoPhi opens its own
         }
+        if (exit == EngineExit.RESTART) restart(cli, windows, appPath, relaunch) { mordantTerminal.println(it) }
         mordantTerminal.println(paint(Role.F, "\nSession ${session.id} ended."))
     }
 }
@@ -801,6 +825,31 @@ private suspend fun switchModelTo(resolved: ResolvedProvider, catalog: dev.sophi
     val switch = modelSwitchWindow(resolved, catalog, id, cli.runtime.contextWindowTokens)
     switch.window?.let { window -> cli.runtime.switchModel(id, window) }
     return switch.error
+}
+
+/**
+ * After `/restart` closed this session's terminal and runtime: on Windows with a downloaded `.msi`, a helper installs it
+ * once this process is gone and reopens the chat in a new window; otherwise [relaunch] runs in this terminal and this
+ * JVM only waits, exiting with its code. Returns only when the new SoPhi could not start, after ending the session here.
+ */
+private suspend fun restart(cli: CliRuntime, windows: Boolean, appPath: String?, relaunch: () -> List<String>?, say: (String) -> Unit) {
+    val id = cli.session.id
+    val msi = PendingInstall.msi
+    val child = try {
+        if (windows && msi != null) {
+            ProcessBuilder(windowsInstallHelper(ProcessHandle.current().pid(), msi, appPath ?: "sophi", id)).start()
+            say("Installing SoPhi — it reopens in a new window and continues this chat.\nIf it doesn't, run: sophi --session $id")
+            exitProcess(0)
+        }
+        ProcessBuilder(relaunch() ?: error("no way to start SoPhi again found")).inheritIO().start()
+    } catch (e: Exception) {
+        say("Couldn't restart: ${e.message ?: e.javaClass.simpleName}. Continue with: sophi --session $id")
+        return endSession(cli, say = say)
+    }
+    // Ctrl+C reaches the whole foreground group; only the new SoPhi should act on it. Set after start(),
+    // since an ignored signal stays ignored in the child. Ctrl+Z keeps its default, so both stop and `fg` resumes both.
+    runCatching { sun.misc.Signal.handle(sun.misc.Signal("INT"), sun.misc.SignalHandler.SIG_IGN) }
+    exitProcess(child.waitFor())
 }
 
 /** The end of every session: record its outcome, tell the hub, consolidate and close memory, close the runtime's resources. */

@@ -74,6 +74,15 @@ val SLASH_HELP: List<Pair<String, String>> = listOf(
     "/help" to "show this list",
 )
 
+/** One `/jobs` row. */
+internal fun jobLine(j: dev.sophi.core.tools.BashJobs.JobInfo, now: Long) = "${j.id}  ${j.status}  ${(now - j.startedAtMs) / 1000}s  ${j.command}"
+
+/** One `/subagents` row. */
+internal fun subagentLine(a: dev.sophi.core.agent.BackgroundSubagents.Info, now: Long): String {
+    val s = (now - a.startedAtMs) / 1000
+    return "${a.id}  ${a.status.name.lowercase()}  ${a.type}  ${if (s < 60) "${s}s" else "${s / 60}m"}  ${a.description}"
+}
+
 class SlashHandler(
     private val sessionManager: SessionManager,
     /** /branch, /checkout and /compact run on it; null = they report themselves unavailable. */
@@ -156,7 +165,7 @@ class SlashHandler(
         val all = jobs.list()
         if (all.isEmpty()) return output("No background jobs.")
         val now = System.currentTimeMillis()
-        all.forEach { output("${it.id}  ${it.status}  ${(now - it.startedAtMs) / 1000}s  ${it.command}") }
+        all.forEach { output(jobLine(it, now)) }
     }
 
     private fun handleSubagents(arg: String?) {
@@ -170,10 +179,7 @@ class SlashHandler(
         val all = bg.list()
         if (all.isEmpty()) return output("No background subagents.")
         val now = System.currentTimeMillis()
-        all.forEach {
-            val s = (now - it.startedAtMs) / 1000
-            output("${it.id}  ${it.status.name.lowercase()}  ${it.type}  ${if (s < 60) "${s}s" else "${s / 60}m"}  ${it.description}")
-        }
+        all.forEach { output(subagentLine(it, now)) }
     }
 
     /** `/release` lists what the read check held; `/release <id>` gives one to the model with the next message. */

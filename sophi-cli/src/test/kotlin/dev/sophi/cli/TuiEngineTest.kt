@@ -49,10 +49,13 @@ class TuiEngineTest : FunSpec({
         every { provider.stream(any()) } returns flowOf(StreamEvent.Content("response"))
     }
 
-    fun buildEngine(lines: List<String>, mask: (String) -> String = { it }): TuiEngine {
+    fun buildEngine(
+        lines: List<String>, mask: (String) -> String = { it },
+        restartAllowed: suspend () -> Boolean = { true }, canRestart: () -> Boolean = { true },
+    ): TuiEngine {
         val input = ScriptedInputSource(lines)
         val turnController = TurnController(runtime, input, LiveRegion(StringBuilder()) { 80 }) {}
-        return TuiEngine(turnController, slashHandler, input, mask = mask)
+        return TuiEngine(turnController, slashHandler, input, mask = mask, restartAllowed = restartAllowed, canRestart = canRestart)
     }
 
     // ---- End-to-end: the real migrated stack, assembled by buildCliRuntime ----
@@ -166,13 +169,28 @@ class TuiEngineTest : FunSpec({
 
     test("a slash command's error line is masked") {
         every { sessionManager.list() } throws IllegalStateException("bad key sk-secret-value-123")
-        buildEngine(listOf("/list", "exit")) { it.replace("sk-secret-value-123", "[REDACTED:secret]") }.run(AgentSession(id = "s1"))
+        buildEngine(listOf("/list", "exit"), mask = { it.replace("sk-secret-value-123", "[REDACTED:secret]") }).run(AgentSession(id = "s1"))
         slashOutput.single() shouldBe "✗ /list failed: bad key [REDACTED:secret]"
     }
 
     test("run() stops on 'exit' before any provider call") {
         buildEngine(listOf("exit", "unreachable")).run(AgentSession(id = "s1"))
         verify(exactly = 0) { provider.stream(any()) }
+    }
+
+    test("/restart ends the loop asking for a restart; exit ends it plainly") {
+        buildEngine(listOf("/Restart", "unreachable")).run(AgentSession(id = "s1")) shouldBe EngineExit.RESTART
+        buildEngine(listOf("exit")).run(AgentSession(id = "s1")) shouldBe EngineExit.END
+        verify(exactly = 0) { provider.stream(any()) }
+    }
+
+    test("/restart that is not allowed stays in the session") {
+        buildEngine(listOf("/restart", "exit"), restartAllowed = { false }).run(AgentSession(id = "s1")) shouldBe EngineExit.END
+    }
+
+    test("/restart with no way to start SoPhi again says so and stays") {
+        buildEngine(listOf("/restart", "exit"), canRestart = { false }).run(AgentSession(id = "s1")) shouldBe EngineExit.END
+        slashOutput shouldBe listOf("Couldn't restart: no way to start SoPhi again found.")
     }
 
     test("run() stops on 'quit'") {

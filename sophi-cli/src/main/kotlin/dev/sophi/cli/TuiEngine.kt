@@ -18,6 +18,9 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.async
 import kotlinx.coroutines.selects.select
 
+/** How the chat loop ended: the person left, or asked for `/restart`. */
+enum class EngineExit { END, RESTART }
+
 class TuiEngine(
     private val turnController: TurnController,
     private val slashHandler: SlashHandler,
@@ -31,6 +34,9 @@ class TuiEngine(
     private val asks: Asks? = null,
     // Secrets out of the error line a failed slash command prints (its message can carry a token).
     private val mask: (String) -> String = { it },
+    // `/restart`: whether to go ahead (asks when background work would stop), and whether SoPhi can be started again at all.
+    private val restartAllowed: suspend () -> Boolean = { true },
+    private val canRestart: () -> Boolean = { true },
 ) {
     // Asks that came while you were typing; they join the next prompt instead of replacing your text.
     private val held = ConcurrentLinkedQueue<String>()
@@ -47,7 +53,7 @@ class TuiEngine(
     }
 
     /** [first]: a message to send before the first prompt, as is (a build from an artifact, already fenced; or a resume message). */
-    suspend fun run(session: AgentSession, first: String? = null, firstBrief: Boolean = true) {
+    suspend fun run(session: AgentSession, first: String? = null, firstBrief: Boolean = true): EngineExit {
         var current = session
         if (first != null) {
             statusBar?.update { it.copy(activity = Activity.Running(null)) }
@@ -59,8 +65,14 @@ class TuiEngine(
             val trimmed = line.trim()
             if (trimmed.isEmpty()) continue
             if (trimmed.lowercase() in EXIT_COMMANDS) break
-            val research = researchPrompt(trimmed)
             val word = trimmed.substringBefore(" ").lowercase()
+            if (word == "/restart") {
+                // checked before anything closes: a restart that can't happen leaves the session as it was
+                if (!canRestart()) slashHandler.say("Couldn't restart: no way to start SoPhi again found.")
+                else if (restartAllowed()) return EngineExit.RESTART
+                continue
+            }
+            val research = researchPrompt(trimmed)
             if (research != null || !trimmed.startsWith("/") || word in WORKING_SLASH) statusBar?.update { it.copy(activity = Activity.Running(null)) }
             current = if (research != null) {
                 turnController.runTurn(current, research)
@@ -77,6 +89,7 @@ class TuiEngine(
                 turnController.runTurn(current, fenceAsks(trimmed))
             }
         }
+        return EngineExit.END
     }
 
     private suspend fun nextLine(sessionId: String): String? {

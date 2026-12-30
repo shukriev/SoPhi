@@ -87,6 +87,8 @@ In-session slash commands:
 /feedback [list|delete <id>]   inspect and manage explicit feedback records
 /lessons [list|archive <id>|forget <id>]   inspect and manage learned lessons
 /memory [list|show <id>|threads|profile|why]   browse Jane's Theory memory (needs --memory)
+/update                 install the newest SoPhi, then /restart to run it
+/restart                restart SoPhi in this terminal, continuing this chat
 exit / quit  end the session
 ```
 

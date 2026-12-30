@@ -8,9 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- Linux installers: `sophi-linux-x64.deb` and `sophi-linux-arm64.deb` carry their own Java, like the `.pkg` and `.msi`. `sudo apt install ./sophi-linux-<arch>.deb` puts `sophi` in `/usr/local/bin`; `sudo apt remove sophi` takes it away. `sophi update` in a `.deb` install links the new one.
+- Linux installers: `sophi-linux-x64.deb` and `sophi-linux-arm64.deb` carry their own Java, like the `.pkg` and `.msi`. `sudo apt install ./sophi-linux-<arch>.deb` puts `sophi` in `/usr/local/bin`; `sudo apt remove sophi` takes it away. `sophi update` in a `.deb` install downloads the new one.
+- Typing `/` at the prompt lists the slash commands with a line on each; the list narrows as you type, and Tab completes the name.
+- `/update` installs the newest SoPhi from inside a chat, the way this copy was installed, then suggests `/restart`.
+- `/restart` starts SoPhi again in the same terminal and carries on with the same chat. Background jobs and subagents stop; it asks first when any are running. On Windows, an installer `/update` downloaded runs first, and SoPhi reopens in a new window.
 
 ### Changed
+- The note that a newer release is out says `/update`, since you read it inside a chat.
+- `sophi update` in a `.pkg`, `.deb` or `.msi` install downloads the new installer and checks it, instead of only linking it: it opens the `.pkg`, starts the `.msi`, and gives the `sudo apt install` line for the `.deb`.
 - While SoPhi works, the status line sits under the small octopus and starts at the left edge, instead of beside its last row.
 - An approval for a call that only reaches the network (`fetch_url`) is tagged NETWORK instead of DESTRUCTIVE; it still asks. SDK: `ConfirmationRequest.effects` says what a call touches.
 
