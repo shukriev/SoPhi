@@ -297,6 +297,11 @@ fun needsYou(title: String, body: List<String>, options: List<Option>, hint: Str
     if (hint.isNotEmpty()) { if (body.isNotEmpty() || options.isNotEmpty()) add(bar); add("  " + paint(Role.F, hint)) }
 }.joinToString("\n")
 
+/** A call that only reaches the network is named for that: DESTRUCTIVE would say it changes something here. */
+internal fun riskTag(r: dev.sophi.core.tools.ConfirmationRequest): String? =
+    if (r.riskLevel != dev.sophi.core.tools.RiskLevel.SAFE && r.effects == setOf(dev.sophi.core.tools.EffectKind.NETWORK)) paint(Role.WARN, " NETWORK ")
+    else riskTag(r.riskLevel)
+
 internal fun riskTag(level: dev.sophi.core.tools.RiskLevel): String? = when (level) {
     dev.sophi.core.tools.RiskLevel.SAFE -> null
     dev.sophi.core.tools.RiskLevel.CAUTION -> paint(Role.WARN, " CAUTION ")

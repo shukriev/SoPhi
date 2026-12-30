@@ -173,6 +173,13 @@ class TerminalConfirmationPolicyTest : FunSpec({
         runBlocking { TerminalConfirmationPolicy(Terminal(terminalInterface = r), ScriptedInputSource(emptyList(), confirmAnswers = answers), rules).confirm(requests.toList()) }
         return r.output()
     }
+    test("a call that only reaches the network is tagged NETWORK, not DESTRUCTIVE") {
+        val fetch = ConfirmationRequest("c1", "fetch_url", """{"url":"https://example.com"}""", RiskLevel.DESTRUCTIVE,
+            effects = setOf(dev.sophi.core.tools.EffectKind.NETWORK))
+        shown(fetch) shouldContain "NETWORK"
+        shown(fetch) shouldNotContain "DESTRUCTIVE"
+        shown(fetch.copy(effects = dev.sophi.core.tools.EffectKind.entries.toSet())) shouldContain "DESTRUCTIVE"
+    }
     test("a multi-line command shows every line as its own row, not collapsed") {
         val out = shown(ConfirmationRequest("c1", "bash", """{"command":"echo done\nrm -rf ~/src"}""", RiskLevel.DESTRUCTIVE))
         out shouldContain "┃ echo done"

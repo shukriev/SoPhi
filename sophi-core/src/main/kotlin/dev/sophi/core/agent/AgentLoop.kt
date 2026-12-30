@@ -489,7 +489,7 @@ class AgentLoop(
                 ?.also { effects[call.id] = it }
             // an allow written under an ask rule could never apply (ask beats allow), so "always" isn't offered
             val always = if (rules == null || effect == Effect.ASK) null else PermissionRules.alwaysAllowRules(call.name, subjects)
-            call to ConfirmationRequest(call.id, call.name, call.argumentsJson, tier, preview, always, askRule = effect == Effect.ASK)
+            call to ConfirmationRequest(call.id, call.name, call.argumentsJson, tier, preview, always, askRule = effect == Effect.ASK, effects = kinds)
         }
         // Plan-first: changes are held (recorded, not run) whatever a grant or allow/ask rule says; trusted
         // read-only hints run without asking. Numbered here, in call order, before the parallel run.
