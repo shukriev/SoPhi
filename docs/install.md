@@ -3,7 +3,7 @@
 [← Back to the README](../README.md)
 
 
-**Installers (no Java needed).** Download from the newest `v*`
+**Installers (no Java needed).** Download from the newest `cli-v*`
 [release](https://github.com/shukriev/SoPhi/releases): `sophi-macos-arm64.pkg` (Apple Silicon), `sophi-macos-x64.pkg`
 (Intel) or `sophi-windows-x64.msi`, open it, then run `sophi` in a new terminal. Until code signing is set up,
 they are unsigned: on macOS approve the package once under System Settings → Privacy & Security;
@@ -25,9 +25,11 @@ irm https://raw.githubusercontent.com/shukriev/SoPhi/main/scripts/get-sophi.ps1 
 Re-run to upgrade, or run `sophi update`: it installs the newest release for a one-liner install
 and links the right installer otherwise. `sophi` also says under its banner when a newer release is
 out; it asks GitHub at most once a day and sends nothing about you (`update-check` in `/settings`
-or `--no-update-check` turns it off). Set `SOPHI_VERSION=v<x.y.z>` to pin a release. Maintainers publish
-a release by pushing a `v*` tag (`.github/workflows/cli-release.yml` and `release.yml`);
-dry-run the Maven Central part first by running `release.yml` by hand from main.
+or `--no-update-check` turns it off). Set `SOPHI_VERSION=cli-v<x.y.z>` to pin a release
+(`v<x.y.z>` up to 1.4.0). Maintainers release the CLI by pushing
+a `cli-v*` tag (`.github/workflows/cli-release.yml`), and the SDK on its own by pushing a
+`v*` tag (`release.yml`, Maven Central only); dry-run the Maven Central part first by running
+`release.yml` by hand from main.
 
 ## 🚀 Build
 

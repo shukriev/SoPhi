@@ -20,7 +20,7 @@ if (-not $tag) {
     $releases = Invoke-RestMethod "https://api.github.com/repos/$repo/releases?per_page=100"
     $tag = ($releases | Where-Object { $_.tag_name -match '^(cli-)?v\d' } | Select-Object -First 1).tag_name
 }
-if (-not $tag) { throw "No v* release found in $repo." }
+if (-not $tag) { throw "No cli-v* or v* release found in $repo." }
 
 Write-Host "Downloading sophi $tag..."
 New-Item -ItemType Directory -Force -Path $installDir | Out-Null

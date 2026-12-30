@@ -27,7 +27,7 @@ if [ -z "$tag" ]; then
         | grep -oE '"tag_name": *"(cli-)?v[0-9][^"]*"' | head -n 1 | sed -E 's/.*"((cli-)?v[^"]*)"/\1/')"
 fi
 if [ -z "$tag" ]; then
-    echo "Error: no v* release found in $repo." >&2
+    echo "Error: no cli-v* or v* release found in $repo." >&2
     exit 1
 fi
 
