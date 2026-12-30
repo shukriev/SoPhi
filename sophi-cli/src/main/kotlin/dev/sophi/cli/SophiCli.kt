@@ -762,6 +762,7 @@ class SophiCli(
                 System.getenv("SOPHI_LAUNCHER")?.takeIf { it.isNotBlank() }, appPath,
                 ProcessHandle.current().info().command().orElse(null), runningJar(),
                 java.lang.management.ManagementFactory.getRuntimeMXBean().inputArguments, currentContext.originalArgv, session.id,
+                registeredOptions().filter { it.nvalues.first > 0 }.flatMap { it.names }.toSet(),
             )
         }
         val engine = TuiEngine(
@@ -773,8 +774,7 @@ class SophiCli(
                     cli.runtime.subagents?.list().orEmpty()
                         .filter { it.status == dev.sophi.core.agent.BackgroundSubagents.Status.RUNNING }.map { subagentLine(it, now) }
                 running.isEmpty() || bar.asking("restart") {
-                    running.forEach { mordantTerminal.println(it) }
-                    mordantTerminal.println("Restart anyway? They stop. A) restart  B) stay")
+                    mordantTerminal.println(restartQuestion(running))
                     inputSource.awaitConfirmation(listOf(ConfirmAnswer.YES, ConfirmAnswer.NO)) == ConfirmAnswer.YES
                 }
             },
@@ -838,7 +838,7 @@ private suspend fun restart(cli: CliRuntime, windows: Boolean, appPath: String?,
     val msi = PendingInstall.msi
     val child = try {
         if (windows && msi != null) {
-            ProcessBuilder(windowsInstallHelper(ProcessHandle.current().pid(), msi, appPath ?: "sophi", id)).start()
+            openDetached(windowsInstallHelper(ProcessHandle.current().pid(), msi, appPath ?: "sophi", id)) // nobody reads its output once this JVM exits
             say("Installing SoPhi — it reopens in a new window and continues this chat.\nIf it doesn't, run: sophi --session $id")
             exitProcess(0)
         }
@@ -850,7 +850,10 @@ private suspend fun restart(cli: CliRuntime, windows: Boolean, appPath: String?,
     // Ctrl+C reaches the whole foreground group; only the new SoPhi should act on it. Set after start(),
     // since an ignored signal stays ignored in the child. Ctrl+Z keeps its default, so both stop and `fg` resumes both.
     runCatching { sun.misc.Signal.handle(sun.misc.Signal("INT"), sun.misc.SignalHandler.SIG_IGN) }
-    exitProcess(child.waitFor())
+    val code = child.waitFor()
+    // a child that quit at once (a usage error, a copied debug flag whose port this JVM holds) printed only why
+    if (code != 0) say("If SoPhi didn't start, run: sophi --session $id")
+    exitProcess(code)
 }
 
 /** The end of every session: record its outcome, tell the hub, consolidate and close memory, close the runtime's resources. */

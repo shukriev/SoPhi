@@ -7,49 +7,56 @@ import io.kotest.matchers.string.shouldNotContain
 import io.kotest.matchers.string.shouldStartWith
 import java.nio.file.Path
 
+private val OPTS = setOf("--model", "-m", "--sessions-dir")
+
 class RestartTest : FunSpec({
     val launcher = "/usr/local/bin/sophi"
 
     test("the launcher restarts with the same options, the new session, and no first message") {
-        relaunchCommand(launcher, null, null, null, emptyList(), listOf("--model", "m", "--session", "old", "hello there"), "new") shouldBe
+        relaunchCommand(launcher, null, null, null, emptyList(), listOf("--model", "m", "--session", "old", "hello there"), "new", OPTS) shouldBe
             listOf(launcher, "--model", "m", "--session", "new")
     }
 
     test("-s and --session= forms are dropped too, and so is the resume subcommand with its id") {
-        relaunchCommand(launcher, null, null, null, emptyList(), listOf("-s", "old", "--auto"), "new") shouldBe listOf(launcher, "--auto", "--session", "new")
-        relaunchCommand(launcher, null, null, null, emptyList(), listOf("--session=old", "--auto"), "new") shouldBe listOf(launcher, "--auto", "--session", "new")
-        relaunchCommand(launcher, null, null, null, emptyList(), listOf("resume", "old"), "new") shouldBe listOf(launcher, "--session", "new")
+        relaunchCommand(launcher, null, null, null, emptyList(), listOf("-s", "old", "--auto"), "new", OPTS) shouldBe listOf(launcher, "--auto", "--session", "new")
+        relaunchCommand(launcher, null, null, null, emptyList(), listOf("--session=old", "--auto"), "new", OPTS) shouldBe listOf(launcher, "--auto", "--session", "new")
+        relaunchCommand(launcher, null, null, null, emptyList(), listOf("resume", "old"), "new", OPTS) shouldBe listOf(launcher, "--session", "new")
+    }
+
+    test("resume's options before its id are kept, and the id is dropped") {
+        relaunchCommand(launcher, null, null, null, emptyList(), listOf("resume", "--sessions-dir", "/x", "old"), "new", OPTS) shouldBe
+            listOf(launcher, "--sessions-dir", "/x", "--session", "new")
     }
 
     test("a flag followed by a first message keeps the flag and drops the message") {
-        relaunchCommand(launcher, null, null, null, emptyList(), listOf("--auto", "hi"), "new") shouldBe listOf(launcher, "--auto", "--session", "new")
+        relaunchCommand(launcher, null, null, null, emptyList(), listOf("--auto", "hi"), "new", OPTS) shouldBe listOf(launcher, "--auto", "--session", "new")
     }
 
     test("without a launcher, the jpackage app path is the program") {
         val app = "/Applications/sophi.app/Contents/MacOS/sophi"
-        relaunchCommand(null, app, null, null, emptyList(), emptyList(), "new") shouldBe listOf(app, "--session", "new")
+        relaunchCommand(null, app, null, null, emptyList(), emptyList(), "new", OPTS) shouldBe listOf(app, "--session", "new")
     }
 
     test("without either, the running java starts the running jar") {
-        relaunchCommand(null, null, "/jdk/bin/java", Path.of("/x/sophi.jar"), emptyList(), emptyList(), "new") shouldBe
+        relaunchCommand(null, null, "/jdk/bin/java", Path.of("/x/sophi.jar"), emptyList(), emptyList(), "new", OPTS) shouldBe
             listOf("/jdk/bin/java", "--enable-native-access=ALL-UNNAMED", "-jar", "/x/sophi.jar", "--session", "new")
     }
 
     test("the java fallback carries this JVM's own flags, each once") {
         val jvm = listOf("-Duser.home=/s", "--enable-native-access=ALL-UNNAMED")
-        relaunchCommand(null, null, "/jdk/bin/java", Path.of("/x/sophi.jar"), jvm, emptyList(), "new") shouldBe
+        relaunchCommand(null, null, "/jdk/bin/java", Path.of("/x/sophi.jar"), jvm, emptyList(), "new", OPTS) shouldBe
             listOf("/jdk/bin/java", "-Duser.home=/s", "--enable-native-access=ALL-UNNAMED", "-jar", "/x/sophi.jar", "--session", "new")
     }
 
     test("a launcher or app path sets its own JVM flags, so this JVM's are left out") {
         val jvm = listOf("-Duser.home=/s")
-        relaunchCommand(launcher, null, "/jdk/bin/java", Path.of("/x/sophi.jar"), jvm, emptyList(), "new") shouldBe listOf(launcher, "--session", "new")
-        relaunchCommand(null, "/app/sophi", "/jdk/bin/java", Path.of("/x/sophi.jar"), jvm, emptyList(), "new") shouldBe listOf("/app/sophi", "--session", "new")
+        relaunchCommand(launcher, null, "/jdk/bin/java", Path.of("/x/sophi.jar"), jvm, emptyList(), "new", OPTS) shouldBe listOf(launcher, "--session", "new")
+        relaunchCommand(null, "/app/sophi", "/jdk/bin/java", Path.of("/x/sophi.jar"), jvm, emptyList(), "new", OPTS) shouldBe listOf("/app/sophi", "--session", "new")
     }
 
     test("nothing to start from is null") {
-        relaunchCommand(null, null, null, null, emptyList(), emptyList(), "new") shouldBe null
-        relaunchCommand(null, null, "/jdk/bin/java", null, emptyList(), emptyList(), "new") shouldBe null
+        relaunchCommand(null, null, null, null, emptyList(), emptyList(), "new", OPTS) shouldBe null
+        relaunchCommand(null, null, "/jdk/bin/java", null, emptyList(), emptyList(), "new", OPTS) shouldBe null
     }
 
     test("the Windows helper waits for SoPhi, installs the msi, then reopens this chat") {
