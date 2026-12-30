@@ -7,8 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Fixed
-- Project tools (`search_context`, `read_context`, `project_map`, `find_symbol`, `related`) with no indexed project now say to use `glob`, `grep` and `read_file` for the working folder's files, before how to index one. Told only to index, a model asked the user to set up a project instead of opening the file beside it. `read_context` gave "not an indexed file" there; it now gives the same reply.
+## [1.5.0] - 2026-12-30
 
 ### Added
 - `sophi` says when a newer release is out (it asks GitHub at most once a day and sends nothing about you; `update-check` in `/settings` or `--no-update-check` turns it off), and `sophi update` installs it for one-liner installs or links the right installer.
@@ -18,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - Security: the published POMs now list every dependency at the version SoPhi is built and tested with. In 1.4.0 a project depending on `sophi-core` resolved older libraries than SoPhi's own build (jackson 2.18.2, spring 7.0.7, httpcore5 5.2.4, reactor-core 3.4.1), which mvnrepository flags with 43 known vulnerabilities. Consumers now get the patched versions, with no change needed in their own build.
 - Security: undertow-core 2.4.4.Final (from ArcadeDB's server) replaces 2.4.2.Final, fixing GHSA-28vh-mg6p-gxg7, GHSA-f478-cwfc-jqh3 and GHSA-fhmg-q5fc-2m8v.
+- Project tools (`search_context`, `read_context`, `project_map`, `find_symbol`, `related`) with no indexed project now say to use `glob`, `grep` and `read_file` for the working folder's files, before how to index one. Told only to index, a model asked the user to set up a project instead of opening the file beside it. `read_context` gave "not an indexed file" there; it now gives the same reply.
 - In full-colour terminals, inline code, added and removed diff lines, warnings and key labels get their tinted backgrounds again; they had been drawn without one.
 - `/settings` says a setting comes from a flag when you turned it off with a `--no-…` flag (for example `--no-status-bar`), instead of "default" or "saved".
 - Task brief: a message you type while SoPhi works on a message it gets no brief for (the one a resumed session starts with) now gets a brief too. SDK: `SophiRuntime.streamTurn` takes `followUpBrief` (default: the `brief` value) for steers and follow-ups from the inbox.
