@@ -760,7 +760,8 @@ class SophiCli(
         val relaunch = {
             relaunchCommand(
                 System.getenv("SOPHI_LAUNCHER")?.takeIf { it.isNotBlank() }, appPath,
-                ProcessHandle.current().info().command().orElse(null), runningJar(), currentContext.originalArgv, session.id,
+                ProcessHandle.current().info().command().orElse(null), runningJar(),
+                java.lang.management.ManagementFactory.getRuntimeMXBean().inputArguments, currentContext.originalArgv, session.id,
             )
         }
         val engine = TuiEngine(

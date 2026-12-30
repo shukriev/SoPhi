@@ -7,14 +7,19 @@ private val VALUE_OPTIONS: Set<String> by lazy {
     SophiCli(Path.of("/nonexistent/settings.json")).registeredOptions().filter { it.nvalues.first > 0 }.flatMap { it.names }.toSet()
 }
 
+private const val NATIVE_ACCESS = "--enable-native-access=ALL-UNNAMED"
+
 /**
  * How to start this SoPhi again in session [sessionId]: the installed [launcher] (SOPHI_LAUNCHER), else the jpackage
- * [appPath], else [java] with [jar]; null when none is known. [args] keep their options, minus any session choice,
- * the `resume <id>` subcommand and a first message.
+ * [appPath], else [java] with this JVM's own [jvmArgs] (`-Duser.home`, `-X…`) and [jar]; null when none is known.
+ * Launchers set their own JVM flags, so [jvmArgs] go only to the java fallback. [args] keep their options, minus any
+ * session choice, the `resume <id>` subcommand and a first message.
  */
-fun relaunchCommand(launcher: String?, appPath: String?, java: String?, jar: Path?, args: List<String>, sessionId: String): List<String>? {
+fun relaunchCommand(
+    launcher: String?, appPath: String?, java: String?, jar: Path?, jvmArgs: List<String>, args: List<String>, sessionId: String,
+): List<String>? {
     val program = launcher?.let(::listOf) ?: appPath?.let(::listOf)
-        ?: if (java != null && jar != null) listOf(java, "--enable-native-access=ALL-UNNAMED", "-jar", jar.toString()) else return null
+        ?: if (java != null && jar != null) listOf(java) + (jvmArgs - NATIVE_ACCESS) + listOf(NATIVE_ACCESS, "-jar", jar.toString()) else return null
     val kept = mutableListOf<String>()
     var positional = false
     var i = 0
