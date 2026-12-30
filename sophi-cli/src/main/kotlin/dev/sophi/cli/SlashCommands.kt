@@ -69,6 +69,8 @@ val SLASH_HELP: List<Pair<String, String>> = listOf(
     "/research <question>" to "research and save a report",
     "/reports [words]" to "list or search saved reports",
     "/day" to "what is still ahead today",
+    "/update" to "install the newest SoPhi, then /restart to run it",
+    "/restart" to "restart SoPhi, continuing this chat",
     "/help" to "show this list",
 )
 

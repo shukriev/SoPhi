@@ -21,6 +21,11 @@ import org.jline.reader.impl.history.DefaultHistory
 import org.jline.terminal.Terminal
 import org.jline.terminal.TerminalBuilder
 
+/** Lets the widgets below drop the hint list JLine posted under the prompt. */
+private open class HintReader(t: Terminal, name: String, vars: MutableMap<String, Any>) : LineReaderImpl(t, name, vars) {
+    fun clearHints() { post = null; redisplay() }
+}
+
 /** Custom parser: a line ending in `\` is treated as incomplete, so JLine keeps reading. */
 private class ContinuationParser : DefaultParser() {
     override fun parse(line: String, cursor: Int, context: Parser.ParseContext): ParsedLine {
@@ -53,7 +58,7 @@ class SophiTerminal(
 
     // What LineReaderBuilder would build, as a subclass: handleSignal is where JLine resizes the pinned row and redraws its old text.
     // ponytail: JLine's own resize+redisplay still run on the signal thread, under its monitor, while readLine's thread redisplays under its `lock`; two JLine-internal locks we can't unify, so we only fix the stale text afterwards.
-    private val reader: LineReader = object : LineReaderImpl(jlineTerminal, jlineTerminal.name, mutableMapOf<String, Any>(LineReader.SECONDARY_PROMPT_PATTERN to "... ")) {
+    private val reader: HintReader = object : HintReader(jlineTerminal, jlineTerminal.name, mutableMapOf<String, Any>(LineReader.SECONDARY_PROMPT_PATTERN to "... ")) {
         override fun handleSignal(signal: Terminal.Signal) = synchronized(this) {
             super.handleSignal(signal)
             if (signal == Terminal.Signal.WINCH) afterResize() else if (signal == Terminal.Signal.CONT) afterResume()
@@ -66,6 +71,13 @@ class SophiTerminal(
         // backslash-continuation ourselves (see ContinuationParser + the split/join below), so
         // disable that built-in stripping to get the raw, unmodified multi-line buffer back.
         it.option(LineReader.Option.DISABLE_EVENT_EXPANSION, true)
+        // Typing "/" lists the slash commands under the prompt; further keys narrow it, and it goes once the line stops being a lone /word.
+        it.completer = SlashCompleter()
+        it.option(LineReader.Option.AUTO_LIST, true)
+        it.option(LineReader.Option.LIST_AMBIGUOUS, true)
+        it.option(LineReader.Option.AUTO_MENU, false)
+        it.option(LineReader.Option.LIST_PACKED, false)
+        it.variable(LineReader.LIST_MAX, 1000)
     }
 
     /** Live column count from JLine, which follows window resizes; 0 when unknown. */
@@ -75,6 +87,14 @@ class SophiTerminal(
     @Volatile var thinking: () -> String? = { null }
 
     init {
+        for (name in listOf(LineReader.SELF_INSERT, LineReader.BACKWARD_DELETE_CHAR)) {
+            val original = reader.widgets[name]!!
+            reader.widgets[name] = Widget {
+                val ok = original.apply()
+                if (hintsFor(reader.buffer.toString())) reader.callWidget(LineReader.LIST_CHOICES) else reader.clearHints()
+                ok
+            }
+        }
         reader.widgets["sophi-show-thinking"] = Widget { printAbove(thinking() ?: paint(Role.F, "No thinking in the last turn.")); true }
         reader.keyMaps[LineReader.MAIN]!!.bind(Reference("sophi-show-thinking"), KeyMap.ctrl('O'))
         reader.widgets["sophi-offer-draft"] = Widget {
