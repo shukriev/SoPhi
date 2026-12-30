@@ -113,6 +113,16 @@ class ContextToolsTest : FunSpec({
         runBlocking { contextTools(e, { null }).first { it.name == "related" }.execute("""{"path":"a.kt"}""") } shouldStartWith "No indexed project for this session"
     }
 
+    test("with no project in scope, every context tool points to the working folder's own files") {
+        val e = autoClose(ContextEngine(tempdir().toPath(), GitProbe.none).start())
+        e.awaitReady(10_000) shouldBe true
+        // a model told only to run `sophi context add` asks the user instead of opening the file beside it
+        val replies = contextTools(e, { null }).map { t -> runBlocking { t.execute("""{"query":"notes","path":"a.kt","name":"notes"}""") } }
+            .filter { it.startsWith("No indexed project") }
+        replies.size shouldBe 5 // search_context, read_context, project_map, find_symbol, related
+        replies.forEach { it shouldContain "glob"; it shouldContain "read_file" }
+    }
+
     test("related says so when the project's relations are being rebuilt") {
         val (e, id, _) = graphRepo()
         e.withStoreOrNull { it.command("UPDATE ${ContextSchema.PROJECT} SET relationsAt = null WHERE id = ?", id) }
