@@ -101,8 +101,8 @@ fun openDetached(cmd: List<String>) {
 /** An `.msi` that `/update` downloaded in a session and `/restart` installs. */
 object PendingInstall { @Volatile var msi: Path? = null }
 
-/** What an update did: [lines] to show, whether it [failed], whether `/restart` now helps, and an `.msi` waiting for `/restart` to install. */
-data class UpdateOutcome(val lines: List<String>, val failed: Boolean = false, val restartUseful: Boolean = false, val pendingMsi: Path? = null)
+/** What an update did: [lines] to show, whether it [failed], and an `.msi` waiting for `/restart` to install. */
+data class UpdateOutcome(val lines: List<String>, val failed: Boolean = false, val pendingMsi: Path? = null)
 
 /** Brings SoPhi to the newest release the way its [kind] of install allows; shared by `sophi update` and `/update`. Installers are downloaded to [downloads] and checksum-verified before anything is opened. */
 fun updateSophi(
@@ -123,24 +123,24 @@ fun updateSophi(
         }
     return when (kind) {
         is Install.Script -> installJar(kind.jar, latest, download)?.let(::failed)
-            ?: UpdateOutcome(listOf(if (inSession) "Updated to $v. Type /restart to run it." else "Updated to $v. It runs from the next start."), restartUseful = inSession)
+            ?: UpdateOutcome(listOf(if (inSession) "Updated to $v. Type /restart to run it." else "Updated to $v. It runs from the next start."))
         Install.WindowsScript -> UpdateOutcome(listOf("SoPhi $v is out. Update with: irm https://raw.githubusercontent.com/shukriev/SoPhi/main/scripts/get-sophi.ps1 | iex"))
         is Install.Pkg -> {
             val asset = "sophi-macos-${kind.arch}.pkg"
             val (path, err) = fetch(asset)
             err?.let(::installerFailed) ?: opened(listOf("open", path.toString()), path) {
-                UpdateOutcome(listOf("Installer opened for SoPhi $v. When it finishes, " + if (inSession) "type /restart." else "run sophi again."), restartUseful = inSession)
+                UpdateOutcome(listOf("Installer opened for SoPhi $v. When it finishes, " + if (inSession) "type /restart." else "run sophi again."))
             }
         }
         Install.Deb -> {
             val (path, err) = fetch("sophi-linux-${assetArch(arch)}.deb")
-            err?.let(::installerFailed) ?: UpdateOutcome(listOf("Downloaded ${path.fileName}. Install it with: sudo apt install $path" + if (inSession) " — then type /restart." else ""))
+            err?.let(::installerFailed) ?: UpdateOutcome(listOf("Downloaded ${path.fileName}. Install it with: sudo apt install ${path.toString().let { if (it.any(Char::isWhitespace)) "\"$it\"" else it }}" + if (inSession) " — then type /restart." else ""))
         }
         Install.Msi -> {
             val (path, err) = fetch("sophi-windows-x64.msi")
             when {
                 err != null -> installerFailed(err)
-                inSession -> UpdateOutcome(listOf("Downloaded SoPhi $v. Type /restart to install it; SoPhi reopens in a new window and continues this chat."), restartUseful = true, pendingMsi = path)
+                inSession -> UpdateOutcome(listOf("Downloaded SoPhi $v. Type /restart to install it; SoPhi reopens in a new window and continues this chat."), pendingMsi = path)
                 else -> opened(listOf("msiexec", "/i", path.toString()), path) { UpdateOutcome(listOf("Installer started for SoPhi $v.")) }
             }
         }

@@ -105,4 +105,9 @@ class RestartTest : FunSpec({
         canRelaunch(listOf(prog.toString(), "-jar", dir.resolve("gone.jar").toString(), "--session", "s")) shouldBe false
         canRelaunch(null) shouldBe false
     }
+
+    test("the 'didn't start' hint follows a failed start, not a clean exit, Ctrl+C or SIGTERM") {
+        listOf(0, 130, 143).forEach { startMayHaveFailed(it) shouldBe false }
+        listOf(1, 2).forEach { startMayHaveFailed(it) shouldBe true }
+    }
 })

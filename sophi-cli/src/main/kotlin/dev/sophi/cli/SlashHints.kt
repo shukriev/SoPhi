@@ -27,6 +27,14 @@ fun hintRows(buffer: String, width: Int, maxRows: Int, help: List<Pair<String, S
     val matches = slashMatches(buffer, help)
     val more = matches.size > maxRows
     val shown = if (more) matches.take(maxRows - 1) else matches
-    val rows = shown.map { (usage, descr) -> "$usage  $descr".let { AttributedString(it).run { if (columnLength() > width.coerceAtLeast(2)) columnSubSequence(0, width.coerceAtLeast(2) - 1).toString() + "\u2026" else it } } }
+    val w = width.coerceAtLeast(2)
+    val rows = shown.map { (usage, descr) ->
+        val row = "$usage  $descr"
+        AttributedString(row).run { if (columnLength() > w) columnSubSequence(0, w - 1).toString() + "\u2026" else row }
+    }
     return if (more) rows + "\u2026 ${matches.size - shown.size} more \u2014 keep typing" else rows
 }
+
+/** [hintRows] painted as the prompt draws them under the line. */
+fun paintedHints(buffer: String, width: Int, maxRows: Int): String =
+    hintRows(buffer, width, maxRows).joinToString("\n") { paint(Role.F, it) }

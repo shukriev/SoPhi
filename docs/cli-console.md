@@ -26,6 +26,8 @@ The interactive console prints through one palette and a fixed set of screens. E
 | create a check (permission) | CheckCreate | `check-create.dsl` | `TerminalConfirmationPolicy` |
 | my day | MyDay | `my-day.dsl` | `paintDay` / `dayText` |
 | reports list | Research | `reports-list.dsl` | `reportsAction` |
+| `/restart` question, work still running | none | `restart-question.dsl` | `restartQuestion` |
+| slash hints under the prompt | none | `slash-hints.dsl` | `paintedHints` |
 
 The artboards are in a private canvas, "SoPhi CLI console mockup". It is not part of this repository.
 

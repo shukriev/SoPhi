@@ -150,6 +150,10 @@ class ConsoleGoldenTest : FunSpec({
         }
     }
 
+    test("slash-hints") {
+        withDslPalette { assertGolden("slash-hints", paint(Role.P, YOU_PROMPT) + " /re\n" + paintedHints("/re", 112, 20)) }
+    }
+
     test("working") {
         withDslPalette {
             var t = Instant.EPOCH

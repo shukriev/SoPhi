@@ -852,7 +852,7 @@ private suspend fun restart(cli: CliRuntime, windows: Boolean, appPath: String?,
     runCatching { sun.misc.Signal.handle(sun.misc.Signal("INT"), sun.misc.SignalHandler.SIG_IGN) }
     val code = child.waitFor()
     // a child that quit at once (a usage error, a copied debug flag whose port this JVM holds) printed only why
-    if (code != 0) say("If SoPhi didn't start, run: sophi --session $id")
+    if (startMayHaveFailed(code)) say("If SoPhi didn't start, run: sophi --session $id")
     exitProcess(code)
 }
 

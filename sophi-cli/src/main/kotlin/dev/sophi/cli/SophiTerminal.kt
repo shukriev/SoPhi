@@ -32,7 +32,7 @@ private open class HintReader(t: Terminal, name: String, vars: MutableMap<String
         val line = buffer.toString()
         // sized when drawn, so a resize redraw (no keystroke) never paints rows for the old size
         post = if (slashMatches(line).isEmpty()) null else Supplier {
-            AttributedString.fromAnsi(hintRows(line, terminal.width.coerceAtLeast(20), maxOf(1, terminal.height - 8)).joinToString("\n") { paint(Role.F, it) })
+            AttributedString.fromAnsi(paintedHints(line, terminal.width.coerceAtLeast(20), maxOf(1, terminal.height - 8)))
         }
         redisplay()
     }

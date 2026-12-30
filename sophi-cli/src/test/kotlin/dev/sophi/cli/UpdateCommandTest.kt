@@ -100,7 +100,6 @@ class UpdateCommandTest : FunSpec({
             val (o, dir) = run(Install.Pkg("arm64"), inSession = true)
             opened shouldBe listOf(listOf("open", dir.resolve("sophi-macos-arm64.pkg").toString()))
             o.lines.last() shouldBe "Installer opened for SoPhi 1.6.0. When it finishes, type /restart."
-            o.restartUseful shouldBe true
             events shouldBe listOf("Downloading sophi-macos-arm64.pkg…", "open")
             run(Install.Pkg("x64"), inSession = false).first.lines.last() shouldBe "Installer opened for SoPhi 1.6.0. When it finishes, run sophi again."
         }
@@ -126,6 +125,12 @@ class UpdateCommandTest : FunSpec({
             events shouldBe listOf("Downloading sophi-linux-x64.deb…")
         }
 
+        test("a deb path with a space is quoted in the apt line") {
+            val dir = createTempDirectory("dl").resolve("My Downloads")
+            val (o, _) = run(Install.Deb, inSession = false, os = HostOs.LINUX, dir = dir)
+            o.lines shouldBe listOf("Downloaded sophi-linux-arm64.deb. Install it with: sudo apt install \"${dir.resolve("sophi-linux-arm64.deb")}\"")
+        }
+
         test("in a session an msi is only downloaded and remembered") {
             val (o, dir) = run(Install.Msi, inSession = true, os = HostOs.WINDOWS)
             o.pendingMsi shouldBe dir.resolve("sophi-windows-x64.msi")
@@ -145,7 +150,7 @@ class UpdateCommandTest : FunSpec({
             }
             listOf(Install.Pkg("arm64") to HostOs.MAC, Install.Msi to HostOs.WINDOWS).forEach { (kind, os) ->
                 val (o, dir) = run(kind, false, os = os, open = { throw java.io.IOException("no such file") })
-                o.failed shouldBe true; o.restartUseful shouldBe false; o.pendingMsi shouldBe null
+                o.failed shouldBe true; o.pendingMsi shouldBe null
                 o.lines.single() shouldBe "Downloaded ${dir.resolve(if (kind == Install.Msi) "sophi-windows-x64.msi" else "sophi-macos-arm64.pkg")} but couldn't open it: no such file"
             }
         }
@@ -153,7 +158,7 @@ class UpdateCommandTest : FunSpec({
         test("a script install in a session suggests /restart") {
             val jar = scriptJar(createTempDirectory("home"))
             val (o, _) = run(Install.Script(jar), inSession = true)
-            o.lines shouldBe listOf("Updated to 1.6.0. Type /restart to run it."); o.restartUseful shouldBe true
+            o.lines shouldBe listOf("Updated to 1.6.0. Type /restart to run it.")
         }
     }
 })

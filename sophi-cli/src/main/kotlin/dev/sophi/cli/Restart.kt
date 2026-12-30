@@ -65,3 +65,6 @@ suspend fun restartConfirmed(input: InputSource): Boolean = coroutineScope {
     val keys = launch { input.awaitControlKeys('\u0000', onToggle = {}) }
     try { input.awaitConfirmation(listOf(ConfirmAnswer.YES, ConfirmAnswer.NO)) == ConfirmAnswer.YES } finally { keys.cancel() }
 }
+
+/** Whether a relaunched SoPhi that exited with [code] may not have started: not a clean exit, Ctrl+C (130) or SIGTERM (143). */
+fun startMayHaveFailed(code: Int): Boolean = code !in setOf(0, 130, 143)
