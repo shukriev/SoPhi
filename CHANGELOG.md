@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - While SoPhi works, the status line sits under the small octopus and starts at the left edge, instead of beside its last row.
+- An approval for a call that only reaches the network (`fetch_url`) is tagged NETWORK instead of DESTRUCTIVE; it still asks. SDK: `ConfirmationRequest.effects` says what a call touches.
+
+### Fixed
+- An approval's "Allow for this session" and "Always allow" hints fit on one row, cut with `…`, instead of wrapping a long command across the window.
+- A `bash` command made only of `#` comments (a model thinking out loud) no longer asks for approval: nothing runs, and the model is told to write its reasoning as text.
 
 ## [1.5.0] - 2026-12-30
 
