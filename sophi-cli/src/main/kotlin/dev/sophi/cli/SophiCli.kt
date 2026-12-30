@@ -704,6 +704,15 @@ class SophiCli(
             checkpoints = cli.runtime.checkpointStore,
             jobs = cli.runtime.jobs,
             subagents = cli.runtime.subagents,
+            update = { progress ->
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    updateSophi(
+                        UpdateCheck(), installKind(runningJar(), dev.sophi.core.tools.HostOs.current, launcherHome(), System.getenv("LOCALAPPDATA")), dev.sophi.core.tools.HostOs.current,
+                        sophiVersion(), ::httpDownload, Path.of(System.getProperty("user.home"), "Downloads"), ::openDetached,
+                        inSession = true, progress = progress,
+                    )
+                }
+            },
             mcp = { action, server ->
                 mcpAuth(action, server, Path.of(mcpConfigPathStr),
                     login = { c -> cli.runtime.mcpLogin(c, openInBrowser) }, logout = { cli.runtime.mcpLogout(it) })

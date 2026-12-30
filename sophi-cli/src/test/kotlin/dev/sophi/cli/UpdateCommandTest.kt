@@ -122,6 +122,8 @@ class UpdateCommandTest : FunSpec({
             run(Install.Deb, inSession = true, os = HostOs.LINUX).first.lines.single() shouldContain " — then type /restart."
             run(Install.Deb, inSession = false, os = HostOs.LINUX, arch = "amd64").first.lines.single() shouldContain "Downloaded sophi-linux-x64.deb."
             opened shouldBe emptyList()
+            run(Install.Deb, inSession = false, os = HostOs.LINUX, arch = "amd64")
+            events shouldBe listOf("Downloading sophi-linux-x64.deb…")
         }
 
         test("in a session an msi is only downloaded and remembered") {
@@ -129,6 +131,7 @@ class UpdateCommandTest : FunSpec({
             o.pendingMsi shouldBe dir.resolve("sophi-windows-x64.msi")
             o.lines.single() shouldBe "Downloaded SoPhi 1.6.0. Type /restart to install it; SoPhi reopens in a new window and continues this chat."
             opened shouldBe emptyList()
+            events shouldBe listOf("Downloading sophi-windows-x64.msi…")
             val (o2, dir2) = run(Install.Msi, inSession = false, os = HostOs.WINDOWS)
             opened shouldBe listOf(listOf("msiexec", "/i", dir2.resolve("sophi-windows-x64.msi").toString()))
             o2.lines.single() shouldBe "Installer started for SoPhi 1.6.0."; o2.pendingMsi shouldBe null

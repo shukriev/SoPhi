@@ -101,6 +101,8 @@ class SlashHandler(
     private val jobs: dev.sophi.core.tools.BashJobs? = null,
     /** Background subagents for /subagents; null = not available. */
     private val subagents: dev.sophi.core.agent.BackgroundSubagents? = null,
+    /** `/update`: runs the update, reporting progress as it goes; null = not available. */
+    private val update: (suspend (progress: (String) -> Unit) -> UpdateOutcome)? = null,
     /** `/mcp login|logout <server>`: the host signs in and reconnects (see [mcpAuth]); null = not available. */
     private val mcp: (suspend (action: String, server: String) -> String)? = null,
     /** Null: `/settings` reports it isn't available (a handler built without the CLI's wiring). */
@@ -340,6 +342,15 @@ class SlashHandler(
             }
             "subagents" -> { handleSubagents(arg); session }
             "release" -> { handleRelease(arg); session }
+            "update" -> {
+                if (update == null) output("Updating isn't available here.")
+                else {
+                    val outcome = update { output(it) }
+                    outcome.lines.forEach { output(it) }
+                    outcome.pendingMsi?.let { PendingInstall.msi = it }
+                }
+                session
+            }
             "mcp" -> { handleMcp(arg); session }
             "plans" -> {
                 val words = arg?.split(" ")?.filter { it.isNotBlank() }.orEmpty()

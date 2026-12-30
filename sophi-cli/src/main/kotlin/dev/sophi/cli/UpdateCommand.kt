@@ -98,6 +98,9 @@ fun openDetached(cmd: List<String>) {
     ProcessBuilder(cmd).redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(ProcessBuilder.Redirect.DISCARD).start()
 }
 
+/** An `.msi` that `/update` downloaded in a session and `/restart` installs. */
+object PendingInstall { @Volatile var msi: Path? = null }
+
 /** What an update did: [lines] to show, whether it [failed], whether `/restart` now helps, and an `.msi` waiting for `/restart` to install. */
 data class UpdateOutcome(val lines: List<String>, val failed: Boolean = false, val restartUseful: Boolean = false, val pendingMsi: Path? = null)
 
