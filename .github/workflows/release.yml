@@ -1,8 +1,7 @@
 name: Release
 
-# Push a tag like `v1.2.0`: this publishes sophi-sdk and the modules it depends on to Maven Central,
-# and cli-release.yml builds the CLI installers from the same tag. The two run independently: if this
-# one fails, the CLI release still goes out; fix it and re-run this workflow on the tag.
+# Push a tag like `v1.2.0`: this publishes sophi-sdk and the modules it depends on to Maven Central.
+# The CLI is released on its own, from `cli-v*` tags (cli-release.yml); a `v*` tag makes no GitHub release.
 # Needs secrets CENTRAL_USERNAME and CENTRAL_TOKEN (a central.sonatype.com user token), GPG_PRIVATE_KEY
 # and GPG_PASSPHRASE, and the GPG public key on keys.openpgp.org or keyserver.ubuntu.com.
 # Dry run (workflow_dispatch from main, a version like 1.2.0): builds, signs and uploads, but stops at

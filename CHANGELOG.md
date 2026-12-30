@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `--no-os-calendar` leaves the calendar tools out and never opens this machine's calendar (Calendar.app on macOS), for runs such as evals that must not touch the user's own calendar. `os-calendar` in `/settings` (Tools); on by default. `CliOptions.osCalendar`.
 - SoPhi's octopus in the terminal: a big one beside the start banner, and a small one beside the status line that blinks while SoPhi thinks, looks around while it reads, and paddles while it runs commands. `octopus` in `/settings` (Display) or `--no-octopus` turns it off; it never shows without colour or in a narrow window.
 
+### Changed
+- The CLI is released on its own, from `cli-v*` tags (`cli-v1.5.0` onwards); `v*` tags now publish only the SDK to Maven Central. `get-sophi.sh`, `get-sophi.ps1` and `sophi update` find both.
+
 ### Fixed
 - Security: the published POMs now list every dependency at the version SoPhi is built and tested with. In 1.4.0 a project depending on `sophi-core` resolved older libraries than SoPhi's own build (jackson 2.18.2, spring 7.0.7, httpcore5 5.2.4, reactor-core 3.4.1), which mvnrepository flags with 43 known vulnerabilities. Consumers now get the patched versions, with no change needed in their own build.
 - Security: undertow-core 2.4.4.Final (from ArcadeDB's server) replaces 2.4.2.Final, fixing GHSA-28vh-mg6p-gxg7, GHSA-f478-cwfc-jqh3 and GHSA-fhmg-q5fc-2m8v.
