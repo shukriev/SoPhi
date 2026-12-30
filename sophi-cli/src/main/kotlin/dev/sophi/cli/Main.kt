@@ -16,6 +16,7 @@ fun main(args: Array<String>) {
     SophiCli()
         .subcommands(
             McpServeCommand(),
+            UpdateCommand(),
             ServeCommand(),
             McpCommand().subcommands(McpLoginCommand(), McpLogoutCommand()),
             PlansCommand(),
