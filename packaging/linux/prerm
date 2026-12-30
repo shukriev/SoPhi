@@ -1,0 +1,7 @@
+#!/bin/sh
+# jpackage --resource-dir hook: `apt remove sophi` takes away the wrapper postinst wrote, if it is still ours.
+set -e
+if [ "$1" = remove ] && grep -qs '/opt/sophi/bin/sophi' /usr/local/bin/sophi; then
+    rm -f /usr/local/bin/sophi
+fi
+exit 0
