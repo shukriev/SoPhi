@@ -29,7 +29,9 @@ private val json = Json { ignoreUnknownKeys = true }
 @Serializable private data class ReadArgs(val path: String = "", val startLine: Int? = null, val endLine: Int? = null)
 @Serializable private data class MapArgs(val path: String? = null)
 
-private const val NO_PROJECT = "No indexed project for this session — run `sophi context add <dir>`, or pick a folder with the project chip in the companion."
+// The fallback comes first: told only how to index, a model asks the user instead of opening the file beside it.
+private const val NO_PROJECT = "No indexed project for this session. For files in the working folder, use glob, grep and read_file " +
+    "instead. To index a project: `sophi context add <dir>`, or pick a folder with the project chip in the companion."
 private const val CAP = 15
 
 @Serializable private data class SymbolArgs(val name: String = "")
@@ -99,6 +101,7 @@ private class ReadContextTool(private val engine: ContextEngine, private val pro
     private suspend fun run(argumentsJson: String): String {
         val projects = inScope(engine, project) ?: return ContextEngine.NOT_READY
         val args = runCatching { json.decodeFromString<ReadArgs>(argumentsJson) }.getOrNull() ?: return "invalid arguments"
+        if (projects.isEmpty()) return NO_PROJECT
         val (project, rel) = locate(projects, args.path) ?: return "not an indexed file in this project: ${args.path}"
         val root = Path.of(project.root)
         if (rel.startsWith("/") || rel.startsWith("\\") || Path.of(rel).isAbsolute) return "not an indexed file in this project: ${args.path}"
