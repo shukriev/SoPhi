@@ -346,7 +346,7 @@ class SlashHandler(
                 if (update == null) output("Updating isn't available here.")
                 else {
                     val outcome = update { output(it) }
-                    outcome.lines.forEach { output(it) }
+                    outcome.lines.forEach { output(if (outcome.failed) paint(Role.WARN, it) else it) }
                     outcome.pendingMsi?.let { PendingInstall.msi = it }
                 }
                 session

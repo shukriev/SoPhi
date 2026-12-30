@@ -23,6 +23,11 @@ class SlashUpdateTest : FunSpec({
         run { UpdateOutcome(listOf("a", "b")) } shouldBe listOf("a", "b")
     }
 
+    test("a failed update reads as a warning, a good one is plain") {
+        withDslPalette { run { UpdateOutcome(listOf("nope"), failed = true) } shouldBe listOf(paint(Role.WARN, "nope")) }
+        withDslPalette { run { UpdateOutcome(listOf("ok")) } shouldBe listOf("ok") }
+    }
+
     test("progress prints before the outcome lines") {
         run { progress -> progress("Downloading x…"); UpdateOutcome(listOf("done")) } shouldBe listOf("Downloading x…", "done")
     }
