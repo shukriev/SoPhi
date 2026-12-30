@@ -165,6 +165,27 @@ class AgentLoopStreamTest : FunSpec({
         finished.result shouldBe "Error: Tool 'delete_file' execution denied by confirmation policy"
     }
 
+    test("a confirmation request says what the call touches, so a host can name it") {
+        val fetch = object : Tool {
+            override val name = "fetch_url"
+            override val description = ""
+            override val parametersJson = "{}"
+            override fun riskLevel(argumentsJson: String) = RiskLevel.DESTRUCTIVE
+            override fun effects(argumentsJson: String) = setOf(dev.sophi.core.tools.EffectKind.NETWORK)
+            override suspend fun execute(argumentsJson: String) = "HTTP 200"
+        }
+        val asked = mutableListOf<dev.sophi.core.tools.ConfirmationRequest>()
+        val loop = newLoop(ToolRegistry().register(fetch), confirmationPolicy = ConfirmationPolicy { r -> asked += r; r.associate { it.callId to true } })
+        var round = 0
+        every { provider.stream(any()) } answers {
+            round++
+            if (round == 1) flowOf(StreamEvent.ToolCallsReady(listOf(ToolCall("call_1", "fetch_url", "{}"))))
+            else flowOf(StreamEvent.Content("ok"))
+        }
+        loop.streamTurn(AgentSession(id = "s-net"), "fetch it", config) { }
+        asked.single().effects shouldBe setOf(dev.sophi.core.tools.EffectKind.NETWORK)
+    }
+
     test("streamTurn() emits ConfirmationStarted/ConfirmationFinished around a confirm() call for a non-SAFE tool, before ToolCallStarted") {
         val destructiveTool = object : Tool {
             override val name = "delete_file"

@@ -13,7 +13,9 @@ data class ConfirmationRequest(
     /** The rules "always allow" would write for this call; null = don't offer "always". */
     val alwaysAllow: List<PermissionRule>? = null,
     /** An ask rule matched: a person must decide, whatever an auto or threshold policy would say. */
-    val askRule: Boolean = false
+    val askRule: Boolean = false,
+    /** What the call touches ([Tool.effects]), so a host can name it: a fetch reaches the network, a write changes files. */
+    val effects: Set<EffectKind> = emptySet(),
 )
 
 fun interface ConfirmationPolicy {

@@ -75,6 +75,7 @@ class BashTool(
     override fun riskLevel(argumentsJson: String): RiskLevel {
         val command = runCatching { json.decodeFromString<BashArgs>(argumentsJson).command }
             .getOrNull() ?: return RiskLevel.DESTRUCTIVE
+        if (onlyComments(command)) return RiskLevel.SAFE // execute() runs nothing for it
         val trimmed = command.trim()
         val looksReadOnly = READ_ONLY_PREFIXES.any { trimmed.startsWith(it) } &&
             command.none { it in UNSAFE_SHELL_CHARS } &&
@@ -130,8 +131,13 @@ class BashTool(
 
     private val json = Json { ignoreUnknownKeys = true }
 
+    /** Only `#` lines and blank ones: a model thinking out loud, with nothing for a shell to do. */
+    private fun onlyComments(command: String): Boolean = command.lines().map { it.trim() }
+        .let { lines -> lines.any { it.startsWith("#") } && lines.all { it.isEmpty() || it.startsWith("#") } }
+
     override suspend fun execute(argumentsJson: String): String = withContext(Dispatchers.IO) {
         val args = json.decodeFromString<BashArgs>(argumentsJson)
+        if (onlyComments(args.command)) return@withContext "Nothing ran: the command is only comments. Write your reasoning as text, not as a bash command."
         if (args.background) return@withContext background(args.command)
         val timeoutSeconds = (args.timeoutSeconds ?: DEFAULT_TIMEOUT_SECONDS).coerceAtMost(MAX_TIMEOUT_SECONDS)
         val builder = shellProcess(args.command).directory(root.toFile()).redirectErrorStream(true)

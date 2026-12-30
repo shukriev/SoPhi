@@ -41,7 +41,7 @@ class TerminalConfirmationPolicy(
         return statusBar.asking(if (single) "permission" else "${requests.size} actions") {
             var decided: Map<String, Boolean>? = null
             while (decided == null) {
-                terminal.println(needsYou(title, body, options, hint))
+                terminal.println(needsYou(title, body, options, hint, width = consoleWidth(terminal.info.width)))
                 val answer = input.awaitConfirmation(answers)
                 if (answer == ConfirmAnswer.SHOW_ALL) {
                     requests.forEach { r ->
@@ -67,7 +67,7 @@ class TerminalConfirmationPolicy(
     private fun approvalBody(r: ConfirmationRequest): List<String> = r.preview?.let(::diffLines) ?: approvalLines(r.argumentsJson)
 
     private fun singleBody(r: ConfirmationRequest): List<String> =
-        listOf(paint(Role.TOOL, r.toolName) + (riskTag(r.riskLevel)?.let { "  $it" } ?: "")) + approvalBody(r)
+        listOf(paint(Role.TOOL, r.toolName) + (riskTag(r)?.let { "  $it" } ?: "")) + approvalBody(r)
 
     // edit_file/write_file have no confirmationPreview, so their rows show no +/- counts (the artboard's `new · +40` isn't produced).
     private fun batchBody(requests: List<ConfirmationRequest>): List<String> {
@@ -78,7 +78,7 @@ class TerminalConfirmationPolicy(
             val rm = lines.count { it.startsWith("-") && !it.startsWith("---") }
             paint(Role.TOOL, r.toolName.padEnd(nameWidth)) + "  " + paint(Role.M, argSummary(r.argumentsJson)) +
                 (if (add + rm > 0) "  " + paint(Role.ADD, "+$add") + " " + paint(Role.RM, "-$rm") else "") +
-                (riskTag(r.riskLevel)?.let { "  $it" } ?: "")
+                (riskTag(r)?.let { "  $it" } ?: "")
         }
         val first = requests.firstNotNullOfOrNull { it.preview }?.lines().orEmpty()
         val hunk = first.indexOfFirst { it.startsWith("@@") }.let { s ->

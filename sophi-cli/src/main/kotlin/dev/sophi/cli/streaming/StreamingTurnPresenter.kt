@@ -2,7 +2,6 @@ package dev.sophi.cli.streaming
 
 import dev.sophi.cli.Octopus
 import dev.sophi.cli.Role
-import dev.sophi.cli.beside
 import dev.sophi.cli.paint
 import dev.sophi.cli.thoughtLine
 import dev.sophi.cli.toolRow
@@ -22,7 +21,7 @@ class StreamingTurnPresenter(
     private val now: () -> Instant = Instant::now,
     private val width: () -> Int = { 112 },
     private val height: () -> Int = { 40 },
-    /** The small octopus left of the spinner, acting out the current phase. */
+    /** The small octopus above the spinner, acting out the current phase. */
     private val octopus: Boolean = false,
 ) {
     // A reasoning stretch runs from its first to its last reasoning token; it closes at the next
@@ -112,9 +111,8 @@ class StreamingTurnPresenter(
             // one octopus step per 100 ms of the clock, however often the frame is redrawn
             val tick = (Duration.between(born, now()).toMillis() / 100).toInt()
             val art = if (octopus && Octopus.SMALL_WIDTH + 2 + 40 <= w && height() >= 12) Octopus.small(Octopus.moodFor(phase), tick) else emptyList()
-            if (art.isEmpty()) StreamingIndicator.renderSpinner(phase, animationTimer.nextFrame(), now(), width = w)
-            else beside(art, Octopus.SMALL_WIDTH, listOf(StreamingIndicator.renderSpinner(phase, animationTimer.nextFrame(), now(), width = w - Octopus.SMALL_WIDTH - 2)))
-                .joinToString("\n")
+            // the status line goes under the octopus, so it starts at the left edge like every other line
+            (art + StreamingIndicator.renderSpinner(phase, animationTimer.nextFrame(), now(), width = w)).joinToString("\n")
         }
     }
 

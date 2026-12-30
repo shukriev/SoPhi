@@ -3,6 +3,7 @@ package dev.sophi.core.tools
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.assertions.throwables.shouldThrowAny
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldStartWith
 import kotlinx.coroutines.runBlocking
@@ -24,6 +25,16 @@ class BashToolTest : FunSpec({
     test("execute() gives the command a closed stdin instead of an open pipe") {
         val result = runBlocking { tool.execute("""{"command":"cat; echo stdin-closed","timeoutSeconds":5}""") }
         result shouldContain "stdin-closed"
+    }
+
+    // A model that "thinks" in bash sent only # lines: nothing to run, so nothing to approve.
+    test("a command of only comments needs no approval and tells the model nothing ran") {
+        val thoughts = """{"command":"# I have fetched the page.\n\n  # Next: search for the owner."}"""
+        tool.riskLevel(thoughts) shouldBe RiskLevel.SAFE
+        runBlocking { tool.execute(thoughts) } shouldBe
+            "Nothing ran: the command is only comments. Write your reasoning as text, not as a bash command."
+        tool.riskLevel("""{"command":"# list\nls"}""") shouldNotBe RiskLevel.SAFE
+        tool.riskLevel("""{"command":""}""") shouldBe RiskLevel.DESTRUCTIVE
     }
 
     test("execute() returns stdout for a simple command") {
