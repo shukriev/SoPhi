@@ -17,6 +17,8 @@ sealed interface Install {
     data class Script(val jar: Path) : Install
     /** `get-sophi.ps1`: Windows locks a running jar, so the script has to be run again. */
     data object WindowsScript : Install
+    /** The Linux `.deb`, under `/opt/sophi`: dpkg owns those files, so apt installs the new one. */
+    data object Deb : Install
     /** A `.pkg` / `.msi` app image, or a build from a checkout. */
     data object Other : Install
 }
@@ -24,6 +26,7 @@ sealed interface Install {
 fun installKind(jar: Path?, os: HostOs, home: Path, localAppData: String?): Install = when {
     jar == null -> Install.Other
     os != HostOs.WINDOWS && jar.normalize() == home.resolve(".local/share/sophi/sophi.jar").normalize() -> Install.Script(jar)
+    os == HostOs.LINUX && jar.normalize().startsWith(Path.of("/opt/sophi")) -> Install.Deb
     os == HostOs.WINDOWS && localAppData != null && jar.normalize() == Path.of(localAppData, "sophi", "sophi.jar").normalize() -> Install.WindowsScript
     else -> Install.Other
 }
@@ -93,6 +96,8 @@ class UpdateCommand(
                 ?.let { echo("$it; nothing changed.", err = true); throw ProgramResult(1) }
                 ?: echo("Updated to ${latest.version}. It runs from the next start.")
             Install.WindowsScript -> echo("SoPhi ${latest.version} is out. Update with: irm https://raw.githubusercontent.com/shukriev/SoPhi/main/scripts/get-sophi.ps1 | iex")
+            Install.Deb -> echo("SoPhi ${latest.version} is out: https://github.com/shukriev/SoPhi/releases/tag/${latest.tag} — " +
+                "install sophi-linux-x64.deb or sophi-linux-arm64.deb with: sudo apt install ./sophi-linux-<arch>.deb")
             Install.Other -> if (os == HostOs.LINUX) echo("SoPhi ${latest.version} is out. Update with: curl -fsSL https://raw.githubusercontent.com/shukriev/SoPhi/main/scripts/get-sophi.sh | sh")
             else echo("SoPhi ${latest.version} is out: https://github.com/shukriev/SoPhi/releases/tag/${latest.tag} — " +
                 "pick sophi-macos-arm64.pkg (Apple Silicon), sophi-macos-x64.pkg (Intel) or sophi-windows-x64.msi.")

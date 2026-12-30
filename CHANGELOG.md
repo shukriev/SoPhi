@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Linux installers: `sophi-linux-x64.deb` and `sophi-linux-arm64.deb` carry their own Java, like the `.pkg` and `.msi`. `sudo apt install ./sophi-linux-<arch>.deb` puts `sophi` in `/usr/local/bin`; `sudo apt remove sophi` takes it away. `sophi update` in a `.deb` install links the new one.
+
 ### Changed
 - While SoPhi works, the status line sits under the small octopus and starts at the left edge, instead of beside its last row.
 - An approval for a call that only reaches the network (`fetch_url`) is tagged NETWORK instead of DESTRUCTIVE; it still asks. SDK: `ConfirmationRequest.effects` says what a call touches.
