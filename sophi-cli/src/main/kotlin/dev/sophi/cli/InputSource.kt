@@ -3,7 +3,8 @@ package dev.sophi.cli
 enum class ConfirmAnswer { YES, SESSION, ALWAYS, SHOW_ALL, NO }
 
 interface InputSource {
-    suspend fun readLine(prefill: String = ""): String?
+    /** [hints]: show the slash hints while typing; only the main chat prompt asks for them. */
+    suspend fun readLine(prefill: String = "", hints: Boolean = false): String?
     suspend fun awaitEsc()
 
     /**

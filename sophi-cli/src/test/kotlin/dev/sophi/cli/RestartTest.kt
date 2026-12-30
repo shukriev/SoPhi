@@ -77,4 +77,32 @@ class RestartTest : FunSpec({
             it shouldContain "Start-Process 'C:\\O''Brien\\sophi.exe'"
         }
     }
+
+    // Between turns no key loop runs, so the answer must start its own (PlanCommand's trap); a hang here fails at the timeout.
+    test("the restart question is answered at the prompt: A restarts, Enter stays") {
+        fun ask(keys: String): Boolean {
+            var t = 0L
+            val sophi = SophiTerminal(org.jline.terminal.impl.DumbTerminal(java.io.ByteArrayInputStream(keys.toByteArray()), java.io.ByteArrayOutputStream()),
+                now = { t.also { t += CONFIRMATION_GRACE_MS } })
+            return kotlinx.coroutines.runBlocking { kotlinx.coroutines.withTimeout(3000) { restartConfirmed(JLineInputSource(sophi)) } }
+        }
+        ask("a") shouldBe true
+        ask("\r") shouldBe false
+    }
+
+    test("--model=x is kept as one token and -m keeps its value") {
+        relaunchCommand(launcher, null, null, null, emptyList(), listOf("--model=x", "hi"), "new", OPTS) shouldBe listOf(launcher, "--model=x", "--session", "new")
+        relaunchCommand(launcher, null, null, null, emptyList(), listOf("-m", "x", "hi"), "new", OPTS) shouldBe listOf(launcher, "-m", "x", "--session", "new")
+    }
+
+    test("a relaunch can start only when its program is executable and, for java, its jar is there") {
+        val dir = kotlin.io.path.createTempDirectory("relaunch")
+        val prog = dir.resolve("sophi").also { java.nio.file.Files.writeString(it, "#!/bin/sh\n"); it.toFile().setExecutable(true) }
+        val jar = dir.resolve("sophi.jar").also { java.nio.file.Files.writeString(it, "") }
+        canRelaunch(listOf(prog.toString(), "--session", "s")) shouldBe true
+        canRelaunch(listOf(dir.resolve("gone").toString(), "--session", "s")) shouldBe false
+        canRelaunch(listOf(prog.toString(), "-jar", jar.toString(), "--session", "s")) shouldBe true
+        canRelaunch(listOf(prog.toString(), "-jar", dir.resolve("gone.jar").toString(), "--session", "s")) shouldBe false
+        canRelaunch(null) shouldBe false
+    }
 })

@@ -139,6 +139,14 @@ class TuiEngineTest : FunSpec({
         bar.activities.take(2) shouldBe listOf(Activity.Idle, Activity.Running(null))
     }
 
+    test("the bar is Running while /update downloads") {
+        val bar = RecordingStatusBar()
+        val input = ScriptedInputSource(listOf("/update", "exit"))
+        val turnController = TurnController(runtime, input, LiveRegion(StringBuilder()) { 80 }) {}
+        TuiEngine(turnController, slashHandler, input, statusBar = bar).run(AgentSession(id = "s1"))
+        bar.activities.take(2) shouldBe listOf(Activity.Idle, Activity.Running(null))
+    }
+
     test("the bar is Running during a /research turn") {
         val bar = RecordingStatusBar()
         val input = ScriptedInputSource(listOf("/research what is X?", "exit"))
@@ -212,7 +220,7 @@ class TuiEngineTest : FunSpec({
         val input = object : InputSource {
             // Never returns — simulates the user not typing anything, so the hub message must
             // be what actually drives the loop forward.
-            override suspend fun readLine(prefill: String): String? { delay(Long.MAX_VALUE); return null }
+            override suspend fun readLine(prefill: String, hints: Boolean): String? { delay(Long.MAX_VALUE); return null }
             override suspend fun awaitEsc() { delay(Long.MAX_VALUE) }
             override suspend fun awaitControlKeys(toggleKey: Char, onToggle: suspend () -> Unit, onKey: (suspend (TurnKey) -> Unit)?) { delay(Long.MAX_VALUE) }
             override suspend fun awaitYesNo(): Boolean = false
@@ -260,7 +268,7 @@ class TuiEngineTest : FunSpec({
         val hubMessages = Channel<String>(Channel.UNLIMITED)
         val keys = ScriptedInputSource(emptyList())
         val input = object : InputSource by keys {
-            override suspend fun readLine(prefill: String): String? {
+            override suspend fun readLine(prefill: String, hints: Boolean): String? {
                 prefills += prefill
                 // prompts 1 and 2: the user doesn't type, a companion message wins; prompt 3: exit
                 when (prefills.size) {
@@ -313,7 +321,7 @@ class TuiEngineTest : FunSpec({
         val keys = ScriptedInputSource(emptyList())
         val offered = kotlinx.coroutines.CompletableDeferred<String>()
         val input = object : InputSource by keys {
-            override suspend fun readLine(prefill: String): String? {
+            override suspend fun readLine(prefill: String, hints: Boolean): String? {
                 asks.add(dev.sophi.artifacts.Ask("s1", "art-00000001", "Flow", "Explain \"A\"", 1L))
                 offered.await()
                 return "exit"

@@ -48,7 +48,7 @@ class TuiEngine(
     private companion object {
         val EXIT_COMMANDS = setOf("exit", "quit")
         /** Slash commands that run the model or tools, so the bar says Running rather than Idle. */
-        val WORKING_SLASH = setOf("/plan", "/goal", "/day", "/side")
+        val WORKING_SLASH = setOf("/plan", "/goal", "/day", "/side", "/update")
         const val ASK_CHECK_MS = 2_000L
     }
 
@@ -116,9 +116,9 @@ class TuiEngine(
         taken.takeIf { it.isNotEmpty() }?.joinToString("\n", postfix = "\n") { askComposerText(it) }
 
     private suspend fun prompt(): String? {
-        val hub = hubMessages ?: return input.readLine(draft).also { draft = "" }
+        val hub = hubMessages ?: return input.readLine(draft, hints = true).also { draft = "" }
         return coroutineScope {
-            val local = async { input.readLine(draft) }
+            val local = async { input.readLine(draft, hints = true) }
             val remote = async { hub.receive() }
             select<String?> {
                 local.onAwait { line -> remote.cancel(); draft = ""; line }

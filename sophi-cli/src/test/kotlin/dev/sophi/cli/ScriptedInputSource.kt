@@ -28,7 +28,7 @@ class ScriptedInputSource(
     val prefills = mutableListOf<String>()
     private val keySignal = Channel<TurnKey>(Channel.UNLIMITED)
 
-    override suspend fun readLine(prefill: String): String? {
+    override suspend fun readLine(prefill: String, hints: Boolean): String? {
         prefills += prefill
         return if (index < lines.size) lines[index++] else null
     }

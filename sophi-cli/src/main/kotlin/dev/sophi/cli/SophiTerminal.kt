@@ -29,8 +29,11 @@ private open class HintReader(t: Terminal, name: String, vars: MutableMap<String
 
     /** Draws the slash hints under the prompt ourselves (JLine's own list asks "display all N?" and eats the next key); clears them when the line has none. */
     fun refreshHints() {
-        val rows = hintRows(buffer.toString(), terminal.width.coerceAtLeast(20), maxOf(1, terminal.height - 8))
-        post = if (rows.isEmpty()) null else Supplier { AttributedString.fromAnsi(rows.joinToString("\n") { paint(Role.F, it) }) }
+        val line = buffer.toString()
+        // sized when drawn, so a resize redraw (no keystroke) never paints rows for the old size
+        post = if (slashMatches(line).isEmpty()) null else Supplier {
+            AttributedString.fromAnsi(hintRows(line, terminal.width.coerceAtLeast(20), maxOf(1, terminal.height - 8)).joinToString("\n") { paint(Role.F, it) })
+        }
         redisplay()
     }
 
@@ -110,7 +113,7 @@ class SophiTerminal(
         }
         // The hints follow the buffer after every widget (typing, Tab, kills, history, paste, the draft offer), not a hand-picked few.
         for ((name, original) in reader.widgets.toMap()) {
-            reader.widgets[name] = Widget { original.apply().also { if (name == LineReader.ACCEPT_LINE) reader.clearHints() else reader.refreshHints() } }
+            reader.widgets[name] = Widget { original.apply().also { if (name == LineReader.ACCEPT_LINE || !hints) reader.clearHints() else reader.refreshHints() } }
         }
     }
 
@@ -133,8 +136,12 @@ class SophiTerminal(
         return offerTaken
     }
 
-    fun readLine(prompt: String, prefill: String = ""): String? =
+    @Volatile private var hints = false
+
+    /** [hints]: draw the slash commands under the line while it is a lone `/word`; only the main `you ›` prompt does. */
+    fun readLine(prompt: String, prefill: String = "", hints: Boolean = false): String? =
         try {
+            this.hints = hints
             reader.readLine(prompt, null as Char?, prefill)
                 ?.split("\n")
                 ?.joinToString("\n") { it.removeSuffix("\\") }

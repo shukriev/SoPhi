@@ -1,6 +1,9 @@
 package dev.sophi.cli
 
+import java.nio.file.Files
 import java.nio.file.Path
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 
 private const val NATIVE_ACCESS = "--enable-native-access=ALL-UNNAMED"
 
@@ -31,6 +34,10 @@ fun relaunchCommand(
     return program + kept + listOf("--session", sessionId)
 }
 
+/** Whether [cmd] (from [relaunchCommand]) can start: its program is executable and, for the java fallback, its jar is there. */
+fun canRelaunch(cmd: List<String>?): Boolean =
+    cmd != null && Files.isExecutable(Path.of(cmd.first())) && cmd.indexOf("-jar").let { it < 0 || Files.isRegularFile(Path.of(cmd[it + 1])) }
+
 /**
  * A PowerShell one-off that waits for SoPhi ([pid]) to exit, installs [msi], then opens [launcher] on [sessionId] in a
  * new console window (also when the install failed or was cancelled, so the chat goes on in the old version).
@@ -49,3 +56,12 @@ fun windowsInstallHelper(pid: Long, msi: Path, launcher: String, sessionId: Stri
 fun restartQuestion(running: List<String>): String =
     needsYou("Restart anyway? They stop", running.map { paint(Role.M, it) }, listOf(Option('A', "Restart"), Option('B', "Stay")),
         "Press A or B · Enter or Esc stays")
+
+/**
+ * Reads the A/B answer to [restartQuestion]: true for A (Restart). Between turns no key loop runs, and only that loop
+ * answers a confirmation, so this runs its own for the question (as PlanCommand does for a /plan run).
+ */
+suspend fun restartConfirmed(input: InputSource): Boolean = coroutineScope {
+    val keys = launch { input.awaitControlKeys('\u0000', onToggle = {}) }
+    try { input.awaitConfirmation(listOf(ConfirmAnswer.YES, ConfirmAnswer.NO)) == ConfirmAnswer.YES } finally { keys.cancel() }
+}

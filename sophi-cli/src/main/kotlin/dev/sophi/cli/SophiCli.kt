@@ -775,10 +775,10 @@ class SophiCli(
                         .filter { it.status == dev.sophi.core.agent.BackgroundSubagents.Status.RUNNING }.map { subagentLine(it, now) }
                 running.isEmpty() || bar.asking("restart") {
                     mordantTerminal.println(restartQuestion(running))
-                    inputSource.awaitConfirmation(listOf(ConfirmAnswer.YES, ConfirmAnswer.NO)) == ConfirmAnswer.YES
+                    restartConfirmed(inputSource)
                 }
             },
-            canRestart = { (windows && PendingInstall.msi != null) || relaunch() != null },
+            canRestart = { (windows && PendingInstall.msi != null) || canRelaunch(relaunch()) },
         )
 
         var exit = EngineExit.END
@@ -799,7 +799,7 @@ class SophiCli(
 }
 
 internal class LegacyReadLineInputSource : InputSource {
-    override suspend fun readLine(prefill: String): String? = kotlin.io.readLine()
+    override suspend fun readLine(prefill: String, hints: Boolean): String? = kotlin.io.readLine()
     override suspend fun awaitEsc() {
         kotlinx.coroutines.delay(Long.MAX_VALUE)
     }

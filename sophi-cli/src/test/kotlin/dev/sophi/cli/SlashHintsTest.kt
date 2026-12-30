@@ -75,7 +75,7 @@ class SlashHintsTest : FunSpec({
     test("the prompt's hints follow every edit") {
         val input = java.io.PipedOutputStream()
         val sophi = SophiTerminal(org.jline.terminal.impl.DumbTerminal(java.io.PipedInputStream(input), java.io.ByteArrayOutputStream()))
-        val reading = Thread { sophi.readLine("> ") }.apply { isDaemon = true; start() }
+        val reading = Thread { sophi.readLine("> ", hints = true) }.apply { isDaemon = true; start() }
         fun type(s: String) { input.write(s.toByteArray()); input.flush() }
         fun until(ok: (String?) -> Boolean): String? {
             val deadline = System.currentTimeMillis() + 5000
@@ -94,6 +94,37 @@ class SlashHintsTest : FunSpec({
         noHint() shouldBe null
         type("/\n")
         reading.join(5000)
+        sophi.hintText() shouldBe null
+    }
+
+    /** A prompt on a piped dumb terminal [cols]x[rows]; returns the terminal, a way to type, and a wait for the hint text. */
+    fun prompt(cols: Int, rows: Int, hints: Boolean): Triple<SophiTerminal, (String) -> Unit, ((String?) -> Boolean) -> String?> {
+        val input = java.io.PipedOutputStream()
+        val t = org.jline.terminal.impl.DumbTerminal(java.io.PipedInputStream(input), java.io.ByteArrayOutputStream())
+        t.setSize(org.jline.terminal.Size(cols, rows))
+        val sophi = SophiTerminal(t)
+        Thread { sophi.readLine("> ", hints = hints) }.apply { isDaemon = true; start() }
+        val until = { ok: (String?) -> Boolean ->
+            val deadline = System.currentTimeMillis() + 3000
+            while (!ok(sophi.hintText()) && System.currentTimeMillis() < deadline) Thread.sleep(20)
+            sophi.hintText()
+        }
+        return Triple(sophi, { s: String -> input.write(s.toByteArray()); input.flush() }, until)
+    }
+
+    test("the hint rows follow the terminal's size when drawn, not the last keystroke's") {
+        val (sophi, type, until) = prompt(112, 30, hints = true)
+        type("/")
+        until { it != null }!!.lines().size shouldBe 22
+        sophi.jlineTerminal.setSize(org.jline.terminal.Size(112, 12)) // a resize redraws with no new keystroke
+        sophi.hintText()!!.lines().size shouldBe 4
+    }
+
+    test("a prompt read without hints shows none for /") {
+        val (sophi, type, until) = prompt(112, 30, hints = false)
+        type("/re")
+        until { it != null } shouldBe null
+        sophi.callWidget("backward-delete-char")
         sophi.hintText() shouldBe null
     }
 })
