@@ -162,6 +162,18 @@ class StreamingTurnPresenterTest : FunSpec({
         }
     }
 
+    test("the status line sits under the octopus, from the left edge") {
+        withDslPalette {
+            val p = StreamingTurnPresenter(width = { 112 }, octopus = true)
+            p.feed(TurnEvent.ToolCallStarted("read_file", "{}"))
+            val lines = p.renderFrame().lines()
+            lines.dropLast(1).forEach { it shouldNotContain "read_file" }
+            lines.last() shouldContain "read_file"
+            lines.last().any { it in "▀▄█" } shouldBe false
+            lines.last() shouldBe StreamingTurnPresenter(width = { 112 }).also { it.feed(TurnEvent.ToolCallStarted("read_file", "{}")) }.renderFrame()
+        }
+    }
+
     test("a short window leaves the octopus out") {
         withDslPalette {
             val p = StreamingTurnPresenter(width = { 112 }, height = { 10 }, octopus = true)

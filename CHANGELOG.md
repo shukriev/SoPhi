@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- While SoPhi works, the status line sits under the small octopus and starts at the left edge, instead of beside its last row.
+
 ## [1.5.0] - 2026-12-30
 
 ### Added

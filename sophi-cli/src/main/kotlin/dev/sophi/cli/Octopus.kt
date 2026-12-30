@@ -10,7 +10,7 @@ enum class Mood { THINK, READ, RUN, EDIT }
 
 /**
  * SoPhi's octopus, drawn with half blocks: one text cell holds two pixels (top, bottom).
- * A big one (16 cols x 9 rows) beside the banner, a small one (10 x 5) beside the status line.
+ * A big one (16 cols x 9 rows) beside the banner, a small one (10 x 5) above the status line.
  * Nothing at all without colour (pipes, NO_COLOR).
  */
 object Octopus {
