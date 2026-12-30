@@ -19,20 +19,22 @@ import org.jline.reader.Widget
 import org.jline.reader.impl.DefaultParser
 import org.jline.reader.impl.history.DefaultHistory
 import org.jline.terminal.Terminal
+import org.jline.terminal.TerminalBuilder
 import org.jline.utils.AttributedString
 import java.util.function.Supplier
-import org.jline.terminal.TerminalBuilder
 
 /** Lets the widgets below drop the hint list JLine posted under the prompt. */
 private open class HintReader(t: Terminal, name: String, vars: MutableMap<String, Any>) : LineReaderImpl(t, name, vars) {
     fun clearHints() { post = null; redisplay() }
 
-    /** Draws the slash hints under the prompt ourselves: JLine's own list asks "display all N?" and eats the next key. */
-    fun showHints() {
+    /** Draws the slash hints under the prompt ourselves (JLine's own list asks "display all N?" and eats the next key); clears them when the line has none. */
+    fun refreshHints() {
         val rows = hintRows(buffer.toString(), terminal.width.coerceAtLeast(20), maxOf(1, terminal.height - 8))
         post = if (rows.isEmpty()) null else Supplier { AttributedString.fromAnsi(rows.joinToString("\n") { paint(Role.F, it) }) }
         redisplay()
     }
+
+    fun hintText(): String? = post?.get()?.toString()
 }
 
 /** Custom parser: a line ending in `\` is treated as incomplete, so JLine keeps reading. */
@@ -95,14 +97,6 @@ class SophiTerminal(
     @Volatile var thinking: () -> String? = { null }
 
     init {
-        for (name in listOf(LineReader.SELF_INSERT, LineReader.BACKWARD_DELETE_CHAR)) {
-            val original = reader.widgets[name]!!
-            reader.widgets[name] = Widget {
-                val ok = original.apply()
-                if (hintsFor(reader.buffer.toString())) reader.showHints() else reader.clearHints()
-                ok
-            }
-        }
         reader.widgets["sophi-show-thinking"] = Widget { printAbove(thinking() ?: paint(Role.F, "No thinking in the last turn.")); true }
         reader.keyMaps[LineReader.MAIN]!!.bind(Reference("sophi-show-thinking"), KeyMap.ctrl('O'))
         reader.widgets["sophi-offer-draft"] = Widget {
@@ -110,11 +104,20 @@ class SophiTerminal(
             if (text != null && reader.buffer.length() == 0) {
                 reader.buffer.write(text)
                 offerTaken = true
-                (reader as LineReaderImpl).redisplay()
+                reader.redisplay()
             }
             true
         }
+        // The hints follow the buffer after every widget (typing, Tab, kills, history, paste, the draft offer), not a hand-picked few.
+        for ((name, original) in reader.widgets.toMap()) {
+            reader.widgets[name] = Widget { original.apply().also { if (name == LineReader.ACCEPT_LINE) reader.clearHints() else reader.refreshHints() } }
+        }
     }
+
+    internal fun hintText(): String? = reader.hintText()
+
+    /** Runs a JLine widget by name, as a key bound to it would (tests drive the prompt this way: a dumb terminal binds no editing keys). */
+    internal fun callWidget(name: String) = reader.callWidget(name)
 
     @Volatile private var offeredDraft: String? = null
     @Volatile private var offerTaken = false

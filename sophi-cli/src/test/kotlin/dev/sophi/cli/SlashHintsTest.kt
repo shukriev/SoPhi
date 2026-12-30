@@ -27,14 +27,6 @@ class SlashHintsTest : FunSpec({
         SLASH_HELP.map { it.first.substringBefore(' ') }.let { it shouldContain "/update"; it shouldContain "/restart" }
     }
 
-    test("hintsFor says when to show the list") {
-        hintsFor("/") shouldBe true
-        hintsFor("/he") shouldBe true
-        hintsFor("/help ") shouldBe false
-        hintsFor("") shouldBe false
-        hintsFor("x") shouldBe false
-    }
-
     test("the completer offers nothing for ordinary text") {
         fun offer(text: String): List<Candidate> {
             val out = mutableListOf<Candidate>()
@@ -69,5 +61,24 @@ class SlashHintsTest : FunSpec({
     test("hintRows is empty when there is nothing to hint") {
         hintRows("/help ", 80, 5).shouldBeEmpty()
         hintRows("x", 80, 5).shouldBeEmpty()
+    }
+
+    test("the prompt's hints follow every edit") {
+        val input = java.io.PipedOutputStream()
+        val sophi = SophiTerminal(org.jline.terminal.impl.DumbTerminal(java.io.PipedInputStream(input), java.io.ByteArrayOutputStream()))
+        val reading = Thread { sophi.readLine("> ") }.apply { isDaemon = true; start() }
+        fun type(s: String) { input.write(s.toByteArray()); input.flush() }
+        fun hint(): String? { Thread.sleep(300); return sophi.hintText() }
+        type("/rev")
+        hint()!!.startsWith("/revert") shouldBe true
+        sophi.callWidget("complete-word") // completes to "/revert ", which is no longer a lone word
+        hint() shouldBe null
+        sophi.callWidget("backward-delete-char")
+        hint()!!.startsWith("/revert") shouldBe true
+        sophi.callWidget("kill-whole-line") // empties the line
+        hint() shouldBe null
+        type("/\n")
+        reading.join(5000)
+        sophi.hintText() shouldBe null
     }
 })

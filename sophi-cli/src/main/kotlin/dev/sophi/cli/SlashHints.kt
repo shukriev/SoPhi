@@ -12,9 +12,6 @@ fun slashMatches(buffer: String, help: List<Pair<String, String>> = SLASH_HELP):
     if (!SLASH_WORD.matches(buffer)) emptyList()
     else help.filter { it.first.substringBefore(' ').startsWith(buffer, ignoreCase = true) }
 
-/** True when the prompt should show the command list for [buffer]. */
-internal fun hintsFor(buffer: String): Boolean = slashMatches(buffer).isNotEmpty()
-
 /** Offers the slash commands while the line so far is a lone `/word`; JLine's list shows them. */
 class SlashCompleter(private val help: List<Pair<String, String>> = SLASH_HELP) : Completer {
     override fun complete(reader: LineReader?, line: ParsedLine, candidates: MutableList<Candidate>) {
@@ -29,6 +26,6 @@ fun hintRows(buffer: String, width: Int, maxRows: Int, help: List<Pair<String, S
     val matches = slashMatches(buffer, help)
     val more = matches.size > maxRows
     val shown = if (more) matches.take(maxRows - 1) else matches
-    val rows = shown.map { (usage, descr) -> "$usage  $descr".let { if (it.length > width) it.take(width - 1) + "\u2026" else it } }
+    val rows = shown.map { (usage, descr) -> cut("$usage  $descr", width) }
     return if (more) rows + "\u2026 ${matches.size - shown.size} more \u2014 keep typing" else rows
 }
