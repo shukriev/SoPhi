@@ -2,6 +2,7 @@ package dev.sophi.cli
 
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.shouldNotBe
 import java.time.Instant
 import kotlin.io.path.createTempDirectory
 import kotlin.io.path.exists
@@ -20,6 +21,10 @@ class UpdateCheckTest : FunSpec({
     test("the newest published v* release, skipping drafts, prereleases and other tags") {
         latestRelease(RELEASES_JSON) shouldBe Release("v1.6.0", "1.6.0")
         latestRelease("""[{"tag_name":"cli-v1.2.3","draft":false,"prerelease":false}]""") shouldBe Release("cli-v1.2.3", "1.2.3")
+    }
+
+    test("a hotfix published after a newer release doesn't hide it: the highest version wins") {
+        latestRelease("""[{"tag_name":"v1.4.1","draft":false,"prerelease":false},{"tag_name":"v1.5.0","draft":false,"prerelease":false}]""") shouldBe Release("v1.5.0", "1.5.0")
     }
 
     test("rate-limit JSON, HTML or nothing gives no release") {
@@ -57,6 +62,21 @@ class UpdateCheckTest : FunSpec({
         UpdateCheck(f, fetch = { null }).notice("1.5.0") shouldBe null
         UpdateCheck(f, fetch = { throw java.io.IOException("offline") }).refreshIfStale()
         UpdateCheck(f, fetch = { throw java.io.IOException("offline") }).fetchLatest() shouldBe null
+        f.writeText("")
+        UpdateCheck(f, fetch = { RELEASES_JSON }).refreshIfStale()
+        UpdateCheck(f, fetch = { null }).notice("1.5.0") shouldNotBe null
+    }
+
+    test("a failed check counts as the day's check, and keeps the last answer") {
+        var calls = 0
+        var t = Instant.parse("2026-12-30T10:00:00Z")
+        val f = dir.resolve("fail.json")
+        UpdateCheck(f, fetch = { RELEASES_JSON }, now = { t }).refreshIfStale()
+        t = t.plusSeconds(25 * 3600)
+        val c = UpdateCheck(f, fetch = { calls++; null }, now = { t })
+        c.refreshIfStale(); c.refreshIfStale()
+        calls shouldBe 1
+        c.notice("1.5.0") shouldNotBe null
     }
 
     test("only an interactive start of a released build checks") {

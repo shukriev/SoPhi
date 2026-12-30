@@ -4,15 +4,12 @@ import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.core.ProgramResult
 import dev.sophi.core.tools.HostOs
 import java.net.URI
-import java.net.http.HttpRequest
-import java.net.http.HttpResponse
+import java.net.HttpURLConnection
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
-import java.time.Duration
 import kotlin.io.path.deleteIfExists
-import kotlin.io.path.writeBytes
 
 /** How this copy of sophi was installed, judged by where its jar is. */
 sealed interface Install {
@@ -36,31 +33,44 @@ fun runningJar(): Path? = runCatching {
     Path.of(SophiCli::class.java.protectionDomain.codeSource.location.toURI()).takeIf { it.toString().endsWith(".jar") }
 }.getOrNull()
 
-fun httpGetBytes(url: String): ByteArray {
-    val req = HttpRequest.newBuilder(URI.create(url)).header("User-Agent", "sophi-cli").timeout(Duration.ofSeconds(60)).build()
-    val res = HTTP.send(req, HttpResponse.BodyHandlers.ofByteArray())
-    if (res.statusCode() != 200) throw java.io.IOException("GitHub answered ${res.statusCode()} for $url")
-    return res.body()
+/** `$HOME`, which `get-sophi.sh` installed under; Java's `user.home` comes from the password database and can differ. */
+fun launcherHome(env: (String) -> String? = System::getenv): Path =
+    env("HOME")?.takeIf { it.isNotBlank() }?.let { Path.of(it) } ?: Path.of(System.getProperty("user.home"))
+
+/** Streams [url] into [to]; 30 s per read, so a stalled download fails instead of hanging. */
+fun httpDownload(url: String, to: Path) {
+    val c = URI.create(url).toURL().openConnection() as HttpURLConnection
+    c.setRequestProperty("User-Agent", "sophi-cli")
+    c.connectTimeout = 10_000; c.readTimeout = 30_000; c.instanceFollowRedirects = true
+    try {
+        if (c.responseCode != 200) throw java.io.IOException("GitHub answered ${c.responseCode} for $url")
+        c.inputStream.use { Files.copy(it, to, StandardCopyOption.REPLACE_EXISTING) }
+    } finally { c.disconnect() }
 }
 
-private fun sha256(b: ByteArray) = MessageDigest.getInstance("SHA-256").digest(b).joinToString("") { "%02x".format(it) }
+private fun sha256(f: Path): String {
+    val md = MessageDigest.getInstance("SHA-256")
+    Files.newInputStream(f).use { i -> val buf = ByteArray(1 shl 16); while (true) { val n = i.read(buf); if (n < 0) break; md.update(buf, 0, n) } }
+    return md.digest().joinToString("") { "%02x".format(it) }
+}
 
-/** Downloads [release]'s `sophi.jar`, checks it against its `.sha256` and moves it over [target]. The error, or null when it worked; [target] is untouched on any error. */
-fun installJar(target: Path, release: Release, download: (String) -> ByteArray): String? {
+/** Downloads [release]'s `sophi.jar` beside [target], checks it against its `.sha256` and moves it over [target]. The error, or null when it worked; [target] is untouched on any error. */
+fun installJar(target: Path, release: Release, download: (url: String, to: Path) -> Unit): String? {
     val base = "https://github.com/shukriev/SoPhi/releases/download/${release.tag}"
     val part = target.resolveSibling("sophi.jar.part")
+    val sum = target.resolveSibling("sophi.jar.sha256.part")
     return try {
-        val bytes = download("$base/sophi.jar")
-        val expected = String(download("$base/sophi.jar.sha256")).trim().substringBefore(' ').lowercase()
-        val actual = sha256(bytes)
+        download("$base/sophi.jar", part)
+        download("$base/sophi.jar.sha256", sum)
+        val expected = Files.readString(sum).trim().substringBefore(' ').lowercase()
+        val actual = sha256(part)
         if (expected != actual) return "checksum mismatch for sophi.jar (expected $expected, got $actual)"
-        part.writeBytes(bytes)
         Files.move(part, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
         null
     } catch (e: Exception) {
         "couldn't download sophi ${release.version}: ${e.message ?: e::class.simpleName}"
     } finally {
-        part.deleteIfExists()
+        part.deleteIfExists(); sum.deleteIfExists()
     }
 }
 
@@ -68,22 +78,23 @@ class UpdateCommand(
     private val check: UpdateCheck = UpdateCheck(),
     private val jar: () -> Path? = ::runningJar,
     private val os: HostOs = HostOs.current,
-    private val download: (String) -> ByteArray = ::httpGetBytes,
+    private val download: (String, Path) -> Unit = ::httpDownload,
     private val current: () -> String = ::sophiVersion,
-    private val home: Path = Path.of(System.getProperty("user.home")),
+    private val home: Path = launcherHome(),
     private val localAppData: String? = System.getenv("LOCALAPPDATA"),
 ) : CliktCommand(name = "update", help = "Install the newest SoPhi release, or say where to get it") {
     override fun run() {
         val now = current()
         if (!Regex("""\d+\.\d+\.\d+""").matches(now)) { echo("This is a development build ($now); update it from your checkout."); return }
-        val latest = check.fetchLatest() ?: run { echo("Couldn't reach GitHub to look for a new release."); throw ProgramResult(1) }
+        val latest = check.fetchLatest() ?: run { echo("Couldn't get the release list from GitHub (offline or rate-limited).", err = true); throw ProgramResult(1) }
         if (!isNewer(latest.version, now)) { echo("SoPhi $now is the newest."); return }
         when (val kind = installKind(jar(), os, home, localAppData)) {
             is Install.Script -> installJar(kind.jar, latest, download)
-                ?.let { echo("$it; nothing changed."); throw ProgramResult(1) }
+                ?.let { echo("$it; nothing changed.", err = true); throw ProgramResult(1) }
                 ?: echo("Updated to ${latest.version}. It runs from the next start.")
             Install.WindowsScript -> echo("SoPhi ${latest.version} is out. Update with: irm https://raw.githubusercontent.com/shukriev/SoPhi/main/scripts/get-sophi.ps1 | iex")
-            Install.Other -> echo("SoPhi ${latest.version} is out: https://github.com/shukriev/SoPhi/releases/tag/${latest.tag} — " +
+            Install.Other -> if (os == HostOs.LINUX) echo("SoPhi ${latest.version} is out. Update with: curl -fsSL https://raw.githubusercontent.com/shukriev/SoPhi/main/scripts/get-sophi.sh | sh")
+            else echo("SoPhi ${latest.version} is out: https://github.com/shukriev/SoPhi/releases/tag/${latest.tag} — " +
                 "pick sophi-macos-arm64.pkg (Apple Silicon), sophi-macos-x64.pkg (Intel) or sophi-windows-x64.msi.")
         }
     }

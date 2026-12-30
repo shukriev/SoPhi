@@ -30,15 +30,17 @@ data class Release(val tag: String, val version: String)
 @Serializable
 private data class UpdateCache(val checkedAt: Long, val latest: Release? = null)
 
-/** The first published (not draft, not prerelease) `v*` or `cli-v*` release; null when [body] isn't a release list. */
+/** The highest published (not draft, not prerelease) `v*` or `cli-v*` release; null when [body] isn't a release list. */
 fun latestRelease(body: String): Release? = runCatching {
-    (json.parseToJsonElement(body) as? JsonArray)?.firstNotNullOfOrNull { e ->
-        val o = e as? JsonObject ?: return@firstNotNullOfOrNull null
-        if (o["draft"]?.jsonPrimitive?.booleanOrNull == true || o["prerelease"]?.jsonPrimitive?.booleanOrNull == true) return@firstNotNullOfOrNull null
-        val tag = o["tag_name"]?.jsonPrimitive?.contentOrNull ?: return@firstNotNullOfOrNull null
+    (json.parseToJsonElement(body) as? JsonArray)?.mapNotNull { e ->
+        val o = e as? JsonObject ?: return@mapNotNull null
+        if (o["draft"]?.jsonPrimitive?.booleanOrNull == true || o["prerelease"]?.jsonPrimitive?.booleanOrNull == true) return@mapNotNull null
+        val tag = o["tag_name"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
         TAG.matchEntire(tag)?.let { Release(tag, it.groupValues[2]) }
-    }
+    }?.maxWithOrNull(compareBy<Release>({ it.part(0) }, { it.part(1) }, { it.part(2) }))
 }.getOrNull()
+
+private fun Release.part(i: Int) = version.split('.')[i].toInt()
 
 /** Only plain `X.Y.Z` on both sides compares; a dev or snapshot build is never "older". */
 fun isNewer(latest: String, current: String): Boolean {
@@ -79,15 +81,15 @@ class UpdateCheck(
         fetchLatest()
     }
 
-    /** Fresh from GitHub; writes the cache. Null when GitHub can't be reached or answers oddly. */
-    fun fetchLatest(): Release? = runCatching {
-        val latest = fetch()?.let(::latestRelease) ?: return null
+    /** Fresh from GitHub; writes the cache, a failure too (keeping the last answer), so GitHub is asked at most once a day. Null when GitHub can't be reached or answers oddly. */
+    fun fetchLatest(): Release? {
+        val latest = runCatching { fetch()?.let(::latestRelease) }.getOrNull()
         runCatching {
             Files.createDirectories(cacheFile.parent)
             val part = cacheFile.resolveSibling(cacheFile.fileName.toString() + ".part")
-            part.writeText(json.encodeToString(UpdateCache.serializer(), UpdateCache(now().epochSecond, latest)))
+            part.writeText(json.encodeToString(UpdateCache.serializer(), UpdateCache(now().epochSecond, latest ?: cached()?.latest)))
             Files.move(part, cacheFile, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
         }
-        latest
-    }.getOrNull()
+        return latest
+    }
 }
