@@ -23,3 +23,12 @@ class SlashCompleter(private val help: List<Pair<String, String>> = SLASH_HELP) 
         }
     }
 }
+
+/** The plain rows the prompt shows under a lone `/word`: at most [maxRows], each cut to [width], the last saying how many more match. */
+fun hintRows(buffer: String, width: Int, maxRows: Int, help: List<Pair<String, String>> = SLASH_HELP): List<String> {
+    val matches = slashMatches(buffer, help)
+    val more = matches.size > maxRows
+    val shown = if (more) matches.take(maxRows - 1) else matches
+    val rows = shown.map { (usage, descr) -> "$usage  $descr".let { if (it.length > width) it.take(width - 1) + "\u2026" else it } }
+    return if (more) rows + "\u2026 ${matches.size - shown.size} more \u2014 keep typing" else rows
+}

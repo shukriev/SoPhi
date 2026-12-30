@@ -19,11 +19,20 @@ import org.jline.reader.Widget
 import org.jline.reader.impl.DefaultParser
 import org.jline.reader.impl.history.DefaultHistory
 import org.jline.terminal.Terminal
+import org.jline.utils.AttributedString
+import java.util.function.Supplier
 import org.jline.terminal.TerminalBuilder
 
 /** Lets the widgets below drop the hint list JLine posted under the prompt. */
 private open class HintReader(t: Terminal, name: String, vars: MutableMap<String, Any>) : LineReaderImpl(t, name, vars) {
     fun clearHints() { post = null; redisplay() }
+
+    /** Draws the slash hints under the prompt ourselves: JLine's own list asks "display all N?" and eats the next key. */
+    fun showHints() {
+        val rows = hintRows(buffer.toString(), terminal.width.coerceAtLeast(20), maxOf(1, terminal.height - 8))
+        post = if (rows.isEmpty()) null else Supplier { AttributedString.fromAnsi(rows.joinToString("\n") { paint(Role.F, it) }) }
+        redisplay()
+    }
 }
 
 /** Custom parser: a line ending in `\` is treated as incomplete, so JLine keeps reading. */
@@ -71,13 +80,12 @@ class SophiTerminal(
         // backslash-continuation ourselves (see ContinuationParser + the split/join below), so
         // disable that built-in stripping to get the raw, unmodified multi-line buffer back.
         it.option(LineReader.Option.DISABLE_EVENT_EXPANSION, true)
-        // Typing "/" lists the slash commands under the prompt; further keys narrow it, and it goes once the line stops being a lone /word.
+        // Typing "/" draws the slash commands under the prompt (see HintReader); Tab only completes the word, never lists.
         it.completer = SlashCompleter()
-        it.option(LineReader.Option.AUTO_LIST, true)
-        it.option(LineReader.Option.LIST_AMBIGUOUS, true)
+        it.option(LineReader.Option.AUTO_LIST, false)
+        it.option(LineReader.Option.LIST_AMBIGUOUS, false)
         it.option(LineReader.Option.AUTO_MENU, false)
         it.option(LineReader.Option.LIST_PACKED, false)
-        it.variable(LineReader.LIST_MAX, 1000)
     }
 
     /** Live column count from JLine, which follows window resizes; 0 when unknown. */
@@ -91,7 +99,7 @@ class SophiTerminal(
             val original = reader.widgets[name]!!
             reader.widgets[name] = Widget {
                 val ok = original.apply()
-                if (hintsFor(reader.buffer.toString())) reader.callWidget(LineReader.LIST_CHOICES) else reader.clearHints()
+                if (hintsFor(reader.buffer.toString())) reader.showHints() else reader.clearHints()
                 ok
             }
         }

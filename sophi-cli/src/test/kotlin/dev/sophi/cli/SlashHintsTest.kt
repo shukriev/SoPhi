@@ -47,4 +47,27 @@ class SlashHintsTest : FunSpec({
         sea[0].value() shouldBe "/search"
         sea[0].descr() shouldBe SLASH_HELP.first { it.first.startsWith("/search") }.second
     }
+
+    test("hintRows caps the rows and counts the rest") {
+        val rows = hintRows("/", 200, 5)
+        rows shouldHaveSize 5
+        rows.last() shouldBe "\u2026 ${SLASH_HELP.size - 4} more \u2014 keep typing"
+    }
+
+    test("hintRows shows every match when they fit") {
+        val rows = hintRows("/re", 200, 10)
+        rows shouldHaveSize 5
+        rows.none { "more" in it } shouldBe true
+    }
+
+    test("hintRows cuts a long row to the width") {
+        val row = hintRows("/timeline", 30, 5).single()
+        row.length shouldBe 30
+        row.endsWith("\u2026") shouldBe true
+    }
+
+    test("hintRows is empty when there is nothing to hint") {
+        hintRows("/help ", 80, 5).shouldBeEmpty()
+        hintRows("x", 80, 5).shouldBeEmpty()
+    }
 })
