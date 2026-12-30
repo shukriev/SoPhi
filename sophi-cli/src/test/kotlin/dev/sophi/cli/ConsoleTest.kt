@@ -129,6 +129,12 @@ class ConsoleTest : FunSpec({
             listOf(Option('A', "Post\ngres\u001b]0;x\u0007", "one\nserver\u001b[31m")), "hint").lines()
         out shouldBe listOf("● Which database?", "┃", "┃ [A] Post gres  one server", "┃", "  hint")
     }
+    test("a long option note is cut to one row at the window's width") {
+        val row = needsYou("T", emptyList(), listOf(Option('B', "Allow for this session", "allows bash " + "# a thought ".repeat(30) + "until sophi exits")), "", width = 60).lines()[2]
+        plainWidth(row) shouldBe 60
+        row shouldBe "┃ [B] Allow for this session  allows bash # a thought # a t…"
+        needsYou("T", emptyList(), listOf(Option('B', "Allow", "short")), "", width = 60).lines()[2] shouldBe "┃ [B] Allow  short"
+    }
     test("an option note keeps its spacing, so a shown rule pattern equals the saved one") {
         needsYou("T", emptyList(), listOf(Option('A', "Allow", "allows bash echo  hi\u001b[2J\nx until sophi exits")), "").lines()[2] shouldBe
             "┃ [A] Allow  allows bash echo  hi x until sophi exits"

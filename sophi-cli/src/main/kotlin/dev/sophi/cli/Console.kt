@@ -282,14 +282,17 @@ internal fun changedBlock(store: dev.sophi.core.undo.CheckpointStore?, session: 
 data class Option(val key: Char, val label: String, val note: String? = null)
 
 /** The shared "a person must decide" block: heading, bar-framed body, lettered options, a hint. */
-fun needsYou(title: String, body: List<String>, options: List<Option>, hint: String, selected: Int? = null): String = buildList {
+/** [width]: an option's note is cut to fit one row of it, so a long rule list never wraps across the window. */
+fun needsYou(title: String, body: List<String>, options: List<Option>, hint: String, selected: Int? = null, width: Int = Int.MAX_VALUE): String = buildList {
     val bar = paint(Role.BAR, "┃")
     add(paint(Role.BAR, "●") + " " + paint(Role.NY, oneLine(title)))
     add(bar)
     body.forEach { add("$bar $it") }
     if (body.isNotEmpty() && options.isNotEmpty()) add(bar)
     options.forEachIndexed { i, o ->
-        add("$bar " + paint(if (i == selected) Role.KEYON else Role.KEY, " ${o.key} ") + " " + oneLine(o.label) + (o.note?.let { "  " + paint(Role.F, modelLine(it)) } ?: ""))
+        val head = "$bar " + paint(if (i == selected) Role.KEYON else Role.KEY, " ${o.key} ") + " " + oneLine(o.label)
+        val room = width - plainWidth(head) - 2
+        add(head + (o.note?.takeIf { room > 0 }?.let { "  " + paint(Role.F, cut(modelLine(it), room)) } ?: ""))
     }
     if (hint.isNotEmpty()) { if (body.isNotEmpty() || options.isNotEmpty()) add(bar); add("  " + paint(Role.F, hint)) }
 }.joinToString("\n")

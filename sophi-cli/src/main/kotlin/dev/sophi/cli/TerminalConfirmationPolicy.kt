@@ -41,7 +41,7 @@ class TerminalConfirmationPolicy(
         return statusBar.asking(if (single) "permission" else "${requests.size} actions") {
             var decided: Map<String, Boolean>? = null
             while (decided == null) {
-                terminal.println(needsYou(title, body, options, hint))
+                terminal.println(needsYou(title, body, options, hint, width = consoleWidth(terminal.info.width)))
                 val answer = input.awaitConfirmation(answers)
                 if (answer == ConfirmAnswer.SHOW_ALL) {
                     requests.forEach { r ->

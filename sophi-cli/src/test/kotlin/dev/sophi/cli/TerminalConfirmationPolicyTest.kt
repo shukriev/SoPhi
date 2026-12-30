@@ -169,7 +169,7 @@ class TerminalConfirmationPolicyTest : FunSpec({
     }
 
     fun shown(vararg requests: ConfirmationRequest, answers: List<ConfirmAnswer> = listOf(ConfirmAnswer.NO), rules: dev.sophi.core.permissions.PermissionRules? = null): String {
-        val r = TerminalRecorder()
+        val r = TerminalRecorder(width = 200) // wide, so a long rule list is shown whole
         runBlocking { TerminalConfirmationPolicy(Terminal(terminalInterface = r), ScriptedInputSource(emptyList(), confirmAnswers = answers), rules).confirm(requests.toList()) }
         return r.output()
     }
