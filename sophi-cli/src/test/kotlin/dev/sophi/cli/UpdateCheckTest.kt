@@ -48,7 +48,7 @@ class UpdateCheckTest : FunSpec({
         c.notice("1.5.0") shouldBe null
         calls shouldBe 0
         c.refreshIfStale(); calls shouldBe 1
-        withDslPalette { dslLines(c.notice("1.5.0")!!) } shouldBe listOf("m:SoPhi 1.6.0 is out (you have 1.5.0) · sophi update")
+        withDslPalette { dslLines(c.notice("1.5.0")!!) } shouldBe listOf("m:SoPhi 1.6.0 is out (you have 1.5.0) · /update")
         c.notice("1.6.0") shouldBe null
         t = t.plusSeconds(23 * 3600); c.refreshIfStale(); calls shouldBe 1
         t = t.plusSeconds(2 * 3600); c.refreshIfStale(); calls shouldBe 2

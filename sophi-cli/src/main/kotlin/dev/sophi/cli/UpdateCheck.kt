@@ -73,7 +73,7 @@ class UpdateCheck(
 
     /** From the cache only. */
     fun notice(current: String): String? = cached()?.latest?.takeIf { isNewer(it.version, current) }
-        ?.let { paint(Role.M, "SoPhi ${it.version} is out (you have $current) · sophi update") }
+        ?.let { paint(Role.M, "SoPhi ${it.version} is out (you have $current) · /update") }
 
     fun refreshIfStale() {
         val c = cached()
