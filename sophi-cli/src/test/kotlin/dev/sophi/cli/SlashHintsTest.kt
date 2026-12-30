@@ -7,6 +7,7 @@ import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
 import org.jline.reader.Candidate
 import org.jline.reader.impl.DefaultParser
+import org.jline.utils.AttributedString
 
 class SlashHintsTest : FunSpec({
     fun words(buffer: String) = slashMatches(buffer).map { it.first.substringBefore(' ') }
@@ -60,9 +61,11 @@ class SlashHintsTest : FunSpec({
 
     test("hintRows cuts by display width") {
         val row = hintRows("/x", 10, 5, listOf("/x" to "\u65e5\u672c\u8a9e\u65e5\u672c\u8a9e\u65e5\u672c\u8a9e")).single()
-        (org.jline.utils.AttributedString(row).columnLength() <= 10) shouldBe true
+        (AttributedString(row).columnLength() <= 10) shouldBe true
         row.endsWith("\u2026") shouldBe true
     }
+
+    test("hintRows survives a tiny width") { hintRows("/x", 1, 5, listOf("/x" to "abc")).single().length shouldBe 2 }
 
     test("hintRows is empty when there is nothing to hint") {
         hintRows("/help ", 80, 5).shouldBeEmpty()
@@ -79,14 +82,14 @@ class SlashHintsTest : FunSpec({
             while (!ok(sophi.hintText()) && System.currentTimeMillis() < deadline) Thread.sleep(20)
             return sophi.hintText()
         }
-        fun hint() = until { it != null }
+        fun hint(prefix: String) = until { it?.startsWith(prefix) == true }
         fun noHint() = until { it == null }
         type("/rev")
-        hint()!!.startsWith("/revert") shouldBe true
+        hint("/revert")!!.startsWith("/revert") shouldBe true
         sophi.callWidget("complete-word") // completes to "/revert ", which is no longer a lone word
         noHint() shouldBe null
         sophi.callWidget("backward-delete-char")
-        hint()!!.startsWith("/revert") shouldBe true
+        hint("/revert")!!.startsWith("/revert") shouldBe true
         sophi.callWidget("kill-whole-line") // empties the line
         noHint() shouldBe null
         type("/\n")
