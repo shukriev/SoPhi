@@ -277,9 +277,63 @@ jobs:
           path: out/sophi-windows-x64.msi
           retention-days: 1
 
+  linux:
+    needs: jar
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            arch: x64
+          - os: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.os }}
+    env:
+      DEB: out/sophi-linux-${{ matrix.arch }}.deb
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: temurin
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: sophi-jar
+          path: dist
+
+      # jpackage builds the .deb with dpkg-deb under fakeroot. packaging/linux/postinst puts a
+      # `sophi` wrapper in /usr/local/bin, and prerm takes it away on `apt remove`.
+      - name: Build .deb
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q fakeroot
+          jpackage --type deb --name sophi --app-version ${{ needs.jar.outputs.version }} \
+            --vendor SoPhi --description "SoPhi agent CLI" \
+            --input dist --main-jar sophi.jar \
+            --java-options --enable-native-access=ALL-UNNAMED \
+            --linux-package-name sophi --linux-app-category utils \
+            --resource-dir packaging/linux \
+            --dest out
+          mv out/sophi_*.deb "$DEB"
+
+      - name: Install, run and remove it
+        run: |
+          sudo apt-get install -y "./$DEB"
+          /usr/local/bin/sophi --help
+          /usr/local/bin/sophi --version | grep -Fx "sophi version ${{ needs.jar.outputs.version }}"
+          sudo apt-get remove -y sophi
+          test ! -e /usr/local/bin/sophi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sophi-linux-${{ matrix.arch }}
+          path: out/sophi-linux-${{ matrix.arch }}.deb
+          retention-days: 1
+
   release:
     if: github.ref_type == 'tag'
-    needs: [jar, macos, windows]
+    needs: [jar, macos, windows, linux]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -293,7 +347,7 @@ jobs:
       - name: Create release
         working-directory: dist
         run: |
-          for f in sophi.jar sophi-macos-arm64.pkg sophi-macos-x64.pkg sophi-windows-x64.msi; do
+          for f in sophi.jar sophi-macos-arm64.pkg sophi-macos-x64.pkg sophi-windows-x64.msi sophi-linux-x64.deb sophi-linux-arm64.deb; do
             sha256sum "$f" > "$f.sha256"
           done
           # Publishing from the GitHub Releases page creates the release before this run starts,

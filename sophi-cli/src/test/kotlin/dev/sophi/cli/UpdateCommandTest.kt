@@ -30,6 +30,7 @@ class UpdateCommandTest : FunSpec({
         installKind(Path.of("C:/u/AppData/Local/sophi/sophi.jar"), HostOs.WINDOWS, home, "C:/u/AppData/Local") shouldBe Install.WindowsScript
         installKind(Path.of("/Applications/sophi.app/Contents/app/sophi-cli-1.5.0.jar"), HostOs.MAC, home, null) shouldBe Install.Other
         installKind(null, HostOs.LINUX, home, null) shouldBe Install.Other
+        installKind(Path.of("/opt/sophi/lib/app/sophi.jar"), HostOs.LINUX, home, null) shouldBe Install.Deb
     }
 
     test("home is \$HOME, the folder get-sophi.sh installed under, before Java's user.home") {
@@ -76,5 +77,7 @@ class UpdateCommandTest : FunSpec({
             "SoPhi 1.6.0 is out: https://github.com/shukriev/SoPhi/releases/tag/v1.6.0 — pick sophi-macos-arm64.pkg (Apple Silicon), sophi-macos-x64.pkg (Intel) or sophi-windows-x64.msi.\n"
         cmd("1.5.0", null, os = HostOs.LINUX).test("").output shouldBe
             "SoPhi 1.6.0 is out. Update with: curl -fsSL https://raw.githubusercontent.com/shukriev/SoPhi/main/scripts/get-sophi.sh | sh\n"
+        cmd("1.5.0", Path.of("/opt/sophi/lib/app/sophi.jar"), os = HostOs.LINUX).test("").output shouldBe
+            "SoPhi 1.6.0 is out: https://github.com/shukriev/SoPhi/releases/tag/v1.6.0 — install sophi-linux-x64.deb or sophi-linux-arm64.deb with: sudo apt install ./sophi-linux-<arch>.deb\n"
     }
 })

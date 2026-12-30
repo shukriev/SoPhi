@@ -1,0 +1,16 @@
+#!/bin/sh
+# jpackage --resource-dir hook: runs after the .deb installs sophi in /opt/sophi, and puts `sophi`
+# on the PATH, as packaging/macos/postinstall does. A wrapper rather than a symlink, so the
+# launcher always sees its real path inside /opt/sophi.
+set -e
+if [ "$1" = configure ]; then
+    mkdir -p /usr/local/bin
+    cat > /usr/local/bin/sophi <<'WRAPPER'
+#!/bin/sh
+# The path the scheduler runs (sophi schedule install-cron), as scripts/install.sh sets it.
+export SOPHI_LAUNCHER=/usr/local/bin/sophi
+exec /opt/sophi/bin/sophi "$@"
+WRAPPER
+    chmod 755 /usr/local/bin/sophi
+fi
+exit 0

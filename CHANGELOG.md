@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Linux installers: `sophi-linux-x64.deb` and `sophi-linux-arm64.deb` carry their own Java, like the `.pkg` and `.msi`. `sudo apt install ./sophi-linux-<arch>.deb` puts `sophi` in `/usr/local/bin`; `sudo apt remove sophi` takes it away. `sophi update` in a `.deb` install links the new one.
+
 ## [1.5.0] - 2026-12-30
 
 ### Added

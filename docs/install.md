@@ -5,7 +5,9 @@
 
 **Installers (no Java needed).** Download from the newest `cli-v*`
 [release](https://github.com/shukriev/SoPhi/releases): `sophi-macos-arm64.pkg` (Apple Silicon), `sophi-macos-x64.pkg`
-(Intel) or `sophi-windows-x64.msi`, open it, then run `sophi` in a new terminal. Until code signing is set up,
+(Intel) or `sophi-windows-x64.msi`, open it, then run `sophi` in a new terminal. On Debian or
+Ubuntu, `sudo apt install ./sophi-linux-x64.deb` (or `sophi-linux-arm64.deb`) puts it in `/opt/sophi`
+with `sophi` in `/usr/local/bin`; `sudo apt remove sophi` takes both away. Until code signing is set up,
 they are unsigned: on macOS approve the package once under System Settings → Privacy & Security;
 on Windows choose "More info → Run anyway". To uninstall on macOS, delete `/Applications/sophi.app`
 and `/usr/local/bin/sophi`; on Windows use Apps & features.
