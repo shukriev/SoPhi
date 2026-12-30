@@ -136,6 +136,12 @@ class ConsoleGoldenTest : FunSpec({
         }
     }
 
+    test("update notice") {
+        val cache = kotlin.io.path.createTempDirectory("golden-update").resolve("u.json")
+        UpdateCheck(cache, fetch = { RELEASES_JSON }).refreshIfStale()
+        withDslPalette { assertGolden("update-notice", UpdateCheck(cache, fetch = { null }).notice("1.5.0")!!) }
+    }
+
     test("working") {
         withDslPalette {
             var t = Instant.EPOCH

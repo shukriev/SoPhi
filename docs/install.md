@@ -22,7 +22,10 @@ curl -fsSL https://raw.githubusercontent.com/shukriev/SoPhi/main/scripts/get-sop
 irm https://raw.githubusercontent.com/shukriev/SoPhi/main/scripts/get-sophi.ps1 | iex
 ```
 
-Re-run to upgrade; set `SOPHI_VERSION=v<x.y.z>` to pin a release. Maintainers publish
+Re-run to upgrade, or run `sophi update`: it installs the newest release for a one-liner install
+and links the right installer otherwise. `sophi` also says under its banner when a newer release is
+out; it asks GitHub at most once a day and sends nothing about you (`update-check` in `/settings`
+or `--no-update-check` turns it off). Set `SOPHI_VERSION=v<x.y.z>` to pin a release. Maintainers publish
 a release by pushing a `v*` tag (`.github/workflows/cli-release.yml` and `release.yml`);
 dry-run the Maven Central part first by running `release.yml` by hand from main.
 

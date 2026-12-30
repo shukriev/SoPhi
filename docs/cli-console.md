@@ -10,6 +10,7 @@ The interactive console prints through one palette and a fixed set of screens. E
 | startup header, `--no-octopus` or too narrow | none | `header-plain.dsl` | `header()` |
 | tool rows + result | Main, Coding | `tool-rows.dsl` | `toolRow()` |
 | working: small octopus + spinner | Coding | `working.dsl` | `StreamingTurnPresenter.renderFrame` (octopus on) |
+| update notice, under the header | Settings (top) | `update-notice.dsl` | `UpdateCheck.notice` |
 | permission, single | Permission | `permission-single.dsl` | `TerminalConfirmationPolicy` |
 | permission, batch with diff | Coding (start) | `permission-batch.dsl` | `TerminalConfirmationPolicy` |
 | plan-first review + results | PlanFirst | `plan-first.dsl` | `PlanReview` (playbook `console-2`) |

@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Project tools (`search_context`, `read_context`, `project_map`, `find_symbol`, `related`) with no indexed project now say to use `glob`, `grep` and `read_file` for the working folder's files, before how to index one. Told only to index, a model asked the user to set up a project instead of opening the file beside it. `read_context` gave "not an indexed file" there; it now gives the same reply.
 
 ### Added
+- `sophi` says when a newer release is out (it asks GitHub at most once a day and sends nothing about you; `update-check` in `/settings` or `--no-update-check` turns it off), and `sophi update` installs it for one-liner installs or links the right installer.
 - `--no-os-calendar` leaves the calendar tools out and never opens this machine's calendar (Calendar.app on macOS), for runs such as evals that must not touch the user's own calendar. `os-calendar` in `/settings` (Tools); on by default. `CliOptions.osCalendar`.
 - SoPhi's octopus in the terminal: a big one beside the start banner, and a small one beside the status line that blinks while SoPhi thinks, looks around while it reads, and paddles while it runs commands. `octopus` in `/settings` (Display) or `--no-octopus` turns it off; it never shows without colour or in a narrow window.
 
