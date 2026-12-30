@@ -30,7 +30,10 @@ class UpdateCommandTest : FunSpec({
         installKind(Path.of("C:/u/AppData/Local/sophi/sophi.jar"), HostOs.WINDOWS, home, "C:/u/AppData/Local") shouldBe Install.WindowsScript
         installKind(Path.of("/Applications/sophi.app/Contents/app/sophi.jar"), HostOs.MAC, home, null, arch = "aarch64") shouldBe Install.Pkg("arm64")
         installKind(Path.of("/Applications/sophi.app/Contents/app/sophi.jar"), HostOs.MAC, home, null, arch = "x86_64") shouldBe Install.Pkg("x64")
-        installKind(Path.of("C:\\Program Files\\sophi\\app\\sophi.jar"), HostOs.WINDOWS, home, "C:/u/AppData/Local", appPath = "C:\\Program Files\\sophi\\sophi.exe") shouldBe Install.Msi
+        installKind(null, HostOs.WINDOWS, home, "C:/u/AppData/Local", appPath = "x") shouldBe Install.Msi
+        installKind(Path.of("/any/sophi.jar"), HostOs.WINDOWS, home, "C:/u/AppData/Local", appPath = "x") shouldBe Install.Msi
+        installKind(Path.of("/any/sophi.jar"), HostOs.WINDOWS, home, "C:/u/AppData/Local", appPath = null) shouldBe Install.Other
+        installKind(Path.of("/any/sophi.jar"), HostOs.MAC, home, null, appPath = "x") shouldBe Install.Other
         installKind(Path.of("/x/sophi.jar"), HostOs.MAC, home, null) shouldBe Install.Other
         installKind(null, HostOs.LINUX, home, null) shouldBe Install.Other
         installKind(Path.of("/opt/sophi/lib/app/sophi.jar"), HostOs.LINUX, home, null) shouldBe Install.Deb
@@ -86,9 +89,10 @@ class UpdateCommandTest : FunSpec({
         val cache = createTempDirectory("c").resolve("u.json")
         val check = UpdateCheck(cache, { RELEASES_JSON })
         val opened = mutableListOf<List<String>>()
-        fun run(kind: Install, inSession: Boolean, download: (String, Path) -> Unit = good, os: HostOs = HostOs.MAC, dir: Path = createTempDirectory("dl")): Pair<UpdateOutcome, Path> {
-            opened.clear()
-            return updateSophi(check, kind, os, "1.5.0", download, dir, { opened += it }, inSession, arch = "aarch64") to dir
+        val events = mutableListOf<String>()
+        fun run(kind: Install, inSession: Boolean, download: (String, Path) -> Unit = good, os: HostOs = HostOs.MAC, dir: Path = createTempDirectory("dl"), arch: String = "aarch64", open: (List<String>) -> Unit = { opened += it }): Pair<UpdateOutcome, Path> {
+            opened.clear(); events.clear()
+            return updateSophi(check, kind, os, "1.5.0", download, dir, { events += "open"; open(it) }, inSession, arch = arch, progress = { events += it }) to dir
         }
         val bad: (String, Path) -> Unit = { url, to -> to.writeBytes(if (url.endsWith(".sha256")) "deadbeef  x".toByteArray() else newJar) }
 
@@ -97,6 +101,7 @@ class UpdateCommandTest : FunSpec({
             opened shouldBe listOf(listOf("open", dir.resolve("sophi-macos-arm64.pkg").toString()))
             o.lines.last() shouldBe "Installer opened for SoPhi 1.6.0. When it finishes, type /restart."
             o.restartUseful shouldBe true
+            events shouldBe listOf("Downloading sophi-macos-arm64.pkg…", "open")
             run(Install.Pkg("x64"), inSession = false).first.lines.last() shouldBe "Installer opened for SoPhi 1.6.0. When it finishes, run sophi again."
         }
 
@@ -115,6 +120,7 @@ class UpdateCommandTest : FunSpec({
             val (o, dir) = run(Install.Deb, inSession = false, os = HostOs.LINUX)
             o.lines shouldBe listOf("Downloaded sophi-linux-arm64.deb. Install it with: sudo apt install ${dir.resolve("sophi-linux-arm64.deb")}")
             run(Install.Deb, inSession = true, os = HostOs.LINUX).first.lines.single() shouldContain " — then type /restart."
+            run(Install.Deb, inSession = false, os = HostOs.LINUX, arch = "amd64").first.lines.single() shouldContain "Downloaded sophi-linux-x64.deb."
             opened shouldBe emptyList()
         }
 
@@ -126,6 +132,19 @@ class UpdateCommandTest : FunSpec({
             val (o2, dir2) = run(Install.Msi, inSession = false, os = HostOs.WINDOWS)
             opened shouldBe listOf(listOf("msiexec", "/i", dir2.resolve("sophi-windows-x64.msi").toString()))
             o2.lines.single() shouldBe "Installer started for SoPhi 1.6.0."; o2.pendingMsi shouldBe null
+        }
+
+        test("a dropped download or an opener that won't start is reported, not thrown") {
+            listOf(Install.Deb to HostOs.LINUX, Install.Msi to HostOs.WINDOWS).forEach { (kind, os) ->
+                val (o, dir) = run(kind, false, { _, _ -> throw java.io.IOException("reset") }, os)
+                o.failed shouldBe true; o.lines.single() shouldContain "nothing was installed."
+                dir.toFile().list()!!.toList() shouldBe emptyList()
+            }
+            listOf(Install.Pkg("arm64") to HostOs.MAC, Install.Msi to HostOs.WINDOWS).forEach { (kind, os) ->
+                val (o, dir) = run(kind, false, os = os, open = { throw java.io.IOException("no such file") })
+                o.failed shouldBe true; o.restartUseful shouldBe false; o.pendingMsi shouldBe null
+                o.lines.single() shouldBe "Downloaded ${dir.resolve(if (kind == Install.Msi) "sophi-windows-x64.msi" else "sophi-macos-arm64.pkg")} but couldn't open it: no such file"
+            }
         }
 
         test("a script install in a session suggests /restart") {
