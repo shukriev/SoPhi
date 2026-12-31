@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.5.1] - 2026-12-31
+
 ### Added
 - Linux installers: `sophi-linux-x64.deb` and `sophi-linux-arm64.deb` carry their own Java, like the `.pkg` and `.msi`. `sudo apt install ./sophi-linux-<arch>.deb` puts `sophi` in `/usr/local/bin`; `sudo apt remove sophi` takes it away. `sophi update` in a `.deb` install downloads the new one.
 - Typing `/` at the prompt lists the slash commands with a line on each; the list narrows as you type, and Tab completes the name.
@@ -313,7 +315,9 @@ First release on Maven Central, as `com.sophiloop:sophi-sdk` and the modules it 
 - Contributing guidelines and governance documentation
 - Contributor Covenant Code of Conduct
 
-[Unreleased]: https://github.com/shukriev/SoPhi/compare/v1.4.0...HEAD
+[Unreleased]: https://github.com/shukriev/SoPhi/compare/cli-v1.5.1...HEAD
+[1.5.1]: https://github.com/shukriev/SoPhi/compare/cli-v1.5.0...cli-v1.5.1
+[1.5.0]: https://github.com/shukriev/SoPhi/compare/v1.4.0...cli-v1.5.0
 [1.4.0]: https://github.com/shukriev/SoPhi/compare/v1.3.1...v1.4.0
 [1.3.1]: https://github.com/shukriev/SoPhi/compare/v1.3.0...v1.3.1
 [1.3.0]: https://github.com/shukriev/SoPhi/compare/v1.2.1...v1.3.0
