@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - An approval's "Allow for this session" and "Always allow" hints fit on one row, cut with `…`, instead of wrapping a long command across the window.
 - A `bash` command made only of `#` comments (a model thinking out loud) no longer asks for approval: nothing runs, and the model is told to write its reasoning as text.
+- `exit` (or Ctrl+D) ends SoPhi again: after "Session … ended." the program stayed open, waiting on its connection to the desktop companion, until Ctrl+C.
 
 ## [1.5.0] - 2026-12-30
 
