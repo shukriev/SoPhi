@@ -96,6 +96,10 @@ class Palette(val level: Level) {
 fun paint(role: Role, text: String): String = palette.paint(role, text)
 
 const val YOU_PROMPT = "you ›"
+const val SOPHI_PROMPT = "sophi ›"
+
+/** A reply as printed: `sophi ›` and the rendered text on its first line, like `you ›` before a message. */
+fun replyLines(text: String): String = paint(Role.P, SOPHI_PROMPT) + " " + ResponseRenderer.renderText(text)
 
 private const val MAX_WIDTH = 112
 private val ANSI = Regex("\u001b\\[[0-9;?]*[ -/]*[@-~]")

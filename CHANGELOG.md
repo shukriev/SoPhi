@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- SoPhi's replies start with `sophi ›`, in the same colour as the `you ›` before your message, so a long chat reads as turns.
+
+### Fixed
+- A question SoPhi asks before it starts a task (for example, which brand or which version you mean) gets its own lines with its lettered options, like a question asked mid-task. The spinner and the small octopus used to keep drawing over it, the question started on the status line, and the options were hidden. SDK: `TaskBriefRunner.prepare` takes `onEvent` and sends `ConfirmationStarted(["ask_user"])` and `ConfirmationFinished` around each question.
+
 ## [1.5.1] - 2026-12-31
 
 ### Added

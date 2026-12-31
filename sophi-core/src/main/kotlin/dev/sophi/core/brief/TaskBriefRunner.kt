@@ -3,6 +3,7 @@ package dev.sophi.core.brief
 import dev.sophi.ai.api.LLMProvider
 import dev.sophi.ai.api.LLMResponse
 import dev.sophi.ai.api.TokenUsage
+import dev.sophi.core.agent.TurnEvent
 import dev.sophi.core.session.EntryRole
 import dev.sophi.core.session.SessionEntry
 import dev.sophi.core.tools.Answer
@@ -29,7 +30,10 @@ class TaskBriefRunner(
     private val log: (String) -> Unit = { System.err.println(it) },
 ) {
     /** Null = no brief: chat, failure, timeout. Otherwise the brief with answers folded into `known`. */
-    suspend fun prepare(sessionId: String, entries: List<SessionEntry>, input: String, model: String): TaskBrief? {
+    suspend fun prepare(
+        sessionId: String, entries: List<SessionEntry>, input: String, model: String,
+        onEvent: suspend (TurnEvent) -> Unit = {},
+    ): TaskBrief? {
         val current = currentBrief(entries)
         var brief = judge(entries, input, model, current)?.takeIf { it.kind != "chat" } ?: return null
         // The runner owns notes (the model may echo the current ones); a continuing brief keeps what the model dropped.
@@ -51,6 +55,8 @@ class TaskBriefRunner(
         val known = brief.known.toMutableList()
         var notes = brief.notes
         for (q in questions) {
+            // Told like ask_user's question, so a host stops drawing its spinner over this one.
+            onEvent(TurnEvent.ConfirmationStarted(listOf("ask_user")))
             val answer = try {
                 a.ask(
                     UserQuestion(sessionId, q.question, q.options.map { Choice(it) }, allowFreeText = true, unattended = false, deadlineMs = null),
@@ -60,6 +66,8 @@ class TaskBriefRunner(
                 throw e
             } catch (e: Exception) {
                 Answer.Dismissed // fail open: an asker error ends the asking like a dismissal
+            } finally {
+                onEvent(TurnEvent.ConfirmationFinished)
             }
             if (answer !is Answer.Reply) {
                 notes = notes + "the user skipped: ${q.question}, use your best judgment"

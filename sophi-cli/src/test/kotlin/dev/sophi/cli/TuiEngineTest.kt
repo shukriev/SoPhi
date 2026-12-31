@@ -97,7 +97,7 @@ class TuiEngineTest : FunSpec({
 
         // Guards against this passing vacuously: the turn must really have been interrupted
         // rather than completing normally.
-        rendered shouldBe listOf(ResponseRenderer.renderText("par") + " [interrupted]")
+        rendered shouldBe listOf("sophi › " + ResponseRenderer.renderText("par") + " [interrupted]")
 
         // The whole point of the cancellation work: an interrupt is not a failure, and the turn
         // is still counted. Before the fix this wrote "error" and turns=0.
