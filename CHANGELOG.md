@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.5.2] - 2026-12-31
+
 ### Changed
 - SoPhi's replies start with `sophi ›`, in the same colour as the `you ›` before your message, so a long chat reads as turns.
 
@@ -322,7 +324,8 @@ First release on Maven Central, as `com.sophiloop:sophi-sdk` and the modules it 
 - Contributing guidelines and governance documentation
 - Contributor Covenant Code of Conduct
 
-[Unreleased]: https://github.com/shukriev/SoPhi/compare/cli-v1.5.1...HEAD
+[Unreleased]: https://github.com/shukriev/SoPhi/compare/cli-v1.5.2...HEAD
+[1.5.2]: https://github.com/shukriev/SoPhi/compare/cli-v1.5.1...cli-v1.5.2
 [1.5.1]: https://github.com/shukriev/SoPhi/compare/cli-v1.5.0...cli-v1.5.1
 [1.5.0]: https://github.com/shukriev/SoPhi/compare/v1.4.0...cli-v1.5.0
 [1.4.0]: https://github.com/shukriev/SoPhi/compare/v1.3.1...v1.4.0
