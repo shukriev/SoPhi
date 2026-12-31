@@ -5,6 +5,7 @@ import dev.sophi.ai.api.LLMProvider
 import dev.sophi.ai.api.LLMResponse
 import dev.sophi.ai.api.StreamEvent
 import dev.sophi.ai.api.TokenUsage
+import dev.sophi.core.agent.TurnEvent
 import dev.sophi.core.session.EntryRole
 import dev.sophi.core.session.SessionEntry
 import dev.sophi.core.tools.Answer
@@ -115,6 +116,23 @@ class TaskBriefRunnerTest : FunSpec({
         TaskBriefRunner(ScriptedProvider(TASK), asker).prepare("s", emptyList(), "b", "m")
         asker.asked.single().choices shouldBe listOf(Choice("One way"), Choice("Return"))
         asker.asked.single().allowFreeText shouldBe true
+    }
+
+    test("each question is wrapped in ConfirmationStarted and ConfirmationFinished, so a host stops drawing over it") {
+        val seen = mutableListOf<String>()
+        val asker = UserAsker { q, _ -> seen += "ask ${q.text}"; Answer.Reply(null, "x") }
+        TaskBriefRunner(ScriptedProvider(TASK), asker).prepare("s", emptyList(), "book", "m") { seen += it.toString() }
+        seen shouldBe listOf(
+            TurnEvent.ConfirmationStarted(listOf("ask_user")).toString(), "ask One way or return?", TurnEvent.ConfirmationFinished.toString(),
+            TurnEvent.ConfirmationStarted(listOf("ask_user")).toString(), "ask How many people are travelling?", TurnEvent.ConfirmationFinished.toString(),
+        )
+    }
+
+    test("an asker error still ends the question for the host") {
+        val seen = mutableListOf<TurnEvent>()
+        TaskBriefRunner(ScriptedProvider(TASK), UserAsker { _, _ -> throw IllegalStateException("boom") })
+            .prepare("s", emptyList(), "book", "m") { seen += it }
+        seen.last() shouldBe TurnEvent.ConfirmationFinished
     }
 
     test("an asker error is treated as a dismissal") {

@@ -413,7 +413,7 @@ public class SophiRuntime @InternalSophiApi internal constructor(
         val (turnConfig, volatile) = stableConfig(session.id, input)
         // Before the takes below and before the turn's marker: a stop while a question waits loses and saves nothing.
         // Null = chat, failure, or off.
-        val taskBriefResult = taskBrief?.takeIf { brief }?.prepare(session.id, session.branch(), input, config.model)
+        val taskBriefResult = taskBrief?.takeIf { brief }?.prepare(session.id, session.branch(), input, config.model, onEvent)
         val announced = subagents?.takeFinished(session.id).orEmpty()
         val released = takeReleased(session.id)
         val preamble = listOfNotNull(
