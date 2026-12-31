@@ -57,6 +57,7 @@ import kotlin.io.path.exists
 import kotlin.system.exitProcess
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -786,6 +787,8 @@ class SophiCli(
             bar?.update { it }
             exit = engine.run(session, resumeMessage ?: firstMessage, firstBrief = resumeMessage == null)
         } finally {
+            // The hub reconnect loop and command collector never finish on their own; runBlocking would wait on them forever.
+            coroutineContext.cancelChildren()
             // TuiEngine.run returns on both exit paths (exit/quit and EOF); record the outcome once.
             // A restart is not an end: the restarted SoPhi records it, so here only the hub lets go (no SessionClosed).
             if (exit == EngineExit.RESTART) runCatching { cli.hubClient?.close() } else endSession(cli) { mordantTerminal.println(it) }
