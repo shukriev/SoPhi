@@ -51,9 +51,10 @@ private class ContinuationParser : DefaultParser() {
 }
 
 /**
- * A confirmation takes no answer until this long has passed with no key: someone mid-way through
- * typing a steer would otherwise approve a call with `y` or write an allow rule with `a`. Each
- * dropped key restarts the wait.
+ * A confirmation that opens while someone is typing (a key within this long before it) takes no answer
+ * until this long has passed with no key: someone mid-way through typing a steer would otherwise approve
+ * a call with `y` or write an allow rule with `a`. Each dropped key restarts the wait. Opened while
+ * nobody was typing, it takes the first key.
  */
 const val CONFIRMATION_GRACE_MS = 500L
 
@@ -170,6 +171,8 @@ class SophiTerminal(
     @Volatile private var offered: List<ConfirmAnswer> = emptyList()
     @Volatile private var lettered = true
     @Volatile private var confirmationSince = 0L
+    @Volatile private var guarding = false
+    @Volatile private var lastKeyAt: Long? = null
 
     /** A (y/n) question: only y/n answer it (Enter/Esc deny); letters a/b are ignored, so a stray key never confirms. */
     suspend fun awaitYesNo(): Boolean = awaitConfirmation(listOf(ConfirmAnswer.YES, ConfirmAnswer.NO), lettered = false) == ConfirmAnswer.YES
@@ -179,6 +182,7 @@ class SophiTerminal(
         offered = options
         this.lettered = lettered
         confirmationSince = now()
+        guarding = lastKeyAt?.let { confirmationSince - it < CONFIRMATION_GRACE_MS } == true
         check(pendingConfirmation.compareAndSet(null, deferred)) { "a confirmation is already pending" }
         try {
             return deferred.await()
@@ -242,6 +246,7 @@ class SophiTerminal(
             while (currentCoroutineContext().isActive) {
                 val ch = read(100)
                 if (ch == -2) onIdle() // before any branch: a pending confirmation or answer must not skip it
+                val keyAt = if (ch >= 0) now().also { lastKeyAt = it } else 0L
                 val confirmation = pendingConfirmation.get()
                 val answer = pendingAnswer.get()
                 if (decoder != null) {
@@ -257,8 +262,7 @@ class SophiTerminal(
                     }
                     if (confirmation != null) {
                         // pasted text and the paste markers never answer a confirmation; nor does the toggle key
-                        val t = now()
-                        if (pasted || toggle || t - confirmationSince < CONFIRMATION_GRACE_MS) { confirmationSince = t; continue }
+                        if (pasted || toggle || guarding && keyAt - confirmationSince < CONFIRMATION_GRACE_MS) { confirmationSince = keyAt; continue }
                         answer(confirmation, action)
                         continue
                     }
@@ -279,10 +283,7 @@ class SophiTerminal(
                     continue
                 }
                 if (confirmation != null) {
-                    if (ch >= 0) {
-                        val t = now()
-                        if (t - confirmationSince < CONFIRMATION_GRACE_MS) { confirmationSince = t; continue }
-                    }
+                    if (ch >= 0 && guarding && keyAt - confirmationSince < CONFIRMATION_GRACE_MS) { confirmationSince = keyAt; continue }
                     answerFor(ch.takeIf { it >= 0 }?.toChar(), enterOrEsc = ch == 13 || ch == 10 || ch == 27)?.let(confirmation::complete)
                     continue
                 }
