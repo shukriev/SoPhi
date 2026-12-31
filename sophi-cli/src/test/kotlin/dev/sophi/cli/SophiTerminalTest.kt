@@ -123,23 +123,32 @@ class SophiTerminalTest : FunSpec({
         }
     }
 
-    // Typing a steer when a confirmation pops up must not answer it: 'a' would write an allow
-    // rule, 'y' approve a destructive call. Keys inside the grace window are dropped.
-    test("a key typed within the grace window after a confirmation appears does not answer it") {
-        val sophi = SophiTerminal(terminalWithInput("by"), now = clock(0, 10, CONFIRMATION_GRACE_MS + 10))
-        val controlKeysJob = async { sophi.awaitControlKeys('T', onToggle = {}) }
-        sophi.awaitConfirmation(yac) shouldBe ConfirmAnswer.YES
-        controlKeysJob.cancel()
-    }
-
-    // The wait restarts on every key, so someone still typing well past the first window can't answer it.
-    test("keys keep the confirmation closed while typing goes on") {
+    // Nobody was typing when the prompt appeared, so there is no steer to protect: the first key answers it at once.
+    test("a key pressed right as a confirmation appears answers it when nobody was typing") {
         for (onKey in listOf<(suspend (TurnKey) -> Unit)?>(null, {})) {
-            val sophi = SophiTerminal(terminalWithInput("bby"), now = clock(0, 300, 600, 600 + CONFIRMATION_GRACE_MS))
+            val sophi = SophiTerminal(terminalWithInput("b"), now = clock(0, 10))
             val controlKeysJob = async { sophi.awaitControlKeys('T', onToggle = {}, onKey = onKey) }
-            sophi.awaitConfirmation(yac) shouldBe ConfirmAnswer.YES
+            kotlinx.coroutines.withTimeout(3000) { sophi.awaitConfirmation(yac) } shouldBe ConfirmAnswer.ALWAYS
             controlKeysJob.cancel()
         }
+    }
+
+    // Typing a steer when a confirmation pops up must not answer it: 'a' would write an allow rule, 'y' approve a
+    // destructive call. A key within the grace window before the prompt means someone is typing; then keys within the
+    // window are dropped, and each dropped key restarts the wait.
+    test("while someone is typing, keys keep the confirmation closed until they stop") {
+        val typed = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val registered = kotlinx.coroutines.CompletableDeferred<Unit>()
+        // x (typing, t=0) · prompt (t=100) · b (300, dropped) · b (600, dropped) · y (1100, answers)
+        val sophi = SophiTerminal(terminalWithInput("xbby"), now = clock(0, 100, 300, 600, 600 + CONFIRMATION_GRACE_MS))
+        val controlKeysJob = async {
+            sophi.awaitControlKeys('T', onToggle = {}, onKey = { if (it == TurnKey.Text('x')) { typed.complete(Unit); registered.await() } })
+        }
+        typed.await()
+        val answer = async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { sophi.awaitConfirmation(yac) }
+        registered.complete(Unit)
+        kotlinx.coroutines.withTimeout(3000) { answer.await() } shouldBe ConfirmAnswer.YES
+        controlKeysJob.cancel()
     }
 
     // A paste arriving while a confirmation is up must not answer it: its markers start with ESC
