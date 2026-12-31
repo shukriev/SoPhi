@@ -86,6 +86,8 @@ class WorkflowReflectorTest : FunSpec({
             p shouldNotContain "User's next message"
             p shouldNotContain "wasn't what they wanted"
         }
-        r.prompt(turn.copy(followUp = "y".repeat(1_500)), emptyList()) shouldContain ("y".repeat(1_000) + "\n")
+        val capped = r.prompt(turn.copy(followUp = "y".repeat(1_500)), emptyList())
+        capped shouldContain ("y".repeat(1_000) + "\n")
+        capped shouldNotContain "y".repeat(1_001)
     }
 })
