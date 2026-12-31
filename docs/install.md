@@ -24,8 +24,8 @@ curl -fsSL https://raw.githubusercontent.com/shukriev/SoPhi/main/scripts/get-sop
 irm https://raw.githubusercontent.com/shukriev/SoPhi/main/scripts/get-sophi.ps1 | iex
 ```
 
-Re-run to upgrade, or run `sophi update`: it installs the newest release for a one-liner install
-and links the right installer otherwise. `sophi` also says under its banner when a newer release is
+Re-run to upgrade, or run `sophi update` (`/update` inside a session): it installs the newest release for a one-liner install
+and downloads the right installer otherwise. `sophi` also says under its banner when a newer release is
 out; it asks GitHub at most once a day and sends nothing about you (`update-check` in `/settings`
 or `--no-update-check` turns it off). Set `SOPHI_VERSION=cli-v<x.y.z>` to pin a release
 (`v<x.y.z>` up to 1.4.0). Maintainers release the CLI by pushing

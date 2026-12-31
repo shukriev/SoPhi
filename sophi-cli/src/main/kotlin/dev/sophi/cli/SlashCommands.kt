@@ -69,8 +69,19 @@ val SLASH_HELP: List<Pair<String, String>> = listOf(
     "/research <question>" to "research and save a report",
     "/reports [words]" to "list or search saved reports",
     "/day" to "what is still ahead today",
+    "/update" to "install the newest SoPhi, then /restart to run it",
+    "/restart" to "restart SoPhi, continuing this chat",
     "/help" to "show this list",
 )
+
+/** One `/jobs` row. */
+internal fun jobLine(j: dev.sophi.core.tools.BashJobs.JobInfo, now: Long) = "${j.id}  ${j.status}  ${(now - j.startedAtMs) / 1000}s  ${j.command}"
+
+/** One `/subagents` row. */
+internal fun subagentLine(a: dev.sophi.core.agent.BackgroundSubagents.Info, now: Long): String {
+    val s = (now - a.startedAtMs) / 1000
+    return "${a.id}  ${a.status.name.lowercase()}  ${a.type}  ${if (s < 60) "${s}s" else "${s / 60}m"}  ${a.description}"
+}
 
 class SlashHandler(
     private val sessionManager: SessionManager,
@@ -99,6 +110,8 @@ class SlashHandler(
     private val jobs: dev.sophi.core.tools.BashJobs? = null,
     /** Background subagents for /subagents; null = not available. */
     private val subagents: dev.sophi.core.agent.BackgroundSubagents? = null,
+    /** `/update`: runs the update, reporting progress as it goes; null = not available. */
+    private val update: (suspend (progress: (String) -> Unit) -> UpdateOutcome)? = null,
     /** `/mcp login|logout <server>`: the host signs in and reconnects (see [mcpAuth]); null = not available. */
     private val mcp: (suspend (action: String, server: String) -> String)? = null,
     /** Null: `/settings` reports it isn't available (a handler built without the CLI's wiring). */
@@ -152,7 +165,7 @@ class SlashHandler(
         val all = jobs.list()
         if (all.isEmpty()) return output("No background jobs.")
         val now = System.currentTimeMillis()
-        all.forEach { output("${it.id}  ${it.status}  ${(now - it.startedAtMs) / 1000}s  ${it.command}") }
+        all.forEach { output(jobLine(it, now)) }
     }
 
     private fun handleSubagents(arg: String?) {
@@ -166,10 +179,7 @@ class SlashHandler(
         val all = bg.list()
         if (all.isEmpty()) return output("No background subagents.")
         val now = System.currentTimeMillis()
-        all.forEach {
-            val s = (now - it.startedAtMs) / 1000
-            output("${it.id}  ${it.status.name.lowercase()}  ${it.type}  ${if (s < 60) "${s}s" else "${s / 60}m"}  ${it.description}")
-        }
+        all.forEach { output(subagentLine(it, now)) }
     }
 
     /** `/release` lists what the read check held; `/release <id>` gives one to the model with the next message. */
@@ -338,6 +348,15 @@ class SlashHandler(
             }
             "subagents" -> { handleSubagents(arg); session }
             "release" -> { handleRelease(arg); session }
+            "update" -> {
+                if (update == null) output("Updating isn't available here.")
+                else {
+                    val outcome = update { output(it) }
+                    outcome.lines.forEach { output(if (outcome.failed) paint(Role.WARN, it) else it) }
+                    outcome.pendingMsi?.let { PendingInstall.msi = it }
+                }
+                session
+            }
             "mcp" -> { handleMcp(arg); session }
             "plans" -> {
                 val words = arg?.split(" ")?.filter { it.isNotBlank() }.orEmpty()

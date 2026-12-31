@@ -38,7 +38,7 @@ private class SlowHandoffInput(lines: List<String>) : InputSource by ScriptedInp
     @Volatile var keysActive = false
     val activeAtRead = mutableListOf<Boolean>()
     private val lines = ArrayDeque(lines)
-    override suspend fun readLine(prefill: String): String? { activeAtRead += keysActive; return lines.removeFirstOrNull() }
+    override suspend fun readLine(prefill: String, hints: Boolean): String? { activeAtRead += keysActive; return lines.removeFirstOrNull() }
     override suspend fun awaitControlKeys(toggleKey: Char, onToggle: suspend () -> Unit, onKey: (suspend (TurnKey) -> Unit)?) {
         keysActive = true
         try { kotlinx.coroutines.awaitCancellation() } finally { withContext(NonCancellable) { delay(150) }; keysActive = false }

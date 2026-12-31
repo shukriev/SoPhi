@@ -20,6 +20,25 @@ import org.jline.reader.impl.DefaultParser
 import org.jline.reader.impl.history.DefaultHistory
 import org.jline.terminal.Terminal
 import org.jline.terminal.TerminalBuilder
+import org.jline.utils.AttributedString
+import java.util.function.Supplier
+
+/** Lets the widgets below drop the hint list JLine posted under the prompt. */
+private open class HintReader(t: Terminal, name: String, vars: MutableMap<String, Any>) : LineReaderImpl(t, name, vars) {
+    fun clearHints() { post = null; redisplay() }
+
+    /** Draws the slash hints under the prompt ourselves (JLine's own list asks "display all N?" and eats the next key); clears them when the line has none. */
+    fun refreshHints() {
+        val line = buffer.toString()
+        // sized when drawn, so a resize redraw (no keystroke) never paints rows for the old size
+        post = if (slashMatches(line).isEmpty()) null else Supplier {
+            AttributedString.fromAnsi(paintedHints(line, terminal.width.coerceAtLeast(20), maxOf(1, terminal.height - 8)))
+        }
+        redisplay()
+    }
+
+    fun hintText(): String? = post?.get()?.toString()
+}
 
 /** Custom parser: a line ending in `\` is treated as incomplete, so JLine keeps reading. */
 private class ContinuationParser : DefaultParser() {
@@ -53,7 +72,7 @@ class SophiTerminal(
 
     // What LineReaderBuilder would build, as a subclass: handleSignal is where JLine resizes the pinned row and redraws its old text.
     // ponytail: JLine's own resize+redisplay still run on the signal thread, under its monitor, while readLine's thread redisplays under its `lock`; two JLine-internal locks we can't unify, so we only fix the stale text afterwards.
-    private val reader: LineReader = object : LineReaderImpl(jlineTerminal, jlineTerminal.name, mutableMapOf<String, Any>(LineReader.SECONDARY_PROMPT_PATTERN to "... ")) {
+    private val reader: HintReader = object : HintReader(jlineTerminal, jlineTerminal.name, mutableMapOf<String, Any>(LineReader.SECONDARY_PROMPT_PATTERN to "... ")) {
         override fun handleSignal(signal: Terminal.Signal) = synchronized(this) {
             super.handleSignal(signal)
             if (signal == Terminal.Signal.WINCH) afterResize() else if (signal == Terminal.Signal.CONT) afterResume()
@@ -66,6 +85,12 @@ class SophiTerminal(
         // backslash-continuation ourselves (see ContinuationParser + the split/join below), so
         // disable that built-in stripping to get the raw, unmodified multi-line buffer back.
         it.option(LineReader.Option.DISABLE_EVENT_EXPANSION, true)
+        // Typing "/" draws the slash commands under the prompt (see HintReader); Tab only completes the word, never lists.
+        it.completer = SlashCompleter()
+        it.option(LineReader.Option.AUTO_LIST, false)
+        it.option(LineReader.Option.LIST_AMBIGUOUS, false)
+        it.option(LineReader.Option.AUTO_MENU, false)
+        it.option(LineReader.Option.LIST_PACKED, false)
     }
 
     /** Live column count from JLine, which follows window resizes; 0 when unknown. */
@@ -82,11 +107,20 @@ class SophiTerminal(
             if (text != null && reader.buffer.length() == 0) {
                 reader.buffer.write(text)
                 offerTaken = true
-                (reader as LineReaderImpl).redisplay()
+                reader.redisplay()
             }
             true
         }
+        // The hints follow the buffer after every widget (typing, Tab, kills, history, paste, the draft offer), not a hand-picked few.
+        for ((name, original) in reader.widgets.toMap()) {
+            reader.widgets[name] = Widget { original.apply().also { if (name == LineReader.ACCEPT_LINE || !hints) reader.clearHints() else reader.refreshHints() } }
+        }
     }
+
+    internal fun hintText(): String? = reader.hintText()
+
+    /** Runs a JLine widget by name, as a key bound to it would (tests drive the prompt this way: a dumb terminal binds no editing keys). */
+    internal fun callWidget(name: String) = reader.callWidget(name)
 
     @Volatile private var offeredDraft: String? = null
     @Volatile private var offerTaken = false
@@ -102,8 +136,12 @@ class SophiTerminal(
         return offerTaken
     }
 
-    fun readLine(prompt: String, prefill: String = ""): String? =
+    @Volatile private var hints = false
+
+    /** [hints]: draw the slash commands under the line while it is a lone `/word`; only the main `you ›` prompt does. */
+    fun readLine(prompt: String, prefill: String = "", hints: Boolean = false): String? =
         try {
+            this.hints = hints
             reader.readLine(prompt, null as Char?, prefill)
                 ?.split("\n")
                 ?.joinToString("\n") { it.removeSuffix("\\") }

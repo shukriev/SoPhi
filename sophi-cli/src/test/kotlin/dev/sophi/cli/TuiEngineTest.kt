@@ -49,10 +49,13 @@ class TuiEngineTest : FunSpec({
         every { provider.stream(any()) } returns flowOf(StreamEvent.Content("response"))
     }
 
-    fun buildEngine(lines: List<String>, mask: (String) -> String = { it }): TuiEngine {
+    fun buildEngine(
+        lines: List<String>, mask: (String) -> String = { it },
+        restartAllowed: suspend () -> Boolean = { true }, canRestart: () -> Boolean = { true },
+    ): TuiEngine {
         val input = ScriptedInputSource(lines)
         val turnController = TurnController(runtime, input, LiveRegion(StringBuilder()) { 80 }) {}
-        return TuiEngine(turnController, slashHandler, input, mask = mask)
+        return TuiEngine(turnController, slashHandler, input, mask = mask, restartAllowed = restartAllowed, canRestart = canRestart)
     }
 
     // ---- End-to-end: the real migrated stack, assembled by buildCliRuntime ----
@@ -136,6 +139,14 @@ class TuiEngineTest : FunSpec({
         bar.activities.take(2) shouldBe listOf(Activity.Idle, Activity.Running(null))
     }
 
+    test("the bar is Running while /update downloads") {
+        val bar = RecordingStatusBar()
+        val input = ScriptedInputSource(listOf("/update", "exit"))
+        val turnController = TurnController(runtime, input, LiveRegion(StringBuilder()) { 80 }) {}
+        TuiEngine(turnController, slashHandler, input, statusBar = bar).run(AgentSession(id = "s1"))
+        bar.activities.take(2) shouldBe listOf(Activity.Idle, Activity.Running(null))
+    }
+
     test("the bar is Running during a /research turn") {
         val bar = RecordingStatusBar()
         val input = ScriptedInputSource(listOf("/research what is X?", "exit"))
@@ -166,13 +177,28 @@ class TuiEngineTest : FunSpec({
 
     test("a slash command's error line is masked") {
         every { sessionManager.list() } throws IllegalStateException("bad key sk-secret-value-123")
-        buildEngine(listOf("/list", "exit")) { it.replace("sk-secret-value-123", "[REDACTED:secret]") }.run(AgentSession(id = "s1"))
+        buildEngine(listOf("/list", "exit"), mask = { it.replace("sk-secret-value-123", "[REDACTED:secret]") }).run(AgentSession(id = "s1"))
         slashOutput.single() shouldBe "✗ /list failed: bad key [REDACTED:secret]"
     }
 
     test("run() stops on 'exit' before any provider call") {
         buildEngine(listOf("exit", "unreachable")).run(AgentSession(id = "s1"))
         verify(exactly = 0) { provider.stream(any()) }
+    }
+
+    test("/restart ends the loop asking for a restart; exit ends it plainly") {
+        buildEngine(listOf("/Restart", "unreachable")).run(AgentSession(id = "s1")) shouldBe EngineExit.RESTART
+        buildEngine(listOf("exit")).run(AgentSession(id = "s1")) shouldBe EngineExit.END
+        verify(exactly = 0) { provider.stream(any()) }
+    }
+
+    test("/restart that is not allowed stays in the session") {
+        buildEngine(listOf("/restart", "exit"), restartAllowed = { false }).run(AgentSession(id = "s1")) shouldBe EngineExit.END
+    }
+
+    test("/restart with no way to start SoPhi again says so and stays") {
+        buildEngine(listOf("/restart", "exit"), canRestart = { false }).run(AgentSession(id = "s1")) shouldBe EngineExit.END
+        slashOutput shouldBe listOf("Couldn't restart: no way to start SoPhi again found.")
     }
 
     test("run() stops on 'quit'") {
@@ -194,7 +220,7 @@ class TuiEngineTest : FunSpec({
         val input = object : InputSource {
             // Never returns — simulates the user not typing anything, so the hub message must
             // be what actually drives the loop forward.
-            override suspend fun readLine(prefill: String): String? { delay(Long.MAX_VALUE); return null }
+            override suspend fun readLine(prefill: String, hints: Boolean): String? { delay(Long.MAX_VALUE); return null }
             override suspend fun awaitEsc() { delay(Long.MAX_VALUE) }
             override suspend fun awaitControlKeys(toggleKey: Char, onToggle: suspend () -> Unit, onKey: (suspend (TurnKey) -> Unit)?) { delay(Long.MAX_VALUE) }
             override suspend fun awaitYesNo(): Boolean = false
@@ -242,7 +268,7 @@ class TuiEngineTest : FunSpec({
         val hubMessages = Channel<String>(Channel.UNLIMITED)
         val keys = ScriptedInputSource(emptyList())
         val input = object : InputSource by keys {
-            override suspend fun readLine(prefill: String): String? {
+            override suspend fun readLine(prefill: String, hints: Boolean): String? {
                 prefills += prefill
                 // prompts 1 and 2: the user doesn't type, a companion message wins; prompt 3: exit
                 when (prefills.size) {
@@ -295,7 +321,7 @@ class TuiEngineTest : FunSpec({
         val keys = ScriptedInputSource(emptyList())
         val offered = kotlinx.coroutines.CompletableDeferred<String>()
         val input = object : InputSource by keys {
-            override suspend fun readLine(prefill: String): String? {
+            override suspend fun readLine(prefill: String, hints: Boolean): String? {
                 asks.add(dev.sophi.artifacts.Ask("s1", "art-00000001", "Flow", "Explain \"A\"", 1L))
                 offered.await()
                 return "exit"

@@ -19,14 +19,25 @@ sealed interface Install {
     data object WindowsScript : Install
     /** The Linux `.deb`, under `/opt/sophi`: dpkg owns those files, so apt installs the new one. */
     data object Deb : Install
-    /** A `.pkg` / `.msi` app image, or a build from a checkout. */
+    /** The macOS `.pkg`, which puts the app at `/Applications/sophi.app`; [arch] is the asset's `arm64` or `x64`. */
+    data class Pkg(val arch: String) : Install
+    /** The Windows `.msi`, a jpackage app image whose launcher sets `jpackage.app-path`. */
+    data object Msi : Install
+    /** A build from a checkout, or a jar somewhere else. */
     data object Other : Install
 }
 
-fun installKind(jar: Path?, os: HostOs, home: Path, localAppData: String?): Install = when {
+private fun assetArch(osArch: String) = if (osArch == "aarch64" || osArch == "arm64") "arm64" else "x64"
+
+fun installKind(
+    jar: Path?, os: HostOs, home: Path, localAppData: String?,
+    appPath: String? = System.getProperty("jpackage.app-path"), arch: String = System.getProperty("os.arch"),
+): Install = when {
+    os == HostOs.WINDOWS && appPath != null && !(jar != null && localAppData != null && jar.normalize() == Path.of(localAppData, "sophi", "sophi.jar").normalize()) -> Install.Msi
     jar == null -> Install.Other
     os != HostOs.WINDOWS && jar.normalize() == home.resolve(".local/share/sophi/sophi.jar").normalize() -> Install.Script(jar)
     os == HostOs.LINUX && jar.normalize().startsWith(Path.of("/opt/sophi")) -> Install.Deb
+    os == HostOs.MAC && jar.normalize().startsWith(Path.of("/Applications/sophi.app")) -> Install.Pkg(assetArch(arch))
     os == HostOs.WINDOWS && localAppData != null && jar.normalize() == Path.of(localAppData, "sophi", "sophi.jar").normalize() -> Install.WindowsScript
     else -> Install.Other
 }
@@ -57,23 +68,86 @@ private fun sha256(f: Path): String {
     return md.digest().joinToString("") { "%02x".format(it) }
 }
 
-/** Downloads [release]'s `sophi.jar` beside [target], checks it against its `.sha256` and moves it over [target]. The error, or null when it worked; [target] is untouched on any error. */
-fun installJar(target: Path, release: Release, download: (url: String, to: Path) -> Unit): String? {
+/** Downloads [asset] of [release] to `<to>.part`, checks it against the release's `<asset>.sha256` and moves it to [to]. The error, or null when it worked; nothing is left at [to] or `.part` on any error. */
+fun downloadVerified(release: Release, asset: String, to: Path, download: (url: String, to: Path) -> Unit): String? {
     val base = "https://github.com/shukriev/SoPhi/releases/download/${release.tag}"
-    val part = target.resolveSibling("sophi.jar.part")
-    val sum = target.resolveSibling("sophi.jar.sha256.part")
+    val part = to.resolveSibling(to.fileName.toString() + ".part")
+    val sum = to.resolveSibling(to.fileName.toString() + ".sha256.part")
     return try {
-        download("$base/sophi.jar", part)
-        download("$base/sophi.jar.sha256", sum)
+        Files.createDirectories(to.toAbsolutePath().parent)
+        download("$base/$asset", part)
+        download("$base/$asset.sha256", sum)
         val expected = Files.readString(sum).trim().substringBefore(' ').lowercase()
         val actual = sha256(part)
-        if (expected != actual) return "checksum mismatch for sophi.jar (expected $expected, got $actual)"
-        Files.move(part, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+        if (expected != actual) return "checksum mismatch for $asset (expected $expected, got $actual)"
+        Files.move(part, to, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
         null
     } catch (e: Exception) {
         "couldn't download sophi ${release.version}: ${e.message ?: e::class.simpleName}"
     } finally {
         part.deleteIfExists(); sum.deleteIfExists()
+    }
+}
+
+/** Downloads [release]'s `sophi.jar` beside [target], checks it and moves it over [target]. The error, or null when it worked; [target] is untouched on any error. */
+fun installJar(target: Path, release: Release, download: (url: String, to: Path) -> Unit): String? =
+    downloadVerified(release, "sophi.jar", target, download)
+
+/** Starts [cmd] and leaves it running, its output discarded. */
+fun openDetached(cmd: List<String>) {
+    ProcessBuilder(cmd).redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(ProcessBuilder.Redirect.DISCARD).start()
+}
+
+/** An `.msi` that `/update` downloaded in a session and `/restart` installs. */
+object PendingInstall { @Volatile var msi: Path? = null }
+
+/** What an update did: [lines] to show, whether it [failed], and an `.msi` waiting for `/restart` to install. */
+data class UpdateOutcome(val lines: List<String>, val failed: Boolean = false, val pendingMsi: Path? = null)
+
+/** Brings SoPhi to the newest release the way its [kind] of install allows; shared by `sophi update` and `/update`. Installers are downloaded to [downloads] and checksum-verified before anything is opened. */
+fun updateSophi(
+    check: UpdateCheck, kind: Install, os: HostOs, current: String, download: (String, Path) -> Unit,
+    downloads: Path, open: (List<String>) -> Unit, inSession: Boolean, arch: String = System.getProperty("os.arch"), progress: (String) -> Unit = {},
+): UpdateOutcome {
+    if (!Regex("""\d+\.\d+\.\d+""").matches(current)) return UpdateOutcome(listOf("This is a development build ($current); update it from your checkout."))
+    val latest = check.fetchLatest()
+        ?: return UpdateOutcome(listOf("Couldn't get the release list from GitHub (offline or rate-limited)."), failed = true)
+    if (!isNewer(latest.version, current)) return UpdateOutcome(listOf("SoPhi $current is the newest."))
+    val v = latest.version
+    fun fetch(asset: String): Pair<Path, String?> = downloads.resolve(asset).let { progress("Downloading $asset…"); it to downloadVerified(latest, asset, it, download) }
+    fun failed(error: String) = UpdateOutcome(listOf("$error; nothing changed."), failed = true)
+    fun installerFailed(error: String) = UpdateOutcome(listOf("$error; nothing was installed."), failed = true)
+    fun opened(cmd: List<String>, path: Path, ok: () -> UpdateOutcome): UpdateOutcome =
+        try { open(cmd); ok() } catch (e: Exception) {
+            UpdateOutcome(listOf("Downloaded $path but couldn't open it: ${e.message ?: e::class.simpleName}"), failed = true)
+        }
+    return when (kind) {
+        is Install.Script -> installJar(kind.jar, latest, download)?.let(::failed)
+            ?: UpdateOutcome(listOf(if (inSession) "Updated to $v. Type /restart to run it." else "Updated to $v. It runs from the next start."))
+        Install.WindowsScript -> UpdateOutcome(listOf("SoPhi $v is out. Update with: irm https://raw.githubusercontent.com/shukriev/SoPhi/main/scripts/get-sophi.ps1 | iex"))
+        is Install.Pkg -> {
+            val asset = "sophi-macos-${kind.arch}.pkg"
+            val (path, err) = fetch(asset)
+            err?.let(::installerFailed) ?: opened(listOf("open", path.toString()), path) {
+                UpdateOutcome(listOf("Installer opened for SoPhi $v. When it finishes, " + if (inSession) "type /restart." else "run sophi again."))
+            }
+        }
+        Install.Deb -> {
+            val (path, err) = fetch("sophi-linux-${assetArch(arch)}.deb")
+            err?.let(::installerFailed) ?: UpdateOutcome(listOf("Downloaded ${path.fileName}. Install it with: sudo apt install ${path.toString().let { if (it.any(Char::isWhitespace)) "\"$it\"" else it }}" + if (inSession) " — then type /restart." else ""))
+        }
+        Install.Msi -> {
+            val (path, err) = fetch("sophi-windows-x64.msi")
+            when {
+                err != null -> installerFailed(err)
+                inSession -> UpdateOutcome(listOf("Downloaded SoPhi $v. Type /restart to install it; SoPhi reopens in a new window and continues this chat."), pendingMsi = path)
+                else -> opened(listOf("msiexec", "/i", path.toString()), path) { UpdateOutcome(listOf("Installer started for SoPhi $v.")) }
+            }
+        }
+        Install.Other -> UpdateOutcome(listOf(
+            if (os == HostOs.LINUX) "SoPhi $v is out. Update with: curl -fsSL https://raw.githubusercontent.com/shukriev/SoPhi/main/scripts/get-sophi.sh | sh"
+            else "SoPhi $v is out: https://github.com/shukriev/SoPhi/releases/tag/${latest.tag} — " +
+                "pick sophi-macos-arm64.pkg (Apple Silicon), sophi-macos-x64.pkg (Intel) or sophi-windows-x64.msi."))
     }
 }
 
@@ -85,22 +159,12 @@ class UpdateCommand(
     private val current: () -> String = ::sophiVersion,
     private val home: Path = launcherHome(),
     private val localAppData: String? = System.getenv("LOCALAPPDATA"),
+    private val open: (List<String>) -> Unit = ::openDetached,
+    private val downloads: Path = Path.of(System.getProperty("user.home"), "Downloads"),
 ) : CliktCommand(name = "update", help = "Install the newest SoPhi release, or say where to get it") {
     override fun run() {
-        val now = current()
-        if (!Regex("""\d+\.\d+\.\d+""").matches(now)) { echo("This is a development build ($now); update it from your checkout."); return }
-        val latest = check.fetchLatest() ?: run { echo("Couldn't get the release list from GitHub (offline or rate-limited).", err = true); throw ProgramResult(1) }
-        if (!isNewer(latest.version, now)) { echo("SoPhi $now is the newest."); return }
-        when (val kind = installKind(jar(), os, home, localAppData)) {
-            is Install.Script -> installJar(kind.jar, latest, download)
-                ?.let { echo("$it; nothing changed.", err = true); throw ProgramResult(1) }
-                ?: echo("Updated to ${latest.version}. It runs from the next start.")
-            Install.WindowsScript -> echo("SoPhi ${latest.version} is out. Update with: irm https://raw.githubusercontent.com/shukriev/SoPhi/main/scripts/get-sophi.ps1 | iex")
-            Install.Deb -> echo("SoPhi ${latest.version} is out: https://github.com/shukriev/SoPhi/releases/tag/${latest.tag} — " +
-                "install sophi-linux-x64.deb or sophi-linux-arm64.deb with: sudo apt install ./sophi-linux-<arch>.deb")
-            Install.Other -> if (os == HostOs.LINUX) echo("SoPhi ${latest.version} is out. Update with: curl -fsSL https://raw.githubusercontent.com/shukriev/SoPhi/main/scripts/get-sophi.sh | sh")
-            else echo("SoPhi ${latest.version} is out: https://github.com/shukriev/SoPhi/releases/tag/${latest.tag} — " +
-                "pick sophi-macos-arm64.pkg (Apple Silicon), sophi-macos-x64.pkg (Intel) or sophi-windows-x64.msi.")
-        }
+        val out = updateSophi(check, installKind(jar(), os, home, localAppData), os, current(), download, downloads, open, inSession = false, progress = { echo(it) })
+        out.lines.forEach { echo(it, err = out.failed) }
+        if (out.failed) throw ProgramResult(1)
     }
 }

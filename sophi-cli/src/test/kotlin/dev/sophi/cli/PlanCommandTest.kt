@@ -41,7 +41,7 @@ private const val TEST_CONTEXT_WINDOW = 100_000
  */
 private class ConfirmationRelayInputSource : InputSource {
     private val pending = AtomicReference<CompletableDeferred<Boolean>?>(null)
-    override suspend fun readLine(prefill: String): String? = null
+    override suspend fun readLine(prefill: String, hints: Boolean): String? = null
     override suspend fun awaitEsc() {}
     override suspend fun awaitYesNo(): Boolean {
         val deferred = CompletableDeferred<Boolean>()

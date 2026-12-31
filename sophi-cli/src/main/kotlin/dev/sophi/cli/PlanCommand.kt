@@ -22,7 +22,7 @@ import kotlinx.coroutines.launch
 
 /** Default for callers (mainly tests) with no real terminal — never answers a confirmation. */
 internal object NoOpInputSource : InputSource {
-    override suspend fun readLine(prefill: String): String? = null
+    override suspend fun readLine(prefill: String, hints: Boolean): String? = null
     override suspend fun awaitEsc() {}
     override suspend fun awaitControlKeys(toggleKey: Char, onToggle: suspend () -> Unit, onKey: (suspend (TurnKey) -> Unit)?) = awaitCancellation()
     override suspend fun awaitYesNo(): Boolean = false

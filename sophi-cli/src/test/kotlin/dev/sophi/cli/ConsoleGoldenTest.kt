@@ -142,6 +142,18 @@ class ConsoleGoldenTest : FunSpec({
         withDslPalette { assertGolden("update-notice", UpdateCheck(cache, fetch = { null }).notice("1.5.0")!!) }
     }
 
+    test("restart-question") {
+        withDslPalette {
+            assertGolden("restart-question", restartQuestion(listOf(
+                "job_1  running  95s  npm run dev",
+                "sub_2  running  explore  2m  map the auth module")))
+        }
+    }
+
+    test("slash-hints") {
+        withDslPalette { assertGolden("slash-hints", paint(Role.P, YOU_PROMPT) + " /re\n" + paintedHints("/re", 112, 20)) }
+    }
+
     test("working") {
         withDslPalette {
             var t = Instant.EPOCH
