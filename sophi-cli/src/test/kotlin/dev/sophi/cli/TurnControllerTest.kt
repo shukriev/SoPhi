@@ -82,7 +82,7 @@ class TurnControllerTest : FunSpec({
 
         controller.runTurn(AgentSession(id = "s1"), "hi")
 
-        rendered shouldBe listOf(ResponseRenderer.renderText("Hello World"))
+        rendered shouldBe listOf("sophi › " + ResponseRenderer.renderText("Hello World"))
     }
 
     test("runTurn() keeps reasoning visible in the output after the turn completes") {
@@ -95,7 +95,7 @@ class TurnControllerTest : FunSpec({
 
         rendered.size shouldBe 2
         rendered[0] shouldStartWith "◇ Thought for "
-        rendered[1] shouldBe ResponseRenderer.renderText("done")
+        rendered[1] shouldBe "sophi › " + ResponseRenderer.renderText("done")
     }
 
     test("runTurn() keeps the turn's reasoning in lastThinking") {
@@ -132,7 +132,7 @@ class TurnControllerTest : FunSpec({
 
         rendered shouldBe listOf(
             toolRow("ping", "{}", "pong", false, 0, width = 80),
-            ResponseRenderer.renderText("done")
+            "sophi › " + ResponseRenderer.renderText("done")
         )
     }
 
@@ -318,7 +318,7 @@ class TurnControllerTest : FunSpec({
         val result = controller.runTurn(session, "hi")
 
         result shouldBe session
-        rendered shouldBe listOf(ResponseRenderer.renderText("partial") + " [interrupted]")
+        rendered shouldBe listOf("sophi › " + ResponseRenderer.renderText("partial") + " [interrupted]")
     }
 
     test("runTurn() pauses the live region's spinner while a confirmation is pending, resuming once it resolves") {
@@ -374,7 +374,7 @@ class TurnControllerTest : FunSpec({
         (appendCount.get() > 0).shouldBeTrue()
         rendered shouldBe listOf(
             toolRow("danger", "{}", "ran", false, 0, width = 80),
-            ResponseRenderer.renderText("done")
+            "sophi › " + ResponseRenderer.renderText("done")
         )
     }
 
@@ -388,7 +388,7 @@ class TurnControllerTest : FunSpec({
         val result = controller.runTurn(session, "hi")
 
         result shouldBe session
-        rendered shouldBe listOf(ResponseRenderer.renderText("") + " [error: stream error]")
+        rendered shouldBe listOf("sophi › [error: stream error]")
     }
 
     test("typing Enter during a turn steers it and prints the steer") {
@@ -425,7 +425,7 @@ class TurnControllerTest : FunSpec({
         rendered shouldBe listOf(
             toolRow("wait", "{}", "ok", false, 0, width = 80),
             "you › use X",
-            ResponseRenderer.renderText("done")
+            "sophi › " + ResponseRenderer.renderText("done")
         )
     }
 
@@ -447,9 +447,9 @@ class TurnControllerTest : FunSpec({
         controller.runTurn(AgentSession(id = "s1"), "hi")
 
         rendered shouldBe listOf(
-            ResponseRenderer.renderText("first"),
+            "sophi › " + ResponseRenderer.renderText("first"),
             "you › more",
-            ResponseRenderer.renderText("second")
+            "sophi › " + ResponseRenderer.renderText("second")
         )
     }
 

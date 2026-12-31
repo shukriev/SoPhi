@@ -115,7 +115,7 @@ class TurnController(
             fun startSegment(texts: List<String>) {
                 liveRegion.clear()
                 outputReasoningIfAny()
-                presenter.finalText().takeIf { it.isNotEmpty() }?.let { output(ResponseRenderer.renderText(it)) }
+                presenter.finalText().takeIf { it.isNotEmpty() }?.let { output(replyLines(it)) }
                 texts.forEach { output(paint(Role.P, YOU_PROMPT) + " " + it) }
                 presenter = StreamingTurnPresenter(autoExitTokenView, thoughtHint = false, width = liveRegion::columns, height = liveRegion::rows, octopus = octopus)
                 render()
@@ -189,11 +189,11 @@ class TurnController(
                     liveRegion.clear()
                     outputReasoningIfAny()
                     if (error != null) {
-                        output(ResponseRenderer.renderText(presenter.finalText()) + " [error: ${error.message}]")
+                        output(replyLines(presenter.finalText()).trimEnd() + " [error: ${error.message}]")
                         changed?.let(output)
                         session
                     } else {
-                        output(ResponseRenderer.renderText(presenter.finalText()))
+                        output(presenter.finalText().let { if (it.isEmpty()) ResponseRenderer.renderText(it) else replyLines(it) })
                         changed?.let(output)
                         printUsage(rounds, usdBefore, result)
                         currentTodos(result)?.takeIf { it != todosBefore }?.let { output(todoLines(it)) }
@@ -207,7 +207,7 @@ class TurnController(
                     outputReasoningIfAny()
                     // No hook dispatch here: cancelling turnDeferred makes SophiRuntime.streamTurn
                     // settle the turn itself, under NonCancellable, with the partial reply.
-                    output(ResponseRenderer.renderText(presenter.finalText()) + " [interrupted]")
+                    output(replyLines(presenter.finalText()).trimEnd() + " [interrupted]")
                     printUsage(rounds, usdBefore, session)
                     session
                 }
