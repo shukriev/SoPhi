@@ -20,6 +20,7 @@ import dev.sophi.schedule.store.RunLog
 import dev.sophi.schedule.store.TaskStore
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import java.nio.file.Files
 import java.nio.file.Path
@@ -203,7 +204,18 @@ class ScheduleTaskTool(
         }
     }
 
-    private fun create(args: ManageTaskArgs): String = try { createTask(args) } catch (e: IllegalArgumentException) { "Error: ${e.message}" }
+    private fun create(args: ManageTaskArgs): String =
+        (try { createTask(args) } catch (e: IllegalArgumentException) { "Error: ${e.message}" })
+            .let { r -> if (r.startsWith("Error:") && looksOnce(args)) "${r.trimEnd('.')}. ${onceExample(args)}" else r }
+
+    private fun looksOnce(args: ManageTaskArgs) = args.triggerType == "once" || args.mode == "once"
+
+    /** The whole right call, from the model's own values: a small model fixes one named mistake per try (model check run 10). */
+    private fun onceExample(args: ManageTaskArgs): String {
+        fun q(s: String) = Json.encodeToString(String.serializer(), oneLine(s).take(200))
+        val at = listOfNotNull(args.at, args.target).firstOrNull { parseLocalDateTime(it) != null } ?: "YYYY-MM-DDTHH:MM:SS"
+        return """A one-time reminder is {"action":"create","name":${q(args.name ?: "Pay the rent")},"prompt":${q(args.prompt ?: "Remind the user to pay the rent.")},"trigger_type":"once","at":${q(at)}} with nothing else."""
+    }
 
     private fun checkCwd(p: String): String = resolvePath(p, workingDir).also {
         require(Files.isDirectory(Path.of(it))) { "'cwd' is not an existing directory: ${oneLine(it).take(200)}" }
@@ -308,7 +320,8 @@ class ScheduleTaskTool(
             "webhook" -> Trigger.Webhook()
             else -> return "Error: 'trigger_type' must be interval, once, cron, manual, or webhook"
         }
-        val mode = when (args.mode) {
+        // No mode is a plain run (the schema leaves it optional, and the mode errors say to leave it out).
+        val mode = when (args.mode ?: "recurring") {
             "recurring" -> TaskMode.Recurring
             "goal" -> {
                 val maxIterations = args.maxIterations
