@@ -466,11 +466,26 @@ class ScheduleTaskToolTest : FunSpec({
         again.split("<tool_data").size shouldBe 3
     }
 
+    // Model check run 10: gemma fixed one named mistake per try and hit the 3-failure stop before the right call.
+    test("a failed one-time reminder shows the whole right call, with the model's own name, prompt and time") {
+        val s = store()
+        val tool = ScheduleTaskTool(s, runLog())
+        val err = runBlocking { tool.execute(
+            """{"action":"create","alert_via":["desktop"],"mode":"once","name":"Pay the rent","prompt":"Remind the user to pay the rent.","target":"2027-01-08T09:00:00","trigger_type":"once"}""") }
+        val example = """{"action":"create","name":"Pay the rent","prompt":"Remind the user to pay the rent.","trigger_type":"once","at":"2027-01-08T09:00:00"}"""
+        err shouldContain "A one-time reminder is $example with nothing else."
+        runBlocking { tool.execute(example) } shouldContain "Created task"
+        runBlocking { tool.execute("""{"action":"create","name":"r","prompt":"p","trigger_type":"once"}""") } shouldBe
+            "Error: 'at' is required for trigger_type=once. " +
+            """A one-time reminder is {"action":"create","name":"r","prompt":"p","trigger_type":"once","at":"YYYY-MM-DDTHH:MM:SS"} with nothing else."""
+    }
+
     test("an unknown mode is named as such before any check-only field; a trigger word used as a mode says where it goes") {
         val s = store()
         runBlocking { ScheduleTaskTool(s, runLog()).execute(
             """{"action":"create","name":"r","prompt":"p","mode":"once","at":"2027-01-01T09:00:00","alert_via":["hub"]}""") } shouldBe
-            "Error: 'mode' must be recurring, goal, watch or check. 'once' is a trigger_type: set trigger_type=once and leave mode out."
+            "Error: 'mode' must be recurring, goal, watch or check. 'once' is a trigger_type: set trigger_type=once and leave mode out. " +
+            """A one-time reminder is {"action":"create","name":"r","prompt":"p","trigger_type":"once","at":"2027-01-01T09:00:00"} with nothing else."""
         runBlocking { ScheduleTaskTool(s, runLog()).execute("""{"action":"create","name":"r","prompt":"p","mode":"daily"}""") } shouldBe
             "Error: 'mode' must be recurring, goal, watch or check"
         s.list() shouldBe emptyList()
