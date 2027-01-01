@@ -75,4 +75,19 @@ class WorkflowReflectorTest : FunSpec({
         a shouldContain "between <<<$fence and $fence>>>"
         b shouldNotContain fence
     }
+
+    test("the user's next message goes into the prompt only when there is one") {
+        val r = WorkflowReflector(ScriptedProvider(), "m")
+        val with = r.prompt(turn.copy(followUp = "it didn't work"), emptyList())
+        with shouldContain "User's next message: it didn't work"
+        with shouldContain "If the user's next message says it didn't work or wasn't what they wanted, answer {\"reusable\": false}."
+        for (none in listOf(turn, turn.copy(followUp = "  "))) {
+            val p = r.prompt(none, emptyList())
+            p shouldNotContain "User's next message"
+            p shouldNotContain "wasn't what they wanted"
+        }
+        val capped = r.prompt(turn.copy(followUp = "y".repeat(1_500)), emptyList())
+        capped shouldContain ("y".repeat(1_000) + "\n")
+        capped shouldNotContain "y".repeat(1_001)
+    }
 })
